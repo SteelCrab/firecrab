@@ -108,6 +108,9 @@ Entries land here as work merges, and move under the next version heading when t
 
 ### Fixed
 
+- `firecrab doctor` passes the images check when a guest rootfs is installed.
+  A fresh install skips the check and points to the Images page.
+
 - macOS microManager connects again after its SSH control directory under
   `/private/tmp` is removed, for example by temporary-file cleanup. Before, the
   service could not open its API tunnel, restarted the management VM again and
