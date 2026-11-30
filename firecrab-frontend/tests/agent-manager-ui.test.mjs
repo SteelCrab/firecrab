@@ -3723,7 +3723,8 @@ test("terminal refits when a loaded font changes its cell dimensions", async (t)
   });
   // The next fit can measure the new font after it has chosen rows and columns.
   const before = resizes(state);
-  await page.setViewportSize({ width: 1441, height: 900 });
+  // Cross at least one terminal cell boundary when the viewport changes.
+  await page.setViewportSize({ width: 1312, height: 836 });
   await expect.poll(() => resizes(state)).toBeGreaterThan(before);
   await expect
     .poll(() =>
