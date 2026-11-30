@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Default timeout for API reads and mutations.
-const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Short timeout used only by the host status probe.
 const HOST_STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 /// Registry authentication and manifest retries have a 60s API deadline.

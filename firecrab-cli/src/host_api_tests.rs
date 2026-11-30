@@ -1,6 +1,8 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use clap::Parser;
 use serde_json::{Value, json};
@@ -588,19 +590,41 @@ fn run_once(args: &[&str], status: &str, body: &str) -> (i32, CapturedRequest) {
 /// requests the command actually sent. A command that stops early leaves the
 /// rest unanswered; one that sends more is refused and fails.
 fn run_sequence(args: &[&str], responses: &[(&str, String)]) -> (i32, Vec<CapturedRequest>) {
+    run_sequence_with_last_response_delay(args, responses, Duration::ZERO)
+}
+
+fn run_sequence_with_last_response_delay(
+    args: &[&str],
+    responses: &[(&str, String)],
+    last_response_delay: Duration,
+) -> (i32, Vec<CapturedRequest>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
+    let base = format!("http://{address}");
+    let mut argv = vec!["firecrab", "--api", base.as_str()];
+    argv.extend_from_slice(args);
+    let cli = Cli::try_parse_from(argv).unwrap();
+
     let responses: Vec<(String, Vec<u8>)> = responses
         .iter()
         .map(|(status, body)| ((*status).to_owned(), body.as_bytes().to_vec()))
         .collect();
-    let (sender, received) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        for (status, response) in responses {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-            let request = read_request(&mut stream);
+    let (stop, stopped) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let mut requests = Vec::with_capacity(responses.len());
+        let mut responses = responses.into_iter().peekable();
+        while let Some((status, response)) = responses.next() {
+            let (mut stream, _) = listener.accept().unwrap();
+            if stopped.try_recv().is_ok() {
+                break;
+            }
+            requests.push(read_request(&mut stream));
+            if responses.peek().is_none()
+                && !last_response_delay.is_zero()
+                && stopped.recv_timeout(last_response_delay).is_ok()
+            {
+                break;
+            }
             write!(
                 stream,
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -608,16 +632,16 @@ fn run_sequence(args: &[&str], responses: &[(&str, String)]) -> (i32, Vec<Captur
             )
             .unwrap();
             stream.write_all(&response).unwrap();
-            if sender.send(request).is_err() {
-                return;
-            }
         }
+        requests
     });
 
-    let mut argv = vec!["firecrab", "--api", base.as_str()];
-    argv.extend_from_slice(args);
-    let code = run(Cli::try_parse_from(argv).unwrap());
-    (code, received.try_iter().collect())
+    let code = run(cli);
+    if stop.send(()).is_ok() {
+        // Wake accept if the command returned before using every response.
+        let _ = TcpStream::connect(address);
+    }
+    (code, server.join().unwrap())
 }
 
 fn sent(request: &CapturedRequest) -> (&str, &str) {
@@ -1102,6 +1126,28 @@ fn vm_run_fails_when_the_vm_does_not_reach_running() {
     );
     assert_eq!(code, 1, "a spent waiting budget is reported as a failure");
     assert_eq!(requests.len(), 2);
+}
+
+#[test]
+fn vm_run_rejects_a_running_response_after_the_timeout() {
+    let mut args = RUN_ARGS.to_vec();
+    args.extend(["--timeout", "1"]);
+    let (code, requests) = run_sequence_with_last_response_delay(
+        &args,
+        &[
+            ("201 Created", vm_in_state("created")),
+            ("200 OK", vm_in_state("starting")),
+            ("200 OK", vm_in_state("running")),
+        ],
+        Duration::from_secs(2),
+    );
+
+    assert_eq!(code, 1);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        sent(&requests[2]),
+        ("GET", format!("/api/vms/{VM_ID}").as_str())
+    );
 }
 
 #[test]

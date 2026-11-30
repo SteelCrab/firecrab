@@ -10,7 +10,7 @@ use firecrab_api_types::{
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::api_client::{ApiClient, ApiError};
+use crate::api_client::{ApiClient, ApiError, DEFAULT_REQUEST_TIMEOUT};
 use crate::vm_console;
 
 /// How often `vm run` rereads a VM that is still starting.
@@ -320,7 +320,8 @@ fn wait_until_running(
     mut vm: VmResponse,
     budget: Duration,
 ) -> Result<VmResponse, Error> {
-    let deadline = Instant::now() + budget;
+    let started_at = Instant::now();
+    let remaining = || budget.saturating_sub(started_at.elapsed());
     loop {
         match vm.state {
             VmState::Running => return Ok(vm),
@@ -332,15 +333,24 @@ fn wait_until_running(
                 });
             }
         }
-        if Instant::now() >= deadline {
-            return Err(Error::StartTimeout {
-                id: vm.id,
-                state: state_name(vm.state),
-                seconds: budget.as_secs(),
-            });
+        let timed_out = || Error::StartTimeout {
+            id: vm.id,
+            state: state_name(vm.state),
+            seconds: budget.as_secs(),
+        };
+        std::thread::sleep(START_POLL_INTERVAL.min(remaining()));
+        let poll_budget = remaining();
+        if poll_budget.is_zero() {
+            return Err(timed_out());
         }
-        std::thread::sleep(START_POLL_INTERVAL);
-        vm = client.get(&format!("/api/vms/{}", vm.id))?;
+        let status = client.get_with_timeout(
+            &format!("/api/vms/{}", vm.id),
+            poll_budget.min(DEFAULT_REQUEST_TIMEOUT),
+        );
+        if remaining().is_zero() {
+            return Err(timed_out());
+        }
+        vm = status?;
     }
 }
 
