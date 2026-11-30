@@ -595,6 +595,7 @@ jobs:
           npm ci --prefix firecrab-frontend
           npm ci --prefix firecrab-e2e
           npx --prefix firecrab-frontend playwright install --with-deps ${{ matrix.browser }}
+          npx --prefix firecrab-e2e playwright install --with-deps ${{ matrix.browser }}
       - name: Build and test terminal
         env:
           FIRECRAB_TERMINAL_BROWSER: ${{ matrix.browser }}
@@ -1236,6 +1237,7 @@ jobs:
 
       - run: npm ci
       - run: npm ci --prefix ../firecrab-e2e
+      - run: ./node_modules/.bin/playwright install --with-deps chromium
       - run: ../firecrab-e2e/node_modules/.bin/playwright install --with-deps chromium
       - name: Development dashboard lifecycle with real Vite
         run: node ../scripts/test-dev-dashboard.mjs
