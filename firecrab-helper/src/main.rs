@@ -798,7 +798,7 @@ async fn dispatch(
         NetworkRequest::CreateTap {
             vm_id,
             micro_network_id,
-        } => tap::create_tap(vm_id, micro_network_id)
+        } => tap::create_tap(vm_id, micro_network_id, peer.uid)
             .await
             .map(|()| AfterResponse::Continue)
             .map_err(|error| HelperFailure::Internal {

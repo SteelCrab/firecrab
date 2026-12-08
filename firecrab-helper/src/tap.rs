@@ -31,6 +31,16 @@ pub enum TapError {
         #[source]
         source: io::Error,
     },
+    /// The `TUNSETOWNER` ioctl failed.
+    #[error("failed to assign TAP device {name} to uid {uid}")]
+    SetOwner {
+        /// The interface name.
+        name: String,
+        /// The authenticated VM runtime uid.
+        uid: u32,
+        #[source]
+        source: io::Error,
+    },
     /// The `TUNSETPERSIST` ioctl failed.
     #[error("failed to make TAP device {name} persistent")]
     Persist {
@@ -83,7 +93,11 @@ fn owner_alias(vm_id: Uuid) -> String {
 /// creating a fresh device fails (missing bridge, the device vanishing, the
 /// alias/attach/up call itself), that fresh device is deleted again before
 /// returning the error, so a partial failure never leaves an orphaned TAP.
-pub async fn create_tap(vm_id: Uuid, micro_network_id: Uuid) -> Result<(), TapError> {
+pub async fn create_tap(
+    vm_id: Uuid,
+    micro_network_id: Uuid,
+    owner_uid: u32,
+) -> Result<(), TapError> {
     let name = tap_name(vm_id);
     let bridge = micro_network_bridge_name(micro_network_id);
     let (connection, handle, _) = new_connection().map_err(TapError::Connection)?;
@@ -98,7 +112,7 @@ pub async fn create_tap(vm_id: Uuid, micro_network_id: Uuid) -> Result<(), TapEr
             false
         }
         None => {
-            create_persistent_device(&name)?;
+            create_persistent_device(&name, owner_uid)?;
             true
         }
     };
@@ -215,7 +229,9 @@ impl IfReq {
         ifr_name[..name.len()].copy_from_slice(name.as_bytes());
         Self {
             ifr_name,
-            ifr_flags: (libc::IFF_TAP | libc::IFF_NO_PI) as libc::c_short,
+            // Refuse a device created by another actor after our name lookup.
+            // In particular, never assign ownership to an existing foreign TAP.
+            ifr_flags: (libc::IFF_TAP | libc::IFF_NO_PI | libc::IFF_TUN_EXCL) as libc::c_short,
             _reserved: [0; 22],
         }
     }
@@ -225,7 +241,7 @@ impl IfReq {
 /// so it survives past this process closing its file descriptor (Firecracker
 /// opens the device itself by name once it starts; this helper doesn't hand
 /// its fd off to anyone).
-fn create_persistent_device(name: &str) -> Result<(), TapError> {
+fn create_persistent_device(name: &str, owner_uid: u32) -> Result<(), TapError> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -240,6 +256,19 @@ fn create_persistent_device(name: &str) -> Result<(), TapError> {
     if result < 0 {
         return Err(TapError::Create {
             name: name.to_owned(),
+            source: io::Error::last_os_error(),
+        });
+    }
+
+    // The VM unit runs as the authenticated API peer, not as this helper.
+    // Set the owner before persistence so a failed ioctl leaves no orphan TAP
+    // when the descriptor is closed.
+    // SAFETY: fd is open and TUNSETOWNER takes a numeric uid, not a pointer.
+    let result = unsafe { libc::ioctl(fd, libc::TUNSETOWNER, libc::c_ulong::from(owner_uid)) };
+    if result < 0 {
+        return Err(TapError::SetOwner {
+            name: name.to_owned(),
+            uid: owner_uid,
             source: io::Error::last_os_error(),
         });
     }
@@ -276,15 +305,50 @@ mod tests {
         assert_eq!(owner_alias(vm_id), format!("firecrab:{vm_id}"));
     }
 
+    // Run only in a disposable Linux network namespace with CAP_NET_ADMIN.
+    #[tokio::test]
+    #[ignore = "requires /dev/net/tun and CAP_NET_ADMIN in an isolated network namespace"]
+    async fn persistent_tap_sets_owner_and_rejects_exclusive_collision() {
+        let name = tap_name(Uuid::new_v4());
+        let owner_uid = 65534;
+        create_persistent_device(&name, owner_uid).expect("create TAP");
+
+        let owner_path = format!("/sys/class/net/{name}/owner");
+        let before = std::fs::read_to_string(&owner_path);
+        let duplicate = create_persistent_device(&name, 12345);
+        let after = std::fs::read_to_string(&owner_path);
+
+        // Always remove our test device before checking the assertions.
+        let (connection, handle, _) = new_connection().expect("netlink");
+        tokio::spawn(connection);
+        let link = find_link(&handle, &name)
+            .await
+            .expect("lookup test TAP")
+            .expect("test TAP exists");
+        handle
+            .link()
+            .del(link.header.index)
+            .execute()
+            .await
+            .expect("remove test TAP");
+
+        assert_eq!(before.expect("read TAP owner").trim(), "65534");
+        assert!(matches!(duplicate, Err(TapError::Create { .. })));
+        assert_eq!(
+            after.expect("read TAP owner after collision").trim(),
+            "65534"
+        );
+    }
+
     #[test]
     fn ifreq_encodes_the_name_and_tap_no_pi_flags() {
         let request = IfReq::for_tap("fct0123456789ab");
         assert_eq!(&request.ifr_name[..15], b"fct0123456789ab");
         assert_eq!(request.ifr_name[15], 0, "name must stay NUL-terminated");
         assert_eq!(
-            request.ifr_flags as i32,
-            libc::IFF_TAP | libc::IFF_NO_PI,
-            "must request a TAP (not TUN) device without packet info framing"
+            request.ifr_flags as u16,
+            (libc::IFF_TAP | libc::IFF_NO_PI | libc::IFF_TUN_EXCL) as u16,
+            "must create a new TAP without packet info framing"
         );
     }
 }
