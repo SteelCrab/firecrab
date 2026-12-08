@@ -70,6 +70,22 @@ pub enum DhcpError {
     /// Couldn't signal the running dnsmasq process to reload.
     #[error("failed to reload the running dnsmasq process")]
     Reload(#[source] io::Error),
+    /// A stale address could not be retired safely.
+    #[error("failed to retire DHCP lease {ip}: {reason}")]
+    StaleLease {
+        /// The address that still has an active DHCP lease.
+        ip: Ipv4Addr,
+        /// Why cleanup could not be confirmed.
+        reason: String,
+    },
+    /// The resolver's lease database cannot be read for reconciliation.
+    #[error("cannot read resolver lease database {path}: {source}")]
+    LeaseDatabase {
+        /// The expected resolver-owned lease file.
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     /// A new dnsmasq exited before it could serve the snapshot.
     #[error("dnsmasq exited during startup: {0}")]
     Exited(String),
@@ -239,10 +255,107 @@ async fn release_stale_leases(
     hosts_path: &Path,
     current: &[DhcpLeaseEntry],
     micro_networks: &[MicroNetworkSpec],
-) {
-    for (ip, mac) in stale_leases(active_leases(hosts_path).await, current) {
-        release_lease(ip, mac, serving_interface(ip, micro_networks)).await;
+) -> Result<(), DhcpError> {
+    let control = dhcp_control_enabled();
+    let active = if control {
+        checked_active_leases(hosts_path).await?
+    } else {
+        active_leases(hosts_path).await
+    };
+    for (ip, mac) in stale_leases(active, current) {
+        if control {
+            // DeleteDhcpLease is keyed by address, not MAC. Never invoke it
+            // for an address already assigned to a replacement reservation.
+            // On the ordinary deletion snapshot the address is unassigned.
+            if !resolver_delete_allowed(ip, current) {
+                return Err(DhcpError::StaleLease {
+                    ip,
+                    reason: "address already reassigned; retire the reservation first".into(),
+                });
+            }
+            if !checked_active_leases(hosts_path)
+                .await?
+                .contains(&(ip, mac))
+            {
+                continue;
+            }
+            delete_resolver_lease(hosts_path, ip).await?;
+            if checked_active_leases(hosts_path)
+                .await?
+                .iter()
+                .any(|(active, _)| *active == ip)
+            {
+                return Err(DhcpError::StaleLease {
+                    ip,
+                    reason: "lease still present after resolver acknowledgement".into(),
+                });
+            }
+        } else {
+            let client_id = active_client_id(hosts_path, ip, mac).await;
+            release_lease(
+                ip,
+                mac,
+                serving_interface(ip, micro_networks),
+                client_id.as_deref(),
+            )
+            .await;
+        }
     }
+    Ok(())
+}
+
+fn resolver_delete_allowed(ip: Ipv4Addr, current: &[DhcpLeaseEntry]) -> bool {
+    !current.iter().any(|lease| lease.ipv4 == ip)
+}
+
+// Opt-in until packaging and supported-platform coverage are established.
+// The operator must install a root-only system bus policy for these names.
+fn dhcp_control_enabled() -> bool {
+    std::env::var("FIRECRAB_DHCP_DBUS").as_deref() == Ok("1")
+}
+
+fn dhcp_bus_name(hosts_path: &Path) -> &'static str {
+    if hosts_path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("dnsmasq-private-"))
+    {
+        "uk.org.thekelleys.dnsmasq.firecrab_private"
+    } else {
+        "uk.org.thekelleys.dnsmasq.firecrab_legacy"
+    }
+}
+
+async fn delete_resolver_lease(hosts_path: &Path, ip: Ipv4Addr) -> Result<(), DhcpError> {
+    let name = dhcp_bus_name(hosts_path);
+    let output = Command::new("busctl")
+        .args([
+            "--system",
+            "--timeout=3s",
+            "call",
+            name,
+            "/uk/org/thekelleys/dnsmasq",
+            name,
+            "DeleteDhcpLease",
+            "s",
+        ])
+        .arg(ip.to_string())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| DhcpError::StaleLease {
+            ip,
+            reason: e.to_string(),
+        })?;
+    if !output.status.success() || !matches!(output.stdout.as_slice(), b"b true\n" | b"b false\n") {
+        return Err(DhcpError::StaleLease {
+            ip,
+            reason: format!(
+                "resolver control failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Which bridge serves `ip` — the MicroNetwork whose subnet contains it.
@@ -269,6 +382,16 @@ async fn active_leases(hosts_path: &Path) -> Vec<(Ipv4Addr, MacAddr)> {
         return Vec::new();
     };
     parse_lease_file(&text)
+}
+
+/// On the opt-in control path, inability to inspect the lease file must
+/// not look like proof that all leases were retired.
+async fn checked_active_leases(hosts_path: &Path) -> Result<Vec<(Ipv4Addr, MacAddr)>, DhcpError> {
+    let path = runtime_path(hosts_path, "leases");
+    let text = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|source| DhcpError::LeaseDatabase { path, source })?;
+    Ok(parse_lease_file(&text))
 }
 
 /// Parses dnsmasq's own lease database format — split out from
@@ -306,15 +429,37 @@ fn stale_leases(
         .collect()
 }
 
+/// Preserve the DHCP client identifier, when present. dnsmasq can key a
+/// lease by client ID rather than hardware address.
+fn lease_client_id(text: &str, ip: Ipv4Addr, mac: MacAddr) -> Option<String> {
+    text.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next()?;
+        let found_mac: MacAddr = fields.next()?.parse().ok()?;
+        let found_ip: Ipv4Addr = fields.next()?.parse().ok()?;
+        fields.next()?;
+        let id = fields.next()?;
+        (found_ip == ip && found_mac == mac && id != "*").then(|| id.to_owned())
+    })
+}
+
+async fn active_client_id(hosts_path: &Path, ip: Ipv4Addr, mac: MacAddr) -> Option<String> {
+    let text = tokio::fs::read_to_string(runtime_path(hosts_path, "leases"))
+        .await
+        .ok()?;
+    lease_client_id(&text, ip, mac)
+}
+
 /// Sends a DHCPRELEASE for `ip`/`mac` via the `dhcp_release` helper
 /// (`dnsmasq-utils`) so dnsmasq drops the lease immediately instead of
 /// waiting out its lease time. Best-effort: a failure here just means the
 /// old lease lingers until it expires, not a fatal sync error.
-async fn release_lease(ip: Ipv4Addr, mac: MacAddr, interface: String) {
+async fn release_lease(ip: Ipv4Addr, mac: MacAddr, interface: String, client_id: Option<&str>) {
     let result = Command::new("dhcp_release")
         .arg(&interface)
         .arg(ip.to_string())
         .arg(mac.to_string())
+        .arg(client_id.unwrap_or("*"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -390,6 +535,11 @@ fn render_base_config(hosts_file: &Path, micro_networks: &[MicroNetworkSpec]) ->
     } else {
         ""
     };
+    let dbus = if dhcp_control_enabled() {
+        format!("enable-dbus={}\n", dhcp_bus_name(hosts_file))
+    } else {
+        String::new()
+    };
     let vm_dns = if private {
         format!("addn-hosts={}\n", vm_hosts_path(hosts_file).display())
     } else {
@@ -398,6 +548,7 @@ fn render_base_config(hosts_file: &Path, micro_networks: &[MicroNetworkSpec]) ->
     format!(
         "{served}\
          {enable_ra}\
+         {dbus}\
          bind-dynamic\n\
          except-interface=lo\n\
          {dns_policy}\
@@ -502,6 +653,9 @@ async fn sync_pool(
             }
         }
         state.applied_revision = Some(state.applied_revision.unwrap_or(0).max(revision));
+        if dhcp_control_enabled() {
+            release_stale_leases(hosts_path, &leases, micro_networks).await?;
+        }
         return Ok(());
     }
 
@@ -539,9 +693,12 @@ async fn sync_pool(
         }
     }
 
-    release_stale_leases(hosts_path, &leases, micro_networks).await;
+    // The reservation snapshot has already been installed. Remember it
+    // even when retirement fails, so delayed snapshots cannot roll it back.
+    // The identical-snapshot path retries the resolver cleanup.
     state.applied_revision = Some(revision);
-    state.applied_leases = leases;
+    state.applied_leases = leases.clone();
+    release_stale_leases(hosts_path, &leases, micro_networks).await?;
     Ok(())
 }
 
@@ -1078,6 +1235,77 @@ mod tests {
 
     fn active(ipv4: &str, mac: &str) -> (Ipv4Addr, MacAddr) {
         (ipv4.parse().unwrap(), mac.parse().unwrap())
+    }
+
+    #[tokio::test]
+    async fn control_reconciliation_does_not_treat_missing_lease_file_as_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let hosts = temp.path().join("dnsmasq-hosts.conf");
+        assert!(checked_active_leases(&hosts).await.is_err());
+        tokio::fs::write(runtime_path(&hosts, "leases"), "")
+            .await
+            .unwrap();
+        assert!(checked_active_leases(&hosts).await.unwrap().is_empty());
+    }
+
+    // Invoked only in a disposable network namespace with its own dnsmasq
+    // and root-private test bus, never against the installed resolver.
+    #[tokio::test]
+    #[ignore = "requires isolated dnsmasq and a root-private fixture bus"]
+    async fn resolver_retirement_live_fixture() {
+        let fixture = std::env::var("FIRECRAB_DHCP_TEST_FIXTURE").expect("isolated fixture");
+        let address = std::env::var("DBUS_SYSTEM_BUS_ADDRESS").expect("private bus");
+        assert!(address.starts_with("unix:path=/tmp/fc-dhcp-test."));
+        assert!(dhcp_control_enabled());
+        let hosts = Path::new(&fixture).join("dnsmasq-private-hosts.conf");
+        let old = active("192.0.2.5", "02:fc:00:00:00:01");
+        let live = active("192.0.2.9", "02:fc:00:00:00:09");
+        assert_eq!(checked_active_leases(&hosts).await.unwrap().len(), 2);
+        let protected = [
+            lease(2, "192.0.2.5", "02:fc:00:00:00:02"),
+            lease(9, "192.0.2.9", "02:fc:00:00:00:09"),
+        ];
+        assert!(release_stale_leases(&hosts, &protected, &[]).await.is_err());
+        assert!(checked_active_leases(&hosts).await.unwrap().contains(&old));
+        let current = [lease(9, "192.0.2.9", "02:fc:00:00:00:09")];
+        release_stale_leases(&hosts, &current, &[]).await.unwrap();
+        assert_eq!(checked_active_leases(&hosts).await.unwrap(), vec![live]);
+        release_stale_leases(&hosts, &current, &[]).await.unwrap();
+        assert_eq!(checked_active_leases(&hosts).await.unwrap(), vec![live]);
+    }
+
+    #[test]
+    fn resolver_delete_never_targets_a_current_reservation() {
+        let (ip, _) = active("172.30.0.5", "02:fc:00:00:00:01");
+        assert!(resolver_delete_allowed(ip, &[]));
+        assert!(!resolver_delete_allowed(
+            ip,
+            &[lease(2, "172.30.0.5", "02:fc:00:00:00:02")]
+        ));
+        assert!(resolver_delete_allowed(
+            ip,
+            &[lease(2, "172.30.0.6", "02:fc:00:00:00:02")]
+        ));
+    }
+
+    #[test]
+    fn client_id_is_preserved_for_matching_pair_only() {
+        let (ip, mac) = active("172.30.0.5", "02:fc:00:00:00:01");
+        let text = "1784810338 02:fc:00:00:00:01 172.30.0.5 old 01:02:fc:00:00:00:01\n";
+        assert_eq!(
+            lease_client_id(text, ip, mac).as_deref(),
+            Some("01:02:fc:00:00:00:01")
+        );
+        assert!(lease_client_id(&text.replace("01:02:fc:00:00:00:01", "*"), ip, mac).is_none());
+        assert!(lease_client_id(text, "172.30.0.6".parse().unwrap(), mac).is_none());
+    }
+
+    #[test]
+    fn resolver_control_names_separate_private_and_legacy() {
+        assert_ne!(
+            dhcp_bus_name(Path::new("/run/firecrab/dnsmasq-private-hosts.conf")),
+            dhcp_bus_name(Path::new("/run/firecrab/dnsmasq-hosts.conf"))
+        );
     }
 
     #[test]
