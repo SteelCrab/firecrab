@@ -72,6 +72,7 @@ grep -q 'Wants=firecrab-net-helper.service' "$unpacked/systemd/firecrab-api.serv
 
 cmp "$dashboard/assets/dashboard.js" "$unpacked/dashboard/assets/dashboard.js"
 cmp "$ROOT/LICENSE" "$unpacked/LICENSE"
+cmp "$ROOT/packaging/dbus/firecrab-dhcp-control.conf" "$unpacked/dbus/firecrab-dhcp-control.conf"
 cmp "$ROOT/licenses/GPL-2.0-only.txt" "$unpacked/licenses/GPL-2.0-only.txt"
 cmp "$compliance/THIRD_PARTY_NOTICES.txt" "$unpacked/THIRD_PARTY_NOTICES.txt"
 cmp "$compliance/release-license-inventory.json" "$unpacked/release-license-inventory.json"
