@@ -60,6 +60,7 @@ PAYLOAD_LICENSE=
 PAYLOAD_THIRD_PARTY=
 PAYLOAD_INVENTORY=
 PAYLOAD_GPL=
+PAYLOAD_DHCP_POLICY=
 
 # BEGIN RELEASE_HELPERS
 if [ -f "$REPO_ROOT/scripts/firecrab-release.sh" ]; then
@@ -546,6 +547,7 @@ resolve_payload() {
         is_checkout || die "--bin-dir needs a firecrab checkout for units and helper scripts"
         PAYLOAD_BIN=$BIN_DIR
         PAYLOAD_UNITS=$REPO_ROOT/packaging/systemd
+        PAYLOAD_DHCP_POLICY=$REPO_ROOT/packaging/dbus/firecrab-dhcp-control.conf
         PAYLOAD_EXTRACT=$REPO_ROOT/scripts/firecracker-menual
         PAYLOAD_LICENSE=$REPO_ROOT/LICENSE
         PAYLOAD_GPL=$REPO_ROOT/licenses/GPL-2.0-only.txt
@@ -570,6 +572,7 @@ resolve_payload() {
     download_host_bundle
     PAYLOAD_BIN=$PAYLOAD_ROOT
     PAYLOAD_UNITS=$PAYLOAD_ROOT/systemd
+    PAYLOAD_DHCP_POLICY=$PAYLOAD_ROOT/dbus/firecrab-dhcp-control.conf
     PAYLOAD_EXTRACT=$PAYLOAD_ROOT
     PAYLOAD_DASHBOARD=$PAYLOAD_ROOT/dashboard
     PAYLOAD_LICENSE=$PAYLOAD_ROOT/LICENSE
@@ -703,6 +706,18 @@ install_compliance() {
             "$SHAREDIR/release-license-inventory.json"
     fi
     log "license and attribution material installed to $SHAREDIR"
+}
+
+# Stage the optional policy as inactive documentation material. Never install
+# it into the system bus configuration or enable DHCP control automatically.
+# Older release bundles do not contain this optional member.
+install_dhcp_policy_template() {
+    if [ -n "$PAYLOAD_DHCP_POLICY" ] && [ -f "$PAYLOAD_DHCP_POLICY" ]; then
+        $SUDO install -o root -g root -m 0644 \
+            "$PAYLOAD_DHCP_POLICY" "$SHAREDIR/firecrab-dhcp-control.conf"
+    else
+        $SUDO rm -f "$SHAREDIR/firecrab-dhcp-control.conf"
+    fi
 }
 
 # Puts the payload binaries, and the dashboard, where the units expect them.
@@ -1043,6 +1058,7 @@ do_install() {
     ensure_directories
     record_host_baseline
     install_compliance
+    install_dhcp_policy_template
     install_binaries
     label_selinux_binaries
     install_config
@@ -1169,6 +1185,7 @@ do_uninstall() {
     $SUDO rm -f "$SHAREDIR/LICENSE" "$SHAREDIR/THIRD_PARTY_NOTICES.txt" \
         "$SHAREDIR/release-license-inventory.json"
     $SUDO rm -rf "$SHAREDIR/licenses"
+    $SUDO rm -f "$SHAREDIR/firecrab-dhcp-control.conf"
     # Firecracker is installed independently and is intentionally not removed;
     # keep its upstream notices alongside that remaining binary.
     $SUDO rmdir --ignore-fail-on-non-empty "$LIBDIR" "$SHAREDIR" 2>/dev/null || true

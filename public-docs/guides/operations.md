@@ -70,6 +70,59 @@ The helper derives interface names from UUIDs.
 
 The API and helper must use the same socket path.
 
+### Optional IPv4 DHCP lease retirement
+
+On a Linux systemd host, dnsmasq may retain a deleted VM's active lease until
+expiry, preventing immediate reuse. The existing DHCPRELEASE path remains
+best-effort and is the default. An experimental opt-in path uses dnsmasq's
+D-Bus control interface to retire unassigned IPv4 leases and verify removal.
+
+Before enabling it, verify dnsmasq has D-Bus support and the installed version
+provides the DeleteDhcpLease method (validated with dnsmasq 2.92). The host
+must have a running system bus and busctl. Use a planned maintenance window;
+drain workloads where possible and preserve the existing runtime lease files.
+Do not enable this on untested platforms or delete a live guest's lease.
+
+The installer stages the matching policy at
+`/usr/local/share/firecrab/firecrab-dhcp-control.conf` (adjust for PREFIX).
+It does not activate the policy or feature. For an existing installation
+updated only with the binary updater, use the policy from the matching verified
+release bundle or source checkout.
+
+On a host using the usual D-Bus policy directory:
+
+```sh
+sudo install -o root -g root -m 0644 \
+  /usr/local/share/firecrab/firecrab-dhcp-control.conf \
+  /etc/dbus-1/system.d/firecrab-dhcp-control.conf
+sudo busctl --system call org.freedesktop.DBus /org/freedesktop/DBus \
+  org.freedesktop.DBus ReloadConfig
+```
+
+Create a dedicated helper drop-in using
+`sudo systemctl edit firecrab-helper`:
+
+```ini
+[Service]
+Environment=FIRECRAB_DHCP_DBUS=1
+RuntimeDirectoryPreserve=restart
+```
+
+Apply with `sudo systemctl daemon-reload` and restart only the helper during
+the maintenance window. Inspect helper logs and the resolver bus names after
+the next network reconciliation. Only root may own or call the dedicated
+private and legacy resolver names. The helper refuses address-only deletion
+if the address is already reserved, and reports failed retirement rather
+than claiming success. Retire a conflicting replacement through the normal
+VM lifecycle and retry reconciliation; do not edit active lease files.
+
+To roll back, remove only the drop-in settings added for this feature,
+reload systemd and restart the helper with the feature disabled. After the
+D-Bus-enabled resolver has stopped, remove the policy installed above and
+reload the bus configuration. Remove any remaining operator-installed policy
+and drop-in when uninstalling; the installer does not manage those active files.
+
+
 ## Backup
 
 Stop workload VMs, then the API, before an offline backup.

@@ -93,6 +93,8 @@ if [ -n "$compliance_dir" ]; then
     install -m 0644 "$compliance_dir/release-license-inventory.json" "$stage/release-license-inventory.json"
 fi
 cp "$root/packaging/systemd/"*.service "$stage/systemd/"
+mkdir -p "$stage/dbus"
+install -m 0644 "$root/packaging/dbus/firecrab-dhcp-control.conf" "$stage/dbus/firecrab-dhcp-control.conf"
 # A pre-rename installer only installs the legacy unit. Its API dependency
 # must use that name too; current installers render it back to the new name.
 sed -e 's/firecrab-helper/firecrab-net-helper/g' -e '/^Alias=/d' \
@@ -105,7 +107,7 @@ cp -a "$dashboard_dir/." "$stage/dashboard/"
 mkdir -p "$(dirname -- "$output")"
 members=(
     firecrab-api firecrab-helper firecrab-net-helper extract-vmlinux extract-arm64-image
-    firecrab firecrab-ingress ingress systemd dashboard LICENSE licenses
+    firecrab firecrab-ingress ingress systemd dbus dashboard LICENSE licenses
 )
 if [ -f "$stage/firecrab-guest-console" ]; then members+=(firecrab-guest-console guest-console); fi
 if [ -n "$compliance_dir" ]; then
