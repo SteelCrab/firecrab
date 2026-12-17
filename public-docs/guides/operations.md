@@ -115,12 +115,21 @@ private and legacy resolver names. The helper does not delete a lease by
 address when that address is already reserved for a different MAC; it falls
 back to DHCPRELEASE for the previous client. A failure of that fallback is
 logged and does not fail reconciliation, so a VM start is not blocked.
+On the opt-in path that fallback is limited to the time remaining in the
+pool's retirement budget. If `dhcp_release` is still running when the budget
+runs out, the helper kills it, logs a warning, and retries that retirement
+on the next reconciliation without failing VM start.
 Other retirement failures are logged after reservations are written, retried
 on the next reconciliation, and do not fail VM start. A failure in one pool
 does not skip the other pool. If `dnsmasq --version` has no D-Bus support or
 lists `no-DBus`, or the system bus policy does not allow the resolver name,
 the helper omits `enable-dbus` and keeps DHCPRELEASE, so a running DHCP/DNS
-daemon is not replaced by one that exits immediately. If a D-Bus-enabled
+daemon is not replaced by one that exits immediately. The ownership check
+reads `/etc/dbus-1/system.conf`, or `/usr/share/dbus-1/system.conf` when the
+`/etc` file is absent, and the `<include>` and `<includedir>` entries in
+that file, in the order dbus-daemon loads them. A later rule wins, including
+a deny in `/etc/dbus-1/system-local.conf`. If that configuration is missing,
+unreadable, or not valid, `enable-dbus` is left out. If a D-Bus-enabled
 resolver exits during startup, the helper restores the non-D-Bus configuration
 and starts the resolver without D-Bus so DHCP and DNS keep working. Before
 `DeleteDhcpLease` it waits for a replaced daemon to exit and confirms the

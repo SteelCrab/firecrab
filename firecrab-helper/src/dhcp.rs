@@ -7,6 +7,7 @@
 //! Reservations are rewritten as one full snapshot per `sync_dhcp_leases` call — write, validate, atomically
 //! swap, reload — never edited in place.
 
+use std::future::Future;
 use std::io;
 use std::net::Ipv4Addr;
 use std::os::unix::fs::PermissionsExt;
@@ -20,7 +21,7 @@ use firecrab_helper_protocol::network::{
 };
 use thiserror::Error;
 use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
@@ -122,9 +123,14 @@ const RETIREMENT_BUDGET: Duration = Duration::from_millis(750);
 /// Stop bus-name probes while this much of [`RETIREMENT_BUDGET`] remains so
 /// deletion or DHCPRELEASE can still start inside the same bound.
 const RETIREMENT_RESERVE: Duration = Duration::from_millis(200);
-/// Directories dbus-daemon loads after the main system config, in load order.
-/// A later file can deny a name an earlier file allows.
-const SYSTEM_BUS_POLICY_DIRS: [&str; 2] = ["/usr/share/dbus-1/system.d", "/etc/dbus-1/system.d"];
+/// Operator or image override. Used when it exists; a missing file is not
+/// an error and the distro file below is read instead.
+const SYSTEM_BUS_CONF: &str = "/etc/dbus-1/system.conf";
+/// Distro system bus config. dbus-daemon's compiled-in default.
+const DISTRO_BUS_CONF: &str = "/usr/share/dbus-1/system.conf";
+/// How many nested `<include>` / `<includedir>` steps are followed. The main
+/// file is depth 0. A deeper chain, or a cycle, means ownership is unknown.
+const MAX_BUS_INCLUDE_DEPTH: usize = 16;
 
 /// Where a host interaction is reported. Production prints it; tests record it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +140,7 @@ enum ReportLevel {
 }
 
 /// One finished child command. `status` is the `ExitStatus` display text.
+#[derive(Debug)]
 struct Captured {
     success: bool,
     stdout: String,
@@ -154,19 +161,38 @@ trait HostOps: Send + Sync {
 
     async fn run(&self, program: &str, args: &[String]) -> io::Result<Captured>;
 
+    /// Run `program` and keep its output. When `timeout` elapses first the
+    /// child is killed and reaped, and the error kind is
+    /// [`io::ErrorKind::TimedOut`]. A zero timeout does not start it.
+    /// The wait is asynchronous and does not block the runtime.
+    async fn run_bounded(
+        &self,
+        program: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> io::Result<Captured>;
+
     /// `true` once `pid` can no longer own a bus name (exited or zombie).
     async fn process_gone(&self, pid: u32) -> bool;
 
-    async fn read_to_string(&self, path: &Path) -> io::Result<String>;
+    fn read_to_string<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> impl Future<Output = io::Result<String>> + Send + 'a;
 
     /// `*.conf` entries in a directory, if the directory can be listed.
     /// `NotFound` means the directory is absent and contributes no rules.
-    async fn list_files(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
-        let _ = directory;
-        Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "policy directory is not listed",
-        ))
+    fn list_files<'a>(
+        &'a self,
+        directory: &'a Path,
+    ) -> impl Future<Output = io::Result<Vec<PathBuf>>> + Send + 'a {
+        async move {
+            let _ = directory;
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "policy directory is not listed",
+            ))
+        }
     }
 }
 
@@ -193,6 +219,25 @@ impl HostOps for SystemPlatform {
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             status: output.status.to_string(),
         })
+    }
+
+    async fn run_bounded(
+        &self,
+        program: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> io::Result<Captured> {
+        if timeout.is_zero() {
+            return Err(budget_timeout(program));
+        }
+        let mut child = Command::new(program)
+            .args(args)
+            .kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        finish_bounded_child(&mut child, timeout, program).await
     }
 
     async fn process_gone(&self, pid: u32) -> bool {
@@ -223,6 +268,62 @@ impl HostOps for SystemPlatform {
         }
         paths.sort();
         Ok(paths)
+    }
+}
+
+fn budget_timeout(program: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("{program} exceeded the retirement budget"),
+    )
+}
+
+/// Wait for `child`, or kill and reap it when `timeout` elapses. Dropping
+/// the wait does not reap, so the timeout path always calls `kill`, which
+/// signals and waits. Pipes are read only after a normal exit; a helper
+/// that fills them and stalls is killed by the same deadline.
+async fn finish_bounded_child(
+    child: &mut Child,
+    timeout: Duration,
+    program: &str,
+) -> io::Result<Captured> {
+    if timeout.is_zero() {
+        reap_after_kill(child).await?;
+        return Err(budget_timeout(program));
+    }
+    match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(status)) => {
+            let stdout = read_child_pipe(&mut child.stdout).await?;
+            let stderr = read_child_pipe(&mut child.stderr).await?;
+            Ok(Captured {
+                success: status.success(),
+                stdout,
+                stderr,
+                status: status.to_string(),
+            })
+        }
+        Ok(Err(error)) => Err(error),
+        Err(_elapsed) => {
+            reap_after_kill(child).await?;
+            Err(budget_timeout(program))
+        }
+    }
+}
+
+async fn read_child_pipe(pipe: &mut Option<impl AsyncReadExt + Unpin>) -> io::Result<String> {
+    let mut buf = Vec::new();
+    if let Some(pipe) = pipe.as_mut() {
+        pipe.read_to_end(&mut buf).await?;
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+async fn reap_after_kill(child: &mut Child) -> io::Result<()> {
+    match child.kill().await {
+        Ok(()) => Ok(()),
+        // Already exited, or the dropped wait reaped it before the kill.
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -566,12 +667,23 @@ async fn retire_one<P: HostOps + ?Sized>(
         }
         return Ok(());
     }
-    if ctx.native && ctx.clock.is_some_and(RetirementClock::expired) {
-        return Err(DhcpError::StaleLease {
-            ip,
-            reason: "retirement deadline reached before DHCPRELEASE".into(),
-        });
-    }
+    // The default path stays unbounded. The native fallback must finish
+    // inside the time still left in this pool's retirement budget.
+    let bound = if ctx.native {
+        let remaining = ctx
+            .clock
+            .map(RetirementClock::remaining)
+            .unwrap_or(Duration::ZERO);
+        if remaining.is_zero() {
+            return Err(DhcpError::StaleLease {
+                ip,
+                reason: "retirement deadline reached before DHCPRELEASE".into(),
+            });
+        }
+        Some(remaining)
+    } else {
+        None
+    };
     let client_id = if let Some(text) = ctx.lease_text {
         lease_client_id(text, ip, mac)
     } else {
@@ -583,9 +695,16 @@ async fn retire_one<P: HostOps + ?Sized>(
         mac,
         &serving_interface(ip, ctx.micro_networks),
         client_id.as_deref(),
+        bound,
     )
     .await
     {
+        if let ReleaseFailure::TimedOut(detail) = failure {
+            return Err(DhcpError::StaleLease {
+                ip,
+                reason: format!("dhcp_release timed out and was killed: {detail}"),
+            });
+        }
         report_release_failure(ops, ip, mac, &failure, ctx.native);
     }
     Ok(())
@@ -950,12 +1069,16 @@ async fn active_client_id(hosts_path: &Path, ip: Ipv4Addr, mac: MacAddr) -> Opti
 
 /// Sends a DHCPRELEASE for `ip`/`mac` via the `dhcp_release` helper
 /// (`dnsmasq-utils`) so dnsmasq drops the lease immediately instead of
-/// waiting out its lease time. Best-effort: a failure here just means the
-/// old lease lingers until it expires, not a fatal sync error. The default
-/// path logs that failure at error; a resolver-native fallback logs a warning.
+/// waiting out its lease time. A non-zero exit is best-effort: the old lease
+/// lingers until it expires, and the sync still succeeds. The default path
+/// logs that failure at error; a resolver-native fallback logs a warning.
+/// `bound` is set only for that native fallback. `None` keeps the default
+/// path unbounded. A native timeout kills the helper and is a retirement
+/// failure, which is logged and retried, not fatal to VM start.
 enum ReleaseFailure {
     Exit(String),
     Spawn(String),
+    TimedOut(String),
 }
 
 impl std::fmt::Display for ReleaseFailure {
@@ -963,6 +1086,7 @@ impl std::fmt::Display for ReleaseFailure {
         match self {
             Self::Exit(status) => write!(formatter, "exited with {status}"),
             Self::Spawn(error) => write!(formatter, "{error}"),
+            Self::TimedOut(detail) => write!(formatter, "timed out: {detail}"),
         }
     }
 }
@@ -971,6 +1095,9 @@ fn release_error_text(ip: Ipv4Addr, mac: MacAddr, failure: &ReleaseFailure) -> S
     match failure {
         ReleaseFailure::Exit(status) => format!("dhcp_release {ip} {mac} exited with {status}"),
         ReleaseFailure::Spawn(error) => format!("failed to run dhcp_release {ip} {mac}: {error}"),
+        ReleaseFailure::TimedOut(detail) => {
+            format!("dhcp_release {ip} {mac} timed out and was killed: {detail}")
+        }
     }
 }
 
@@ -997,6 +1124,7 @@ async fn send_release<P: HostOps + ?Sized>(
     mac: MacAddr,
     interface: &str,
     client_id: Option<&str>,
+    bound: Option<Duration>,
 ) -> Result<(), ReleaseFailure> {
     let args = [
         interface.to_owned(),
@@ -1004,9 +1132,16 @@ async fn send_release<P: HostOps + ?Sized>(
         mac.to_string(),
         client_id.unwrap_or("*").to_owned(),
     ];
-    match ops.run("dhcp_release", &args).await {
+    let outcome = match bound {
+        Some(limit) => ops.run_bounded("dhcp_release", &args, limit).await,
+        None => ops.run("dhcp_release", &args).await,
+    };
+    match outcome {
         Ok(output) if output.success => Ok(()),
         Ok(output) => Err(ReleaseFailure::Exit(output.status)),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            Err(ReleaseFailure::TimedOut(error.to_string()))
+        }
         Err(error) => Err(ReleaseFailure::Spawn(error.to_string())),
     }
 }
@@ -1276,45 +1411,25 @@ async fn resolver_native_support<P: HostOps + ?Sized>(
     }
 }
 
-/// The explicit policy plus every `*.conf` the system bus loads from the
-/// standard directories, in load order. A directory that cannot be read
-/// means ownership cannot be established. An absent directory adds nothing.
+/// The main system bus config with `<include>` and `<includedir>` expanded in
+/// the order dbus-daemon applies them, then the explicit policy if that walk
+/// did not already load it. A missing or unreadable main config, a broken
+/// include, or a required include that cannot be read means ownership cannot
+/// be established. `ignore_missing="yes"` skips an absent file or directory.
+/// The explicit policy is not appended again when the walk already loaded it,
+/// so a later deny (for example in `system-local.conf`) still wins.
 async fn load_bus_policies<P: HostOps + ?Sized>(
     ops: &P,
     policy_path: &Path,
     name: &str,
 ) -> Result<Vec<String>, String> {
-    let mut documents = Vec::new();
-    let mut seen = Vec::new();
-    for directory in SYSTEM_BUS_POLICY_DIRS {
-        let directory = Path::new(directory);
-        match ops.list_files(directory).await {
-            Ok(paths) => {
-                for path in paths {
-                    if seen.iter().any(|seen: &PathBuf| seen == &path) {
-                        continue;
-                    }
-                    let text = ops.read_to_string(&path).await.map_err(|error| {
-                        format!(
-                            "bus ownership of {name} cannot be established: {} cannot be read: {error}",
-                            path.display()
-                        )
-                    })?;
-                    seen.push(path);
-                    documents.push(text);
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(format!(
-                    "bus ownership of {name} cannot be established: {} cannot be read: {error}",
-                    directory.display()
-                ));
-            }
-        }
-    }
-    if !seen.iter().any(|path| path == policy_path) {
-        let text = ops.read_to_string(policy_path).await.map_err(|error| {
+    let (path, text) = read_main_system_conf(ops, name).await?;
+    let mut walk = BusIncludeWalk::default();
+    let expanded = expand_known(ops, &path, &text, name, 0, &mut walk).await?;
+    let mut documents = vec![expanded];
+    let policy_path = normalize_logical(policy_path);
+    if !walk.loaded.iter().any(|loaded| loaded == &policy_path) {
+        let text = ops.read_to_string(&policy_path).await.map_err(|error| {
             format!(
                 "bus policy {} cannot be read: {error}",
                 policy_path.display()
@@ -1323,6 +1438,305 @@ async fn load_bus_policies<P: HostOps + ?Sized>(
         documents.push(text);
     }
     Ok(documents)
+}
+
+fn ownership_unestablished(name: &str, detail: &str) -> String {
+    format!("bus ownership of {name} cannot be established: {detail}")
+}
+
+#[derive(Default)]
+struct BusIncludeWalk {
+    /// Files currently being expanded. A repeat is a cycle.
+    stack: Vec<PathBuf>,
+    /// Every file whose text was expanded, in visit order.
+    loaded: Vec<PathBuf>,
+}
+
+enum BusIncludeKind {
+    File,
+    Dir,
+}
+
+struct BusIncludeSpan {
+    /// Byte index of `<` in the scanned slice.
+    start: usize,
+    /// Byte index just after the element, in the scanned slice.
+    end: usize,
+    kind: BusIncludeKind,
+    ignore_missing: bool,
+    /// `if_selinux_enabled="yes"` is not followed. Those fragments map
+    /// SELinux contexts; this helper does not query the host SELinux state.
+    skip: bool,
+    target: String,
+}
+
+async fn read_main_system_conf<P: HostOps + ?Sized>(
+    ops: &P,
+    name: &str,
+) -> Result<(PathBuf, String), String> {
+    let primary = PathBuf::from(SYSTEM_BUS_CONF);
+    match ops.read_to_string(&primary).await {
+        Ok(text) => Ok((primary, text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let fallback = PathBuf::from(DISTRO_BUS_CONF);
+            match ops.read_to_string(&fallback).await {
+                Ok(text) => Ok((fallback, text)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Err(
+                    ownership_unestablished(name, "system bus config cannot be found"),
+                ),
+                Err(error) => Err(ownership_unestablished(
+                    name,
+                    &format!("{} cannot be read: {error}", fallback.display()),
+                )),
+            }
+        }
+        Err(error) => Err(ownership_unestablished(
+            name,
+            &format!("{} cannot be read: {error}", primary.display()),
+        )),
+    }
+}
+
+fn expand_known<'a, P: HostOps + ?Sized + 'a>(
+    ops: &'a P,
+    path: &'a Path,
+    text: &'a str,
+    name: &'a str,
+    depth: usize,
+    walk: &'a mut BusIncludeWalk,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>> {
+    // Boxed so nested includes can call back into this walk without an
+    // infinitely sized async future.
+    Box::pin(async move {
+        let path = normalize_logical(path);
+        if depth > MAX_BUS_INCLUDE_DEPTH {
+            return Err(ownership_unestablished(
+                name,
+                &format!("include depth exceeded at {}", path.display()),
+            ));
+        }
+        if walk.stack.iter().any(|seen| seen == &path) {
+            return Err(ownership_unestablished(
+                name,
+                &format!("include cycle at {}", path.display()),
+            ));
+        }
+        walk.stack.push(path.clone());
+        walk.loaded.push(path.clone());
+        let expanded =
+            splice_bus_includes(ops, &path, &strip_xml_comments(text), name, depth, walk).await;
+        walk.stack.pop();
+        expanded
+    })
+}
+
+async fn read_and_expand<P: HostOps + ?Sized>(
+    ops: &P,
+    path: &Path,
+    name: &str,
+    depth: usize,
+    ignore_missing: bool,
+    walk: &mut BusIncludeWalk,
+) -> Result<Option<String>, String> {
+    match ops.read_to_string(path).await {
+        Ok(text) => expand_known(ops, path, &text, name, depth, walk)
+            .await
+            .map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && ignore_missing => Ok(None),
+        Err(error) => Err(ownership_unestablished(
+            name,
+            &format!("{} cannot be read: {error}", path.display()),
+        )),
+    }
+}
+
+async fn expand_includedir<P: HostOps + ?Sized>(
+    ops: &P,
+    directory: &Path,
+    name: &str,
+    depth: usize,
+    ignore_missing: bool,
+    walk: &mut BusIncludeWalk,
+) -> Result<String, String> {
+    let mut paths = match ops.list_files(directory).await {
+        Ok(paths) => paths,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && ignore_missing => {
+            return Ok(String::new());
+        }
+        Err(error) => {
+            return Err(ownership_unestablished(
+                name,
+                &format!("{} cannot be read: {error}", directory.display()),
+            ));
+        }
+    };
+    paths.retain(|path| path.extension().and_then(|ext| ext.to_str()) == Some("conf"));
+    paths.sort_by(|left, right| includedir_order(left, right));
+    let mut out = String::new();
+    for path in paths {
+        if let Some(text) = read_and_expand(ops, &path, name, depth + 1, false, walk).await? {
+            out.push_str(&text);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+fn includedir_order(left: &Path, right: &Path) -> std::cmp::Ordering {
+    left.file_name()
+        .cmp(&right.file_name())
+        .then_with(|| left.as_os_str().cmp(right.as_os_str()))
+}
+
+async fn splice_bus_includes<P: HostOps + ?Sized>(
+    ops: &P,
+    path: &Path,
+    text: &str,
+    name: &str,
+    depth: usize,
+    walk: &mut BusIncludeWalk,
+) -> Result<String, String> {
+    let mut out = String::new();
+    let mut cursor = 0;
+    while let Some(found) = next_bus_include(&text[cursor..]) {
+        let span = found.map_err(|detail| {
+            ownership_unestablished(
+                name,
+                &format!("{} cannot be parsed: {detail}", path.display()),
+            )
+        })?;
+        out.push_str(&text[cursor..cursor + span.start]);
+        if !span.skip {
+            let resolved = resolve_include(path, &span.target);
+            let included = match span.kind {
+                BusIncludeKind::File => {
+                    read_and_expand(ops, &resolved, name, depth + 1, span.ignore_missing, walk)
+                        .await?
+                        .unwrap_or_default()
+                }
+                BusIncludeKind::Dir => {
+                    expand_includedir(ops, &resolved, name, depth, span.ignore_missing, walk)
+                        .await?
+                }
+            };
+            out.push_str(&included);
+        }
+        cursor += span.end;
+    }
+    out.push_str(&text[cursor..]);
+    Ok(out)
+}
+
+fn next_bus_include(text: &str) -> Option<Result<BusIncludeSpan, String>> {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'<' {
+            index += 1;
+            continue;
+        }
+        let after = &text[index + 1..];
+        let (kind, name) = if element_named(after, "includedir") {
+            (BusIncludeKind::Dir, "includedir")
+        } else if element_named(after, "include") {
+            (BusIncludeKind::File, "include")
+        } else {
+            index += 1;
+            continue;
+        };
+        let tag_rest = &after[name.len()..];
+        let Some(gt) = tag_rest.find('>') else {
+            return Some(Err("unclosed include tag".into()));
+        };
+        let raw_inside = &tag_rest[..gt];
+        let self_closing = raw_inside.trim_end().ends_with('/');
+        let attrs = raw_inside.trim().trim_end_matches('/').trim();
+        let ignore_missing = xml_attr(attrs, "ignore_missing")
+            .is_some_and(|value| value.eq_ignore_ascii_case("yes"));
+        let skip = xml_attr(attrs, "if_selinux_enabled")
+            .is_some_and(|value| value.eq_ignore_ascii_case("yes"));
+        let content_at = index + 1 + name.len() + gt + 1;
+        if self_closing {
+            if skip {
+                return Some(Ok(BusIncludeSpan {
+                    start: index,
+                    end: content_at,
+                    kind,
+                    ignore_missing,
+                    skip,
+                    target: String::new(),
+                }));
+            }
+            return Some(Err("empty include path".into()));
+        }
+        let content = &text[content_at..];
+        let Some((close_at, close_end)) = find_close_tag(content, name) else {
+            return Some(Err(format!("missing </{name}>")));
+        };
+        let target = content[..close_at].trim().to_owned();
+        if target.is_empty() && !skip {
+            return Some(Err("empty include path".into()));
+        }
+        return Some(Ok(BusIncludeSpan {
+            start: index,
+            end: content_at + close_end,
+            kind,
+            ignore_missing,
+            skip,
+            target,
+        }));
+    }
+    None
+}
+
+fn element_named(text: &str, name: &str) -> bool {
+    let Some(rest) = text.strip_prefix(name) else {
+        return false;
+    };
+    rest.starts_with(|ch: char| ch.is_ascii_whitespace() || ch == '/' || ch == '>')
+}
+
+fn find_close_tag(text: &str, name: &str) -> Option<(usize, usize)> {
+    let needle = format!("</{name}");
+    let mut offset = 0;
+    while let Some(rel) = text[offset..].find(&needle) {
+        let start = offset + rel;
+        let after = &text[start + needle.len()..];
+        let trimmed = after.trim_start();
+        if trimmed.starts_with('>') {
+            let end = start + needle.len() + (after.len() - trimmed.len()) + 1;
+            return Some((start, end));
+        }
+        offset = start + needle.len();
+    }
+    None
+}
+
+fn resolve_include(from_file: &Path, spec: &str) -> PathBuf {
+    let spec = Path::new(spec);
+    let joined = if spec.is_absolute() {
+        spec.to_path_buf()
+    } else {
+        match from_file.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.join(spec),
+            _ => Path::new("/").join(spec),
+        }
+    };
+    normalize_logical(&joined)
+}
+
+fn normalize_logical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// `no-DBus` is unsupported, and so is a compile line that never mentions DBus.
@@ -3182,6 +3596,10 @@ mod tests {
         reports: Vec<(ReportLevel, String)>,
         calls: Vec<(String, Vec<String>)>,
         dirs: HashMap<PathBuf, std::result::Result<Vec<PathBuf>, io::ErrorKind>>,
+        /// When set, `dhcp_release` is a real `sleep 30` killed by `run_bounded`.
+        hang_release: bool,
+        hung_pid: Option<u32>,
+        last_timeout: Option<Duration>,
     }
 
     struct Fake {
@@ -3202,6 +3620,9 @@ mod tests {
                     reports: Vec::new(),
                     calls: Vec::new(),
                     dirs: HashMap::new(),
+                    hang_release: false,
+                    hung_pid: None,
+                    last_timeout: None,
                 }),
             }
         }
@@ -3242,6 +3663,28 @@ mod tests {
             );
         }
 
+        fn stub_read_error(&self, path: &Path, kind: io::ErrorKind) {
+            self.inner.lock().unwrap().reads.insert(
+                path.to_owned(),
+                ReadScript {
+                    queue: VecDeque::from([Err(io::Error::new(kind, "unreadable policy"))]),
+                    sticky: None,
+                },
+            );
+        }
+
+        fn hang_dhcp_release(&self) {
+            self.inner.lock().unwrap().hang_release = true;
+        }
+
+        fn hung_pid(&self) -> Option<u32> {
+            self.inner.lock().unwrap().hung_pid
+        }
+
+        fn last_timeout(&self) -> Option<Duration> {
+            self.inner.lock().unwrap().last_timeout
+        }
+
         fn calls(&self) -> Vec<(String, Vec<String>)> {
             self.inner.lock().unwrap().calls.clone()
         }
@@ -3279,6 +3722,35 @@ mod tests {
             let mut inner = self.inner.lock().unwrap();
             inner.calls.push((program.to_owned(), args.to_vec()));
             (inner.handler)(program, args)
+        }
+
+        async fn run_bounded(
+            &self,
+            program: &str,
+            args: &[String],
+            timeout: Duration,
+        ) -> io::Result<Captured> {
+            let hang = {
+                let mut inner = self.inner.lock().unwrap();
+                inner.calls.push((program.to_owned(), args.to_vec()));
+                inner.last_timeout = Some(timeout);
+                inner.hang_release && program == "dhcp_release"
+            };
+            if !hang {
+                let mut inner = self.inner.lock().unwrap();
+                return (inner.handler)(program, args);
+            }
+            let mut child = Command::new("sleep")
+                .arg("30")
+                .kill_on_drop(true)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            if let Some(pid) = child.id() {
+                self.inner.lock().unwrap().hung_pid = Some(pid);
+            }
+            finish_bounded_child(&mut child, timeout, program).await
         }
 
         async fn process_gone(&self, _pid: u32) -> bool {
@@ -3346,6 +3818,22 @@ mod tests {
             dhcp_bus_name(Path::new("dnsmasq-hosts.conf")),
             dhcp_bus_name(Path::new("dnsmasq-private-hosts.conf")),
         )
+    }
+
+    fn stub_included_policy(fake: &Fake, policy: &Path, body: &str) {
+        fake.stub_sticky(policy, body);
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            &format!(
+                "<busconfig><include>{}</include></busconfig>\n",
+                policy.display()
+            ),
+        );
+    }
+
+    fn root_own(allow: bool, name: &str) -> String {
+        let verb = if allow { "allow" } else { "deny" };
+        format!("<policy user=\"root\"><{verb} own=\"{name}\"/></policy>\n")
     }
 
     async fn seed_running(
@@ -3434,7 +3922,7 @@ mod tests {
             assert!(args.iter().any(|arg| arg == "--version"));
             Ok(dbus_banner())
         });
-        fake.stub_sticky(policy, &format!("<deny own=\"{name}\"/>"));
+        stub_included_policy(&fake, policy, &format!("<deny own=\"{name}\"/>"));
         let enabled = effective_native(&fake, true, hosts, policy).await;
         assert!(!enabled);
         let config = render_base_config_mode(hosts, &[sample_network(1, "10.0.0.1", 24)], enabled);
@@ -3451,7 +3939,7 @@ mod tests {
         let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
         let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
         let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
-        fake.stub_sticky(policy, &allow_both_names());
+        stub_included_policy(&fake, policy, &allow_both_names());
         assert!(effective_native(&fake, true, hosts, policy).await);
         let config = render_base_config_mode(hosts, &[sample_network(1, "10.0.0.1", 24)], true);
         assert!(config.contains(&format!("enable-dbus={}\n", dhcp_bus_name(hosts))));
@@ -3875,7 +4363,7 @@ mod tests {
             }
             panic!("unexpected {program} {args:?}");
         });
-        fake.stub_sticky(&policy, &allow_both_names());
+        stub_included_policy(&fake, &policy, &allow_both_names());
         fake.stub_reads(
             &runtime_path(&actor.legacy.hosts_path, "leases"),
             [
@@ -4274,6 +4762,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hung_dhcp_release_is_killed_and_sync_still_returns_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let actor = isolated_actor(&dir);
+        let network = sample_network(1, "172.30.0.1", 24);
+        let current = [lease(6, "172.30.0.6", "02:fc:00:00:00:06")];
+        seed_running(&actor.legacy, std::slice::from_ref(&network), true).await;
+        write_atomic_candidate(&actor.legacy.hosts_path, &render_hosts_file(&current))
+            .await
+            .unwrap();
+        write_atomic_candidate(&service_hosts_path(&actor.legacy.hosts_path), "")
+            .await
+            .unwrap();
+        {
+            let mut state = actor.legacy.state.lock().await;
+            state.applied_revision = Some(3);
+            state.applied_leases = current.to_vec();
+        }
+        let policy = dir.path().join("policy.conf");
+        let name = dhcp_bus_name(&actor.legacy.hosts_path);
+        let row = lease_row("02:fc:00:00:00:05", "172.30.0.6", "*");
+        let fake = Fake::new(|program, args| {
+            if program == "dnsmasq" && args.iter().any(|arg| arg == "--version") {
+                return Ok(dbus_banner());
+            }
+            panic!("unexpected {program} {args:?}");
+        });
+        stub_included_policy(&fake, &policy, &root_own(true, name));
+        fake.stub_sticky(&runtime_path(&actor.legacy.hosts_path, "leases"), &row);
+        fake.hang_dhcp_release();
+        let started = std::time::Instant::now();
+        sync_pool_with(
+            &actor.legacy,
+            3,
+            &current,
+            std::slice::from_ref(&network),
+            &fake,
+            true,
+            &policy,
+        )
+        .await
+        .unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < RETIREMENT_BUDGET + Duration::from_secs(2),
+            "{elapsed:?}"
+        );
+        let timeout = fake.last_timeout().expect("release must be bounded");
+        assert!(timeout <= RETIREMENT_BUDGET && timeout > Duration::from_millis(100));
+        let pid = fake.hung_pid().expect("hung release must have a pid");
+        assert!(
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_err(),
+            "dhcp_release stand-in must be killed and reaped"
+        );
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|(program, _)| program == "dhcp_release")
+        );
+        assert!(fake.reports().iter().any(|(level, message)| {
+            *level == ReportLevel::Warn
+                && message.contains("timed out")
+                && message.contains("does not block VM start")
+        }));
+        let mut child = actor.legacy.state.lock().await.child.take().unwrap();
+        child.kill().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn exhausted_retirement_budget_skips_dhcp_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:0a", "10.0.0.5", "*");
+        let fake = Fake::new(|program, _args| panic!("must not run {program}"));
+        fake.stub_reads(&runtime_path(&hosts, "leases"), [row.clone(), row]);
+        let error = release_stale_leases_with(
+            &fake,
+            &hosts,
+            &[lease(2, "10.0.0.5", "02:fc:00:00:00:0b")],
+            &[],
+            NativeRetirement {
+                enabled: true,
+                daemon_gone: true,
+                bus_step: Duration::ZERO,
+                budget: Duration::ZERO,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("retried"), "{error}");
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    }
+
+    #[tokio::test]
+    async fn bounded_command_kills_a_hung_child_and_returns_a_normal_exit() {
+        let system = SystemPlatform;
+        let started = std::time::Instant::now();
+        let error = system
+            .run_bounded("sleep", &["30".to_owned()], Duration::from_millis(150))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let ok = system
+            .run_bounded("true", &[], Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert!(ok.success);
+        let skipped = system
+            .run_bounded("sleep", &["30".to_owned()], Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert_eq!(skipped.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
     async fn pool_failures_keep_each_os_error_cause() {
         let dir = tempfile::tempdir().unwrap();
         let actor = isolated_actor(&dir);
@@ -4359,6 +4962,13 @@ mod tests {
             assert!(args.iter().any(|arg| arg == "--version"));
             Ok(dbus_banner())
         });
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig>\n\
+             <includedir>/usr/share/dbus-1/system.d</includedir>\n\
+             <includedir>/etc/dbus-1/system.d</includedir>\n\
+             </busconfig>\n",
+        );
         fake.stub_dir(Path::new("/usr/share/dbus-1/system.d"), Vec::new());
         fake.stub_dir(
             Path::new("/etc/dbus-1/system.d"),
@@ -4386,6 +4996,10 @@ mod tests {
         let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
         let name = dhcp_bus_name(hosts);
         let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig><includedir>/usr/share/dbus-1/system.d</includedir></busconfig>\n",
+        );
         fake.stub_dir_err(
             Path::new("/usr/share/dbus-1/system.d"),
             io::ErrorKind::PermissionDenied,
@@ -4400,6 +5014,278 @@ mod tests {
                 .iter()
                 .any(|(_, message)| message.contains("cannot be established"))
         );
+    }
+
+    fn reports_contain(fake: &Fake, text: &str) -> bool {
+        fake.reports()
+            .iter()
+            .any(|(_, message)| message.contains(text))
+    }
+
+    #[tokio::test]
+    async fn system_local_deny_leaves_enable_dbus_out() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/etc/dbus-1/system.d/firecrab-dhcp-control.conf");
+        let local = Path::new("/etc/dbus-1/system-local.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig>\n\
+             <includedir>/etc/dbus-1/system.d</includedir>\n\
+             <include ignore_missing=\"yes\">/etc/dbus-1/system-local.conf</include>\n\
+             </busconfig>\n",
+        );
+        fake.stub_dir(
+            Path::new("/etc/dbus-1/system.d"),
+            vec![policy.to_path_buf()],
+        );
+        fake.stub_sticky(policy, &root_own(true, name));
+        fake.stub_sticky(local, &root_own(false, name));
+        assert!(!effective_native(&fake, true, hosts, policy).await);
+        assert!(reports_contain(&fake, "does not allow owning"));
+    }
+
+    #[tokio::test]
+    async fn system_conf_deny_yields_to_a_later_system_d_allow() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/etc/dbus-1/system.d/firecrab-dhcp-control.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            &format!(
+                "<busconfig>\n{}\
+                 <includedir>/etc/dbus-1/system.d</includedir>\n\
+                 </busconfig>\n",
+                root_own(false, name)
+            ),
+        );
+        fake.stub_dir(
+            Path::new("/etc/dbus-1/system.d"),
+            vec![policy.to_path_buf()],
+        );
+        fake.stub_sticky(policy, &root_own(true, name));
+        assert!(effective_native(&fake, true, hosts, policy).await);
+    }
+
+    #[tokio::test]
+    async fn system_conf_allow_yields_to_a_later_system_d_deny() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/etc/dbus-1/system.d/zz-deny.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            &format!(
+                "<busconfig>\n{}\
+                 <includedir>/etc/dbus-1/system.d</includedir>\n\
+                 </busconfig>\n",
+                root_own(true, name)
+            ),
+        );
+        fake.stub_dir(
+            Path::new("/etc/dbus-1/system.d"),
+            vec![policy.to_path_buf()],
+        );
+        fake.stub_sticky(policy, &root_own(false, name));
+        assert!(!effective_native(&fake, true, hosts, policy).await);
+        assert!(reports_contain(&fake, "does not allow owning"));
+    }
+
+    #[tokio::test]
+    async fn includedir_entries_apply_in_sorted_filename_order() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let directory = Path::new("/etc/dbus-1/system.d");
+        let allow = directory.join("a-allow.conf");
+        let deny = directory.join("z-deny.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig><includedir>/etc/dbus-1/system.d</includedir></busconfig>\n",
+        );
+        // Listed backwards. Sorted order must apply the deny last.
+        fake.stub_dir(directory, vec![deny.clone(), allow.clone()]);
+        fake.stub_sticky(&allow, &root_own(true, name));
+        fake.stub_sticky(&deny, &root_own(false, name));
+        assert!(!effective_native(&fake, true, hosts, &allow).await);
+
+        let early_deny = directory.join("a-deny.conf");
+        let late_allow = directory.join("z-allow.conf");
+        let reversed = Fake::new(|_program, _args| Ok(dbus_banner()));
+        reversed.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig><includedir>/etc/dbus-1/system.d</includedir></busconfig>\n",
+        );
+        reversed.stub_dir(directory, vec![late_allow.clone(), early_deny.clone()]);
+        reversed.stub_sticky(&early_deny, &root_own(false, name));
+        reversed.stub_sticky(&late_allow, &root_own(true, name));
+        assert!(effective_native(&reversed, true, hosts, &late_allow).await);
+    }
+
+    #[tokio::test]
+    async fn missing_optional_system_local_conf_contributes_nothing() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/etc/dbus-1/system.d/firecrab-dhcp-control.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig>\n\
+             <includedir ignore_missing=\"yes\">/no/such/dbus.d</includedir>\n\
+             <includedir>/etc/dbus-1/system.d</includedir>\n\
+             <include ignore_missing=\"yes\">/etc/dbus-1/system-local.conf</include>\n\
+             </busconfig>\n",
+        );
+        fake.stub_dir(
+            Path::new("/etc/dbus-1/system.d"),
+            vec![policy.to_path_buf()],
+        );
+        fake.stub_sticky(policy, &root_own(true, name));
+        assert!(effective_native(&fake, true, hosts, policy).await);
+        assert!(fake.reports().is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_or_unreadable_main_config_leaves_enable_dbus_out() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
+        let allow = root_own(true, name);
+
+        let missing = Fake::new(|_program, _args| Ok(dbus_banner()));
+        missing.stub_sticky(policy, &allow);
+        assert!(!effective_native(&missing, true, hosts, policy).await);
+        assert!(reports_contain(&missing, "cannot be found"));
+
+        let unreadable = Fake::new(|_program, _args| Ok(dbus_banner()));
+        unreadable.stub_read_error(Path::new(SYSTEM_BUS_CONF), io::ErrorKind::PermissionDenied);
+        unreadable.stub_sticky(
+            Path::new(DISTRO_BUS_CONF),
+            &format!(
+                "<busconfig><include>{}</include></busconfig>\n",
+                policy.display()
+            ),
+        );
+        unreadable.stub_sticky(policy, &allow);
+        assert!(!effective_native(&unreadable, true, hosts, policy).await);
+        assert!(reports_contain(&unreadable, "cannot be read"));
+        assert!(reports_contain(&unreadable, SYSTEM_BUS_CONF));
+
+        let broken = Fake::new(|_program, _args| Ok(dbus_banner()));
+        broken.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<include>/etc/dbus-1/no-close.conf",
+        );
+        broken.stub_sticky(policy, &allow);
+        assert!(!effective_native(&broken, true, hosts, policy).await);
+        assert!(reports_contain(&broken, "cannot be parsed"));
+
+        let required = Fake::new(|_program, _args| Ok(dbus_banner()));
+        required.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<include>/etc/dbus-1/required.conf</include>\n",
+        );
+        required.stub_sticky(policy, &allow);
+        assert!(!effective_native(&required, true, hosts, policy).await);
+        assert!(reports_contain(&required, "cannot be read"));
+    }
+
+    #[tokio::test]
+    async fn distro_system_conf_is_used_when_the_etc_file_is_absent() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(DISTRO_BUS_CONF),
+            &format!(
+                "<busconfig><include>{}</include></busconfig>\n",
+                policy.display()
+            ),
+        );
+        fake.stub_sticky(policy, &root_own(true, name));
+        assert!(effective_native(&fake, true, hosts, policy).await);
+    }
+
+    #[tokio::test]
+    async fn relative_nested_includes_resolve_beside_the_including_file() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/etc/dbus-1/nested/leaf.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig><include>nested/mid.conf</include></busconfig>\n",
+        );
+        fake.stub_sticky(
+            Path::new("/etc/dbus-1/nested/mid.conf"),
+            "<include>leaf.conf</include>\n",
+        );
+        fake.stub_sticky(policy, &root_own(true, name));
+        assert!(effective_native(&fake, true, hosts, policy).await);
+    }
+
+    #[tokio::test]
+    async fn commented_include_and_selinux_conditional_are_not_loaded() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            &format!(
+                "<!-- <include>/etc/dbus-1/missing-required.conf</include> -->\n\
+                 <include if_selinux_enabled=\"yes\">/no/such/contexts</include>\n\
+                 {}\n",
+                root_own(true, name)
+            ),
+        );
+        // Passing the main file avoids appending a second policy after the allow.
+        assert!(effective_native(&fake, true, hosts, Path::new(SYSTEM_BUS_CONF)).await);
+    }
+
+    #[tokio::test]
+    async fn include_cycle_and_depth_limit_leave_enable_dbus_out() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
+        let allow = root_own(true, name);
+
+        let cycle = Fake::new(|_program, _args| Ok(dbus_banner()));
+        cycle.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<include>/etc/dbus-1/cycle-a.conf</include>\n",
+        );
+        cycle.stub_sticky(
+            Path::new("/etc/dbus-1/cycle-a.conf"),
+            "<include>/etc/dbus-1/cycle-b.conf</include>\n",
+        );
+        cycle.stub_sticky(
+            Path::new("/etc/dbus-1/cycle-b.conf"),
+            "<include>/etc/dbus-1/cycle-a.conf</include>\n",
+        );
+        cycle.stub_sticky(policy, &allow);
+        assert!(!effective_native(&cycle, true, hosts, policy).await);
+        assert!(reports_contain(&cycle, "include cycle"));
+
+        let deep = Fake::new(|_program, _args| Ok(dbus_banner()));
+        deep.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<include>level-1.conf</include>\n",
+        );
+        for level in 1..=17 {
+            let path = PathBuf::from(format!("/etc/dbus-1/level-{level}.conf"));
+            let body = if level == 17 {
+                allow.clone()
+            } else {
+                format!("<include>level-{}.conf</include>\n", level + 1)
+            };
+            deep.stub_sticky(&path, &body);
+        }
+        deep.stub_sticky(policy, &allow);
+        assert!(!effective_native(&deep, true, hosts, policy).await);
+        assert!(reports_contain(&deep, "include depth exceeded"));
     }
 
     fn write_resolver_script(path: &Path, exit_on_dbus: bool) {
@@ -4438,7 +5324,8 @@ mod tests {
             panic!("unexpected {program} {args:?}");
         });
         fake.program = script.to_string_lossy().into_owned();
-        fake.stub_sticky(
+        stub_included_policy(
+            &fake,
             &policy,
             &format!("<policy user=\"root\"><allow own=\"{name}\"/></policy>\n"),
         );
@@ -4472,7 +5359,8 @@ mod tests {
         let name = dhcp_bus_name(&actor.legacy.hosts_path);
         let mut fake = Fake::new(|_program, _args| Ok(dbus_banner()));
         fake.program = script.to_string_lossy().into_owned();
-        fake.stub_sticky(
+        stub_included_policy(
+            &fake,
             &policy,
             &format!("<policy user=\"root\"><allow own=\"{name}\"/></policy>\n"),
         );
@@ -4514,7 +5402,8 @@ mod tests {
             panic!("unexpected {program} {args:?}");
         });
         fake.program = script.to_string_lossy().into_owned();
-        fake.stub_sticky(
+        stub_included_policy(
+            &fake,
             &policy,
             &format!("<policy user=\"root\"><allow own=\"{name}\"/></policy>\n"),
         );
@@ -4614,7 +5503,8 @@ mod tests {
             }
             panic!("unexpected {program} {args:?}");
         });
-        fake.stub_sticky(
+        stub_included_policy(
+            &fake,
             &policy,
             &format!("<policy user=\"root\"><allow own=\"{name}\"/></policy>\n"),
         );
