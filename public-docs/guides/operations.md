@@ -120,17 +120,29 @@ on the next reconciliation, and do not fail VM start. A failure in one pool
 does not skip the other pool. If `dnsmasq --version` has no D-Bus support or
 lists `no-DBus`, or the system bus policy does not allow the resolver name,
 the helper omits `enable-dbus` and keeps DHCPRELEASE, so a running DHCP/DNS
-daemon is not replaced by one that exits immediately. Before
+daemon is not replaced by one that exits immediately. If a D-Bus-enabled
+resolver exits during startup, the helper restores the non-D-Bus configuration
+and starts the resolver without D-Bus so DHCP and DNS keep working. Before
 `DeleteDhcpLease` it waits for a replaced daemon to exit and confirms the
 new process owns the bus name; otherwise it uses DHCPRELEASE. Lease-file
 reads have to agree twice in a row, so a rewrite in progress is not treated
 as a successful retirement. Do not edit active lease files.
 
-To roll back, remove only the drop-in settings added for this feature,
-reload systemd and restart the helper with the feature disabled. After the
-D-Bus-enabled resolver has stopped, remove the policy installed above and
-reload the bus configuration. Remove any remaining operator-installed policy
-and drop-in when uninstalling; the installer does not manage those active files.
+To roll back, disable only `FIRECRAB_DHCP_DBUS` and restart the helper.
+Keep `RuntimeDirectoryPreserve=restart` in the drop-in. The packaged unit
+sets `RuntimeDirectory=firecrab` without preservation, so removing that
+setting makes systemd delete `/run/firecrab`, including the DHCP lease
+files, when the helper stops. Leave the drop-in as:
+
+```ini
+[Service]
+RuntimeDirectoryPreserve=restart
+```
+
+Reload systemd and restart the helper. After the D-Bus-enabled resolver has
+stopped, remove the policy installed above and reload the bus configuration.
+Remove any remaining operator-installed policy and drop-in when uninstalling;
+the installer does not manage those active files.
 
 
 ## Backup
