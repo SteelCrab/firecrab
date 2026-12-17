@@ -12,6 +12,7 @@ use std::net::Ipv4Addr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use firecrab_api_types::MicroNetworkDnsMode;
 use firecrab_helper_protocol::network::{
@@ -86,12 +87,109 @@ pub enum DhcpError {
         #[source]
         source: io::Error,
     },
+    /// More than one independent failure, none of which may hide the others.
+    /// Pool sync returns this for reservation/daemon errors. Lease retirement
+    /// uses it when several stale leases fail; a single lease keeps [`Self::StaleLease`].
+    #[error("{0}")]
+    Collected(String),
     /// A new dnsmasq exited before it could serve the snapshot.
     #[error("dnsmasq exited during startup: {0}")]
     Exited(String),
     /// Couldn't inspect the supervised dnsmasq process.
     #[error("failed to inspect the running dnsmasq process")]
     Inspect(#[source] io::Error),
+}
+
+/// Operator-installed bus policy. The copy staged under the package prefix
+/// does not grant ownership until it is installed on the system bus.
+const DBUS_POLICY_FILE: &str = "/etc/dbus-1/system.d/firecrab-dhcp-control.conf";
+/// GetVersion probes before DeleteDhcpLease is abandoned for DHCPRELEASE.
+const BUS_NAME_ATTEMPTS: usize = 5;
+/// First wait after the bus name is missing. Later waits double, up to the cap.
+const BUS_READY_STEP: Duration = Duration::from_millis(20);
+const BUS_READY_CAP: Duration = Duration::from_millis(200);
+/// How long a replaced daemon may take to exit before DeleteDhcpLease is refused.
+const ORPHAN_EXIT_BOUND: Duration = Duration::from_millis(1_000);
+const ORPHAN_EXIT_STEP: Duration = Duration::from_millis(20);
+/// Two identical reads are required. A single empty or partial rewrite is not success.
+const LEASE_READ_ATTEMPTS: usize = 8;
+const LEASE_READ_PAUSE: Duration = Duration::from_millis(5);
+
+/// Where a host interaction is reported. Production prints it; tests record it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReportLevel {
+    Warn,
+    Error,
+}
+
+/// One finished child command. `status` is the `ExitStatus` display text.
+struct Captured {
+    success: bool,
+    stdout: String,
+    stderr: String,
+    status: String,
+}
+
+/// Host commands the resolver-native path has to issue. Tests supply a fake
+/// so the decisions can run without dnsmasq, D-Bus, or a network namespace.
+trait HostOps: Send + Sync {
+    fn report(&self, level: ReportLevel, message: &str);
+
+    /// Program actually executed by [`spawn_dnsmasq_with`]. Tests point this
+    /// at `/bin/false` so a mistaken restart cannot start a real dnsmasq.
+    fn resolver_program(&self) -> &'static str {
+        "dnsmasq"
+    }
+
+    async fn run(&self, program: &str, args: &[String]) -> io::Result<Captured>;
+
+    /// `true` once `pid` can no longer own a bus name (exited or zombie).
+    async fn process_gone(&self, pid: u32) -> bool;
+
+    async fn read_to_string(&self, path: &Path) -> io::Result<String>;
+}
+
+/// Real processes and the real filesystem.
+struct SystemPlatform;
+
+impl HostOps for SystemPlatform {
+    fn report(&self, level: ReportLevel, message: &str) {
+        match level {
+            ReportLevel::Warn => eprintln!("[WARN] {message}"),
+            ReportLevel::Error => eprintln!("[ERROR] {message}"),
+        }
+    }
+
+    async fn run(&self, program: &str, args: &[String]) -> io::Result<Captured> {
+        let output = Command::new(program)
+            .args(args)
+            .kill_on_drop(true)
+            .output()
+            .await?;
+        Ok(Captured {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            status: output.status.to_string(),
+        })
+    }
+
+    async fn process_gone(&self, pid: u32) -> bool {
+        // SAFETY: signal 0 sends nothing; it only probes whether `pid` exists
+        // and is signalable, per kill(2).
+        if unsafe { libc::kill(pid as i32, 0) } != 0 {
+            return true;
+        }
+        match tokio::fs::read_to_string(format!("/proc/{pid}/stat")).await {
+            Ok(stat) => proc_state(&stat) == Some('Z'),
+            // Unreadable /proc means the process is already gone.
+            Err(_) => true,
+        }
+    }
+
+    async fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        tokio::fs::read_to_string(path).await
+    }
 }
 
 /// Two independent single-writer pools keep private answers out of the legacy
@@ -251,57 +349,140 @@ fn render_vm_hosts_file(leases: &[DhcpLeaseEntry]) -> String {
 /// unaffected by our own process restarting. Without this, a stale lease
 /// blocks the new MAC ("no address available") until the old one's full
 /// `dhcp-range` lease time (an hour) naturally expires.
+///
+/// On the opt-in resolver path, an address already reserved for a different
+/// MAC is not deleted by address (that would drop the replacement). It is
+/// handed to DHCPRELEASE, and a failure of that fallback is only a warning.
+/// Every other stale lease is still processed; failures are returned together.
+#[cfg(test)]
 async fn release_stale_leases(
     hosts_path: &Path,
     current: &[DhcpLeaseEntry],
     micro_networks: &[MicroNetworkSpec],
 ) -> Result<(), DhcpError> {
-    let control = dhcp_control_enabled();
-    let active = if control {
-        checked_active_leases(hosts_path).await?
+    let system = SystemPlatform;
+    release_stale_leases_with(
+        &system,
+        hosts_path,
+        current,
+        micro_networks,
+        NativeRetirement {
+            enabled: dhcp_control_enabled(),
+            daemon_gone: true,
+            bus_step: BUS_READY_STEP,
+        },
+    )
+    .await
+}
+
+/// Resolver-native retirement for one sync. `daemon_gone` is false when a
+/// replaced dnsmasq may still own the bus name; DeleteDhcpLease is then refused.
+struct NativeRetirement {
+    enabled: bool,
+    daemon_gone: bool,
+    bus_step: Duration,
+}
+
+async fn release_stale_leases_with<P: HostOps + ?Sized>(
+    ops: &P,
+    hosts_path: &Path,
+    current: &[DhcpLeaseEntry],
+    micro_networks: &[MicroNetworkSpec],
+    native: NativeRetirement,
+) -> Result<(), DhcpError> {
+    let (active, lease_text) = if native.enabled {
+        let path = runtime_path(hosts_path, "leases");
+        let text = read_until_stable(ops, &path, LEASE_READ_ATTEMPTS, LEASE_READ_PAUSE).await?;
+        (parse_lease_file(&text), Some(text))
     } else {
-        active_leases(hosts_path).await
+        // Default path: one read, and a missing file means nothing to release.
+        (active_leases(hosts_path).await, None)
     };
-    for (ip, mac) in stale_leases(active, current) {
-        if control {
-            // DeleteDhcpLease is keyed by address, not MAC. Never invoke it
-            // for an address already assigned to a replacement reservation.
-            // On the ordinary deletion snapshot the address is unassigned.
-            if !resolver_delete_allowed(ip, current) {
-                return Err(DhcpError::StaleLease {
-                    ip,
-                    reason: "address already reassigned; retire the reservation first".into(),
-                });
-            }
-            if !checked_active_leases(hosts_path)
-                .await?
-                .contains(&(ip, mac))
-            {
-                continue;
-            }
-            delete_resolver_lease(hosts_path, ip).await?;
-            if checked_active_leases(hosts_path)
-                .await?
-                .iter()
-                .any(|(active, _)| *active == ip)
-            {
-                return Err(DhcpError::StaleLease {
-                    ip,
-                    reason: "lease still present after resolver acknowledgement".into(),
-                });
-            }
-        } else {
-            let client_id = active_client_id(hosts_path, ip, mac).await;
-            release_lease(
-                ip,
-                mac,
-                serving_interface(ip, micro_networks),
-                client_id.as_deref(),
-            )
-            .await;
+    let stale = stale_leases(active, current);
+    let native_ready = native_delete_ready(ops, hosts_path, &stale, current, &native).await;
+    let ctx = Retire {
+        hosts_path,
+        current,
+        micro_networks,
+        lease_text: lease_text.as_deref(),
+        native_ready,
+        native: native.enabled,
+    };
+    let mut failures = Vec::new();
+    for (ip, mac) in stale {
+        if let Err(error) = retire_one(ops, &ctx, ip, mac).await {
+            failures.push(error);
         }
     }
+    collapse_errors(failures)
+}
+
+struct Retire<'a> {
+    hosts_path: &'a Path,
+    current: &'a [DhcpLeaseEntry],
+    micro_networks: &'a [MicroNetworkSpec],
+    lease_text: Option<&'a str>,
+    native_ready: bool,
+    native: bool,
+}
+
+async fn retire_one<P: HostOps + ?Sized>(
+    ops: &P,
+    ctx: &Retire<'_>,
+    ip: Ipv4Addr,
+    mac: MacAddr,
+) -> Result<(), DhcpError> {
+    // DeleteDhcpLease is keyed by address. A reassigned address, a bus name
+    // that is not yet owned, or a daemon that has not exited all use the
+    // MAC-keyed DHCPRELEASE path instead.
+    if ctx.native_ready && resolver_delete_allowed(ip, ctx.current) {
+        let present = checked_active_leases_with(ops, ctx.hosts_path).await?;
+        if !present.contains(&(ip, mac)) {
+            return Ok(());
+        }
+        delete_resolver_lease_with(ops, ctx.hosts_path, ip).await?;
+        let after = checked_active_leases_with(ops, ctx.hosts_path).await?;
+        if after.iter().any(|(active, _)| *active == ip) {
+            return Err(DhcpError::StaleLease {
+                ip,
+                reason: "lease still present after resolver acknowledgement".into(),
+            });
+        }
+        return Ok(());
+    }
+    let client_id = if let Some(text) = ctx.lease_text {
+        lease_client_id(text, ip, mac)
+    } else {
+        active_client_id(ctx.hosts_path, ip, mac).await
+    };
+    if let Err(failure) = send_release(
+        ops,
+        ip,
+        mac,
+        &serving_interface(ip, ctx.micro_networks),
+        client_id.as_deref(),
+    )
+    .await
+    {
+        report_release_failure(ops, ip, mac, &failure, ctx.native);
+    }
     Ok(())
+}
+
+fn collapse_errors(errors: Vec<DhcpError>) -> Result<(), DhcpError> {
+    let mut errors = errors.into_iter();
+    let Some(first) = errors.next() else {
+        return Ok(());
+    };
+    let Some(second) = errors.next() else {
+        return Err(first);
+    };
+    let mut details = format!("{first}; {second}");
+    for error in errors {
+        details.push_str("; ");
+        details.push_str(&error.to_string());
+    }
+    Err(DhcpError::Collected(details))
 }
 
 fn resolver_delete_allowed(ip: Ipv4Addr, current: &[DhcpLeaseEntry]) -> bool {
@@ -325,37 +506,133 @@ fn dhcp_bus_name(hosts_path: &Path) -> &'static str {
     }
 }
 
-async fn delete_resolver_lease(hosts_path: &Path, ip: Ipv4Addr) -> Result<(), DhcpError> {
+async fn delete_resolver_lease_with<P: HostOps + ?Sized>(
+    ops: &P,
+    hosts_path: &Path,
+    ip: Ipv4Addr,
+) -> Result<(), DhcpError> {
     let name = dhcp_bus_name(hosts_path);
-    let output = Command::new("busctl")
-        .args([
-            "--system",
-            "--timeout=3s",
-            "call",
-            name,
-            "/uk/org/thekelleys/dnsmasq",
-            name,
-            "DeleteDhcpLease",
-            "s",
-        ])
-        .arg(ip.to_string())
-        .kill_on_drop(true)
-        .output()
+    let address = ip.to_string();
+    let args = [
+        "--system",
+        "--timeout=3s",
+        "call",
+        name,
+        "/uk/org/thekelleys/dnsmasq",
+        name,
+        "DeleteDhcpLease",
+        "s",
+        address.as_str(),
+    ]
+    .map(str::to_owned);
+    let output = ops
+        .run("busctl", &args)
         .await
-        .map_err(|e| DhcpError::StaleLease {
+        .map_err(|error| DhcpError::StaleLease {
             ip,
-            reason: e.to_string(),
+            reason: error.to_string(),
         })?;
-    if !output.status.success() || !matches!(output.stdout.as_slice(), b"b true\n" | b"b false\n") {
+    if !output.success || !matches!(output.stdout.as_str(), "b true\n" | "b false\n") {
         return Err(DhcpError::StaleLease {
             ip,
-            reason: format!(
-                "resolver control failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
+            reason: format!("resolver control failed: {}", output.stderr),
         });
     }
     Ok(())
+}
+
+/// Confirm the running dnsmasq owns its bus name before an address delete.
+/// A name that is still missing after the budget is not an error: the caller
+/// falls back to DHCPRELEASE.
+async fn confirm_bus_owner<P: HostOps + ?Sized>(
+    ops: &P,
+    name: &str,
+    attempts: usize,
+    mut pause: Duration,
+) -> Result<(), String> {
+    let mut last = String::from("resolver bus name was not owned");
+    if attempts == 0 {
+        return Err(last);
+    }
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            tokio::time::sleep(pause).await;
+            pause = pause.saturating_mul(2).min(BUS_READY_CAP);
+        }
+        match bus_get_version(ops, name).await {
+            Ok(()) => return Ok(()),
+            Err(reason) => last = reason,
+        }
+    }
+    Err(last)
+}
+
+async fn bus_get_version<P: HostOps + ?Sized>(ops: &P, name: &str) -> Result<(), String> {
+    let args = [
+        "--system",
+        "--timeout=1s",
+        "call",
+        name,
+        "/uk/org/thekelleys/dnsmasq",
+        name,
+        "GetVersion",
+    ]
+    .map(str::to_owned);
+    let output = ops
+        .run("busctl", &args)
+        .await
+        .map_err(|error| error.to_string())?;
+    if output.success {
+        return Ok(());
+    }
+    let detail = if output.stderr.is_empty() {
+        output.status
+    } else {
+        output.stderr.trim().to_owned()
+    };
+    Err(format!("resolver bus name {name} is not owned: {detail}"))
+}
+
+async fn native_delete_ready<P: HostOps + ?Sized>(
+    ops: &P,
+    hosts_path: &Path,
+    stale: &[(Ipv4Addr, MacAddr)],
+    current: &[DhcpLeaseEntry],
+    native: &NativeRetirement,
+) -> bool {
+    if !native.enabled {
+        return false;
+    }
+    let deletable = stale
+        .iter()
+        .any(|(ip, _)| resolver_delete_allowed(*ip, current));
+    if !deletable {
+        return false;
+    }
+    if !native.daemon_gone {
+        ops.report(
+            ReportLevel::Warn,
+            "previous dnsmasq has not exited; retiring leases with DHCPRELEASE instead of DeleteDhcpLease",
+        );
+        return false;
+    }
+    match confirm_bus_owner(
+        ops,
+        dhcp_bus_name(hosts_path),
+        BUS_NAME_ATTEMPTS,
+        native.bus_step,
+    )
+    .await
+    {
+        Ok(()) => true,
+        Err(reason) => {
+            ops.report(
+                ReportLevel::Warn,
+                &format!("resolver bus name is not owned ({reason}); falling back to DHCPRELEASE"),
+            );
+            false
+        }
+    }
 }
 
 /// Which bridge serves `ip` — the MicroNetwork whose subnet contains it.
@@ -385,13 +662,62 @@ async fn active_leases(hosts_path: &Path) -> Vec<(Ipv4Addr, MacAddr)> {
 }
 
 /// On the opt-in control path, inability to inspect the lease file must
-/// not look like proof that all leases were retired.
+/// not look like proof that all leases were retired. A single read can land
+/// in the middle of dnsmasq's in-place rewrite and look empty, so the read
+/// has to come back the same twice.
+#[cfg(test)]
 async fn checked_active_leases(hosts_path: &Path) -> Result<Vec<(Ipv4Addr, MacAddr)>, DhcpError> {
+    let system = SystemPlatform;
+    checked_active_leases_with(&system, hosts_path).await
+}
+
+async fn checked_active_leases_with<P: HostOps + ?Sized>(
+    ops: &P,
+    hosts_path: &Path,
+) -> Result<Vec<(Ipv4Addr, MacAddr)>, DhcpError> {
     let path = runtime_path(hosts_path, "leases");
-    let text = tokio::fs::read_to_string(&path)
-        .await
-        .map_err(|source| DhcpError::LeaseDatabase { path, source })?;
+    let text = read_until_stable(ops, &path, LEASE_READ_ATTEMPTS, LEASE_READ_PAUSE).await?;
     Ok(parse_lease_file(&text))
+}
+
+async fn read_until_stable<P: HostOps + ?Sized>(
+    ops: &P,
+    path: &Path,
+    attempts: usize,
+    pause: Duration,
+) -> Result<String, DhcpError> {
+    let mut previous: Option<String> = None;
+    let mut last_error: Option<io::Error> = None;
+    let attempts = attempts.max(1);
+    for attempt in 0..attempts {
+        match ops.read_to_string(path).await {
+            Ok(text) if previous.as_ref() == Some(&text) => return Ok(text),
+            Ok(text) => {
+                previous = Some(text);
+                last_error = None;
+            }
+            Err(error) => {
+                let missing = error.kind() == io::ErrorKind::NotFound && previous.is_none();
+                last_error = Some(error);
+                previous = None;
+                if missing {
+                    break;
+                }
+            }
+        }
+        if attempt + 1 < attempts {
+            tokio::time::sleep(pause).await;
+        }
+    }
+    Err(DhcpError::LeaseDatabase {
+        path: path.to_owned(),
+        source: last_error.unwrap_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Interrupted,
+                "lease file did not yield two identical reads",
+            )
+        }),
+    })
 }
 
 /// Parses dnsmasq's own lease database format — split out from
@@ -453,21 +779,63 @@ async fn active_client_id(hosts_path: &Path, ip: Ipv4Addr, mac: MacAddr) -> Opti
 /// Sends a DHCPRELEASE for `ip`/`mac` via the `dhcp_release` helper
 /// (`dnsmasq-utils`) so dnsmasq drops the lease immediately instead of
 /// waiting out its lease time. Best-effort: a failure here just means the
-/// old lease lingers until it expires, not a fatal sync error.
-async fn release_lease(ip: Ipv4Addr, mac: MacAddr, interface: String, client_id: Option<&str>) {
-    let result = Command::new("dhcp_release")
-        .arg(&interface)
-        .arg(ip.to_string())
-        .arg(mac.to_string())
-        .arg(client_id.unwrap_or("*"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-    match result {
-        Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("[ERROR] dhcp_release {ip} {mac} exited with {status}"),
-        Err(error) => eprintln!("[ERROR] failed to run dhcp_release {ip} {mac}: {error}"),
+/// old lease lingers until it expires, not a fatal sync error. The default
+/// path logs that failure at error; a resolver-native fallback logs a warning.
+enum ReleaseFailure {
+    Exit(String),
+    Spawn(String),
+}
+
+impl std::fmt::Display for ReleaseFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exit(status) => write!(formatter, "exited with {status}"),
+            Self::Spawn(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+fn release_error_text(ip: Ipv4Addr, mac: MacAddr, failure: &ReleaseFailure) -> String {
+    match failure {
+        ReleaseFailure::Exit(status) => format!("dhcp_release {ip} {mac} exited with {status}"),
+        ReleaseFailure::Spawn(error) => format!("failed to run dhcp_release {ip} {mac}: {error}"),
+    }
+}
+
+fn report_release_failure<P: HostOps + ?Sized>(
+    ops: &P,
+    ip: Ipv4Addr,
+    mac: MacAddr,
+    failure: &ReleaseFailure,
+    native: bool,
+) {
+    if native {
+        ops.report(
+            ReportLevel::Warn,
+            &format!("DHCPRELEASE fallback for {ip} {mac} failed ({failure}); continuing"),
+        );
+    } else {
+        ops.report(ReportLevel::Error, &release_error_text(ip, mac, failure));
+    }
+}
+
+async fn send_release<P: HostOps + ?Sized>(
+    ops: &P,
+    ip: Ipv4Addr,
+    mac: MacAddr,
+    interface: &str,
+    client_id: Option<&str>,
+) -> Result<(), ReleaseFailure> {
+    let args = [
+        interface.to_owned(),
+        ip.to_string(),
+        mac.to_string(),
+        client_id.unwrap_or("*").to_owned(),
+    ];
+    match ops.run("dhcp_release", &args).await {
+        Ok(output) if output.success => Ok(()),
+        Ok(output) => Err(ReleaseFailure::Exit(output.status)),
+        Err(error) => Err(ReleaseFailure::Spawn(error.to_string())),
     }
 }
 
@@ -485,7 +853,16 @@ async fn release_lease(ip: Ipv4Addr, mac: MacAddr, interface: String, client_id:
 /// guests never query it there. WSL2 already listens on `10.255.255.254:53`
 /// on `lo`, and a host resolver may own `127.0.0.1:53`; either makes
 /// dnsmasq exit with "Address already in use", so `lo` is excluded.
+#[cfg(test)]
 fn render_base_config(hosts_file: &Path, micro_networks: &[MicroNetworkSpec]) -> String {
+    render_base_config_mode(hosts_file, micro_networks, dhcp_control_enabled())
+}
+
+fn render_base_config_mode(
+    hosts_file: &Path,
+    micro_networks: &[MicroNetworkSpec],
+    enable_dbus: bool,
+) -> String {
     // One `interface=`/`dhcp-range=` pair per served MicroNetwork. dnsmasq
     // picks the range matching the interface a request arrived on, so a VM
     // on a given bridge is offered that network's reservation only.
@@ -535,7 +912,7 @@ fn render_base_config(hosts_file: &Path, micro_networks: &[MicroNetworkSpec]) ->
     } else {
         ""
     };
-    let dbus = if dhcp_control_enabled() {
+    let dbus = if enable_dbus {
         format!("enable-dbus={}\n", dhcp_bus_name(hosts_file))
     } else {
         String::new()
@@ -571,12 +948,43 @@ fn render_base_config(hosts_file: &Path, micro_networks: &[MicroNetworkSpec]) ->
 /// `revision` at or behind the last one actually applied is a stale/
 /// out-of-order snapshot and is silently ignored rather than clobbering
 /// newer state.
+///
+/// Both pools are always attempted. A failure to write or start one pool is
+/// collected with the other's and returned at the end, so a legacy failure
+/// cannot skip private reservations. Lease retirement is not one of those
+/// failures: reservations are written first, and a retirement problem is
+/// logged and retried on the next sync. VM start treats this `Result` as
+/// fatal, so a stuck lease must not fail the call once the hosts file is in
+/// place — otherwise every start on the host blocks until the lease expires.
 pub async fn sync_dhcp_leases(
     actor: &DhcpActor,
     revision: u64,
     leases: &[DhcpLeaseEntry],
     micro_networks: &[MicroNetworkSpec],
 ) -> Result<(), DhcpError> {
+    let system = SystemPlatform;
+    sync_pools(
+        actor,
+        revision,
+        leases,
+        micro_networks,
+        &system,
+        dhcp_control_enabled(),
+        Path::new(DBUS_POLICY_FILE),
+    )
+    .await
+}
+
+async fn sync_pools<P: HostOps + ?Sized>(
+    actor: &DhcpActor,
+    revision: u64,
+    leases: &[DhcpLeaseEntry],
+    micro_networks: &[MicroNetworkSpec],
+    ops: &P,
+    native_requested: bool,
+    policy_path: &Path,
+) -> Result<(), DhcpError> {
+    let mut failures = Vec::new();
     for pool in [&actor.legacy, &actor.private] {
         let networks: Vec<_> = micro_networks
             .iter()
@@ -588,17 +996,164 @@ pub async fn sync_dhcp_leases(
             .filter(|lease| networks.iter().any(|network| network.contains(lease.ipv4)))
             .copied()
             .collect();
-        sync_pool(pool, revision, &reservations, &networks).await?;
+        if let Err(error) = sync_pool_with(
+            pool,
+            revision,
+            &reservations,
+            &networks,
+            ops,
+            native_requested,
+            policy_path,
+        )
+        .await
+        {
+            failures.push(format!("{}: {error}", pool_label(pool.mode)));
+        }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(DhcpError::Collected(format!(
+            "DHCP sync failed: {}",
+            failures.join("; ")
+        )))
+    }
+}
+
+fn pool_label(mode: MicroNetworkDnsMode) -> &'static str {
+    match mode {
+        MicroNetworkDnsMode::LegacyForward => "legacy",
+        MicroNetworkDnsMode::PrivateOnly => "private",
+    }
+}
+
+fn log_retirement<P: HostOps + ?Sized>(ops: &P, result: Result<(), DhcpError>) {
+    if let Err(error) = result {
+        ops.report(
+            ReportLevel::Warn,
+            &format!(
+                "DHCP lease retirement failed after reservations were applied ({error}); cleanup is retried on the next sync and does not block VM start"
+            ),
+        );
+    }
+}
+
+/// `true` only when the operator asked for resolver-native retirement and this
+/// host can actually run it. A missing D-Bus build or a missing allow-own
+/// policy leaves `enable-dbus` out so the running daemon is not replaced by
+/// one that exits immediately.
+async fn effective_native<P: HostOps + ?Sized>(
+    ops: &P,
+    requested: bool,
+    hosts_path: &Path,
+    policy_path: &Path,
+) -> bool {
+    if !requested {
+        return false;
+    }
+    match resolver_native_support(ops, dhcp_bus_name(hosts_path), policy_path).await {
+        Ok(()) => true,
+        Err(reason) => {
+            ops.report(
+                ReportLevel::Warn,
+                &format!(
+                    "resolver-native DHCP is unavailable ({reason}); leaving enable-dbus out and using DHCPRELEASE"
+                ),
+            );
+            false
+        }
+    }
+}
+
+async fn resolver_native_support<P: HostOps + ?Sized>(
+    ops: &P,
+    name: &str,
+    policy_path: &Path,
+) -> Result<(), String> {
+    let output = ops
+        .run("dnsmasq", &["--version".to_owned()])
+        .await
+        .map_err(|error| format!("could not run dnsmasq --version: {error}"))?;
+    let text = format!("{}{}", output.stdout, output.stderr);
+    if !dnsmasq_dbus_compiled(&text) {
+        return Err("dnsmasq compile options do not include DBus".into());
+    }
+    let policy = ops.read_to_string(policy_path).await.map_err(|error| {
+        format!(
+            "bus policy {} cannot be read: {error}",
+            policy_path.display()
+        )
+    })?;
+    if bus_ownership_permitted(&policy, name) {
+        Ok(())
+    } else {
+        Err(format!("bus policy does not allow owning {name}"))
+    }
+}
+
+/// `no-DBus` is unsupported, and so is a compile line that never mentions DBus.
+/// The token is matched whole so `no-DBus` is not read as DBus support.
+fn dnsmasq_dbus_compiled(version_text: &str) -> bool {
+    let Some(options) = version_text.lines().find_map(|line| {
+        line.split_once("Compile time options:")
+            .map(|(_, rest)| rest)
+    }) else {
+        return false;
+    };
+    let mut enabled = false;
+    for token in options.split_whitespace() {
+        if token.eq_ignore_ascii_case("no-dbus") {
+            return false;
+        }
+        if token.eq_ignore_ascii_case("dbus") {
+            enabled = true;
+        }
+    }
+    enabled
+}
+
+fn bus_ownership_permitted(policy: &str, name: &str) -> bool {
+    let quoted = format!("<allowown=\"{name}\"/>");
+    let apostrophe = format!("<allowown='{name}'/>");
+    policy.lines().any(|line| {
+        let code = match line.split_once("<!--") {
+            Some((before, _)) => before,
+            None => line,
+        };
+        let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        compact.contains(&quoted) || compact.contains(&apostrophe)
+    })
 }
 
 /// Apply only one group's changes so unrelated lease revisions preserve its cache.
+#[cfg(test)]
 async fn sync_pool(
     actor: &DhcpPool,
     revision: u64,
     leases: &[DhcpLeaseEntry],
     micro_networks: &[MicroNetworkSpec],
+) -> Result<(), DhcpError> {
+    let system = SystemPlatform;
+    sync_pool_with(
+        actor,
+        revision,
+        leases,
+        micro_networks,
+        &system,
+        dhcp_control_enabled(),
+        Path::new(DBUS_POLICY_FILE),
+    )
+    .await
+}
+
+async fn sync_pool_with<P: HostOps + ?Sized>(
+    actor: &DhcpPool,
+    revision: u64,
+    leases: &[DhcpLeaseEntry],
+    micro_networks: &[MicroNetworkSpec],
+    ops: &P,
+    native_requested: bool,
+    policy_path: &Path,
 ) -> Result<(), DhcpError> {
     let mut state = actor.state.lock().await;
     let (_, services_changed) = write_service_dns(actor).await?;
@@ -619,8 +1174,11 @@ async fn sync_pool(
         return Ok(());
     }
 
+    // Decided before the config is rendered, so an unsupported host never has
+    // enable-dbus written and therefore never restarts onto a daemon that exits.
+    let enable_dbus = effective_native(ops, native_requested, hosts_path, policy_path).await;
     let hosts_content = render_hosts_file(&leases);
-    let base_content = render_base_config(hosts_path, micro_networks);
+    let base_content = render_base_config_mode(hosts_path, micro_networks, enable_dbus);
     let base_matches = file_matches(&base_config_path(hosts_path), &base_content).await;
     let hosts_match = file_matches(hosts_path, &hosts_content).await;
     // A helper restart can adopt the previous daemon only when its pinned
@@ -653,15 +1211,31 @@ async fn sync_pool(
             }
         }
         state.applied_revision = Some(state.applied_revision.unwrap_or(0).max(revision));
-        if dhcp_control_enabled() {
-            release_stale_leases(hosts_path, &leases, micro_networks).await?;
+        // Same gate as before: an unchanged snapshot does not release unless
+        // the operator opted in. Unsupported hosts still release, via DHCPRELEASE.
+        if native_requested {
+            log_retirement(
+                ops,
+                release_stale_leases_with(
+                    ops,
+                    hosts_path,
+                    &leases,
+                    micro_networks,
+                    NativeRetirement {
+                        enabled: enable_dbus,
+                        daemon_gone: true,
+                        bus_step: BUS_READY_STEP,
+                    },
+                )
+                .await,
+            );
         }
         return Ok(());
     }
 
     let candidate_path = hosts_path.with_extension("tmp");
     write_atomic_candidate(&candidate_path, &hosts_content).await?;
-    validate(&candidate_path, micro_networks).await?;
+    validate_with(ops, &candidate_path, micro_networks, enable_dbus).await?;
     tokio::fs::rename(&candidate_path, hosts_path)
         .await
         .map_err(|source| DhcpError::Swap {
@@ -669,13 +1243,16 @@ async fn sync_pool(
             source,
         })?;
 
+    let mut daemon_gone = true;
     if networks_changed || !base_matches || !dnsmasq_running {
         // Restart rather than reload, and tear down an orphan from a prior
         // net-helper lifetime too: whatever is running was configured for a
         // different set of interfaces, so reusing it would leave the new
         // network's bridge unserved (or keep answering on a deleted one).
-        stop_running_dnsmasq(&mut state, hosts_path).await;
-        state.child = Some(spawn_dnsmasq(hosts_path, micro_networks).await?);
+        // Only the resolver-native restart waits for that process to exit;
+        // the default path signals and returns, as it always has.
+        daemon_gone = stop_running_dnsmasq_with(&mut state, hosts_path, ops, enable_dbus).await;
+        state.child = Some(spawn_dnsmasq_with(ops, hosts_path, micro_networks, enable_dbus).await?);
         state.served_networks = Some(micro_networks.to_vec());
     } else {
         match state.child.as_mut() {
@@ -688,17 +1265,36 @@ async fn sync_pool(
             // afterwards without a working DHCP reload target.
             None => match running_orphan_pid(hosts_path).await {
                 Some(pid) => reload_pid(pid)?,
-                None => state.child = Some(spawn_dnsmasq(hosts_path, micro_networks).await?),
+                None => {
+                    state.child = Some(
+                        spawn_dnsmasq_with(ops, hosts_path, micro_networks, enable_dbus).await?,
+                    )
+                }
             },
         }
     }
 
     // The reservation snapshot has already been installed. Remember it
     // even when retirement fails, so delayed snapshots cannot roll it back.
-    // The identical-snapshot path retries the resolver cleanup.
+    // The identical-snapshot path retries the resolver cleanup. The error is
+    // logged, not returned: this Result is what VM start treats as fatal.
     state.applied_revision = Some(revision);
     state.applied_leases = leases.clone();
-    release_stale_leases(hosts_path, &leases, micro_networks).await?;
+    log_retirement(
+        ops,
+        release_stale_leases_with(
+            ops,
+            hosts_path,
+            &leases,
+            micro_networks,
+            NativeRetirement {
+                enabled: enable_dbus,
+                daemon_gone,
+                bus_step: BUS_READY_STEP,
+            },
+        )
+        .await,
+    );
     Ok(())
 }
 
@@ -762,14 +1358,51 @@ fn owned_child_running(state: &mut DhcpState) -> Result<bool, DhcpError> {
 /// the signal fails because it already exited, there is nothing to clean up
 /// and the caller can go straight to spawning a replacement.
 async fn stop_running_dnsmasq(state: &mut DhcpState, hosts_path: &Path) {
+    let system = SystemPlatform;
+    // The default path does not wait. Resolver-native restarts pass `true`.
+    let _ = stop_running_dnsmasq_with(state, hosts_path, &system, false).await;
+}
+
+/// Returns whether the previous daemon is gone. When `wait_for_exit` is
+/// false the signal is unchanged from the DHCPRELEASE path: fire and return.
+async fn stop_running_dnsmasq_with<P: HostOps + ?Sized>(
+    state: &mut DhcpState,
+    hosts_path: &Path,
+    ops: &P,
+    wait_for_exit: bool,
+) -> bool {
     if let Some(mut child) = state.child.take() {
-        let _ = child.kill().await;
-        return;
+        let stopped = child.kill().await.is_ok();
+        return !wait_for_exit || stopped;
     }
     if let Some(pid) = running_orphan_pid(hosts_path).await {
         // SAFETY: sending a signal is memory-safe; a stale/reused pid only
         // risks misdelivering the signal, not memory unsafety.
         unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        if !wait_for_exit {
+            return true;
+        }
+        return wait_until_gone(ops, pid, ORPHAN_EXIT_BOUND, ORPHAN_EXIT_STEP).await;
+    }
+    true
+}
+
+/// Poll until `pid` cannot own a bus name, or until `bound` elapses.
+async fn wait_until_gone<P: HostOps + ?Sized>(
+    ops: &P,
+    pid: u32,
+    bound: Duration,
+    step: Duration,
+) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        if ops.process_gone(pid).await {
+            return true;
+        }
+        if start.elapsed() >= bound {
+            return false;
+        }
+        tokio::time::sleep(step).await;
     }
 }
 
@@ -895,32 +1528,46 @@ async fn write_atomic_candidate(path: &Path, content: &str) -> Result<(), DhcpEr
 /// that content only ever comes from already-typed `MacAddr`/`Ipv4Addr`
 /// values (see [`render_hosts_file`]), so there is no path that could hand
 /// it malformed lines to catch in the first place.
+#[cfg(test)]
 async fn validate(
     candidate_hosts_path: &Path,
     micro_networks: &[MicroNetworkSpec],
 ) -> Result<(), DhcpError> {
-    let config = render_base_config(candidate_hosts_path, micro_networks);
+    let system = SystemPlatform;
+    validate_with(
+        &system,
+        candidate_hosts_path,
+        micro_networks,
+        dhcp_control_enabled(),
+    )
+    .await
+}
+
+async fn validate_with<P: HostOps + ?Sized>(
+    ops: &P,
+    candidate_hosts_path: &Path,
+    micro_networks: &[MicroNetworkSpec],
+    enable_dbus: bool,
+) -> Result<(), DhcpError> {
+    let config = render_base_config_mode(candidate_hosts_path, micro_networks, enable_dbus);
     let config_path = candidate_hosts_path.with_extension("test-conf");
     write_atomic_candidate(&config_path, &config).await?;
 
     // dnsmasq's getopt parsing rejects `--conf-file <path>` as two argv
     // entries ("junk found in command line") — it must be one `--conf-file=`
     // argument.
-    let output = Command::new("dnsmasq")
-        .arg("--test")
-        .arg(format!("--conf-file={}", config_path.display()))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .map_err(DhcpError::Spawn)?;
+    let args = [
+        "--test".to_owned(),
+        format!("--conf-file={}", config_path.display()),
+    ];
+    let output = ops.run("dnsmasq", &args).await.map_err(DhcpError::Spawn)?;
     let _ = tokio::fs::remove_file(&config_path).await;
 
-    if output.status.success() {
+    if output.success {
         Ok(())
     } else {
         Err(DhcpError::ConfigInvalid {
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            stderr: output.stderr,
         })
     }
 }
@@ -1076,14 +1723,31 @@ async fn spawn_dnsmasq(
     hosts_path: &Path,
     micro_networks: &[MicroNetworkSpec],
 ) -> Result<Child, DhcpError> {
+    let system = SystemPlatform;
+    let enable_dbus = effective_native(
+        &system,
+        dhcp_control_enabled(),
+        hosts_path,
+        Path::new(DBUS_POLICY_FILE),
+    )
+    .await;
+    spawn_dnsmasq_with(&system, hosts_path, micro_networks, enable_dbus).await
+}
+
+async fn spawn_dnsmasq_with<P: HostOps + ?Sized>(
+    ops: &P,
+    hosts_path: &Path,
+    micro_networks: &[MicroNetworkSpec],
+    enable_dbus: bool,
+) -> Result<Child, DhcpError> {
     let config_path = base_config_path(hosts_path);
     write_atomic_candidate(
         &config_path,
-        &render_base_config(hosts_path, micro_networks),
+        &render_base_config_mode(hosts_path, micro_networks, enable_dbus),
     )
     .await?;
 
-    let mut child = Command::new("dnsmasq")
+    let mut child = Command::new(ops.resolver_program())
         .arg("--keep-in-foreground")
         .arg(format!("--conf-file={}", config_path.display()))
         .stdout(Stdio::null())
@@ -1258,15 +1922,16 @@ mod tests {
         assert!(address.starts_with("unix:path=/tmp/fc-dhcp-test."));
         assert!(dhcp_control_enabled());
         let hosts = Path::new(&fixture).join("dnsmasq-private-hosts.conf");
-        let old = active("192.0.2.5", "02:fc:00:00:00:01");
         let live = active("192.0.2.9", "02:fc:00:00:00:09");
         assert_eq!(checked_active_leases(&hosts).await.unwrap().len(), 2);
         let protected = [
             lease(2, "192.0.2.5", "02:fc:00:00:00:02"),
             lease(9, "192.0.2.9", "02:fc:00:00:00:09"),
         ];
-        assert!(release_stale_leases(&hosts, &protected, &[]).await.is_err());
-        assert!(checked_active_leases(&hosts).await.unwrap().contains(&old));
+        // Already reserved for a different MAC: DeleteDhcpLease must not run.
+        // DHCPRELEASE for the old client is best-effort and must not fail the sync.
+        release_stale_leases(&hosts, &protected, &[]).await.unwrap();
+        assert!(checked_active_leases(&hosts).await.unwrap().contains(&live));
         let current = [lease(9, "192.0.2.9", "02:fc:00:00:00:09")];
         release_stale_leases(&hosts, &current, &[]).await.unwrap();
         assert_eq!(checked_active_leases(&hosts).await.unwrap(), vec![live]);
@@ -2004,5 +2669,870 @@ mod tests {
         assert_eq!(proc_state("42 (dnsmasq) S 1 2 3"), Some('S'));
         assert_eq!(proc_state("42 (dns)masq) Z 1 2 3"), Some('Z'));
         assert_eq!(proc_state("malformed"), None);
+    }
+
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::Mutex;
+
+    type ShellHandler = Box<dyn FnMut(&str, &[String]) -> io::Result<Captured> + Send>;
+
+    struct ReadScript {
+        queue: VecDeque<io::Result<String>>,
+        sticky: Option<String>,
+    }
+
+    struct FakeState {
+        handler: ShellHandler,
+        reads: HashMap<PathBuf, ReadScript>,
+        gone: VecDeque<bool>,
+        reports: Vec<(ReportLevel, String)>,
+        calls: Vec<(String, Vec<String>)>,
+    }
+
+    struct Fake {
+        program: &'static str,
+        inner: Mutex<FakeState>,
+    }
+
+    impl Fake {
+        fn new(
+            handler: impl FnMut(&str, &[String]) -> io::Result<Captured> + Send + 'static,
+        ) -> Self {
+            Self {
+                program: "/bin/false",
+                inner: Mutex::new(FakeState {
+                    handler: Box::new(handler),
+                    reads: HashMap::new(),
+                    gone: VecDeque::new(),
+                    reports: Vec::new(),
+                    calls: Vec::new(),
+                }),
+            }
+        }
+
+        fn stub_reads(&self, path: &Path, values: impl IntoIterator<Item = String>) {
+            self.inner.lock().unwrap().reads.insert(
+                path.to_owned(),
+                ReadScript {
+                    queue: values.into_iter().map(Ok).collect(),
+                    sticky: None,
+                },
+            );
+        }
+
+        fn stub_sticky(&self, path: &Path, value: &str) {
+            self.inner.lock().unwrap().reads.insert(
+                path.to_owned(),
+                ReadScript {
+                    queue: VecDeque::new(),
+                    sticky: Some(value.to_owned()),
+                },
+            );
+        }
+
+        fn calls(&self) -> Vec<(String, Vec<String>)> {
+            self.inner.lock().unwrap().calls.clone()
+        }
+
+        fn reports(&self) -> Vec<(ReportLevel, String)> {
+            self.inner.lock().unwrap().reports.clone()
+        }
+    }
+
+    impl HostOps for Fake {
+        fn report(&self, level: ReportLevel, message: &str) {
+            self.inner
+                .lock()
+                .unwrap()
+                .reports
+                .push((level, message.to_owned()));
+        }
+
+        fn resolver_program(&self) -> &'static str {
+            self.program
+        }
+
+        async fn run(&self, program: &str, args: &[String]) -> io::Result<Captured> {
+            let mut inner = self.inner.lock().unwrap();
+            inner.calls.push((program.to_owned(), args.to_vec()));
+            (inner.handler)(program, args)
+        }
+
+        async fn process_gone(&self, _pid: u32) -> bool {
+            self.inner.lock().unwrap().gone.pop_front().unwrap_or(false)
+        }
+
+        async fn read_to_string(&self, path: &Path) -> io::Result<String> {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(script) = inner.reads.get_mut(path) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("no stub for {}", path.display()),
+                ));
+            };
+            if let Some(next) = script.queue.pop_front() {
+                return next;
+            }
+            script.sticky.clone().map(Ok).unwrap_or_else(|| {
+                Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "lease read script exhausted",
+                ))
+            })
+        }
+    }
+
+    fn capture(success: bool, stdout: &str, stderr: &str) -> Captured {
+        Captured {
+            success,
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+            status: if success {
+                "exit status: 0".to_owned()
+            } else {
+                "exit status: 1".to_owned()
+            },
+        }
+    }
+
+    fn lease_row(mac: &str, ip: &str, client_id: &str) -> String {
+        format!("1784810338 {mac} {ip} host {client_id}\n")
+    }
+
+    fn native_on() -> NativeRetirement {
+        NativeRetirement {
+            enabled: true,
+            daemon_gone: true,
+            bus_step: Duration::ZERO,
+        }
+    }
+
+    fn dbus_banner() -> Captured {
+        capture(
+            true,
+            "",
+            "Dnsmasq version 2.92\nCompile time options: IPv6 GNU-getopt DBus no-UBus\n",
+        )
+    }
+
+    fn allow_both_names() -> String {
+        format!(
+            "<allow own=\"{}\"/>\n<allow own=\"{}\"/>\n",
+            dhcp_bus_name(Path::new("dnsmasq-hosts.conf")),
+            dhcp_bus_name(Path::new("dnsmasq-private-hosts.conf")),
+        )
+    }
+
+    async fn seed_running(
+        pool: &DhcpPool,
+        networks: &[MicroNetworkSpec],
+        enable_dbus: bool,
+    ) -> u32 {
+        write_atomic_candidate(
+            &base_config_path(&pool.hosts_path),
+            &render_base_config_mode(&pool.hosts_path, networks, enable_dbus),
+        )
+        .await
+        .unwrap();
+        let child = Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let mut state = pool.state.lock().await;
+        state.child = Some(child);
+        state.served_networks = Some(networks.to_vec());
+        pid
+    }
+
+    #[test]
+    fn dnsmasq_compile_line_without_dbus_or_with_no_dbus_is_unsupported() {
+        assert!(!dnsmasq_dbus_compiled(
+            "Dnsmasq version 2.90\nCompile time options: IPv6 GNU-getopt no-UBus\n"
+        ));
+        assert!(!dnsmasq_dbus_compiled(
+            "Compile time options: IPv6 GNU-getopt no-DBus no-UBus\n"
+        ));
+        assert!(dnsmasq_dbus_compiled(
+            "Compile time options: IPv6 GNU-getopt DBus no-UBus\n"
+        ));
+        assert!(!dnsmasq_dbus_compiled("Dnsmasq version 2.90\n"));
+    }
+
+    #[tokio::test]
+    async fn unsupported_dnsmasq_leaves_enable_dbus_out_of_the_config() {
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let network = sample_network(1, "10.0.0.1", 24);
+        for banner in [
+            "Dnsmasq version 2.90\nCompile time options: IPv6 GNU-getopt no-UBus\n",
+            "Dnsmasq version 2.90\nCompile time options: IPv6 GNU-getopt no-DBus no-UBus\n",
+        ] {
+            let banner = banner.to_owned();
+            let fake = Fake::new(move |program, args| {
+                assert_eq!(program, "dnsmasq");
+                assert!(args.iter().any(|arg| arg == "--version"));
+                Ok(capture(true, "", &banner))
+            });
+            let enabled = effective_native(&fake, true, hosts, Path::new("/no/such/policy")).await;
+            assert!(!enabled);
+            let config = render_base_config_mode(hosts, std::slice::from_ref(&network), enabled);
+            assert!(
+                !config.contains("enable-dbus"),
+                "unsupported dnsmasq must not be restarted with enable-dbus"
+            );
+            assert!(
+                fake.reports()
+                    .iter()
+                    .any(|(_, message)| message.contains("do not include DBus"))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_or_denying_bus_policy_leaves_enable_dbus_out() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        assert!(!bus_ownership_permitted(
+            &format!("<deny own=\"{name}\"/>"),
+            name
+        ));
+        assert!(bus_ownership_permitted(
+            &format!("<allow own=\"{name}\"/>"),
+            name
+        ));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
+        let fake = Fake::new(|program, args| {
+            assert_eq!(program, "dnsmasq");
+            assert!(args.iter().any(|arg| arg == "--version"));
+            Ok(dbus_banner())
+        });
+        fake.stub_sticky(policy, &format!("<deny own=\"{name}\"/>"));
+        let enabled = effective_native(&fake, true, hosts, policy).await;
+        assert!(!enabled);
+        let config = render_base_config_mode(hosts, &[sample_network(1, "10.0.0.1", 24)], enabled);
+        assert!(!config.contains("enable-dbus"));
+        assert!(
+            fake.reports()
+                .iter()
+                .any(|(_, message)| message.contains("does not allow owning"))
+        );
+    }
+
+    #[tokio::test]
+    async fn supported_dnsmasq_and_policy_include_enable_dbus() {
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/tmp/firecrab-dhcp-control.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(policy, &allow_both_names());
+        assert!(effective_native(&fake, true, hosts, policy).await);
+        let config = render_base_config_mode(hosts, &[sample_network(1, "10.0.0.1", 24)], true);
+        assert!(config.contains(&format!("enable-dbus={}\n", dhcp_bus_name(hosts))));
+    }
+
+    #[tokio::test]
+    async fn unsupported_dbus_does_not_replace_the_running_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let actor = isolated_actor(&dir);
+        let network = sample_network(1, "172.30.0.1", 24);
+        let pid = seed_running(&actor.legacy, std::slice::from_ref(&network), false).await;
+        let fake = Fake::new(|_program, args| {
+            if args.iter().any(|arg| arg == "--version") {
+                return Ok(capture(
+                    true,
+                    "",
+                    "Compile time options: IPv6 GNU-getopt no-DBus no-UBus\n",
+                ));
+            }
+            if args.iter().any(|arg| arg == "--test") {
+                return Ok(capture(true, "", ""));
+            }
+            panic!("unexpected command {args:?}");
+        });
+        let reservation = lease(1, "172.30.0.6", "02:fc:00:00:00:06");
+        sync_pool_with(
+            &actor.legacy,
+            1,
+            &[reservation],
+            &[network],
+            &fake,
+            true,
+            Path::new("/no/policy"),
+        )
+        .await
+        .unwrap();
+        let state = actor.legacy.state.lock().await;
+        assert_eq!(state.child.as_ref().unwrap().id(), Some(pid));
+        drop(state);
+        let base = tokio::fs::read_to_string(base_config_path(&actor.legacy.hosts_path))
+            .await
+            .unwrap();
+        assert!(!base.contains("enable-dbus"));
+        let hosts = tokio::fs::read_to_string(&actor.legacy.hosts_path)
+            .await
+            .unwrap();
+        assert!(hosts.contains("172.30.0.6"));
+        assert!(
+            fake.reports()
+                .iter()
+                .any(|(_, message)| message.contains("leaving enable-dbus out"))
+        );
+        assert!(fake.calls().iter().all(|(program, _)| program != "busctl"));
+    }
+
+    #[tokio::test]
+    async fn reassigned_address_falls_back_to_release_and_sync_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:0a", "10.0.0.5", "01:02:fc:00:00:00:0a");
+        let fake = Fake::new(|program, _args| {
+            assert_eq!(program, "dhcp_release");
+            Ok(capture(true, "", ""))
+        });
+        fake.stub_reads(&runtime_path(&hosts, "leases"), [row.clone(), row]);
+        let network = sample_network(1, "10.0.0.1", 24);
+        let current = [lease(2, "10.0.0.5", "02:fc:00:00:00:0b")];
+        release_stale_leases_with(
+            &fake,
+            &hosts,
+            &current,
+            std::slice::from_ref(&network),
+            native_on(),
+        )
+        .await
+        .unwrap();
+        let calls = fake.calls();
+        assert!(calls.iter().all(|(program, _)| program != "busctl"));
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "dhcp_release");
+        assert_eq!(
+            calls[0].1,
+            vec![
+                network.bridge_name(),
+                "10.0.0.5".to_owned(),
+                "02:fc:00:00:00:0a".to_owned(),
+                "01:02:fc:00:00:00:0a".to_owned(),
+            ]
+        );
+        assert!(fake.reports().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reassigned_release_failure_warns_and_still_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:0a", "10.0.0.5", "*");
+        let fake = Fake::new(|_program, _args| Ok(capture(false, "", "no such device")));
+        fake.stub_reads(&runtime_path(&hosts, "leases"), [row.clone(), row]);
+        release_stale_leases_with(
+            &fake,
+            &hosts,
+            &[lease(2, "10.0.0.5", "02:fc:00:00:00:0b")],
+            &[],
+            native_on(),
+        )
+        .await
+        .unwrap();
+        let reports = fake.reports();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].0, ReportLevel::Warn);
+        assert!(reports[0].1.contains("10.0.0.5"));
+        assert!(reports[0].1.contains("fallback"));
+        assert!(reports[0].1.contains("exited with exit status: 1"));
+    }
+
+    #[tokio::test]
+    async fn one_stuck_lease_does_not_block_retirement_of_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = |mac, ip| lease_row(mac, ip, "*");
+        let fifth = row("02:fc:00:00:00:05", "10.0.0.5");
+        let sixth = row("02:fc:00:00:00:06", "10.0.0.6");
+        let seventh = row("02:fc:00:00:00:07", "10.0.0.7");
+        let all = format!("{fifth}{sixth}{seventh}");
+        let without_seventh = format!("{fifth}{sixth}");
+        let mut reads = Vec::new();
+        for _ in 0..5 {
+            reads.push(all.clone());
+            reads.push(all.clone());
+        }
+        reads.push(without_seventh.clone());
+        reads.push(without_seventh);
+        let fake = Fake::new(|program, args| {
+            assert_eq!(program, "busctl");
+            if args.iter().any(|arg| arg == "GetVersion") {
+                return Ok(capture(true, "s \"2.92\"\n", ""));
+            }
+            let ip = args.last().map(String::as_str).unwrap_or("");
+            if ip == "10.0.0.5" {
+                Ok(capture(false, "", "stuck\n"))
+            } else {
+                Ok(capture(true, "b true\n", ""))
+            }
+        });
+        fake.stub_reads(&runtime_path(&hosts, "leases"), reads);
+        let error = release_stale_leases_with(&fake, &hosts, &[], &[], native_on())
+            .await
+            .unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("10.0.0.5"), "{text}");
+        assert!(text.contains("stuck"), "{text}");
+        assert!(text.contains("10.0.0.6"), "{text}");
+        assert!(text.contains("still present"), "{text}");
+        assert!(text.contains(';'), "{text}");
+        let deleted: Vec<_> = fake
+            .calls()
+            .into_iter()
+            .filter(|(_, args)| args.iter().any(|arg| arg == "DeleteDhcpLease"))
+            .filter_map(|(_, args)| args.last().cloned())
+            .collect();
+        assert_eq!(
+            deleted,
+            vec![
+                "10.0.0.5".to_owned(),
+                "10.0.0.6".to_owned(),
+                "10.0.0.7".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn bus_name_retries_until_owned_then_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:05", "10.0.0.5", "*");
+        let mut reads = vec![row.clone(), row.clone(), row.clone(), row];
+        reads.push(String::new());
+        reads.push(String::new());
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        let fake = Fake::new(move |_program, args| {
+            if args.iter().any(|arg| arg == "GetVersion") {
+                let seen = attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if seen < 2 {
+                    return Ok(capture(false, "", "Call failed: ServiceUnknown\n"));
+                }
+                return Ok(capture(true, "s \"2.92\"\n", ""));
+            }
+            Ok(capture(true, "b true\n", ""))
+        });
+        fake.stub_reads(&runtime_path(&hosts, "leases"), reads);
+        release_stale_leases_with(&fake, &hosts, &[], &[], native_on())
+            .await
+            .unwrap();
+        let versions = fake
+            .calls()
+            .into_iter()
+            .filter(|(_, args)| args.iter().any(|arg| arg == "GetVersion"))
+            .count();
+        assert_eq!(versions, 3);
+        assert_eq!(
+            fake.calls()
+                .into_iter()
+                .filter(|(_, args)| args.iter().any(|arg| arg == "DeleteDhcpLease"))
+                .count(),
+            1
+        );
+        assert!(fake.reports().is_empty());
+    }
+
+    #[tokio::test]
+    async fn bus_name_retry_exhaustion_falls_back_to_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:05", "10.0.0.5", "01:aa");
+        let fake = Fake::new(|program, args| {
+            if program == "busctl" {
+                assert!(args.iter().any(|arg| arg == "GetVersion"));
+                return Ok(capture(false, "", "Call failed: ServiceUnknown\n"));
+            }
+            assert_eq!(program, "dhcp_release");
+            Ok(capture(true, "", ""))
+        });
+        fake.stub_reads(&runtime_path(&hosts, "leases"), [row.clone(), row]);
+        release_stale_leases_with(&fake, &hosts, &[], &[], native_on())
+            .await
+            .unwrap();
+        let calls = fake.calls();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(program, args)| {
+                    program == "busctl" && args.iter().any(|arg| arg == "GetVersion")
+                })
+                .count(),
+            BUS_NAME_ATTEMPTS
+        );
+        assert!(
+            calls
+                .iter()
+                .all(|(_, args)| !args.iter().any(|arg| arg == "DeleteDhcpLease"))
+        );
+        assert!(calls.iter().any(|(program, args)| {
+            program == "dhcp_release"
+                && args.get(2).map(String::as_str) == Some("02:fc:00:00:00:05")
+        }));
+        assert!(
+            fake.reports()
+                .iter()
+                .any(|(_, message)| message.contains("falling back to DHCPRELEASE"))
+        );
+    }
+
+    #[tokio::test]
+    async fn previous_daemon_still_running_falls_back_to_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:05", "10.0.0.5", "*");
+        let fake = Fake::new(|program, _args| {
+            assert_eq!(program, "dhcp_release");
+            Ok(capture(true, "", ""))
+        });
+        fake.stub_reads(&runtime_path(&hosts, "leases"), [row.clone(), row]);
+        release_stale_leases_with(
+            &fake,
+            &hosts,
+            &[],
+            &[],
+            NativeRetirement {
+                enabled: true,
+                daemon_gone: false,
+                bus_step: Duration::ZERO,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(fake.calls().iter().all(|(program, _)| program != "busctl"));
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|(program, _)| program == "dhcp_release")
+        );
+        assert!(
+            fake.reports()
+                .iter()
+                .any(|(_, message)| message.contains("has not exited"))
+        );
+    }
+
+    #[tokio::test]
+    async fn orphan_wait_returns_on_exit_and_stops_at_the_bound() {
+        let leaving = Fake::new(|_program, _args| Ok(capture(true, "", "")));
+        leaving.inner.lock().unwrap().gone = VecDeque::from([false, false, true]);
+        assert!(wait_until_gone(&leaving, u32::MAX, Duration::from_secs(2), Duration::ZERO).await);
+        let stuck = Fake::new(|_program, _args| Ok(capture(true, "", "")));
+        stuck.inner.lock().unwrap().gone = VecDeque::from([false]);
+        assert!(!wait_until_gone(&stuck, u32::MAX, Duration::ZERO, Duration::ZERO).await);
+    }
+
+    #[tokio::test]
+    async fn torn_lease_reads_stabilize_or_fail() {
+        let path = Path::new("/tmp/dnsmasq.leases");
+        let full = lease_row("02:fc:00:00:00:01", "10.0.0.5", "*");
+        let partial = "1784810338 02:fc:00:00:00:01 10.0.0".to_owned();
+        let empty_then = Fake::new(|_p, _a| Ok(capture(true, "", "")));
+        empty_then.stub_reads(path, [String::new(), full.clone(), full.clone()]);
+        let text = read_until_stable(&empty_then, path, 8, Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(text, full);
+        assert_eq!(
+            parse_lease_file(&text),
+            vec![active("10.0.0.5", "02:fc:00:00:00:01")]
+        );
+
+        let partial_then = Fake::new(|_p, _a| Ok(capture(true, "", "")));
+        partial_then.stub_reads(path, [partial, full.clone(), full.clone()]);
+        assert_eq!(
+            read_until_stable(&partial_then, path, 8, Duration::ZERO)
+                .await
+                .unwrap(),
+            full
+        );
+
+        let mut alternating = Vec::new();
+        for index in 0..8 {
+            alternating.push(if index % 2 == 0 {
+                String::new()
+            } else {
+                full.clone()
+            });
+        }
+        let never = Fake::new(|_p, _a| Ok(capture(true, "", "")));
+        never.stub_reads(path, alternating);
+        let error = read_until_stable(&never, path, 8, Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("did not yield two identical reads"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_verification_does_not_succeed_on_a_torn_empty_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let row = lease_row("02:fc:00:00:00:05", "10.0.0.5", "*");
+        let fake = Fake::new(|_program, args| {
+            if args.iter().any(|arg| arg == "GetVersion") {
+                return Ok(capture(true, "s \"2.92\"\n", ""));
+            }
+            Ok(capture(true, "b true\n", ""))
+        });
+        fake.stub_reads(
+            &runtime_path(&hosts, "leases"),
+            [
+                row.clone(),
+                row.clone(),
+                row.clone(),
+                row.clone(),
+                String::new(),
+                row.clone(),
+                row,
+            ],
+        );
+        let error = release_stale_leases_with(&fake, &hosts, &[], &[], native_on())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("still present"), "{error}");
+        assert_eq!(
+            fake.calls()
+                .into_iter()
+                .filter(|(_, args)| args.iter().any(|arg| arg == "DeleteDhcpLease"))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_retirement_failure_still_writes_both_pools() {
+        let dir = tempfile::tempdir().unwrap();
+        let actor = isolated_actor(&dir);
+        let legacy_net = sample_network(1, "172.30.0.1", 24);
+        let private_net = MicroNetworkSpec {
+            dns_mode: MicroNetworkDnsMode::PrivateOnly,
+            ..sample_network(2, "172.31.0.1", 24)
+        };
+        let legacy_pid = seed_running(&actor.legacy, std::slice::from_ref(&legacy_net), true).await;
+        let private_pid =
+            seed_running(&actor.private, std::slice::from_ref(&private_net), true).await;
+        let policy = dir.path().join("policy.conf");
+        let legacy_row = lease_row("02:fc:00:00:00:05", "172.30.0.5", "*");
+        let private_row = lease_row("02:fc:00:00:00:15", "172.31.0.5", "*");
+        let mut private_reads = vec![
+            private_row.clone(),
+            private_row.clone(),
+            private_row.clone(),
+            private_row,
+        ];
+        private_reads.push(String::new());
+        private_reads.push(String::new());
+        let fake = Fake::new(|program, args| {
+            if program == "dnsmasq" && args.iter().any(|arg| arg == "--version") {
+                return Ok(dbus_banner());
+            }
+            if program == "dnsmasq" && args.iter().any(|arg| arg == "--test") {
+                return Ok(capture(true, "", ""));
+            }
+            if program == "busctl" && args.iter().any(|arg| arg == "GetVersion") {
+                return Ok(capture(true, "s \"2.92\"\n", ""));
+            }
+            if program == "busctl" && args.iter().any(|arg| arg == "DeleteDhcpLease") {
+                if args.iter().any(|arg| arg.contains("firecrab_legacy")) {
+                    return Ok(capture(false, "", "stuck\n"));
+                }
+                return Ok(capture(true, "b true\n", ""));
+            }
+            panic!("unexpected {program} {args:?}");
+        });
+        fake.stub_sticky(&policy, &allow_both_names());
+        fake.stub_reads(
+            &runtime_path(&actor.legacy.hosts_path, "leases"),
+            [
+                legacy_row.clone(),
+                legacy_row.clone(),
+                legacy_row.clone(),
+                legacy_row,
+            ],
+        );
+        fake.stub_reads(
+            &runtime_path(&actor.private.hosts_path, "leases"),
+            private_reads,
+        );
+        sync_pools(
+            &actor,
+            4,
+            &[
+                lease(6, "172.30.0.6", "02:fc:00:00:00:06"),
+                lease(7, "172.31.0.6", "02:fc:00:00:00:07"),
+            ],
+            &[legacy_net, private_net],
+            &fake,
+            true,
+            &policy,
+        )
+        .await
+        .unwrap();
+        let legacy_hosts = tokio::fs::read_to_string(&actor.legacy.hosts_path)
+            .await
+            .unwrap();
+        let private_hosts = tokio::fs::read_to_string(&actor.private.hosts_path)
+            .await
+            .unwrap();
+        assert!(legacy_hosts.contains("172.30.0.6"), "{legacy_hosts}");
+        assert!(private_hosts.contains("172.31.0.6"), "{private_hosts}");
+        assert_eq!(
+            actor.legacy.state.lock().await.child.as_ref().unwrap().id(),
+            Some(legacy_pid)
+        );
+        assert_eq!(
+            actor
+                .private
+                .state
+                .lock()
+                .await
+                .child
+                .as_ref()
+                .unwrap()
+                .id(),
+            Some(private_pid)
+        );
+        assert!(fake.reports().iter().any(|(_, message)| {
+            message.contains("172.30.0.5") && message.contains("does not block VM start")
+        }));
+        let deleted: Vec<_> = fake
+            .calls()
+            .into_iter()
+            .filter(|(_, args)| args.iter().any(|arg| arg == "DeleteDhcpLease"))
+            .filter_map(|(_, args)| args.last().cloned())
+            .collect();
+        assert_eq!(
+            deleted,
+            vec!["172.30.0.5".to_owned(), "172.31.0.5".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_legacy_config_still_writes_private_reservations() {
+        let dir = tempfile::tempdir().unwrap();
+        let actor = isolated_actor(&dir);
+        let legacy_net = sample_network(1, "172.30.0.1", 24);
+        let private_net = MicroNetworkSpec {
+            dns_mode: MicroNetworkDnsMode::PrivateOnly,
+            ..sample_network(2, "172.31.0.1", 24)
+        };
+        write_atomic_candidate(&actor.legacy.hosts_path, "OLD\n")
+            .await
+            .unwrap();
+        seed_running(&actor.legacy, std::slice::from_ref(&legacy_net), false).await;
+        seed_running(&actor.private, std::slice::from_ref(&private_net), false).await;
+        let fake = Fake::new(|_program, args| {
+            let config = args.iter().find(|arg| arg.contains("conf-file="));
+            let legacy = config.is_some_and(|arg| !arg.contains("dnsmasq-private-"));
+            if legacy {
+                Ok(capture(false, "", "legacy config rejected\n"))
+            } else {
+                Ok(capture(true, "", ""))
+            }
+        });
+        let error = sync_pools(
+            &actor,
+            2,
+            &[
+                lease(6, "172.30.0.6", "02:fc:00:00:00:06"),
+                lease(7, "172.31.0.6", "02:fc:00:00:00:07"),
+            ],
+            &[legacy_net, private_net],
+            &fake,
+            false,
+            Path::new("/no/policy"),
+        )
+        .await
+        .unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("legacy"), "{text}");
+        assert!(text.contains("legacy config rejected"), "{text}");
+        assert_eq!(
+            tokio::fs::read_to_string(&actor.legacy.hosts_path)
+                .await
+                .unwrap(),
+            "OLD\n"
+        );
+        let private_hosts = tokio::fs::read_to_string(&actor.private.hosts_path)
+            .await
+            .unwrap();
+        assert!(private_hosts.contains("172.31.0.6"), "{private_hosts}");
+    }
+
+    #[tokio::test]
+    async fn failures_in_both_pools_are_returned_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let actor = isolated_actor(&dir);
+        let legacy_net = sample_network(1, "172.30.0.1", 24);
+        let private_net = MicroNetworkSpec {
+            dns_mode: MicroNetworkDnsMode::PrivateOnly,
+            ..sample_network(2, "172.31.0.1", 24)
+        };
+        let fake = Fake::new(|_program, _args| Ok(capture(false, "", "rejected\n")));
+        let error = sync_pools(
+            &actor,
+            1,
+            &[lease(6, "172.30.0.6", "02:fc:00:00:00:06")],
+            &[legacy_net, private_net],
+            &fake,
+            false,
+            Path::new("/no/policy"),
+        )
+        .await
+        .unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("legacy"), "{text}");
+        assert!(text.contains("private"), "{text}");
+        assert!(text.contains("rejected"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn default_release_path_logs_and_does_not_fail_the_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let leases = runtime_path(&hosts, "leases");
+        tokio::fs::write(
+            &leases,
+            lease_row("02:fc:00:00:00:0a", "10.0.0.5", "01:02:fc:00:00:00:0a"),
+        )
+        .await
+        .unwrap();
+        let network = sample_network(1, "10.0.0.1", 24);
+        let fake = Fake::new(|program, _args| {
+            assert_eq!(program, "dhcp_release");
+            Ok(capture(false, "", ""))
+        });
+        release_stale_leases_with(
+            &fake,
+            &hosts,
+            &[],
+            std::slice::from_ref(&network),
+            NativeRetirement {
+                enabled: false,
+                daemon_gone: true,
+                bus_step: Duration::ZERO,
+            },
+        )
+        .await
+        .unwrap();
+        let reports = fake.reports();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].0, ReportLevel::Error);
+        assert_eq!(
+            reports[0].1,
+            "dhcp_release 10.0.0.5 02:fc:00:00:00:0a exited with exit status: 1"
+        );
+        assert_eq!(fake.calls()[0].1[0], network.bridge_name());
+        assert_eq!(fake.calls()[0].1[3], "01:02:fc:00:00:00:0a");
+        assert!(fake.calls().iter().all(|(program, _)| program != "busctl"));
     }
 }

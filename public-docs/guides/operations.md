@@ -111,10 +111,20 @@ RuntimeDirectoryPreserve=restart
 Apply with `sudo systemctl daemon-reload` and restart only the helper during
 the maintenance window. Inspect helper logs and the resolver bus names after
 the next network reconciliation. Only root may own or call the dedicated
-private and legacy resolver names. The helper refuses address-only deletion
-if the address is already reserved, and reports failed retirement rather
-than claiming success. Retire a conflicting replacement through the normal
-VM lifecycle and retry reconciliation; do not edit active lease files.
+private and legacy resolver names. The helper does not delete a lease by
+address when that address is already reserved for a different MAC; it falls
+back to DHCPRELEASE for the previous client. A failure of that fallback is
+logged and does not fail reconciliation, so a VM start is not blocked.
+Other retirement failures are logged after reservations are written, retried
+on the next reconciliation, and do not fail VM start. A failure in one pool
+does not skip the other pool. If `dnsmasq --version` has no D-Bus support or
+lists `no-DBus`, or the system bus policy does not allow the resolver name,
+the helper omits `enable-dbus` and keeps DHCPRELEASE, so a running DHCP/DNS
+daemon is not replaced by one that exits immediately. Before
+`DeleteDhcpLease` it waits for a replaced daemon to exit and confirms the
+new process owns the bus name; otherwise it uses DHCPRELEASE. Lease-file
+reads have to agree twice in a row, so a rewrite in progress is not treated
+as a successful retirement. Do not edit active lease files.
 
 To roll back, remove only the drop-in settings added for this feature,
 reload systemd and restart the helper with the feature disabled. After the
