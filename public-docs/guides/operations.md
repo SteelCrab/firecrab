@@ -127,9 +127,11 @@ the helper omits `enable-dbus` and keeps DHCPRELEASE, so a running DHCP/DNS
 daemon is not replaced by one that exits immediately. The ownership check
 reads `/etc/dbus-1/system.conf`, or `/usr/share/dbus-1/system.conf` when the
 `/etc` file is absent, and the `<include>` and `<includedir>` entries in
-that file, in the order dbus-daemon loads them. A later rule wins, including
-a deny in `/etc/dbus-1/system-local.conf`. If that configuration is missing,
-unreadable, or not valid, `enable-dbus` is left out. If a D-Bus-enabled
+that file, in the order dbus-daemon loads them. Within one class a later
+rule wins, including a deny in `/etc/dbus-1/system-local.conf`. Classes apply
+as `context="default"`, then `user`/`group`, then `context="mandatory"`. If
+that configuration is missing, unreadable, or not valid, `enable-dbus` is
+left out. If a D-Bus-enabled
 resolver exits during startup, the helper restores the non-D-Bus configuration
 and starts the resolver without D-Bus so DHCP and DNS keep working. Before
 `DeleteDhcpLease` it waits for a replaced daemon to exit and confirms the
@@ -148,8 +150,12 @@ files, when the helper stops. Leave the drop-in as:
 RuntimeDirectoryPreserve=restart
 ```
 
-Reload systemd and restart the helper. After the D-Bus-enabled resolver has
-stopped, remove the policy installed above and reload the bus configuration.
+Reload systemd and restart the helper, then run `POST /api/network/reconcile`
+before removing the policy or reloading the bus. Restarting the helper stops
+its dnsmasq children, and the helper does not start dnsmasq on startup, so
+live VMs have no DNS or DHCP until that reconcile runs. After the
+D-Bus-enabled resolver has stopped, remove the policy installed above and
+reload the bus configuration.
 Remove any remaining operator-installed policy and drop-in when uninstalling;
 the installer does not manage those active files.
 

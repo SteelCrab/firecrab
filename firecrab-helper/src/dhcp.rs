@@ -194,6 +194,11 @@ trait HostOps: Send + Sync {
             ))
         }
     }
+
+    /// Host SELinux state. `if_selinux_enabled="yes"` bus includes are
+    /// followed only when this is true. `selinux_root_relative="yes"`
+    /// fragments are context maps and are never followed.
+    fn selinux_enabled(&self) -> bool;
 }
 
 /// Real processes and the real filesystem.
@@ -268,6 +273,10 @@ impl HostOps for SystemPlatform {
         }
         paths.sort();
         Ok(paths)
+    }
+
+    fn selinux_enabled(&self) -> bool {
+        Path::new("/sys/fs/selinux/enforce").exists()
     }
 }
 
@@ -503,29 +512,38 @@ async fn release_stale_leases(
     micro_networks: &[MicroNetworkSpec],
 ) -> Result<(), DhcpError> {
     let system = SystemPlatform;
+    let opted_in = dhcp_control_enabled();
     release_stale_leases_with(
         &system,
         hosts_path,
         current,
         micro_networks,
-        retirement_limits(dhcp_control_enabled(), true),
+        retirement_limits(opted_in, opted_in, true),
     )
     .await
 }
 
-/// Resolver-native retirement for one sync. `daemon_gone` is false when a
-/// replaced dnsmasq may still own the bus name; DeleteDhcpLease is then refused.
+/// Resolver-native retirement for one sync.
+///
+/// `native_delete` is whether `DeleteDhcpLease` may run. `bounded` is whether
+/// the operator opted in. Opt-in caps probes and `dhcp_release` with
+/// [`RetirementClock`] even when preflight failed and deletion stays off.
+/// The default path leaves `bounded` false so `dhcp_release` has no deadline.
+/// `daemon_gone` is false when a replaced dnsmasq may still own the bus name;
+/// `DeleteDhcpLease` is then refused.
 struct NativeRetirement {
-    enabled: bool,
+    native_delete: bool,
+    bounded: bool,
     daemon_gone: bool,
     bus_step: Duration,
     /// Wall-clock bound for probes, deletion, and DHCPRELEASE together.
     budget: Duration,
 }
 
-fn retirement_limits(enabled: bool, daemon_gone: bool) -> NativeRetirement {
+fn retirement_limits(native_delete: bool, bounded: bool, daemon_gone: bool) -> NativeRetirement {
     NativeRetirement {
-        enabled,
+        native_delete,
+        bounded,
         daemon_gone,
         bus_step: BUS_READY_STEP,
         budget: RETIREMENT_BUDGET,
@@ -539,12 +557,13 @@ async fn release_stale_leases_with<P: HostOps + ?Sized>(
     micro_networks: &[MicroNetworkSpec],
     native: NativeRetirement,
 ) -> Result<(), DhcpError> {
-    // The default DHCPRELEASE path has no deadline. The bound exists so an
-    // opted-in probe cannot consume the API's helper timeout.
+    // The default DHCPRELEASE path has no deadline. Opt-in retirement is
+    // bounded even when DeleteDhcpLease is unavailable, so a hung
+    // dhcp_release cannot consume the API's helper timeout.
     let clock = native
-        .enabled
+        .bounded
         .then(|| RetirementClock::budget(native.budget));
-    let (active, lease_text) = if native.enabled {
+    let (active, lease_text) = if native.bounded {
         let path = runtime_path(hosts_path, "leases");
         let text = read_until_stable(ops, &path, LEASE_READ_ATTEMPTS, LEASE_READ_PAUSE).await?;
         (parse_lease_file(&text), Some(text))
@@ -561,12 +580,12 @@ async fn release_stale_leases_with<P: HostOps + ?Sized>(
         micro_networks,
         lease_text: lease_text.as_deref(),
         native_ready,
-        native: native.enabled,
+        bounded: native.bounded,
         clock: clock.as_ref(),
     };
     let mut failures = Vec::new();
     for (ip, mac) in stale {
-        if ctx.native && ctx.clock.is_some_and(RetirementClock::expired) {
+        if ctx.bounded && ctx.clock.is_some_and(RetirementClock::expired) {
             failures.push(DhcpError::StaleLease {
                 ip,
                 reason:
@@ -588,7 +607,8 @@ struct Retire<'a> {
     micro_networks: &'a [MicroNetworkSpec],
     lease_text: Option<&'a str>,
     native_ready: bool,
-    native: bool,
+    /// Opt-in bound. False on the default path, which stays unbounded.
+    bounded: bool,
     clock: Option<&'a RetirementClock>,
 }
 
@@ -667,9 +687,10 @@ async fn retire_one<P: HostOps + ?Sized>(
         }
         return Ok(());
     }
-    // The default path stays unbounded. The native fallback must finish
+    // The default path stays unbounded. Opt-in retirement, including a
+    // preflight failure that never calls DeleteDhcpLease, must finish
     // inside the time still left in this pool's retirement budget.
-    let bound = if ctx.native {
+    let bound = if ctx.bounded {
         let remaining = ctx
             .clock
             .map(RetirementClock::remaining)
@@ -705,7 +726,7 @@ async fn retire_one<P: HostOps + ?Sized>(
                 reason: format!("dhcp_release timed out and was killed: {detail}"),
             });
         }
-        report_release_failure(ops, ip, mac, &failure, ctx.native);
+        report_release_failure(ops, ip, mac, &failure, ctx.bounded);
     }
     Ok(())
 }
@@ -887,7 +908,7 @@ async fn native_delete_ready<P: HostOps + ?Sized>(
     native: &NativeRetirement,
     clock: Option<&RetirementClock>,
 ) -> bool {
-    if !native.enabled {
+    if !native.native_delete {
         return false;
     }
     let deletable = stale
@@ -1365,8 +1386,11 @@ fn log_retirement<P: HostOps + ?Sized>(ops: &P, result: Result<(), DhcpError>) {
 /// host can actually run it. A missing D-Bus build, a policy that does not
 /// allow the name, or a policy set that cannot be read leaves `enable-dbus`
 /// out so the running daemon is not replaced by one that exits immediately.
-/// One file's text is not the active policy: comments are ignored, and a
-/// later loaded file can deny a name an earlier file allows.
+/// One file's text is not the active policy: comments are ignored, and
+/// dbus-daemon's classes apply across every loaded file. Within
+/// `context="default"`, then root `user`/`group` policy, then
+/// `context="mandatory"`, a later rule overrides an earlier one. A higher
+/// class wins even when it appears first.
 async fn effective_native<P: HostOps + ?Sized>(
     ops: &P,
     requested: bool,
@@ -1412,12 +1436,12 @@ async fn resolver_native_support<P: HostOps + ?Sized>(
 }
 
 /// The main system bus config with `<include>` and `<includedir>` expanded in
-/// the order dbus-daemon applies them, then the explicit policy if that walk
-/// did not already load it. A missing or unreadable main config, a broken
-/// include, or a required include that cannot be read means ownership cannot
-/// be established. `ignore_missing="yes"` skips an absent file or directory.
-/// The explicit policy is not appended again when the walk already loaded it,
-/// so a later deny (for example in `system-local.conf`) still wins.
+/// the order dbus-daemon applies them. Only documents that walk reaches are
+/// evaluated. `policy_path` has to be one of those files: an unread copy is
+/// not appended and cannot grant ownership. A missing or unreadable main
+/// config, a broken include, or a required include that cannot be read means
+/// ownership cannot be established. `ignore_missing="yes"` skips an absent
+/// file or directory.
 async fn load_bus_policies<P: HostOps + ?Sized>(
     ops: &P,
     policy_path: &Path,
@@ -1426,18 +1450,17 @@ async fn load_bus_policies<P: HostOps + ?Sized>(
     let (path, text) = read_main_system_conf(ops, name).await?;
     let mut walk = BusIncludeWalk::default();
     let expanded = expand_known(ops, &path, &text, name, 0, &mut walk).await?;
-    let mut documents = vec![expanded];
     let policy_path = normalize_logical(policy_path);
     if !walk.loaded.iter().any(|loaded| loaded == &policy_path) {
-        let text = ops.read_to_string(&policy_path).await.map_err(|error| {
-            format!(
-                "bus policy {} cannot be read: {error}",
+        return Err(ownership_unestablished(
+            name,
+            &format!(
+                "policy file {} is not loaded by the bus configuration",
                 policy_path.display()
-            )
-        })?;
-        documents.push(text);
+            ),
+        ));
     }
-    Ok(documents)
+    Ok(vec![expanded])
 }
 
 fn ownership_unestablished(name: &str, detail: &str) -> String {
@@ -1464,8 +1487,10 @@ struct BusIncludeSpan {
     end: usize,
     kind: BusIncludeKind,
     ignore_missing: bool,
-    /// `if_selinux_enabled="yes"` is not followed. Those fragments map
-    /// SELinux contexts; this helper does not query the host SELinux state.
+    /// Skipped include. `selinux_root_relative="yes"` always matches: those
+    /// paths are relative to the SELinux policy root and map contexts, not
+    /// bus policy. Other `if_selinux_enabled="yes"` includes are skipped
+    /// only while SELinux is disabled.
     skip: bool,
     target: String,
 }
@@ -1598,7 +1623,7 @@ async fn splice_bus_includes<P: HostOps + ?Sized>(
 ) -> Result<String, String> {
     let mut out = String::new();
     let mut cursor = 0;
-    while let Some(found) = next_bus_include(&text[cursor..]) {
+    while let Some(found) = next_bus_include(&text[cursor..], ops.selinux_enabled()) {
         let span = found.map_err(|detail| {
             ownership_unestablished(
                 name,
@@ -1627,7 +1652,7 @@ async fn splice_bus_includes<P: HostOps + ?Sized>(
     Ok(out)
 }
 
-fn next_bus_include(text: &str) -> Option<Result<BusIncludeSpan, String>> {
+fn next_bus_include(text: &str, selinux_enabled: bool) -> Option<Result<BusIncludeSpan, String>> {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
@@ -1653,8 +1678,14 @@ fn next_bus_include(text: &str) -> Option<Result<BusIncludeSpan, String>> {
         let attrs = raw_inside.trim().trim_end_matches('/').trim();
         let ignore_missing = xml_attr(attrs, "ignore_missing")
             .is_some_and(|value| value.eq_ignore_ascii_case("yes"));
-        let skip = xml_attr(attrs, "if_selinux_enabled")
+        let selinux_only = xml_attr(attrs, "if_selinux_enabled")
             .is_some_and(|value| value.eq_ignore_ascii_case("yes"));
+        let selinux_root_relative = xml_attr(attrs, "selinux_root_relative")
+            .is_some_and(|value| value.eq_ignore_ascii_case("yes"));
+        // Policy-root fragments map SELinux contexts. They are not bus rules
+        // on a host with SELinux enabled. Other SELinux-gated includes are
+        // ordinary bus config and are followed only then.
+        let skip = selinux_root_relative || (selinux_only && !selinux_enabled);
         let content_at = index + 1 + name.len() + gt + 1;
         if self_closing {
             if skip {
@@ -1760,27 +1791,63 @@ fn dnsmasq_dbus_compiled(version_text: &str) -> bool {
     enabled
 }
 
+/// dbus-daemon applies `context="default"` first, then user/group policy,
+/// then `context="mandatory"`. A higher class wins even when it appears
+/// earlier in the files. Within one class, a later rule overrides an earlier
+/// one. No matching rule means the name is not allowed.
 fn policies_allow_ownership(documents: &[String], name: &str) -> bool {
-    let mut allowed = false;
+    let mut decisions = OwnDecisions::default();
     for document in documents {
-        if let Some(decision) = last_root_own_rule(&strip_xml_comments(document), name) {
-            allowed = decision;
-        }
+        collect_own_rules(&strip_xml_comments(document), name, &mut decisions);
     }
-    allowed
+    decisions.resolve()
 }
 
-/// Root may own `name` when the last applicable rule says so.
+/// Root may own `name` under dbus-daemon's policy classes.
 ///
-/// Rules before the first `<policy>` element count, which is how a single
-/// allow line is read. After that, only `context="default"`,
-/// `context="mandatory"`, and `user="root"` blocks apply. A later deny wins.
-/// `own="*"` is not treated as a decision about this name: a wildcard in an
-/// unrelated file must not hide a specific allow, and a startup that still
-/// exits is restored without D-Bus.
+/// Rules before the first `<policy>` element count as user policy, which is
+/// how a single allow line is read. After that, `context="default"`,
+/// `context="mandatory"`, and root `user`/`group` blocks apply (`root` or
+/// `0`). Within a class the later rule wins. `own="*"` is not a decision
+/// about this name: a wildcard in an unrelated file must not hide a specific
+/// allow, and a startup that still exits is restored without D-Bus.
 #[cfg(test)]
 fn bus_ownership_permitted(policy: &str, name: &str) -> bool {
-    last_root_own_rule(&strip_xml_comments(policy), name).unwrap_or(false)
+    let mut decisions = OwnDecisions::default();
+    collect_own_rules(&strip_xml_comments(policy), name, &mut decisions);
+    decisions.resolve()
+}
+
+#[derive(Clone, Copy)]
+enum OwnTier {
+    Default,
+    User,
+    Mandatory,
+}
+
+#[derive(Default)]
+struct OwnDecisions {
+    default: Option<bool>,
+    user: Option<bool>,
+    mandatory: Option<bool>,
+}
+
+impl OwnDecisions {
+    fn set(&mut self, tier: OwnTier, allow: bool) {
+        let slot = match tier {
+            OwnTier::Default => &mut self.default,
+            OwnTier::User => &mut self.user,
+            OwnTier::Mandatory => &mut self.mandatory,
+        };
+        *slot = Some(allow);
+    }
+
+    fn resolve(self) -> bool {
+        self.mandatory
+            .or(self.user)
+            .or(self.default)
+            .unwrap_or(false)
+    }
 }
 
 fn strip_xml_comments(input: &str) -> String {
@@ -1799,9 +1866,10 @@ fn strip_xml_comments(input: &str) -> String {
     out
 }
 
-fn last_root_own_rule(document: &str, name: &str) -> Option<bool> {
-    let mut applies = true;
-    let mut decision = None;
+fn collect_own_rules(document: &str, name: &str, decisions: &mut OwnDecisions) {
+    // Text before the first `<policy>` is user policy, matching a snippet
+    // that is only an allow or deny line.
+    let mut tier = Some(OwnTier::User);
     for raw in document.split('<').skip(1) {
         let Some((tag, _)) = raw.split_once('>') else {
             continue;
@@ -1815,12 +1883,15 @@ fn last_root_own_rule(document: &str, name: &str) -> Option<bool> {
         let name_end = body.find(char::is_whitespace).unwrap_or(body.len());
         let element = &body[..name_end];
         if element.eq_ignore_ascii_case("policy") {
-            applies = !closing && policy_applies_to_root(body);
+            tier = if closing { None } else { policy_tier(body) };
             continue;
         }
-        if closing || !applies {
+        if closing {
             continue;
         }
+        let Some(tier) = tier else {
+            continue;
+        };
         let allow = if element.eq_ignore_ascii_case("allow") {
             true
         } else if element.eq_ignore_ascii_case("deny") {
@@ -1829,28 +1900,40 @@ fn last_root_own_rule(document: &str, name: &str) -> Option<bool> {
             continue;
         };
         if xml_attr(body, "own").is_some_and(|owned| owned == name) {
-            decision = Some(allow);
+            decisions.set(tier, allow);
         }
     }
-    decision
 }
 
-fn policy_applies_to_root(tag: &str) -> bool {
-    if let Some(user) = xml_attr(tag, "user") {
-        if !user.eq_ignore_ascii_case("root") {
-            return false;
-        }
-    } else if xml_attr(tag, "group").is_some() {
-        return false;
-    }
+/// Class of one `<policy>` element for the root helper, if it applies at all.
+fn policy_tier(tag: &str) -> Option<OwnTier> {
     if let Some(at_console) = xml_attr(tag, "at_console")
         && !at_console.eq_ignore_ascii_case("false")
     {
-        return false;
+        return None;
     }
     if let Some(context) = xml_attr(tag, "context") {
-        return context.eq_ignore_ascii_case("default")
-            || context.eq_ignore_ascii_case("mandatory");
+        if !policy_matches_root(tag) {
+            return None;
+        }
+        return if context.eq_ignore_ascii_case("default") {
+            Some(OwnTier::Default)
+        } else if context.eq_ignore_ascii_case("mandatory") {
+            Some(OwnTier::Mandatory)
+        } else {
+            None
+        };
+    }
+    policy_matches_root(tag).then_some(OwnTier::User)
+}
+
+/// `user`/`group` of `root` or `0`, or a policy that names neither.
+fn policy_matches_root(tag: &str) -> bool {
+    if let Some(user) = xml_attr(tag, "user") {
+        return user.eq_ignore_ascii_case("root") || user == "0";
+    }
+    if let Some(group) = xml_attr(tag, "group") {
+        return group.eq_ignore_ascii_case("root") || group == "0";
     }
     true
 }
@@ -1971,8 +2054,9 @@ async fn sync_pool_with<P: HostOps + ?Sized>(
             }
         }
         state.applied_revision = Some(state.applied_revision.unwrap_or(0).max(revision));
-        // Same gate as before: an unchanged snapshot does not release unless
-        // the operator opted in. Unsupported hosts still release, via DHCPRELEASE.
+        // An unchanged snapshot releases only when the operator opted in.
+        // Preflight failure leaves DeleteDhcpLease off, but the opt-in
+        // budget still bounds DHCPRELEASE.
         if native_requested {
             let serving_native = enable_dbus && !state.dbus_start_failed;
             let daemon_gone = native_daemon_gone(&mut state, ops, serving_native).await;
@@ -1983,7 +2067,7 @@ async fn sync_pool_with<P: HostOps + ?Sized>(
                     hosts_path,
                     &leases,
                     micro_networks,
-                    retirement_limits(serving_native, daemon_gone),
+                    retirement_limits(serving_native, true, daemon_gone),
                 )
                 .await,
             );
@@ -2069,7 +2153,7 @@ async fn sync_pool_with<P: HostOps + ?Sized>(
             hosts_path,
             &leases,
             micro_networks,
-            retirement_limits(serving_native, daemon_gone),
+            retirement_limits(serving_native, native_requested, daemon_gone),
         )
         .await,
     );
@@ -2611,7 +2695,9 @@ async fn spawn_for_recovery<P: HostOps + ?Sized>(
 /// Starts dnsmasq. When `enable_dbus` is set and the process exits during
 /// startup, the non-D-Bus configuration is written back and the resolver is
 /// started without D-Bus so DHCP and DNS keep working. The flag is latched
-/// so the next sync does not replace that restored daemon.
+/// only after that restored resolver is running. A bind failure or an
+/// orphan that also exits is not recorded as a D-Bus failure, so a later
+/// sync can try the native configuration again.
 async fn spawn_resolver<P: HostOps + ?Sized>(
     ops: &P,
     hosts_path: &Path,
@@ -2619,22 +2705,28 @@ async fn spawn_resolver<P: HostOps + ?Sized>(
     dbus_start_failed: &mut bool,
     enable_dbus: bool,
 ) -> Result<Child, DhcpError> {
-    if enable_dbus {
-        match spawn_dnsmasq_once(ops, hosts_path, micro_networks, true).await {
-            Ok(child) => return Ok(child),
-            Err(DhcpError::Exited(status)) => {
-                *dbus_start_failed = true;
-                ops.report(
-                    ReportLevel::Warn,
-                    &format!(
-                        "D-Bus resolver exited during startup ({status}); restoring non-D-Bus configuration so DHCP and DNS keep working"
-                    ),
-                );
-            }
-            Err(error) => return Err(error),
-        }
+    if !enable_dbus {
+        return spawn_dnsmasq_once(ops, hosts_path, micro_networks, false).await;
     }
-    spawn_dnsmasq_once(ops, hosts_path, micro_networks, false).await
+    match spawn_dnsmasq_once(ops, hosts_path, micro_networks, true).await {
+        Ok(child) => Ok(child),
+        Err(DhcpError::Exited(status)) => {
+            ops.report(
+                ReportLevel::Warn,
+                &format!(
+                    "D-Bus resolver exited during startup ({status}); restoring non-D-Bus configuration so DHCP and DNS keep working"
+                ),
+            );
+            match spawn_dnsmasq_once(ops, hosts_path, micro_networks, false).await {
+                Ok(child) => {
+                    *dbus_start_failed = true;
+                    Ok(child)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Starts dnsmasq bound to the live hosts file, in the foreground so this
@@ -3604,6 +3696,8 @@ mod tests {
 
     struct Fake {
         program: String,
+        /// `if_selinux_enabled="yes"` includes are followed only when set.
+        selinux: bool,
         inner: Mutex<FakeState>,
     }
 
@@ -3613,6 +3707,7 @@ mod tests {
         ) -> Self {
             Self {
                 program: "/bin/false".to_owned(),
+                selinux: false,
                 inner: Mutex::new(FakeState {
                     handler: Box::new(handler),
                     reads: HashMap::new(),
@@ -3707,6 +3802,10 @@ mod tests {
             self.program.clone()
         }
 
+        fn selinux_enabled(&self) -> bool {
+            self.selinux
+        }
+
         async fn list_files(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
             match self.inner.lock().unwrap().dirs.get(directory) {
                 Some(Ok(files)) => Ok(files.clone()),
@@ -3796,7 +3895,8 @@ mod tests {
 
     fn native_on() -> NativeRetirement {
         NativeRetirement {
-            enabled: true,
+            native_delete: true,
+            bounded: true,
             daemon_gone: true,
             bus_step: Duration::ZERO,
             // Large enough that instant fakes still exercise every probe.
@@ -4209,7 +4309,8 @@ mod tests {
             &[],
             &[],
             NativeRetirement {
-                enabled: true,
+                native_delete: true,
+                bounded: true,
                 daemon_gone: false,
                 bus_step: Duration::ZERO,
                 budget: Duration::from_secs(30),
@@ -4531,7 +4632,8 @@ mod tests {
             &[],
             std::slice::from_ref(&network),
             NativeRetirement {
-                enabled: false,
+                native_delete: false,
+                bounded: false,
                 daemon_gone: true,
                 bus_step: Duration::ZERO,
                 budget: Duration::from_secs(30),
@@ -4683,7 +4785,8 @@ mod tests {
             &[],
             &[],
             NativeRetirement {
-                enabled: true,
+                native_delete: true,
+                bounded: true,
                 daemon_gone: true,
                 bus_step: Duration::ZERO,
                 budget: RETIREMENT_BUDGET,
@@ -4734,7 +4837,8 @@ mod tests {
             &[],
             &[],
             NativeRetirement {
-                enabled: true,
+                native_delete: true,
+                bounded: true,
                 daemon_gone: true,
                 bus_step: Duration::from_millis(20),
                 budget,
@@ -4830,6 +4934,119 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn opt_in_bounds_release_when_preflight_fails_and_default_stays_unbounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let actor = isolated_actor(&dir);
+        let network = sample_network(1, "172.30.0.1", 24);
+        let current = [lease(6, "172.30.0.6", "02:fc:00:00:00:06")];
+        seed_running(&actor.legacy, std::slice::from_ref(&network), false).await;
+        write_atomic_candidate(&actor.legacy.hosts_path, &render_hosts_file(&current))
+            .await
+            .unwrap();
+        write_atomic_candidate(&service_hosts_path(&actor.legacy.hosts_path), "")
+            .await
+            .unwrap();
+        {
+            let mut state = actor.legacy.state.lock().await;
+            state.applied_revision = Some(3);
+            state.applied_leases = current.to_vec();
+        }
+        let row = lease_row("02:fc:00:00:00:05", "172.30.0.5", "*");
+        let fake = Fake::new(|program, args| {
+            if program == "dnsmasq" && args.iter().any(|arg| arg == "--version") {
+                return Ok(capture(
+                    true,
+                    "",
+                    "Compile time options: IPv6 GNU-getopt no-DBus no-UBus\n",
+                ));
+            }
+            if program == "dhcp_release" {
+                panic!("opt-in retirement must bound dhcp_release when preflight fails");
+            }
+            panic!("unexpected {program} {args:?}");
+        });
+        fake.stub_sticky(&runtime_path(&actor.legacy.hosts_path, "leases"), &row);
+        fake.hang_dhcp_release();
+        let started = std::time::Instant::now();
+        sync_pool_with(
+            &actor.legacy,
+            3,
+            &current,
+            std::slice::from_ref(&network),
+            &fake,
+            true,
+            Path::new("/etc/dbus-1/system.d/firecrab-dhcp-control.conf"),
+        )
+        .await
+        .unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < RETIREMENT_BUDGET + Duration::from_secs(2),
+            "{elapsed:?}"
+        );
+        let timeout = fake
+            .last_timeout()
+            .expect("opt-in dhcp_release stays bounded when DeleteDhcpLease is off");
+        assert!(timeout <= RETIREMENT_BUDGET && timeout > Duration::from_millis(100));
+        assert!(
+            fake.calls()
+                .iter()
+                .all(|(_, args)| !args.iter().any(|arg| arg == "DeleteDhcpLease"))
+        );
+        assert!(fake.reports().iter().any(|(level, message)| {
+            *level == ReportLevel::Warn
+                && message.contains("failed to retire DHCP lease")
+                && message.contains("timed out")
+                && message.contains("does not block VM start")
+        }));
+        let mut child = actor.legacy.state.lock().await.child.take().unwrap();
+        child.kill().await.unwrap();
+
+        let script = dir.path().join("resolver");
+        write_resolver_script(&script, false);
+        let plain = isolated_actor(&dir);
+        let mut unbounded = Fake::new(|program, args| {
+            if program == "dnsmasq" && args.iter().any(|arg| arg == "--test") {
+                return Ok(capture(true, "", ""));
+            }
+            if program == "dhcp_release" {
+                return Ok(capture(true, "", ""));
+            }
+            panic!("unexpected {program} {args:?}");
+        });
+        unbounded.program = script.to_string_lossy().into_owned();
+        unbounded.hang_dhcp_release();
+        let leases = runtime_path(&plain.legacy.hosts_path, "leases");
+        tokio::fs::write(&leases, &row).await.unwrap();
+        unbounded.stub_sticky(&leases, &row);
+        let started = std::time::Instant::now();
+        sync_pool_with(
+            &plain.legacy,
+            1,
+            &current,
+            std::slice::from_ref(&network),
+            &unbounded,
+            false,
+            Path::new("/no/policy"),
+        )
+        .await
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the default dhcp_release path must not wait on the retirement budget"
+        );
+        assert!(unbounded.last_timeout().is_none());
+        assert!(
+            unbounded
+                .calls()
+                .iter()
+                .any(|(program, _)| program == "dhcp_release")
+        );
+        let mut child = plain.legacy.state.lock().await.child.take().unwrap();
+        child.kill().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn exhausted_retirement_budget_skips_dhcp_release() {
         let dir = tempfile::tempdir().unwrap();
         let hosts = dir.path().join("dnsmasq-hosts.conf");
@@ -4842,7 +5059,8 @@ mod tests {
             &[lease(2, "10.0.0.5", "02:fc:00:00:00:0b")],
             &[],
             NativeRetirement {
-                enabled: true,
+                native_delete: true,
+                bounded: true,
                 daemon_gone: true,
                 bus_step: Duration::ZERO,
                 budget: Duration::ZERO,
@@ -4949,6 +5167,69 @@ mod tests {
             shipped,
             "uk.org.thekelleys.dnsmasq.firecrab_private"
         ));
+    }
+
+    #[test]
+    fn ownership_follows_dbus_policy_precedence_across_documents() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let mandatory_deny =
+            format!("<policy context=\"mandatory\"><deny own=\"{name}\"/></policy>\n");
+        let user_allow = root_own(true, name);
+        let user_deny = root_own(false, name);
+        let default_deny = format!("<policy context=\"default\"><deny own=\"{name}\"/></policy>\n");
+        let default_allow =
+            format!("<policy context=\"default\"><allow own=\"{name}\"/></policy>\n");
+
+        assert!(
+            !policies_allow_ownership(&[mandatory_deny.clone(), user_allow.clone()], name),
+            "a mandatory deny in an earlier document beats a later user allow"
+        );
+        assert!(
+            policies_allow_ownership(&[user_allow.clone(), default_deny.clone()], name),
+            "a later default deny does not beat an earlier user allow"
+        );
+        assert!(
+            !policies_allow_ownership(&[user_allow.clone(), user_deny.clone()], name),
+            "within the user class a later deny still wins"
+        );
+        assert!(
+            policies_allow_ownership(&[user_deny, user_allow], name),
+            "within the user class a later allow still wins"
+        );
+        assert!(
+            policies_allow_ownership(&[default_deny.clone(), default_allow], name),
+            "within the default class a later allow still wins"
+        );
+        assert!(
+            policies_allow_ownership(
+                &[
+                    default_deny.clone(),
+                    format!("<policy user=\"0\"><allow own=\"{name}\"/></policy>\n"),
+                ],
+                name
+            ),
+            "user=\"0\" is root's user class and beats default"
+        );
+        assert!(
+            policies_allow_ownership(
+                &[
+                    default_deny.clone(),
+                    format!("<policy group=\"root\"><allow own=\"{name}\"/></policy>\n"),
+                ],
+                name
+            ),
+            "group=\"root\" is the user class and beats a later-or-earlier default deny"
+        );
+        assert!(
+            !policies_allow_ownership(
+                &[
+                    format!("<policy group=\"0\"><allow own=\"{name}\"/></policy>\n"),
+                    mandatory_deny,
+                ],
+                name
+            ),
+            "mandatory deny beats group=\"0\" even when the group rule is earlier"
+        );
     }
 
     #[tokio::test]
@@ -5241,8 +5522,82 @@ mod tests {
                 root_own(true, name)
             ),
         );
-        // Passing the main file avoids appending a second policy after the allow.
+        // The main file is loaded by the walk, so it is the policy under test.
         assert!(effective_native(&fake, true, hosts, Path::new(SYSTEM_BUS_CONF)).await);
+    }
+
+    #[tokio::test]
+    async fn unloaded_policy_allow_cannot_grant_preflight_approval() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let policy = Path::new("/etc/dbus-1/system.d/firecrab-dhcp-control.conf");
+        let fake = Fake::new(|_program, _args| Ok(dbus_banner()));
+        fake.stub_sticky(Path::new(SYSTEM_BUS_CONF), "<busconfig></busconfig>\n");
+        fake.stub_sticky(policy, &root_own(true, name));
+        assert!(!effective_native(&fake, true, hosts, policy).await);
+        assert!(reports_contain(
+            &fake,
+            "is not loaded by the bus configuration"
+        ));
+    }
+
+    #[tokio::test]
+    async fn selinux_includes_follow_the_host_and_skip_policy_root_fragments() {
+        let name = dhcp_bus_name(Path::new("dnsmasq-hosts.conf"));
+        let hosts = Path::new("/tmp/dnsmasq-hosts.conf");
+        let allow = Path::new("/etc/dbus-1/selinux-allow.conf");
+        let gated = format!(
+            "<busconfig><include if_selinux_enabled=\"yes\">{}</include></busconfig>\n",
+            allow.display()
+        );
+
+        let disabled = Fake::new(|_program, _args| Ok(dbus_banner()));
+        assert!(!disabled.selinux_enabled());
+        disabled.stub_sticky(Path::new(SYSTEM_BUS_CONF), &gated);
+        disabled.stub_sticky(allow, &root_own(true, name));
+        assert!(!effective_native(&disabled, true, hosts, Path::new(SYSTEM_BUS_CONF)).await);
+        assert!(reports_contain(&disabled, "does not allow owning"));
+
+        let mut enabled = Fake::new(|_program, _args| Ok(dbus_banner()));
+        enabled.selinux = true;
+        enabled.stub_sticky(Path::new(SYSTEM_BUS_CONF), &gated);
+        enabled.stub_sticky(allow, &root_own(true, name));
+        assert!(effective_native(&enabled, true, hosts, Path::new(SYSTEM_BUS_CONF)).await);
+
+        let directory = Path::new("/etc/dbus-1/selinux.d");
+        let fragment = directory.join("allow.conf");
+        let mut from_dir = Fake::new(|_program, _args| Ok(dbus_banner()));
+        from_dir.selinux = true;
+        from_dir.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            "<busconfig><includedir if_selinux_enabled=\"yes\">/etc/dbus-1/selinux.d</includedir></busconfig>\n",
+        );
+        from_dir.stub_dir(directory, vec![fragment.clone()]);
+        from_dir.stub_sticky(&fragment, &root_own(true, name));
+        assert!(effective_native(&from_dir, true, hosts, &fragment).await);
+
+        let mut rooted = Fake::new(|_program, _args| Ok(dbus_banner()));
+        rooted.selinux = true;
+        rooted.stub_sticky(
+            Path::new(SYSTEM_BUS_CONF),
+            &format!(
+                "<busconfig>\n{}\
+                 <include if_selinux_enabled=\"yes\" selinux_root_relative=\"yes\">contexts/dbus_contexts</include>\n\
+                 </busconfig>\n",
+                root_own(true, name)
+            ),
+        );
+        // A deny beside the bus config, or at the SELinux policy root, must
+        // not be read: this include is not a bus-policy fragment.
+        rooted.stub_sticky(
+            Path::new("/etc/dbus-1/contexts/dbus_contexts"),
+            &root_own(false, name),
+        );
+        rooted.stub_sticky(
+            Path::new("/etc/selinux/targeted/contexts/dbus_contexts"),
+            &root_own(false, name),
+        );
+        assert!(effective_native(&rooted, true, hosts, Path::new(SYSTEM_BUS_CONF)).await);
     }
 
     #[tokio::test]
@@ -5345,6 +5700,50 @@ mod tests {
         assert!(state.dbus_start_failed);
         let base = std::fs::read_to_string(base_config_path(&actor.legacy.hosts_path)).unwrap();
         assert!(!base.contains("enable-dbus"), "{base}");
+        assert!(guard.0.as_mut().unwrap().try_wait().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn dbus_start_failure_is_latched_only_after_the_fallback_stays_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = dir.path().join("dnsmasq-hosts.conf");
+        let network = sample_network(1, "172.30.0.1", 24);
+        let both = dir.path().join("both-fail");
+        std::fs::write(&both, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&both, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut fake = Fake::new(|program, args| panic!("unexpected {program} {args:?}"));
+        fake.program = both.to_string_lossy().into_owned();
+        let mut failed = false;
+        let error = spawn_resolver(
+            &fake,
+            &hosts,
+            std::slice::from_ref(&network),
+            &mut failed,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(&error, DhcpError::Exited(_)), "{error}");
+        assert!(
+            !failed,
+            "a failed non-D-Bus retry must not latch dbus_start_failed"
+        );
+
+        let script = dir.path().join("dbus-only-fails");
+        write_resolver_script(&script, true);
+        fake.program = script.to_string_lossy().into_owned();
+        let mut failed = false;
+        let child = spawn_resolver(
+            &fake,
+            &hosts,
+            std::slice::from_ref(&network),
+            &mut failed,
+            true,
+        )
+        .await
+        .unwrap();
+        let mut guard = StopChild(Some(child));
+        assert!(failed);
         assert!(guard.0.as_mut().unwrap().try_wait().unwrap().is_none());
     }
 
