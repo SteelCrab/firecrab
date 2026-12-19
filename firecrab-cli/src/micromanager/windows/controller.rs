@@ -133,7 +133,10 @@ pub fn install(home: &Path) -> Result<(), String> {
     // Stage immutable binaries: Windows cannot replace an executable that is running.
     let bytes = fs::read(exe).map_err(|e| e.to_string())?;
     use sha2::Digest;
-    let name = format!("controller-{:x}.exe", sha2::Sha256::digest(&bytes));
+    let name = format!(
+        "controller-{}.exe",
+        hex::encode(sha2::Sha256::digest(&bytes))
+    );
     let staged = home.join("runtime").join(name);
     if !staged.exists() {
         fs::write(&staged, bytes).map_err(|e| e.to_string())?;

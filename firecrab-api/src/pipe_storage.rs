@@ -7,7 +7,7 @@ use axum::{
 };
 use firecrab_api_types::{PipeStorageSpec, StorageCredentialRef, StorageObject, StorageObjectPage};
 use futures_util::StreamExt;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use reqwest::{Client, Response};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -280,8 +280,8 @@ fn signed_headers(
     let date = &timestamp[..8];
     let scope = format!("{date}/{}/s3/aws4_request", credentials.region);
     let to_sign = format!(
-        "AWS4-HMAC-SHA256\n{timestamp}\n{scope}\n{:x}",
-        Sha256::digest(canonical.as_bytes())
+        "AWS4-HMAC-SHA256\n{timestamp}\n{scope}\n{}",
+        hex::encode(Sha256::digest(canonical.as_bytes()))
     );
     let mut key = format!("AWS4{}", credentials.secret_access_key).into_bytes();
     for value in [date, &credentials.region, "s3", "aws4_request", &to_sign] {

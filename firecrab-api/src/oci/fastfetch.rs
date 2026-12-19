@@ -321,7 +321,7 @@ async fn download_archive(
         return Err(io_err("sync fastfetch archive", partial, source));
     }
     drop(file);
-    let actual = format!("{:x}", hasher.finalize());
+    let actual = hex::encode(hasher.finalize());
     if actual != expected_sha256 {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(FastfetchError::ArchiveDigest {

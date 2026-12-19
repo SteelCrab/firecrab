@@ -65,7 +65,7 @@ pub fn control_directory(runtime: &Path, settings: &Ssh) -> Option<PathBuf> {
 fn socket_directory(runtime: &Path) -> PathBuf {
     // Unix-domain sockets have a short path limit. Managed homes can be much
     // longer, so use a private, deterministic directory outside the VM share.
-    let hash = format!("{:x}", Sha256::digest(runtime.as_os_str().as_bytes()));
+    let hash = hex::encode(Sha256::digest(runtime.as_os_str().as_bytes()));
     Path::new("/private/tmp").join(format!("fc-ssh-{}", &hash[..16]))
 }
 

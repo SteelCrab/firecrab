@@ -558,7 +558,10 @@ async fn manifest_registry() -> (String, String) {
         }]
     }))
     .unwrap();
-    let digest = format!("sha256:{:x}", <sha2::Sha256 as sha2::Digest>::digest(&body));
+    let digest = format!(
+        "sha256:{}",
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&body))
+    );
     let app = axum::Router::new().route(
         "/v2/app/manifests/v1",
         axum::routing::get(move || {

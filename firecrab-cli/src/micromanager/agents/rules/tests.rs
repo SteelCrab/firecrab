@@ -29,7 +29,7 @@ fn ready() -> (tempfile::TempDir, Runtime) {
 }
 
 fn sha(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    hex::encode(Sha256::digest(text.as_bytes()))
 }
 
 fn replies(root: &Path, extra: Value) {

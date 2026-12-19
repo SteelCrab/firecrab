@@ -931,9 +931,23 @@ async fn source_digest(path: &Path) -> Result<Sha256Digest, ResolveError> {
                 "invalid cached source archive".to_owned(),
             ));
         }
+        // sha2 0.11 hashers no longer implement io::Write, so feed them directly.
         let mut hasher = Sha256::new();
-        let copied = io::copy(&mut file.take(SOURCE_MAX_BYTES + 1), &mut hasher)
-            .map_err(|source| cache_io("hash cached kernel source", path.clone(), source))?;
+        let mut source = file.take(SOURCE_MAX_BYTES + 1);
+        let mut buffer = [0; 64 * 1024];
+        let mut copied = 0u64;
+        loop {
+            let read = match source.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    return Err(cache_io("hash cached kernel source", path.clone(), error));
+                }
+            };
+            hasher.update(&buffer[..read]);
+            copied += read as u64;
+        }
         if copied > SOURCE_MAX_BYTES {
             return Err(download_failed(
                 &path.display().to_string(),
@@ -1274,7 +1288,8 @@ fn log(tracker: Option<&ImageInstallTracker>, job: &str, message: String) {
     }
 }
 fn digest_from(hasher: Sha256) -> Sha256Digest {
-    Sha256Digest::parse(&format!("sha256:{:x}", hasher.finalize())).expect("valid sha256")
+    Sha256Digest::parse(&format!("sha256:{}", hex::encode(hasher.finalize())))
+        .expect("valid sha256")
 }
 fn unavailable(architecture: Architecture, reason: impl Into<String>) -> ResolveError {
     ResolveError::KernelUnavailable {

@@ -77,7 +77,7 @@ impl Sha256Digest {
 
     /// Computes the digest of an in-memory document.
     fn of_bytes(bytes: &[u8]) -> Self {
-        Self(format!("sha256:{:x}", Sha256::digest(bytes)))
+        Self(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
     }
 }
 
@@ -1871,7 +1871,7 @@ impl BlobCache {
                 actual: downloaded,
             });
         }
-        let actual = Sha256Digest(format!("sha256:{:x}", hasher.finalize()));
+        let actual = Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize())));
         if actual != descriptor.digest {
             return Err(ResolveError::DigestMismatch {
                 subject: format!("blob {}", descriptor.digest),
@@ -2003,7 +2003,7 @@ async fn hash_file(path: &Path) -> io::Result<(u64, Sha256Digest)> {
     }
     Ok((
         size,
-        Sha256Digest(format!("sha256:{:x}", hasher.finalize())),
+        Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize()))),
     ))
 }
 
@@ -2194,7 +2194,10 @@ impl CompressedReadState {
     fn finish(&self) -> (u64, Sha256Digest) {
         (
             self.size,
-            Sha256Digest(format!("sha256:{:x}", self.hasher.clone().finalize())),
+            Sha256Digest(format!(
+                "sha256:{}",
+                hex::encode(self.hasher.clone().finalize())
+            )),
         )
     }
 }
@@ -2425,7 +2428,7 @@ impl LayerCache {
             });
         }
 
-        let actual = Sha256Digest(format!("sha256:{:x}", hasher.finalize()));
+        let actual = Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize())));
         if actual != *diff_id {
             return Err(ResolveError::DiffIdMismatch {
                 compressed_digest: source.descriptor.digest.clone(),

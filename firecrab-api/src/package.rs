@@ -437,7 +437,7 @@ impl<W: Write> HashingWriter<W> {
     }
 
     fn finalize(self) -> (W, String) {
-        (self.inner, format!("{:x}", self.hasher.finalize()))
+        (self.inner, hex::encode(self.hasher.finalize()))
     }
 }
 
@@ -527,7 +527,7 @@ mod tests {
             }
             hasher.update(&buffer[..read]);
         }
-        format!("{:x}", hasher.finalize())
+        hex::encode(hasher.finalize())
     }
 
     #[test]

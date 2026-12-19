@@ -1561,7 +1561,7 @@ mod tests {
             }
             hasher.update(&buffer[..read]);
         }
-        format!("{:x}", hasher.finalize())
+        hex::encode(hasher.finalize())
     }
 
     fn credential_body(username: &str, secret: &str) -> ValidatedJson<DockerHubCredentialRequest> {

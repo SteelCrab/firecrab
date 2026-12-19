@@ -598,7 +598,7 @@ pub fn fingerprint(stack: &Stack, record: &StackRecord, inventory: &Inventory) -
         services,
     ))
     .expect("stack configuration is JSON");
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn resolved_inputs(stack: &Stack, record: &StackRecord, inventory: &Inventory) -> PlanInputs {

@@ -1128,7 +1128,7 @@ async fn database_event_and_maintenance_api_real_engines() {
             .unwrap();
         use sha2::Digest;
         assert_eq!(
-            format!("{:x}", sha2::Sha256::digest(&bytes)),
+            hex::encode(sha2::Sha256::digest(&bytes)),
             snapshot["checksum"].as_str().unwrap()
         );
         api_call(&app, "POST", &format!("{base}/backups"), backup_input, 200).await;

@@ -665,7 +665,7 @@ mod tests {
         }
         std::fs::write(
             frontend.join("node_modules/.firecrab-dev-dependencies"),
-            format!("{:x}", sha2::Sha256::digest(b"{}\0{}\0")),
+            hex::encode(sha2::Sha256::digest(b"{}\0{}\0")),
         )
         .unwrap();
         let source = std::fs::canonicalize(source).unwrap();

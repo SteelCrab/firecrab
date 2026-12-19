@@ -87,16 +87,13 @@ pub fn fingerprint(saved: &SavedConnection) -> String {
     } else {
         format!("key:{}", saved.api_key)
     };
-    format!(
-        "{:x}",
-        Sha256::digest(
-            format!(
-                "native-tools-v1:{:?}:{:?}:{identity}",
-                saved.connection.provider, saved.connection.authentication
-            )
-            .as_bytes()
+    hex::encode(Sha256::digest(
+        format!(
+            "native-tools-v1:{:?}:{:?}:{identity}",
+            saved.connection.provider, saved.connection.authentication
         )
-    )
+        .as_bytes(),
+    ))
 }
 
 /// Redact all connected accounts, not only the selected account, from model context and results.

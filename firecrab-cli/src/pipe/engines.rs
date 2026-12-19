@@ -67,7 +67,7 @@ mod install {
             }
             hash.update(&buffer[..length]);
         }
-        Ok(format!("{:x}", hash.finalize()))
+        Ok(hex::encode(hash.finalize()))
     }
 
     fn current(binary: &Path, record: &Path, engine: &Engine, asset: &Asset) -> bool {
@@ -206,7 +206,7 @@ mod install {
         fn verified_download_installs_an_executable_and_a_matching_digest_record() {
             let directory = tempfile::tempdir().unwrap();
             let bytes = b"verified fixture executable".to_vec();
-            let expected = format!("{:x}", Sha256::digest(&bytes));
+            let expected = hex::encode(Sha256::digest(&bytes));
             let (url, server) = response(bytes.clone());
             let asset = Asset {
                 url,
