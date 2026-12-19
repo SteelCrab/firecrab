@@ -51,7 +51,7 @@ pub struct ShellScript {
 
 /// Hex SHA-256 of `content` (UTF-8 bytes).
 pub fn content_sha256(content: &str) -> String {
-    format!("{:x}", Sha256::digest(content.as_bytes()))
+    hex::encode(Sha256::digest(content.as_bytes()))
 }
 
 /// Installs ordered shell scripts into `rootfs` and enables a boot oneshot.

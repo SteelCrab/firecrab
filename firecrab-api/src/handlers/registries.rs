@@ -421,18 +421,15 @@ pub async fn transfer(
                 id.0,
             )
         })?;
-    let key = format!(
-        "{:x}",
-        Sha256::digest(
-            format!(
-                "pull:{}:{}:{}",
-                reference.registry,
-                reference.repository,
-                reference.version.as_str()
-            )
-            .as_bytes()
+    let key = hex::encode(Sha256::digest(
+        format!(
+            "pull:{}:{}:{}",
+            reference.registry,
+            reference.repository,
+            reference.version.as_str()
         )
-    );
+        .as_bytes(),
+    ));
     let response = state
         .registry_transfers
         .begin_with(&key, "registry transfer started")

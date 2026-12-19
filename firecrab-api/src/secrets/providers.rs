@@ -422,13 +422,13 @@ fn sign_aws(
         })
         .collect::<String>();
     let canonical = format!(
-        "POST\n/\n\n{canonical_headers}\n{signed_headers}\n{:x}",
-        Sha256::digest(payload)
+        "POST\n/\n\n{canonical_headers}\n{signed_headers}\n{}",
+        hex::encode(Sha256::digest(payload))
     );
     let scope = format!("{}/{region}/secretsmanager/aws4_request", &date[..8]);
     let to_sign = format!(
-        "AWS4-HMAC-SHA256\n{date}\n{scope}\n{:x}",
-        Sha256::digest(canonical)
+        "AWS4-HMAC-SHA256\n{date}\n{scope}\n{}",
+        hex::encode(Sha256::digest(canonical))
     );
     let mut key = format!("AWS4{secret_key}").into_bytes();
     for part in [&date[..8], region, "secretsmanager", "aws4_request"] {

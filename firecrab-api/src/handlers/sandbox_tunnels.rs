@@ -1128,9 +1128,8 @@ pub async fn verify(
             }
             bytes.extend_from_slice(&chunk);
         }
-        (format!("{:x}", Sha256::digest(&bytes))
-            == request.body_sha256.as_ref()?.to_ascii_lowercase())
-        .then_some(())
+        (hex::encode(Sha256::digest(&bytes)) == request.body_sha256.as_ref()?.to_ascii_lowercase())
+            .then_some(())
     }
     .await
     .is_some();

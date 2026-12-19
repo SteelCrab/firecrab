@@ -779,7 +779,7 @@ async fn account_credential(
             return Ok((
                 secrets::AccountImport {
                     account_id,
-                    token_hash: format!("{:x}", Sha256::digest(token.as_bytes())),
+                    token_hash: hex::encode(Sha256::digest(token.as_bytes())),
                 },
                 token,
             ));

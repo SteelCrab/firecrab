@@ -8,7 +8,7 @@ use super::{
 };
 use crate::state::AppState;
 use chrono::Utc;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use lapin::{Connection, options::*};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -744,7 +744,7 @@ async fn drain(
                 .header("x-firecrab-timestamp", timestamp)
                 .header(
                     "x-firecrab-signature",
-                    format!("sha256={:x}", signature.finalize().into_bytes()),
+                    format!("sha256={}", hex::encode(signature.finalize().into_bytes())),
                 )
                 .body(delivery.data.clone())
                 .send()
@@ -838,10 +838,9 @@ pub fn spawn(state: AppState) {
                         .iter()
                         .any(|t| t.id == *id && t.installed && !t.paused)
                 });
-                let hash = format!(
-                    "{:x}",
-                    Sha256::digest(serde_json::to_vec(&rabbitmq).unwrap_or_default())
-                );
+                let hash = hex::encode(Sha256::digest(
+                    serde_json::to_vec(&rabbitmq).unwrap_or_default(),
+                ));
                 if cached
                     .as_ref()
                     .is_none_or(|(key, client)| *key != hash || !client.status().connected())

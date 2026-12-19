@@ -388,7 +388,7 @@ fn hash_open_file(file: &mut File, path: &Path) -> Result<(u64, Sha256Digest), R
         .map_err(|error| merge_io("rewind validated layer", path.to_owned(), error))?;
     Ok((
         size,
-        Sha256Digest(format!("sha256:{:x}", hasher.finalize())),
+        Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize()))),
     ))
 }
 

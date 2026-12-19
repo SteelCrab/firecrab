@@ -425,10 +425,9 @@ fn resolve_inner(
     if !identity.linked && !primary_container {
         return Ok(None);
     }
-    let id = format!(
-        "{:x}",
-        Sha256::digest(identity.git_dir.as_os_str().as_encoded_bytes())
-    )[..16]
+    let id = hex::encode(Sha256::digest(
+        identity.git_dir.as_os_str().as_encoded_bytes(),
+    ))[..16]
         .to_owned();
     let root = primary_home
         .parent()

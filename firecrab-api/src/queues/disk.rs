@@ -1,7 +1,7 @@
 //! Prepare broker authentication offline, before a guest can accept messages.
 use super::EngineRecord;
 use crate::{persistence::Store, rootfs};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::path::Path;
 use uuid::Uuid;
@@ -14,7 +14,7 @@ fn cookie(record: &EngineRecord) -> Result<String, String> {
     let mut mac = Hmac::<Sha256>::new_from_slice(record.password.as_bytes())
         .map_err(|_| "Could not derive Queue node authentication".to_owned())?;
     mac.update(b"firecrab-queue-erlang-cookie-v1");
-    Ok(format!("{:x}", mac.finalize().into_bytes()))
+    Ok(hex::encode(mac.finalize().into_bytes()))
 }
 
 /// Create the node cookie on the offline disk with the image user's ownership.

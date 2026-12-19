@@ -193,7 +193,7 @@ async fn reconcile(state: &AppState, now: u64) -> Result<usize, String> {
 
 fn fingerprint(values: &BTreeMap<String, String>) -> Result<String, SecretError> {
     let bytes = serde_json::to_vec(values).map_err(|_| SecretError::Storage)?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(hex::encode(Sha256::digest(bytes)))
 }
 
 async fn reserve(

@@ -1502,7 +1502,7 @@ mod tests {
         let digest = {
             use sha2::{Digest, Sha256};
             let bytes = std::fs::read(&tarball).expect("read tarball");
-            format!("{:x}", Sha256::digest(&bytes))
+            hex::encode(Sha256::digest(&bytes))
         };
         (tarball, digest, layout)
     }

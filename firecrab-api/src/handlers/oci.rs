@@ -240,7 +240,7 @@ mod tests {
             }]
         }))
         .expect("serialize image manifest fixture");
-        let selected_digest = format!("sha256:{:x}", Sha256::digest(&image_manifest));
+        let selected_digest = format!("sha256:{}", hex::encode(Sha256::digest(&image_manifest)));
         let image_manifest_size = image_manifest.len();
         let image_manifest_route = format!("/v2/team/app/manifests/{selected_digest}");
 

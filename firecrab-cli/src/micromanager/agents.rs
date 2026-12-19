@@ -220,10 +220,9 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn new(home: &Path) -> Self {
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(home.as_os_str().to_string_lossy().as_bytes())
-        );
+        let digest = hex::encode(Sha256::digest(
+            home.as_os_str().to_string_lossy().as_bytes(),
+        ));
         Self {
             home: home.join("runtime/agents"),
             program: executable("herdr"),
@@ -379,10 +378,9 @@ impl Runtime {
         if probe {
             target.probe()?;
         }
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(home.as_os_str().to_string_lossy().as_bytes())
-        );
+        let digest = hex::encode(Sha256::digest(
+            home.as_os_str().to_string_lossy().as_bytes(),
+        ));
         Ok(Self {
             home: target.home.clone(),
             program: target
@@ -770,13 +768,10 @@ impl Runtime {
             cwd: input.cwd,
             model: input.model,
             effort: input.effort,
-            source_digest: format!(
-                "{:x}",
-                Sha256::digest(
-                    serde_json::to_vec(&json!({"repository":repository,"branch":branch}))
-                        .map_err(|_| invalid("Invalid repository request"))?
-                )
-            ),
+            source_digest: hex::encode(Sha256::digest(
+                serde_json::to_vec(&json!({"repository":repository,"branch":branch}))
+                    .map_err(|_| invalid("Invalid repository request"))?,
+            )),
             prompt: input.input,
         })
     }
@@ -797,12 +792,9 @@ impl Runtime {
                 "Use a name up to 128 bytes and a task up to 16 KiB",
             ));
         }
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&input).map_err(|_| invalid("Invalid agent settings"))?
-            )
-        );
+        let digest = hex::encode(Sha256::digest(
+            serde_json::to_vec(&input).map_err(|_| invalid("Invalid agent settings"))?,
+        ));
         let records = self.records()?;
         if let Some(agent) = records.iter().find(|a| a.id == input.id) {
             if agent.request_digest != digest {
