@@ -1,5 +1,5 @@
-//! install.sh `ensure_account` … `install_config`: 계정, 디렉터리, 컴플라이언스
-//! 자료, 바이너리·대시보드, 그리고 api.env.
+//! install.sh `ensure_account` … `install_config`: accounts, directories,
+//! compliance artifacts, binaries, the dashboard, and api.env.
 
 use std::path::Path;
 
@@ -10,13 +10,13 @@ use super::payload::{BUNDLE_BINARIES, EXTRACT_HELPERS, Payload, resolve_binary};
 use super::pkg::have;
 use super::privileged::Privileged;
 
-/// install.sh가 처음 한 번 심는 `$CONFDIR/api.env`.
+/// `$CONFDIR/api.env`, created once by install.sh.
 pub const API_ENV_TEMPLATE: &str = "\
 # firecrab API settings. The unit already sets the image root, the dashboard
 # assets and the working directory; uncomment only what you want to change.
 #
 # FIRECRAB_BIND_ADDR=127.0.0.1:5523
-# A non-loopback address requires authentication AND TLS to be enabled.
+# A non-loopback address requires valid FIRECRAB_TLS_CERT, FIRECRAB_TLS_KEY, and FIRECRAB_TLS_CA files (mode 0600).
 # FIRECRAB_ALLOWED_ORIGINS=
 # Empty is correct while the dashboard is served from this same origin.
 # FIRECRAB_FIRECRACKER_BIN=firecracker
@@ -43,7 +43,7 @@ fn succeeded(privileged: &Privileged<'_>, cmd: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// install.sh `ensure_account`: 시스템 계정과 kvm 그룹 소속, /dev/kvm ACL.
+/// install.sh `ensure_account`: system account, kvm group membership, and /dev/kvm ACL.
 pub fn ensure_account(privileged: &Privileged<'_>, env: &ServiceEnv) -> Result<(), Error> {
     if succeeded(privileged, "getent", &["group", &env.group]) {
         output::log(&format!("group {} exists", env.group));
@@ -218,7 +218,7 @@ pub fn install_binaries(
     payload: &Payload,
     with_frontend: bool,
 ) -> Result<(), Error> {
-    for name in ["firecrab-api", "firecrab-net-helper"] {
+    for name in ["firecrab-api", "firecrab-helper"] {
         let src = resolve_binary(name, Some(&payload.bin), &env.libdir).ok_or_else(|| {
             Error::step_fix(
                 STEP_BINARIES,
@@ -237,6 +237,53 @@ pub fn install_binaries(
             privileged.install_file(STEP_BINARIES, &src, &dest, "root", "root", "0755")?;
         }
     }
+
+    if let Some(src) = resolve_binary("firecrab-guest-console", Some(&payload.bin), &env.libdir) {
+        let notices = src
+            .parent()
+            .expect("binary has parent")
+            .join("guest-console/LICENSE.musl");
+        if !notices.is_file() {
+            return Err(Error::step(
+                STEP_BINARIES,
+                "missing guest console musl license",
+            ));
+        }
+        if src != env.libdir.join("firecrab-guest-console") {
+            privileged.install_file(
+                STEP_BINARIES,
+                &src,
+                &env.libdir.join("firecrab-guest-console"),
+                "root",
+                "root",
+                "0755",
+            )?;
+            privileged.run_ok(
+                STEP_BINARIES,
+                "install",
+                &[
+                    "-d",
+                    "-m",
+                    "0755",
+                    &env.libdir.join("guest-console").to_string_lossy(),
+                ],
+            )?;
+            privileged.install_file(
+                STEP_BINARIES,
+                &notices,
+                &env.libdir.join("guest-console/LICENSE.musl"),
+                "root",
+                "root",
+                "0644",
+            )?;
+        }
+    }
+    let legacy = env.libdir.join("firecrab-net-helper");
+    privileged.run_ok(
+        STEP_BINARIES,
+        "ln",
+        &["-sfn", "firecrab-helper", &legacy.to_string_lossy()],
+    )?;
 
     // The API turns a distro vmlinuz into the format Firecracker boots with
     // these; installing them next to the binary means it never needs the checkout.
@@ -316,7 +363,7 @@ pub fn install_binaries(
     }
 }
 
-/// install.sh `install_config`: 한 번만 심어 운영자의 수정이 재실행에서 살아남는다.
+/// install.sh `install_config`: create once so operator edits survive subsequent runs.
 pub fn install_config(privileged: &Privileged<'_>, env: &ServiceEnv) -> Result<(), Error> {
     let api_env = env.confdir.join("api.env");
     if api_env.is_file() {
@@ -440,7 +487,7 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         for name in [
             "firecrab-api",
-            "firecrab-net-helper",
+            "firecrab-helper",
             "firecrab",
             "extract-vmlinux",
             "extract-arm64-image",
@@ -504,7 +551,7 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         for name in [
             "firecrab-api",
-            "firecrab-net-helper",
+            "firecrab-helper",
             "firecrab",
             "extract-vmlinux",
             "extract-arm64-image",

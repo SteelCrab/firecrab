@@ -1,11 +1,13 @@
 //! Per-VM writable disk management: copies a verified template rootfs into a
 //! generation-scoped file under `{vm}/disks/{generation}.ext4` on first
 //! prepare, and grows it when capacity increases. Stop/start reuses the same
-//! active generation file (`public-docs/storage.md`).
+//! active generation file (`public-docs/guides/storage.md`).
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Seek, SeekFrom};
+use std::io::{self, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -322,6 +324,10 @@ pub fn specialize_guest(
     // Rewrite the console wrapper on every start so MOTD/fastfetch appear
     // without requiring a re-import.
     patch_oci_console(rootfs);
+    // Catalog templates bake a bare autologin getty into the image; hook the
+    // session-ended marker (#303) in on every start instead of a repackage.
+    patch_template_console(rootfs);
+    patch_oci_dhcp_hook(rootfs);
     install_ipv6_sysctl(rootfs);
     install_guest_toolbox_commands(rootfs);
     remove_injected_systemctl(rootfs);
@@ -335,6 +341,33 @@ pub fn specialize_guest(
     patch_network_ready_script(rootfs)?;
     // Metrics Agent: guest OS CPU/mem samples for the dashboard (own module).
     crate::guest_agent::install(rootfs)?;
+    Ok(())
+}
+
+/// Root-owned readiness input. A private resolver is tested with a DHCP-owned
+/// local record; external resolution is deliberately unavailable there.
+const PRIVATE_DNS_PROBE_PATH: &str = "/etc/firecrab/dns-probe";
+
+/// Install the network's recorded DNS readiness target without changing image pins.
+/// Called on the VM's owned disk on every native start, including retained disks.
+pub fn apply_dns_posture(
+    rootfs: &Path,
+    id: Uuid,
+    mode: firecrab_api_types::MicroNetworkDnsMode,
+) -> Result<(), RootfsError> {
+    remove_from_image(rootfs, PRIVATE_DNS_PROBE_PATH);
+    if mode == firecrab_api_types::MicroNetworkDnsMode::LegacyForward {
+        return Ok(());
+    }
+    if !guest_path_exists(rootfs, "/etc/firecrab") {
+        run_debugfs(rootfs, "mkdir /etc/firecrab")?;
+    }
+    let hostname = firecrab_helper_protocol::network::guest_hostname(id);
+    write_into_image(
+        rootfs,
+        PRIVATE_DNS_PROBE_PATH,
+        format!("{hostname}.internal\n").as_bytes(),
+    )?;
     Ok(())
 }
 
@@ -353,7 +386,7 @@ const IPV6_SYSCTL_PATH: &str = "/etc/sysctl.d/99-firecrab-ipv6.conf";
 /// bridge accepted. Harmless on an IPv4-only VM, which never gets a prefix
 /// to configure from in the first place.
 fn ipv6_sysctl_conf() -> String {
-    "# Managed by Firecrab. See public-docs/networking.md.\n\
+    "# Managed by Firecrab. See public-docs/guides/networking.md.\n\
      net.ipv6.conf.default.addr_gen_mode = 0\n\
      net.ipv6.conf.eth0.addr_gen_mode = 0\n\
      net.ipv6.conf.default.use_tempaddr = 0\n\
@@ -395,10 +428,34 @@ pub(crate) fn install_guest_fastfetch(rootfs: &Path, program: &Path) {
 
 /// Rewrites the injected busybox console on an OCI-imported disk.
 fn patch_oci_console(rootfs: &Path) {
-    if !guest_path_exists(rootfs, "/etc/firecrab") {
+    if guest_path_exists(rootfs, crate::oci::provision::INIT_SYSTEM_PATH) {
+        let Ok(output) = run_debugfs(
+            rootfs,
+            &format!("cat {}", crate::oci::provision::INIT_SYSTEM_PATH),
+        ) else {
+            return;
+        };
+        if output.stdout != b"busybox\n" {
+            refresh_native_serial_console(rootfs);
+            // Native OCI images use this managed worker too. Refresh it on
+            // the writable VM disk so pinned older images receive boot fixes.
+            if guest_path_exists(rootfs, "/etc/firecrab/rc.boot") {
+                let _ = write_into_image(
+                    rootfs,
+                    "/etc/firecrab/rc.boot",
+                    crate::oci::provision::boot_script_for(false).as_bytes(),
+                );
+                set_guest_file_mode(rootfs, "/etc/firecrab/rc.boot", "0100755");
+            }
+            return;
+        }
+    }
+    // The toolbox, not `/etc/firecrab`, marks an OCI disk: every start's SSH
+    // install creates `/etc/firecrab/services.d` on catalog templates too, and
+    // the inittab below would point their init at a busybox they lack.
+    if !is_oci_disk(rootfs) {
         return;
     }
-    let _ = run_debugfs(rootfs, "mkdir /etc/firecrab");
     let agetty = crate::oci::provision::first_present(
         crate::oci::provision::GUEST_AGETTY_CANDIDATES,
         |path| guest_path_exists(rootfs, path),
@@ -438,6 +495,137 @@ fn patch_oci_console(rootfs: &Path) {
             crate::oci::provision::GUEST_AGETTY_WRAPPER,
             "0100755",
         );
+    }
+}
+
+/// Whether the disk came from an OCI import, which always installs the guest
+/// toolbox its injected console runs on.
+fn is_oci_disk(rootfs: &Path) -> bool {
+    guest_path_exists(rootfs, crate::oci::provision::GUEST_TOOLBOX)
+}
+
+/// Guest path of the session-boundary helper a template's serial getty runs
+/// before every start (#223, #303).
+const TEMPLATE_CONSOLE_SESSION_PATH: &str = "/usr/local/sbin/firecrab-console-session";
+
+/// Session-boundary helper for templates whose `ttyS0` is a plain respawned
+/// `agetty --autologin` (the OCI consoles carry the same prelude inline).
+/// Silent on the first getty start of a boot; after that, marks the ended
+/// session for the host, then shows the banner to whoever attaches next.
+/// With arguments it `exec`s them, so an inittab line can wrap the getty.
+const TEMPLATE_CONSOLE_SESSION_SCRIPT: &str = concat!(
+    r#"#!/bin/sh
+# Firecrab serial-console session boundary (issues #223, #303).
+# /run is tmpfs, so the flag only exists once a login session on this boot
+# has ended and the getty is starting again.
+if [ -f /run/firecrab-console-active ]; then
+  printf '"#,
+    crate::console_session::session_ended_marker_printf!(),
+    r#"\n=== session ended — starting a new one ===\n\n' >/dev/ttyS0 2>/dev/null
+fi
+touch /run/firecrab-console-active 2>/dev/null
+[ "$#" -eq 0 ] || exec "$@"
+"#
+);
+
+/// systemd drop-in directory the ubuntu and rocky templates configure their
+/// root autologin in.
+const SERIAL_GETTY_DROPIN_DIR: &str = "/etc/systemd/system/serial-getty@ttyS0.service.d";
+
+/// Drop-in that runs [`TEMPLATE_CONSOLE_SESSION_SCRIPT`] before every
+/// `serial-getty@ttyS0` (re)start.
+const SERIAL_GETTY_SESSION_DROPIN: &str = concat!(
+    "# Firecrab serial-console session boundary (issues #223, #303).\n",
+    "[Service]\n",
+    "ExecStartPre=-/bin/sh /usr/local/sbin/firecrab-console-session\n",
+);
+
+/// Hooks the session-boundary helper into a catalog template's serial getty:
+/// the busybox inittab line on alpine, the `serial-getty@ttyS0` drop-in on
+/// systemd templates. OCI disks carry their own console.
+fn patch_template_console(rootfs: &Path) {
+    if is_oci_disk(rootfs) {
+        return;
+    }
+    let wrapped_inittab = run_debugfs(rootfs, "cat /etc/inittab")
+        .ok()
+        .and_then(|output| wrap_inittab_serial_console(&String::from_utf8_lossy(&output.stdout)));
+    let systemd_getty = guest_path_exists(rootfs, SERIAL_GETTY_DROPIN_DIR);
+    let already_wrapped = guest_path_exists(rootfs, TEMPLATE_CONSOLE_SESSION_PATH);
+    if wrapped_inittab.is_none() && !systemd_getty && !already_wrapped {
+        return;
+    }
+
+    for dir in ["/usr", "/usr/local", "/usr/local/sbin"] {
+        let _ = run_debugfs(rootfs, &format!("mkdir {dir}"));
+    }
+    if write_into_image(
+        rootfs,
+        TEMPLATE_CONSOLE_SESSION_PATH,
+        TEMPLATE_CONSOLE_SESSION_SCRIPT.as_bytes(),
+    )
+    .is_err()
+    {
+        return;
+    }
+    set_guest_file_mode(rootfs, TEMPLATE_CONSOLE_SESSION_PATH, "0100755");
+    if let Some(inittab) = wrapped_inittab {
+        let _ = write_into_image(rootfs, "/etc/inittab", inittab.as_bytes());
+    }
+    if systemd_getty {
+        let _ = write_into_image(
+            rootfs,
+            &format!("{SERIAL_GETTY_DROPIN_DIR}/firecrab-session.conf"),
+            SERIAL_GETTY_SESSION_DROPIN.as_bytes(),
+        );
+    }
+}
+
+/// Routes every active `ttyS0::respawn:` inittab entry through
+/// [`TEMPLATE_CONSOLE_SESSION_PATH`]. `None` when nothing needs wrapping.
+fn wrap_inittab_serial_console(inittab: &str) -> Option<String> {
+    let wrapper = format!("/bin/sh {TEMPLATE_CONSOLE_SESSION_PATH} ");
+    let mut changed = false;
+    let lines: Vec<String> = inittab
+        .split_inclusive('\n')
+        .map(|line| match line.strip_prefix("ttyS0::respawn:") {
+            Some(command) if !command.starts_with(&wrapper) => {
+                changed = true;
+                format!("ttyS0::respawn:{wrapper}{command}")
+            }
+            _ => line.to_owned(),
+        })
+        .collect();
+    changed.then(|| lines.concat())
+}
+
+/// Rewrites the `rc.serial` console a systemd or OpenRC OCI disk got at import,
+/// so existing disks pick up console changes such as the session-ended marker
+/// (#303) without a re-import.
+fn refresh_native_serial_console(rootfs: &Path) {
+    let path = crate::oci::provision::GUEST_SERIAL_SCRIPT;
+    if !guest_path_exists(rootfs, path) {
+        return;
+    }
+    let script = crate::oci::provision::serial_console_script();
+    if write_into_image(rootfs, path, script.as_bytes()).is_ok() {
+        set_guest_file_mode(rootfs, path, "0100755");
+    }
+}
+
+/// Refresh the managed DHCP hook on existing OCI disks too, including those
+/// whose native init runs rc.boot. Ordinary templates have no injected hook.
+fn patch_oci_dhcp_hook(rootfs: &Path) {
+    let path = crate::oci::provision::GUEST_DHCP_SCRIPT;
+    if guest_path_exists(rootfs, path)
+        && write_into_image(
+            rootfs,
+            path,
+            crate::oci::provision::dhcp_script().as_bytes(),
+        )
+        .is_ok()
+    {
+        set_guest_file_mode(rootfs, path, "0100755");
     }
 }
 
@@ -489,6 +677,74 @@ fn guest_file_contains(rootfs: &Path, guest_path: &str, needle: &str) -> bool {
 
 const GUEST_VM_SERVICE: &str = "/etc/firecrab/services.d/app";
 
+/// Keep generated credentials out of public VM records. Root starts the app before
+/// its image's privilege drop, so the sourced file can remain owner-readable only.
+pub(crate) fn apply_private_service_inputs(
+    rootfs: &Path,
+    public: &BTreeMap<String, String>,
+    private: &BTreeMap<String, String>,
+    files: &BTreeMap<String, String>,
+) -> Result<(), RootfsError> {
+    if private.is_empty() || !guest_path_exists(rootfs, GUEST_VM_SERVICE) {
+        return Ok(());
+    }
+    let mut merged = public.clone();
+    merged.extend(private.clone());
+    apply_vm_env(rootfs, &merged)?;
+    protect_vm_credentials(rootfs)?;
+    for (path, value) in files {
+        write_into_image(rootfs, path, value.as_bytes())?;
+        if path == "/etc/firecrab/rabbitmq.key" {
+            // The official image drops to its rabbitmq account. Only that UID
+            // may read its TLS private key; certificates remain public.
+            let staging = rootfs.with_extension("rabbitmq-passwd.tmp");
+            dump_from_image(rootfs, "/etc/passwd", &staging)?;
+            let passwd = fs::read_to_string(&staging).unwrap_or_default();
+            let _ = fs::remove_file(&staging);
+            let owner = passwd
+                .lines()
+                .filter_map(|line| {
+                    let fields = line.split(':').collect::<Vec<_>>();
+                    (fields.len() >= 4 && fields[0] == "rabbitmq")
+                        .then(|| (fields[2].parse::<u32>().ok(), fields[3].parse::<u32>().ok()))
+                })
+                .find_map(|(uid, gid)| uid.zip(gid))
+                .ok_or_else(|| RootfsError::Specialize {
+                    path: rootfs.to_owned(),
+                    detail: "RabbitMQ image has no broker account".into(),
+                })?;
+            set_guest_file_mode(rootfs, path, "0100400");
+            run_debugfs(rootfs, &format!("set_inode_field {path} uid {}", owner.0))?;
+            run_debugfs(rootfs, &format!("set_inode_field {path} gid {}", owner.1))?;
+        } else {
+            // CA certificates are public trust anchors. Non-root drivers read them.
+            set_guest_file_mode(rootfs, path, "0100644");
+        }
+    }
+    Ok(())
+}
+
+/// Fail closed before booting a guest containing connection credentials.
+pub(crate) fn protect_vm_credentials(rootfs: &Path) -> Result<(), RootfsError> {
+    let path = crate::oci::service::GUEST_VM_ENV_FILE;
+    for field in ["mode 0100600", "uid 0", "gid 0"] {
+        run_debugfs(rootfs, &format!("set_inode_field {path} {field}"))?;
+    }
+    let output = run_debugfs(rootfs, &format!("stat {path}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let parts: Vec<_> = text.split_ascii_whitespace().collect();
+    if parts.windows(2).any(|w| w == ["Mode:", "0600"])
+        && parts.windows(2).any(|w| w == ["User:", "0"])
+        && parts.windows(2).any(|w| w == ["Group:", "0"])
+    {
+        return Ok(());
+    }
+    Err(RootfsError::Specialize {
+        path: rootfs.to_owned(),
+        detail: "could not verify private guest credential file permissions".into(),
+    })
+}
+
 /// Rewrites the delimited Firecrab env block in `services.d/app`.
 ///
 /// Missing path is a silent no-op. Image `export` lines stay; VM keys win
@@ -503,7 +759,15 @@ fn apply_vm_env(rootfs: &Path, env: &BTreeMap<String, String>) -> Result<(), Roo
         crate::oci::service::GUEST_VM_ENV_FILE,
         file.as_bytes(),
     )?;
-    set_guest_file_mode(rootfs, crate::oci::service::GUEST_VM_ENV_FILE, "0100644");
+    let guest_env = crate::oci::service::GUEST_VM_ENV_FILE;
+    run_debugfs(rootfs, &format!("set_inode_field {guest_env} mode 0100600"))?;
+    let mode = run_debugfs(rootfs, &format!("stat {guest_env}"))?;
+    if !String::from_utf8_lossy(&mode.stdout).contains("Mode:  0600") {
+        return Err(RootfsError::Specialize {
+            path: rootfs.to_owned(),
+            detail: "could not restrict guest environment permissions".into(),
+        });
+    }
     let staging = rootfs.with_extension("vm-env.tmp");
     let _ = fs::remove_file(&staging);
     let rewritten = (|| {
@@ -567,10 +831,24 @@ if [ -n "$gw" ] && [ ! -e /run/systemd/resolve/stub-resolv.conf ]; then
   fi
 fi
 
+dns_probe=example.com
+private_dns=0
+if [ -r /etc/firecrab/dns-probe ]; then
+  dns_probe=$(cat /etc/firecrab/dns-probe)
+  private_dns=1
+fi
+
 dns_ok() {
-  getent hosts example.com >/dev/null 2>&1 && return 0
+  if [ "$private_dns" -eq 1 ]; then
+    [ -n "$gw" ] || return 1
+    if command -v nslookup >/dev/null 2>&1; then
+      nslookup "$dns_probe" "$gw" >/dev/null 2>&1 && return 0
+    fi
+  else
+    getent hosts "$dns_probe" >/dev/null 2>&1 && return 0
+  fi
   if [ -n "$gw" ] && command -v dig >/dev/null 2>&1; then
-    ans=$(dig +short +time=2 +tries=1 @"$gw" example.com A 2>/dev/null || true)
+    ans=$(dig +short +time=2 +tries=1 @"$gw" "$dns_probe" A 2>/dev/null || true)
     [ -n "$ans" ] && return 0
   fi
   return 1
@@ -594,9 +872,13 @@ const NETWORK_READY_OPENRC_PROBE: &str = r#"
 		[ -n "$ipv4" ] && break
 		sleep 1
 	done
+	dns_probe=example.com
+	if [ -r /etc/firecrab/dns-probe ]; then
+		dns_probe=$(cat /etc/firecrab/dns-probe)
+	fi
 	if [ -z "$ipv4" ]; then
 		echo "FIRECRAB_NETWORK_FAILED no-ipv4-address" >/dev/console
-	elif getent hosts example.com >/dev/null 2>&1; then
+	elif { [ -r /etc/firecrab/dns-probe ] && nslookup "$dns_probe" >/dev/null 2>&1; } || { [ ! -r /etc/firecrab/dns-probe ] && getent hosts "$dns_probe" >/dev/null 2>&1; }; then
 		echo "FIRECRAB_NETWORK_READY $ipv4" >/dev/console
 	else
 		echo "FIRECRAB_NETWORK_FAILED dns-unreachable" >/dev/console
@@ -668,6 +950,10 @@ const NETWORK_READY_OPENRC_RUNLEVEL_PATH: &str = "/etc/runlevels/default/firecra
 /// before marking the VM `error`).
 /// Ubuntu/Rocky: systemd oneshot script. Alpine: OpenRC init script.
 fn patch_network_ready_script(rootfs: &Path) -> Result<(), RootfsError> {
+    // New OCI imports already own DHCP/readiness through their chosen init.
+    if guest_path_exists(rootfs, crate::oci::provision::INIT_SYSTEM_PATH) {
+        return Ok(());
+    }
     let has_systemd_script = guest_path_exists(rootfs, NETWORK_READY_SCRIPT_PATH);
     if has_systemd_script {
         write_into_image(
@@ -896,10 +1182,23 @@ pub(crate) fn write_into_image(
     content: &[u8],
 ) -> Result<(), RootfsError> {
     let staging = rootfs.with_extension("specialize.tmp");
-    fs::write(&staging, content).map_err(|source| RootfsError::Specialize {
-        path: rootfs.to_owned(),
-        detail: format!("failed to stage content for {guest_path}: {source}"),
-    })?;
+    // The content can contain service credentials. Never stage it with the process umask.
+    let _ = fs::remove_file(&staging);
+    let staged = (|| {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staging)?
+            .write_all(content)
+    })();
+    if let Err(source) = staged {
+        let _ = fs::remove_file(&staging);
+        return Err(RootfsError::Specialize {
+            path: rootfs.to_owned(),
+            detail: format!("failed to stage content for {guest_path}: {source}"),
+        });
+    }
     remove_from_image(rootfs, guest_path);
     let output = run_debugfs(rootfs, &format!("write {} {guest_path}", staging.display()));
     let _ = fs::remove_file(&staging);
@@ -995,13 +1294,26 @@ pub(crate) enum CopyMode {
 /// inside them. A template under `FIRECRAB_IMAGE_ROOT` and a disk under
 /// `data/vms` on separate mounts fail here with `EXDEV`.
 fn ficlone(source: &File, destination: &File) -> io::Result<()> {
-    // SAFETY: both descriptors stay open across the call, and FICLONE takes
-    // the source descriptor by value rather than writing through a pointer.
-    let result = unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) };
-    if result == -1 {
-        return Err(io::Error::last_os_error());
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: both descriptors stay open across the call, and FICLONE takes
+        // the source descriptor by value rather than writing through a pointer.
+        let result =
+            unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) };
+        if result == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(target_os = "linux"))]
+    {
+        // macOS has no FICLONE. Callers already fall back to a byte copy.
+        let _ = (source, destination);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "reflink is unavailable",
+        ))
+    }
 }
 
 /// Fills `destination` with `source`'s contents, sharing blocks copy-on-write
@@ -1305,7 +1617,7 @@ mod tests {
     }
 
     /// A VM whose `diskGb` was edited upward after it already had a disk
-    /// (`public-docs/storage.md`) needs the *next* `prepare_rootfs` call
+    /// (`public-docs/guides/storage.md`) needs the *next* `prepare_rootfs` call
     /// — the "reuse existing disk" path, not the "fresh copy" one — to
     /// actually grow it.
     #[test]
@@ -1411,6 +1723,45 @@ mod tests {
     }
 
     #[test]
+    fn private_dns_readiness_uses_the_owned_local_name_and_legacy_removes_the_marker() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("private-dns.ext4");
+        assert!(
+            Command::new("mkfs.ext4")
+                .args(["-q", "-F"])
+                .arg(&rootfs)
+                .arg("8M")
+                .status()
+                .unwrap()
+                .success()
+        );
+        run_debugfs(&rootfs, "mkdir /etc").unwrap();
+        let id = Uuid::from_u128(414);
+        apply_dns_posture(
+            &rootfs,
+            id,
+            firecrab_api_types::MicroNetworkDnsMode::PrivateOnly,
+        )
+        .unwrap();
+        assert_eq!(
+            debugfs_cat(&rootfs, PRIVATE_DNS_PROBE_PATH),
+            format!(
+                "{}.internal\n",
+                firecrab_helper_protocol::network::guest_hostname(id)
+            )
+        );
+        apply_dns_posture(
+            &rootfs,
+            id,
+            firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
+        )
+        .unwrap();
+        assert!(!guest_path_exists(&rootfs, PRIVATE_DNS_PROBE_PATH));
+        assert!(network_ready_script().contains("nslookup \"$dns_probe\" \"$gw\""));
+        assert!(network_ready_openrc().contains("nslookup \"$dns_probe\""));
+    }
+
+    #[test]
     fn specialize_guest_writes_the_deterministic_hostname() {
         let directory = tempdir().unwrap();
         let id = Uuid::new_v4();
@@ -1443,6 +1794,7 @@ mod tests {
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
         run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        write_into_image(&rootfs, crate::oci::provision::GUEST_TOOLBOX, b"busybox").unwrap();
 
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
 
@@ -1454,6 +1806,206 @@ mod tests {
         let console = debugfs_cat(&rootfs, "/etc/firecrab/rc.console");
         assert!(console.contains("cat /etc/motd"), "{console}");
         assert!(console.contains("fastfetch"), "{console}");
+    }
+
+    const ALPINE_INITTAB: &str = "::sysinit:/sbin/openrc sysinit\n\
+        # Put a getty on the serial port\n\
+        #ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100\n\
+        ttyS0::respawn:/sbin/agetty --autologin root --noclear ttyS0 vt100\n\
+        ::shutdown:/sbin/openrc shutdown\n";
+
+    #[test]
+    fn wrap_inittab_routes_the_serial_getty_through_the_session_helper() {
+        let wrapped = wrap_inittab_serial_console(ALPINE_INITTAB).unwrap();
+
+        assert!(
+            wrapped.contains(&format!(
+                "\nttyS0::respawn:/bin/sh {TEMPLATE_CONSOLE_SESSION_PATH} \
+                 /sbin/agetty --autologin root --noclear ttyS0 vt100\n"
+            )),
+            "{wrapped}"
+        );
+        assert!(
+            wrapped.contains("\n#ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100\n"),
+            "comments stay as they are: {wrapped}"
+        );
+        assert!(wrapped.starts_with("::sysinit:/sbin/openrc sysinit\n"));
+        assert!(wrapped.ends_with("::shutdown:/sbin/openrc shutdown\n"));
+    }
+
+    #[test]
+    fn wrap_inittab_leaves_an_already_wrapped_or_getty_less_table_alone() {
+        let wrapped = wrap_inittab_serial_console(ALPINE_INITTAB).unwrap();
+
+        assert_eq!(wrap_inittab_serial_console(&wrapped), None);
+        assert_eq!(
+            wrap_inittab_serial_console("::sysinit:/sbin/openrc sysinit\n"),
+            None
+        );
+    }
+
+    /// Runs the helper with its guest paths pointed into `dir`.
+    fn run_console_session_helper(dir: &Path, args: &[&str]) -> std::process::Output {
+        let flag = dir.join("console-active");
+        let tty = dir.join("tty");
+        let script = TEMPLATE_CONSOLE_SESSION_SCRIPT
+            .replace("/run/firecrab-console-active", flag.to_str().unwrap())
+            .replace("/dev/ttyS0", tty.to_str().unwrap());
+        Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .arg("firecrab-console-session")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_console_session_helper_marks_only_a_respawned_session() {
+        let directory = tempdir().unwrap();
+        let tty = directory.path().join("tty");
+
+        run_console_session_helper(directory.path(), &[]);
+        assert!(!tty.exists(), "the first getty start of a boot is silent");
+
+        run_console_session_helper(directory.path(), &[]);
+        let written = fs::read(&tty).unwrap();
+        assert!(
+            written.starts_with(crate::console_session::SESSION_ENDED_MARKER),
+            "{written:?}"
+        );
+        assert!(String::from_utf8_lossy(&written).contains("session ended"));
+    }
+
+    #[test]
+    fn the_console_session_helper_execs_the_getty_it_wraps() {
+        let directory = tempdir().unwrap();
+
+        let output = run_console_session_helper(directory.path(), &["echo", "getty started"]);
+
+        assert_eq!(output.stdout, b"getty started\n");
+    }
+
+    #[test]
+    fn specialize_guest_wraps_a_busybox_template_serial_getty() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/inittab", ALPINE_INITTAB.as_bytes()).unwrap();
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert_eq!(
+            debugfs_cat(&rootfs, "/etc/inittab"),
+            wrap_inittab_serial_console(ALPINE_INITTAB).unwrap(),
+            "wrapped once, however many times the VM starts"
+        );
+        assert_eq!(
+            debugfs_cat(&rootfs, TEMPLATE_CONSOLE_SESSION_PATH),
+            TEMPLATE_CONSOLE_SESSION_SCRIPT
+        );
+    }
+
+    /// Every start's SSH install leaves `/etc/firecrab/services.d` on catalog
+    /// disks too. The next start must still treat the disk as a template: an
+    /// OCI inittab points init at `/etc/firecrab/busybox`, which a template
+    /// does not have, so the guest never boots.
+    #[test]
+    fn specialize_guest_keeps_a_template_inittab_once_ssh_created_etc_firecrab() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/inittab", ALPINE_INITTAB.as_bytes()).unwrap();
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        run_debugfs(&rootfs, "mkdir /etc/firecrab/services.d").unwrap();
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        let inittab = debugfs_cat(&rootfs, "/etc/inittab");
+        assert!(
+            !inittab.contains(crate::oci::provision::GUEST_TOOLBOX),
+            "a template must not get the OCI console: {inittab}"
+        );
+        assert_eq!(
+            inittab,
+            wrap_inittab_serial_console(ALPINE_INITTAB).unwrap()
+        );
+    }
+
+    #[test]
+    fn specialize_guest_hooks_a_systemd_template_serial_getty() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for dir in [
+            "/etc/systemd",
+            "/etc/systemd/system",
+            SERIAL_GETTY_DROPIN_DIR,
+        ] {
+            run_debugfs(&rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        let dropin = debugfs_cat(
+            &rootfs,
+            &format!("{SERIAL_GETTY_DROPIN_DIR}/firecrab-session.conf"),
+        );
+        assert!(
+            dropin.contains(&format!(
+                "ExecStartPre=-/bin/sh {TEMPLATE_CONSOLE_SESSION_PATH}\n"
+            )),
+            "{dropin}"
+        );
+        assert_eq!(
+            debugfs_cat(&rootfs, TEMPLATE_CONSOLE_SESSION_PATH),
+            TEMPLATE_CONSOLE_SESSION_SCRIPT
+        );
+    }
+
+    #[test]
+    fn specialize_guest_skips_the_session_helper_without_a_serial_getty() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert!(!guest_path_exists(&rootfs, TEMPLATE_CONSOLE_SESSION_PATH));
+    }
+
+    /// #303: import writes a native init's `rc.serial` once, so an existing
+    /// disk only gets the session-ended marker if every start rewrites it.
+    #[test]
+    fn specialize_guest_refreshes_a_native_init_serial_console() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        write_into_image(
+            &rootfs,
+            crate::oci::provision::INIT_SYSTEM_PATH,
+            b"systemd\n",
+        )
+        .unwrap();
+        write_into_image(
+            &rootfs,
+            crate::oci::provision::GUEST_SERIAL_SCRIPT,
+            b"#!/bin/sh\nold console\n",
+        )
+        .unwrap();
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert_eq!(
+            debugfs_cat(&rootfs, crate::oci::provision::GUEST_SERIAL_SCRIPT),
+            crate::oci::provision::serial_console_script()
+        );
+        assert!(
+            !guest_path_exists(&rootfs, "/etc/inittab"),
+            "a native init keeps its own console, never a Firecrab inittab"
+        );
     }
 
     #[test]
@@ -1484,13 +2036,50 @@ mod tests {
         write_into_image(
             &rootfs,
             "/usr/local/bin/systemctl",
-            b"#!/bin/sh\n# Firecrab systemctl (public-docs/oci.md). Not systemd.\n",
+            b"#!/bin/sh\n# Firecrab systemctl (public-docs/guides/oci.md). Not systemd.\n",
         )
         .unwrap();
 
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
 
         assert!(!guest_path_exists(&rootfs, "/usr/local/bin/systemctl"));
+    }
+
+    #[test]
+    fn specialize_guest_upgrades_old_oci_dhcp_hooks_and_preserves_native_init() {
+        for init in ["busybox", "systemd", "openrc"] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            real_rootfs_with_guest_dirs(&rootfs);
+            run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+            write_into_image(
+                &rootfs,
+                crate::oci::provision::INIT_SYSTEM_PATH,
+                format!("{init}\n").as_bytes(),
+            )
+            .unwrap();
+            write_into_image(&rootfs, "/etc/firecrab/rc.boot", b"native boot runtime\n").unwrap();
+            let hook = crate::oci::provision::GUEST_DHCP_SCRIPT;
+            write_into_image(&rootfs, hook, b"#!/bin/sh\nip addr flush dev eth0\n").unwrap();
+
+            specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+            let updated = debugfs_cat(&rootfs, hook);
+            assert!(updated.contains("ip -4 addr flush"), "{init}: {updated}");
+            assert!(!updated.contains("ip addr flush"), "{init}: {updated}");
+            let metadata = run_debugfs(&rootfs, &format!("stat {hook}")).unwrap();
+            assert!(String::from_utf8_lossy(&metadata.stdout).contains("0755"));
+            if init != "busybox" {
+                assert_eq!(
+                    debugfs_cat(&rootfs, "/etc/firecrab/rc.boot"),
+                    crate::oci::provision::boot_script_for(false)
+                );
+                assert!(
+                    !guest_path_exists(&rootfs, "/etc/inittab"),
+                    "native init must not receive a BusyBox inittab"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1537,6 +2126,7 @@ mod tests {
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
         run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        write_into_image(&rootfs, crate::oci::provision::GUEST_TOOLBOX, b"busybox").unwrap();
         run_debugfs(&rootfs, "mkdir /usr").unwrap();
         run_debugfs(&rootfs, "mkdir /usr/sbin").unwrap();
         run_debugfs(&rootfs, "mkdir /bin").unwrap();
@@ -1846,7 +2436,7 @@ mod tests {
 
     fn sample_app_service() -> String {
         "#!/bin/sh\n\
-         # Firecrab service for the imported image entrypoint (public-docs/oci.md).\n\
+         # Firecrab service for the imported image entrypoint (public-docs/guides/oci.md).\n\
          export PATH='/usr/bin'\n\
          export APP_ENV='prod'\n\
          exec '/bin/app'\n"
@@ -1887,6 +2477,148 @@ mod tests {
         let sidecar = debugfs_cat(&rootfs, "/etc/firecrab/vm.env");
         assert!(sidecar.contains("export APP_NAME='web'"), "{sidecar}");
         assert!(sidecar.contains("export FOO='bar'"), "{sidecar}");
+        let stat = run_debugfs(&rootfs, "stat /etc/firecrab/vm.env").unwrap();
+        assert!(String::from_utf8_lossy(&stat.stdout).contains("Mode:  0600"));
+        assert!(!rootfs.with_extension("specialize.tmp").exists());
+    }
+
+    #[test]
+    fn guest_secret_values_are_literal_shell_data_in_a_private_file() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        seed_services_d_app(&rootfs, &sample_app_service());
+        let value = "empty='';\n$(printf should-not-run) `printf literal` \\\"한글";
+        let env = BTreeMap::from([
+            ("PASSWORD".into(), value.into()),
+            ("EMPTY".into(), String::new()),
+        ]);
+        specialize_guest(&rootfs, Uuid::new_v4(), &env).unwrap();
+        let sidecar = debugfs_cat(&rootfs, "/etc/firecrab/vm.env");
+        let script = debugfs_cat(&rootfs, GUEST_VM_SERVICE);
+        assert!(!script.contains("should-not-run"));
+        let file = directory.path().join("test.env");
+        fs::write(&file, sidecar).unwrap();
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                ". \"$1\"; test -z \"$EMPTY\" || exit 1; printf '%s' \"$PASSWORD\"",
+                "test",
+            ])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, value.as_bytes());
+        assert!(!rootfs.with_extension("specialize.tmp").exists());
+    }
+
+    #[test]
+    fn s3_guest_credentials_are_private_replaced_on_restart_and_absent_from_launcher() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        assert!(protect_vm_credentials(&rootfs).is_err());
+        seed_services_d_app(&rootfs, &sample_app_service());
+        let id = Uuid::new_v4();
+        for secret in ["first-secret", "replacement-secret"] {
+            specialize_guest(
+                &rootfs,
+                id,
+                &BTreeMap::from([
+                    ("AWS_SECRET_ACCESS_KEY".into(), secret.into()),
+                    ("AWS_SESSION_TOKEN".into(), "session-token".into()),
+                    ("FIRECRAB_S3_BUCKET".into(), "test-bucket".into()),
+                ]),
+            )
+            .unwrap();
+            protect_vm_credentials(&rootfs).unwrap();
+            let launcher = debugfs_cat(&rootfs, GUEST_VM_SERVICE);
+            assert!(launcher.contains(". /etc/firecrab/vm.env"));
+            assert!(!launcher.contains(secret));
+            assert!(debugfs_cat(&rootfs, crate::oci::service::GUEST_VM_ENV_FILE).contains(secret));
+        }
+        assert!(
+            !debugfs_cat(&rootfs, crate::oci::service::GUEST_VM_ENV_FILE).contains("first-secret")
+        );
+        assert!(!rootfs.with_extension("specialize.tmp").exists());
+    }
+
+    #[test]
+    fn database_credentials_are_private_and_ca_is_readable_in_real_ext4() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        seed_services_d_app(&rootfs, &sample_app_service());
+        let private = BTreeMap::from([(
+            "DATABASE_URL".into(),
+            "postgres://app:private-test-secret@db/app".into(),
+        )]);
+        let public = BTreeMap::from([("APP_NAME".into(), "web".into())]);
+        let files = BTreeMap::from([(
+            "/etc/firecrab/database-ca.pem".into(),
+            "public-ca-test".into(),
+        )]);
+        apply_private_service_inputs(&rootfs, &public, &private, &files).unwrap();
+        let script = debugfs_cat(&rootfs, GUEST_VM_SERVICE);
+        assert!(!script.contains("private-test-secret"));
+        assert!(
+            debugfs_cat(&rootfs, crate::oci::service::GUEST_VM_ENV_FILE)
+                .contains("private-test-secret")
+        );
+        for (path, mode) in [
+            (crate::oci::service::GUEST_VM_ENV_FILE, "0600"),
+            ("/etc/firecrab/database-ca.pem", "0644"),
+        ] {
+            let result = Command::new("debugfs")
+                .arg("-R")
+                .arg(format!("stat {path}"))
+                .arg(&rootfs)
+                .output()
+                .unwrap();
+            let metadata = String::from_utf8_lossy(&result.stdout);
+            assert!(metadata.contains(&format!("Mode:  {mode}")), "{metadata}");
+        }
+        assert_eq!(
+            debugfs_cat(&rootfs, "/etc/firecrab/database-ca.pem"),
+            "public-ca-test"
+        );
+    }
+
+    #[test]
+    fn rabbitmq_tls_key_is_readable_only_by_the_guest_broker_account() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        seed_services_d_app(&rootfs, &sample_app_service());
+        write_into_image(
+            &rootfs,
+            "/etc/passwd",
+            b"rabbitmq:x:999:998::/var/lib/rabbitmq:/bin/sh\n",
+        )
+        .unwrap();
+        apply_private_service_inputs(
+            &rootfs,
+            &BTreeMap::new(),
+            &BTreeMap::from([("RABBITMQ_NODENAME".into(), "rabbit@10.0.0.2".into())]),
+            &BTreeMap::from([(
+                "/etc/firecrab/rabbitmq.key".into(),
+                "private-broker-key".into(),
+            )]),
+        )
+        .unwrap();
+        let output = Command::new("debugfs")
+            .arg("-R")
+            .arg("stat /etc/firecrab/rabbitmq.key")
+            .arg(&rootfs)
+            .output()
+            .unwrap();
+        let metadata = String::from_utf8_lossy(&output.stdout);
+        assert!(metadata.contains("Mode:  0400"), "{metadata}");
+        assert!(
+            metadata.contains("User:   999") && metadata.contains("Group:   998"),
+            "{metadata}"
+        );
     }
 
     #[test]
@@ -1898,7 +2630,20 @@ mod tests {
 
         specialize_guest(&rootfs, Uuid::new_v4(), &env).unwrap();
 
-        assert!(!guest_path_exists(&rootfs, "/etc/firecrab/services.d/app"));
+        apply_private_service_inputs(
+            &rootfs,
+            &env,
+            &BTreeMap::from([("FIRECRAB_EVENT_SECRET".into(), "unused-secret".into())]),
+            &BTreeMap::from([("/etc/firecrab/database-ca.pem".into(), "unused-ca".into())]),
+        )
+        .unwrap();
+        for path in [
+            GUEST_VM_SERVICE,
+            crate::oci::service::GUEST_VM_ENV_FILE,
+            "/etc/firecrab/database-ca.pem",
+        ] {
+            assert!(!guest_path_exists(&rootfs, path), "{path}");
+        }
     }
 
     #[test]

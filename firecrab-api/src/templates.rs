@@ -6,10 +6,15 @@
 
 use std::collections::HashMap;
 use std::env;
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::AsRawFd;
+#[cfg(target_os = "linux")]
+use std::os::fd::FromRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -20,6 +25,7 @@ use thiserror::Error;
 
 use crate::image_install::Architecture;
 use crate::m2image_manifest;
+pub(crate) mod deploy_cache;
 
 /// Manifest of every template registered at runtime (image install or web
 /// build), relative to the image root. Rebuilt into the registry on the next
@@ -29,12 +35,16 @@ use crate::m2image_manifest;
 const REGISTRATIONS_FILE: &str = ".templates.json";
 
 /// `openat2` `RESOLVE_*` flag: reject crossing a mount point.
+#[cfg(target_os = "linux")]
 const RESOLVE_NO_XDEV: u64 = 0x01;
 /// `openat2` `RESOLVE_*` flag: reject magic-link procfs-style resolution.
+#[cfg(target_os = "linux")]
 const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
 /// `openat2` `RESOLVE_*` flag: reject any symlink in the path.
+#[cfg(target_os = "linux")]
 const RESOLVE_NO_SYMLINKS: u64 = 0x04;
 /// `openat2` `RESOLVE_*` flag: keep resolution confined beneath the dirfd.
+#[cfg(target_os = "linux")]
 const RESOLVE_BENEATH: u64 = 0x08;
 
 /// Failure modes for building or reading from a [`TemplateRegistry`].
@@ -160,6 +170,17 @@ pub struct TemplateVersion {
 }
 
 impl TemplateVersion {
+    /// Redacted content identity for stack plan approval and execution.
+    pub(crate) fn stack_pin(&self) -> firecrab_stack::TemplatePin {
+        firecrab_stack::TemplatePin {
+            version: self.version.clone(),
+            kernel_sha256: self.kernel.sha256().to_owned(),
+            rootfs_sha256: self.rootfs.sha256().to_owned(),
+            initrd_sha256: self.initrd.as_ref().map(|a| a.sha256().to_owned()),
+            boot_args_sha256: self.boot_args_sha256(),
+        }
+    }
+
     /// SHA256 of `boot_args`, so callers can detect a boot-args change
     /// without re-hashing the (potentially multi-GB) rootfs.
     pub fn boot_args_sha256(&self) -> String {
@@ -229,7 +250,7 @@ pub struct TemplateRegistry {
     versions: Arc<Mutex<VersionMap>>,
     /// Caches `open_verified`'s full-file hash by (device, inode), so many
     /// VMs starting at once against the same untouched multi-GB template
-    /// don't each independently re-read and re-hash it (`public-docs/api.md`'s
+    /// don't each independently re-read and re-hash it (`public-docs/reference/api.md`'s
     /// "stuck at disk prep with many VMs" bug). Invalidated by length or
     /// mtime moving, which any real content change updates.
     verify_cache: Arc<Mutex<HashMap<(u64, u64), CachedHash>>>,
@@ -237,6 +258,8 @@ pub struct TemplateRegistry {
     /// concurrent registrations would otherwise interleave into a manifest
     /// missing one of them.
     manifest_lock: Arc<Mutex<()>>,
+    /// Serializes registration and cache collection through file deletion.
+    mutations: Arc<Mutex<()>>,
 }
 
 impl Clone for TemplateRegistry {
@@ -248,6 +271,7 @@ impl Clone for TemplateRegistry {
             versions: self.versions.clone(),
             verify_cache: self.verify_cache.clone(),
             manifest_lock: self.manifest_lock.clone(),
+            mutations: self.mutations.clone(),
         }
     }
 }
@@ -385,6 +409,7 @@ impl TemplateRegistry {
             versions: Arc::new(Mutex::new(versions)),
             verify_cache: Arc::new(Mutex::new(HashMap::new())),
             manifest_lock: Arc::new(Mutex::new(())),
+            mutations: Arc::new(Mutex::new(())),
         })
     }
 
@@ -458,6 +483,20 @@ impl TemplateRegistry {
         entries
     }
 
+    /// Read both maps under the same lock order as alias resolution.
+    pub(crate) fn stack_snapshot(&self) -> Vec<firecrab_stack::TemplateSnapshot> {
+        let aliases = self.aliases.lock().unwrap_or_else(|p| p.into_inner());
+        let versions = self.versions.lock().unwrap_or_else(|p| p.into_inner());
+        versions
+            .iter()
+            .map(|(key, template)| firecrab_stack::TemplateSnapshot {
+                name: template.name.clone(),
+                pin: template.stack_pin(),
+                current: aliases.get(&template.name) == Some(key),
+            })
+            .collect()
+    }
+
     /// Drop an alias from the live registry and return the unpinned version
     /// plus absolute paths of artifact files that no other registered
     /// template still references (safe to delete from disk).
@@ -465,6 +504,7 @@ impl TemplateRegistry {
     /// Returns `None` when the alias was not installed. Does not touch the
     /// filesystem itself — the caller deletes the returned paths.
     pub fn unregister_alias(&self, alias: &str) -> Option<(Arc<TemplateVersion>, Vec<PathBuf>)> {
+        let _mutation = self.mutations.lock().unwrap_or_else(|p| p.into_inner());
         let mut aliases = self
             .aliases
             .lock()
@@ -506,6 +546,7 @@ impl TemplateRegistry {
         &self,
         spec: TemplateSpec,
     ) -> Result<(Arc<TemplateVersion>, Vec<PathBuf>), TemplateError> {
+        let _mutation = self.mutations.lock().unwrap_or_else(|p| p.into_inner());
         let version = self.build_version(&spec)?;
         let version_key = (spec.alias.clone(), version.version.clone());
 
@@ -513,12 +554,12 @@ impl TemplateRegistry {
         // restart-safety guarantee.
         self.persist_registration(&spec)?;
 
-        let mut versions = self
-            .versions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut aliases = self
             .aliases
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut versions = self
+            .versions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let old_key = aliases.insert(spec.alias, version_key.clone());
@@ -541,6 +582,7 @@ impl TemplateRegistry {
         spec: TemplateSpec,
         persist: bool,
     ) -> Result<Arc<TemplateVersion>, TemplateError> {
+        let _mutation = self.mutations.lock().unwrap_or_else(|p| p.into_inner());
         let version = self.build_version(&spec)?;
         let version_key = (spec.alias.clone(), version.version.clone());
 
@@ -551,12 +593,12 @@ impl TemplateRegistry {
             self.persist_registration(&spec)?;
         }
 
-        let mut versions = self
-            .versions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut aliases = self
             .aliases
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut versions = self
+            .versions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
@@ -860,6 +902,7 @@ fn open_image_root(path: &Path) -> io::Result<File> {
 }
 
 /// Argument struct for the raw `openat2(2)` syscall.
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct OpenHow {
     /// `open(2)`-style flags.
@@ -875,30 +918,62 @@ struct OpenHow {
 /// path can't escape the image root even via a symlink.
 fn open_beneath(root: &File, path: &Path) -> Result<File, TemplateError> {
     validate_relative_path(path)?;
-    let bytes = path.as_os_str().as_encoded_bytes();
-    let c_path = CString::new(bytes).map_err(|_| TemplateError::InvalidPath)?;
-    let how = OpenHow {
-        flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW) as u64,
-        mode: 0,
-        resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV,
-    };
+    #[cfg(target_os = "linux")]
+    {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let c_path = CString::new(bytes).map_err(|_| TemplateError::InvalidPath)?;
+        let how = OpenHow {
+            flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW) as u64,
+            mode: 0,
+            resolve: RESOLVE_BENEATH
+                | RESOLVE_NO_SYMLINKS
+                | RESOLVE_NO_MAGICLINKS
+                | RESOLVE_NO_XDEV,
+        };
 
-    // SAFETY: pointers reference initialized values for the duration of the syscall.
-    let fd = unsafe {
-        libc::syscall(
-            libc::SYS_openat2,
-            root.as_raw_fd(),
-            c_path.as_ptr(),
-            &how,
-            std::mem::size_of::<OpenHow>(),
-        )
-    };
-    if fd < 0 {
-        return Err(TemplateError::Io(io::Error::last_os_error()));
+        // SAFETY: pointers reference initialized values for the duration of the syscall.
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_openat2,
+                root.as_raw_fd(),
+                c_path.as_ptr(),
+                &how,
+                std::mem::size_of::<OpenHow>(),
+            )
+        };
+        if fd < 0 {
+            return Err(TemplateError::Io(io::Error::last_os_error()));
+        }
+
+        // SAFETY: openat2 returned a new owned descriptor on success.
+        Ok(unsafe { File::from_raw_fd(fd as i32) })
     }
-
-    // SAFETY: openat2 returned a new owned descriptor on success.
-    Ok(unsafe { File::from_raw_fd(fd as i32) })
+    #[cfg(target_os = "macos")]
+    {
+        // `openat2` is Linux-only. `..` is already rejected; `F_GETPATH` plus
+        // `O_NOFOLLOW` opens the same regular file unit tests use.
+        let mut buffer = [0i8; 1024];
+        // SAFETY: `buffer` is MAXPATHLEN bytes, which is what F_GETPATH writes.
+        let rc = unsafe { libc::fcntl(root.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
+        if rc == -1 {
+            return Err(TemplateError::Io(io::Error::last_os_error()));
+        }
+        let root_path = unsafe { CStr::from_ptr(buffer.as_ptr()) };
+        let root_path = root_path.to_str().map_err(|_| TemplateError::InvalidPath)?;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(Path::new(root_path).join(path))
+            .map_err(TemplateError::Io)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (root, path);
+        Err(TemplateError::Io(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "openat2 is unavailable",
+        )))
+    }
 }
 
 /// What a kernel artifact's header says about it.
@@ -1011,12 +1086,12 @@ fn sha256_file(file: &File) -> io::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// SHA256 hex digest of an in-memory byte slice.
 fn sha256_bytes(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[cfg(test)]
@@ -1889,7 +1964,7 @@ mod tests {
     /// Many VMs starting at once each call `open_verified` for the same
     /// template; this proves that doesn't fail the 2nd+ time (the naive
     /// bug would be a stale/poisoned cache making repeats worse, not just
-    /// slower — see `public-docs/api.md`).
+    /// slower — see `public-docs/reference/api.md`).
     #[test]
     fn open_verified_succeeds_repeatedly_for_an_unchanged_artifact() {
         let directory = tempdir().unwrap();

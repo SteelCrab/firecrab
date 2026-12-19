@@ -2,4 +2,10 @@
 import type { StartupStep } from "./StartupStep";
 import type { StartupStepOutcome } from "./StartupStepOutcome";
 
-export type StartupStepRun = { step: StartupStep, startedAtMs: number, endedAtMs: number | null, outcome: StartupStepOutcome, detail: string | null, };
+export type StartupStepRun = {
+  step: StartupStep;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  outcome: StartupStepOutcome;
+  detail: string | null;
+};

@@ -11,7 +11,7 @@ interface LogExportActionsProps {
   filename: string;
   disabled?: boolean;
   className?: string;
-  /** Extra class on the small buttons (console bar uses `console-bar-btn`). */
+  /** Extra class on the small buttons, e.g. `btn sm`. */
   buttonClassName?: string;
   copyLabel?: string;
   downloadLabel?: string;
@@ -27,7 +27,7 @@ async function resolveText(source: TextSource): Promise<string> {
 }
 
 /**
- * Compact "복사" / "다운로드" pair for log panels.
+ * Compact "Copy" / "Download" pair for log panels.
  * Brief status text appears next to the buttons after an action.
  */
 export default function LogExportActions({
@@ -88,13 +88,20 @@ export default function LogExportActions({
               : null;
 
   return (
-    <div className={`log-export-actions ${className}`.trim()} role="group" aria-label={t("Export log", "로그 내보내기")}>
+    <div
+      className={`log-export-actions ${className}`.trim()}
+      role="group"
+      aria-label={t("Export log", "로그 내보내기")}
+    >
       <button
         type="button"
         className={buttonClassName}
         disabled={disabled || feedback === "busy"}
         onClick={() => void run("copy")}
-        title={t("Copy the full log to the clipboard", "로그 전체를 클립보드에 복사")}
+        title={t(
+          "Copy the full log to the clipboard",
+          "로그 전체를 클립보드에 복사",
+        )}
       >
         {copyLabel ?? t("Copy", "복사")}
       </button>
@@ -103,7 +110,10 @@ export default function LogExportActions({
         className={buttonClassName}
         disabled={disabled || feedback === "busy"}
         onClick={() => void run("download")}
-        title={t("Save the full log as a text file", "로그 전체를 텍스트 파일로 저장")}
+        title={t(
+          "Save the full log as a text file",
+          "로그 전체를 텍스트 파일로 저장",
+        )}
       >
         {downloadLabel ?? t("Download", "다운로드")}
       </button>

@@ -17,6 +17,40 @@ use uuid::Uuid;
 use crate::ipam::{self, IpamError, SubnetSpec};
 use crate::model::{Lease, VmRecord, VmState};
 
+mod block_storage;
+mod cluster;
+mod cluster_services;
+mod database_services;
+mod pools;
+mod queues;
+pub(crate) use cluster::ClusterError;
+pub(crate) use pools::{Acquired, LeaseRow, MemberRow, PoolRow, PoolStoreError};
+mod ai_sandbox;
+pub(crate) mod auto_deploy;
+pub(crate) mod ci_deploy;
+mod deploy_images;
+pub(crate) mod deploy_queue;
+mod micro_services;
+pub(crate) mod otlp_config;
+mod pipe_ai;
+mod pipe_auth;
+mod pipe_databases;
+mod pipe_storage;
+mod registries;
+mod sandbox_environments;
+mod sandbox_tunnels;
+mod schedules;
+mod security_groups;
+pub(crate) mod service_logs;
+pub(crate) mod service_observation;
+mod stack_applies;
+mod stack_sources;
+mod workspace_setups;
+pub(crate) use stack_sources::SourceTrigger;
+mod stacks;
+pub use registries::RegistryLogin;
+pub(crate) use schedules::ScheduleMutation;
+
 /// Default SQLite database path, relative to the process's working directory.
 const DB_FILE: &str = "data/firecrab.db";
 /// File name of the legacy JSON store, imported once on first open.
@@ -41,35 +75,36 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS vms (
     disk_generation TEXT,
     last_runtime_id TEXT,
     purpose TEXT NOT NULL DEFAULT 'instance',
-    env TEXT NOT NULL DEFAULT '{}'
+    env TEXT NOT NULL DEFAULT '{}',
+    security_group_id TEXT
 ) STRICT";
 
 /// Selects every column [`Store::load_all`] needs.
 const SELECT_ALL_SQL: &str = "SELECT id, name, state, template, template_version, \
     template_kernel_sha256, template_rootfs_sha256, template_boot_args_sha256, cpu, ram, disk_gb, \
-    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env FROM vms";
+    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env, security_group_id FROM vms";
 
 /// Inserts a new row; fails on a duplicate id.
 const INSERT_SQL: &str = "INSERT INTO vms (id, name, state, template, template_version, \
     template_kernel_sha256, template_rootfs_sha256, template_boot_args_sha256, cpu, ram, disk_gb, \
-    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)";
+    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env, security_group_id) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
 
 /// Upserts a row, used only by the one-time legacy `vms.json` import.
 const IMPORT_SQL: &str = "INSERT OR REPLACE INTO vms (id, name, state, template, \
     template_version, template_kernel_sha256, template_rootfs_sha256, \
     template_boot_args_sha256, cpu, ram, disk_gb, egress_policy, micro_network_id, storage_root, \
-    disk_generation, last_runtime_id, purpose, env) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)";
+    disk_generation, last_runtime_id, purpose, env, security_group_id) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
 
 /// Replaces an existing row's columns by id.
 const UPDATE_SQL: &str = "UPDATE vms SET name = ?2, state = ?3, template = ?4, \
     template_version = ?5, template_kernel_sha256 = ?6, template_rootfs_sha256 = ?7, \
     template_boot_args_sha256 = ?8, cpu = ?9, ram = ?10, disk_gb = ?11, egress_policy = ?12, \
     micro_network_id = ?13, storage_root = ?14, disk_generation = ?15, last_runtime_id = ?16, \
-    purpose = ?17, env = ?18 WHERE id = ?1";
+    purpose = ?17, env = ?18, security_group_id = ?19 WHERE id = ?1";
 
-/// Schema for the `micro_networks` table (`public-docs/networking.md`).
+/// Schema for the `micro_networks` table (`public-docs/guides/networking.md`).
 /// The gateway isn't stored — it's derived from `subnet_cidr` — and neither
 /// is the bridge name, which the helper derives from `id`.
 const CREATE_MICRO_NETWORKS_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS micro_networks (
@@ -79,19 +114,20 @@ const CREATE_MICRO_NETWORKS_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS micro_
     internet_enabled INTEGER NOT NULL DEFAULT 1,
     uplink TEXT,
     ipv6_cidr TEXT,
-    ipv6_address_mode TEXT
+    ipv6_address_mode TEXT,
+    dns_mode TEXT NOT NULL DEFAULT 'legacy_forward'
 ) STRICT";
 
 /// Selects every column [`Store::list_micro_networks`] needs.
 const SELECT_ALL_MICRO_NETWORKS_SQL: &str = "SELECT id, name, subnet_cidr, internet_enabled, \
-    uplink, ipv6_cidr, ipv6_address_mode FROM micro_networks";
+    uplink, ipv6_cidr, ipv6_address_mode, dns_mode FROM micro_networks";
 
 /// Inserts a new row; fails on a duplicate id.
 const INSERT_MICRO_NETWORK_SQL: &str = "INSERT INTO micro_networks \
-    (id, name, subnet_cidr, internet_enabled, uplink, ipv6_cidr, ipv6_address_mode) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+    (id, name, subnet_cidr, internet_enabled, uplink, ipv6_cidr, ipv6_address_mode, dns_mode) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 
-/// MicroStorage pools (`public-docs/storage.md`).
+/// MicroStorage pools (`public-docs/guides/storage.md`).
 const CREATE_MICRO_STORAGES_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS micro_storages (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -273,7 +309,7 @@ fn migrate_storage_root_column(conn: &Connection) -> Result<(), PersistenceError
 }
 
 /// Disk generation + last runtime ids for the artifact layout
-/// (`public-docs/storage.md`).
+/// (`public-docs/guides/storage.md`).
 fn migrate_disk_generation_columns(conn: &Connection) -> Result<(), PersistenceError> {
     for (name, sql) in [
         (
@@ -337,6 +373,20 @@ fn migrate_internet_enabled_column(conn: &Connection) -> Result<(), PersistenceE
     if !has_column {
         conn.execute(
             "ALTER TABLE micro_networks ADD COLUMN internet_enabled INTEGER NOT NULL DEFAULT 1",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+/// Keep networks created by older releases on their recorded forwarding behavior.
+fn migrate_dns_mode_column(conn: &Connection) -> Result<(), PersistenceError> {
+    let present = conn
+        .prepare("SELECT 1 FROM pragma_table_info('micro_networks') WHERE name='dns_mode'")?
+        .exists([])?;
+    if !present {
+        conn.execute(
+            "ALTER TABLE micro_networks ADD COLUMN dns_mode TEXT NOT NULL DEFAULT 'legacy_forward'",
             [],
         )?;
     }
@@ -435,7 +485,8 @@ fn promote_implicit_default_network(conn: &Connection) -> Result<(), Persistence
             1,
             Option::<String>::None,
             Option::<String>::None,
-            Option::<String>::None
+            Option::<String>::None,
+            firecrab_api_types::MicroNetworkDnsMode::LegacyForward.id(),
         ],
     )?;
     conn.execute(
@@ -460,6 +511,71 @@ fn promote_implicit_default_network(conn: &Connection) -> Result<(), Persistence
 /// Failure modes for opening or operating on the VM [`Store`].
 #[derive(Debug, Error)]
 pub enum PersistenceError {
+    /// CI credentials were revoked, expired or no longer match the service/repository.
+    #[error("CI Deploy authorization is no longer valid")]
+    CiDeployUnauthorized,
+    /// Operators must revoke old credentials before issuing more.
+    #[error("service has twenty Deploy tokens")]
+    CiTokenLimit,
+    /// The requested data disk no longer exists.
+    #[error("MicroBlockStorage {id} was not found")]
+    MissingBlockStorage { id: Uuid },
+    /// A disk is reserved, being prepared, or conflicts with another mount.
+    #[error("{message}")]
+    BlockStorageConflict { message: &'static str },
+    /// A source needs explicit configuration before it can be checked.
+    #[error("stack Git source does not exist")]
+    MissingStackSource,
+    /// A stale client cannot replace or check a newer source generation.
+    #[error("stack Git source generation changed")]
+    StaleStackSource,
+    /// Configuration remains stable while a durable check is active.
+    #[error("stack Git source check is active")]
+    StackSourceBusy,
+    /// A failed or interrupted Git apply needs explicit acknowledgement before another mutation.
+    #[error("inspect the recorded Git apply before explicit recovery")]
+    StackSyncRecoveryRequired,
+    /// Invalid source configuration must not reach the network.
+    #[error("invalid stack Git source")]
+    InvalidStackSource,
+    /// Another durable stack operation is queued or running.
+    #[error("a stack apply is active")]
+    StackApplyBusy,
+    /// Ownership changed after the plan was observed.
+    #[error("stack plan is stale")]
+    StaleStackPlan,
+    /// An operation ID was reused with a different registration or request.
+    #[error("stack apply identity conflicts")]
+    StackApplyIdentity,
+    /// Git source ownership prohibits an independent apply writer.
+    #[error("stack is managed by its Git source")]
+    StackSourceManaged,
+    /// The requested operation is not recorded for this stack.
+    #[error("stack apply does not exist")]
+    MissingStackApply,
+    /// A saved service or VM still references this policy.
+    #[error("security group is still referenced")]
+    SecurityGroupInUse,
+    /// The requested stack registration does not exist.
+    #[error("stack is not registered")]
+    MissingStack,
+    /// Bindings must be explicitly released before removing registration metadata.
+    #[error("stack still has ownership bindings")]
+    StackNotEmpty,
+    /// A binding would overwrite an existing ownership assignment.
+    #[error("stack ownership conflicts with an existing binding")]
+    StackConflict,
+    /// The ownership set cannot exceed the manifest resource limit.
+    #[error("stack ownership is limited to 256 bindings")]
+    StackBindingLimit,
+    /// An explicit adoption request targets a missing or protected resource.
+    #[error("resource is missing or cannot be owned by a stack")]
+    InvalidStackResource,
+    #[error("MicroService name {name} is already registered")]
+    DuplicateMicroServiceName { name: String },
+    /// An operation ID is already reserved by another durable Deploy queue owner.
+    #[error("Deploy queue operation identity conflicts")]
+    DeployQueueIdentity,
     /// Couldn't create the database's parent directory.
     #[error("failed to create VM data directory {path}: {source}")]
     CreateDirectory {
@@ -666,6 +782,7 @@ impl Store {
         migrate_disk_generation_columns(&conn)?;
         migrate_purpose_column(&conn)?;
         migrate_env_column(&conn)?;
+        security_groups::migrate(&conn)?;
         conn.execute(ipam::CREATE_LEASES_TABLE_SQL, [])?;
         migrate_lease_ipv6_column(&conn)?;
         for index_sql in ipam::CREATE_LEASES_INDEXES_SQL {
@@ -678,14 +795,56 @@ impl Store {
         migrate_internet_enabled_column(&conn)?;
         migrate_uplink_column(&conn)?;
         migrate_ipv6_columns(&conn)?;
+        migrate_dns_mode_column(&conn)?;
         conn.execute(CREATE_MICRO_STORAGES_TABLE_SQL, [])?;
+        conn.execute_batch(block_storage::SCHEMA)?;
+        conn.execute(micro_services::CREATE_TABLE_SQL, [])?;
+        conn.execute_batch(schedules::SCHEMA)?;
+        conn.execute(pipe_databases::CREATE_TABLE_SQL, [])?;
+        conn.execute_batch(database_services::CREATE_SQL)?;
+        conn.execute(pipe_ai::CONNECTIONS_SQL, [])?;
+        conn.execute(pipe_ai::DEFAULTS_SQL, [])?;
+        conn.execute(pipe_ai::SETTINGS_SQL, [])?;
+        conn.execute(pipe_ai::REGISTRATIONS_SQL, [])?;
+        conn.execute_batch(ai_sandbox::SCHEMA)?;
+        conn.execute_batch(sandbox_tunnels::SCHEMA)?;
+        conn.execute_batch(sandbox_environments::SCHEMA)?;
+        conn.execute_batch(workspace_setups::SCHEMA)?;
+        conn.execute(pipe_storage::CREATE_TABLE_SQL, [])?;
+        conn.execute(micro_services::CREATE_DEPLOYMENTS_SQL, [])?;
+        conn.execute_batch(service_observation::SCHEMA)?;
+        conn.execute_batch(service_logs::SCHEMA)?;
+        conn.execute(otlp_config::SCHEMA, [])?;
+        otlp_config::migrate(&conn)?;
+        conn.execute_batch(micro_services::HISTORY_SQL)?;
+        conn.execute(auto_deploy::SCHEMA, [])?;
+        conn.execute_batch(ci_deploy::SCHEMA)?;
+        conn.execute_batch(deploy_queue::SCHEMA)?;
+        conn.execute(deploy_images::SCHEMA, [])?;
+        micro_services::migrate_history(&conn)?;
+        conn.execute_batch(stacks::SCHEMA_SQL)?;
+        conn.execute_batch(stack_applies::SCHEMA_SQL)?;
+        conn.execute_batch(queues::SCHEMA)?;
+        conn.execute_batch(stack_sources::SCHEMA_SQL)?;
         conn.execute(CREATE_SHELLS_TABLE_SQL, [])?;
         conn.execute(CREATE_MICROREGISTRY_LOCAL_TABLE_SQL, [])?;
         conn.execute(CREATE_DOCKER_HUB_CREDENTIAL_TABLE_SQL, [])?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS registry_credentials (
+            registry TEXT PRIMARY KEY, username TEXT NOT NULL, secret TEXT NOT NULL
+        ) STRICT",
+            [],
+        )?;
+        conn.execute(pipe_auth::CREATE_TABLE_SQL, [])?;
+        pipe_auth::migrate(&conn)?;
+        registries::migrate_account_name(&conn)?;
         conn.execute(CREATE_SHELL_REVISIONS_TABLE_SQL, [])?;
         conn.execute(CREATE_VM_SHELLS_TABLE_SQL, [])?;
         conn.execute(CREATE_PORT_FORWARDS_TABLE_SQL, [])?;
         conn.execute(CREATE_PORT_FORWARDS_UNIQUE_HOST_PORT_SQL, [])?;
+        pools::create_tables(&conn)?;
+        conn.execute_batch(cluster::SCHEMA)?;
+        conn.execute_batch(cluster_services::SCHEMA)?;
         // After micro_networks exists: promote pre-MicroNetwork VMs/leases
         // that still have NULL micro_network_id onto one explicit row.
         promote_implicit_default_network(&conn)?;
@@ -694,6 +853,8 @@ impl Store {
             conn: Arc::new(Mutex::new(conn)),
         };
         store.import_legacy(&path.with_file_name(LEGACY_FILE_NAME))?;
+        store.rebuild_sandbox_references()?;
+        store.rebuild_sandbox_index()?;
         Ok(store)
     }
 
@@ -737,6 +898,7 @@ impl Store {
                     startup_step: None,
                     startup_timeline: Vec::new(),
                     env: decode_env(&id_text, &row.get::<_, String>(17)?)?,
+                    security_group_id: decode_optional_id(&id_text, row.get(18)?)?,
                 },
             );
         }
@@ -783,6 +945,7 @@ impl Store {
                 network.uplink,
                 network.ipv6_cidr,
                 network.ipv6_address_mode.map(|mode| mode.id().to_owned()),
+                network.dns_mode.id(),
             ],
         )?;
         Ok(())
@@ -857,7 +1020,16 @@ impl Store {
             let ipv6 = ipv6_cidr.as_deref().and_then(|cidr| {
                 SubnetSpec::parse_ipv6(cidr, ipam::protocol_address_mode(ipv6_address_mode))
             });
+            let dns_text: String = row.get(7)?;
+            let dns_mode =
+                firecrab_api_types::MicroNetworkDnsMode::parse(&dns_text).ok_or_else(|| {
+                    PersistenceError::CorruptRecord {
+                        id: id_text,
+                        reason: "invalid DNS mode".into(),
+                    }
+                })?;
             networks.push(MicroNetworkResponse {
+                dns_mode,
                 id,
                 name: row.get(1)?,
                 subnet_cidr,
@@ -948,7 +1120,18 @@ impl Store {
 
     /// Deletes a MicroStorage by id.
     pub fn delete_micro_storage(&self, id: Uuid) -> Result<(), PersistenceError> {
-        let changed = self.lock().execute(
+        let conn = self.lock();
+        let count: u32 = conn.query_row(
+            "SELECT COUNT(*) FROM micro_block_storages WHERE storage_root = ?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )?;
+        if count != 0 {
+            return Err(PersistenceError::BlockStorageConflict {
+                message: "MicroStorage still contains block volumes; delete them first",
+            });
+        }
+        let changed = conn.execute(
             "DELETE FROM micro_storages WHERE id = ?1",
             params![id.to_string()],
         )?;
@@ -1054,6 +1237,18 @@ impl Store {
             }
             Err(error) => Err(PersistenceError::Database(error)),
         }
+    }
+
+    /// Removes only the local row for this alias and architecture.
+    pub fn delete_microregistry_local(
+        &self,
+        alias: &str,
+        architecture: &str,
+    ) -> Result<bool, PersistenceError> {
+        Ok(self.lock().execute(
+            "DELETE FROM microregistry_local WHERE alias = ?1 AND architecture = ?2",
+            params![alias, architecture],
+        )? > 0)
     }
 
     /// How many VMs still point at `storage_root` (id string).
@@ -1603,6 +1798,25 @@ impl Store {
         Ok(lease)
     }
 
+    /// Move an inactive VM and its complete resource record in the same transaction
+    /// as IPAM rotation. Allocation or persistence failure restores both old rows.
+    pub fn update_vm_network(&self, vm: &VmRecord, subnet: SubnetSpec) -> Result<Lease, IpamError> {
+        if vm.micro_network_id != subnet.micro_network_id {
+            return Err(IpamError::CorruptLease {
+                vm_id: vm.id,
+                reason: "VM and destination subnet do not match".into(),
+            });
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if execute_record(&tx, UPDATE_SQL, vm)? == 0 {
+            return Err(IpamError::Database(rusqlite::Error::QueryReturnedNoRows));
+        }
+        let lease = ipam::rotate(&tx, vm.id, subnet, &HashSet::new())?;
+        tx.commit()?;
+        Ok(lease)
+    }
+
     /// Whether `micro_network_id` still has an active lease — checked before
     /// deleting a MicroNetwork, so a network with VMs in it can't be pulled
     /// out from under them.
@@ -1652,21 +1866,6 @@ impl Store {
     /// a DHCP snapshot so the helper can reject an out-of-order stale one.
     pub fn lease_revision(&self) -> Result<u64, IpamError> {
         ipam::current_revision(&self.lock())
-    }
-
-    /// Startup cleanup: a VM left in a live state by a previous run has no
-    /// process behind it anymore, so demote it to stopped.
-    pub fn reset_active_states(&self) -> Result<usize, PersistenceError> {
-        let changed = self.lock().execute(
-            "UPDATE vms SET state = ?1 WHERE state IN (?2, ?3, ?4)",
-            params![
-                encode_state(VmState::Stopped),
-                encode_state(VmState::Starting),
-                encode_state(VmState::Running),
-                encode_state(VmState::Stopping),
-            ],
-        )?;
-        Ok(changed)
     }
 
     /// Imports `legacy` (the old JSON store) if it exists, then renames it
@@ -1757,6 +1956,7 @@ fn execute_record(conn: &Connection, sql: &str, vm: &VmRecord) -> Result<usize, 
             vm.last_runtime_id.map(|id| id.to_string()),
             vm.purpose.id(),
             encode_env(&vm.env),
+            vm.security_group_id.map(|id| id.to_string()),
         ],
     )
 }
@@ -1845,6 +2045,8 @@ fn decode_purpose(id: &str, purpose: &str) -> Result<crate::model::VmPurpose, Pe
     match purpose {
         "instance" => Ok(crate::model::VmPurpose::Instance),
         "builder" => Ok(crate::model::VmPurpose::Builder),
+        "pool" => Ok(crate::model::VmPurpose::Pool),
+        "queue" => Ok(crate::model::VmPurpose::Queue),
         other => Err(PersistenceError::CorruptRecord {
             id: id.to_owned(),
             reason: format!("unknown purpose {other:?}"),
@@ -1862,6 +2064,7 @@ mod tests {
 
     fn record(id: Uuid, name: &str) -> VmRecord {
         VmRecord {
+            security_group_id: None,
             id,
             name: name.to_owned(),
             purpose: crate::model::VmPurpose::Instance,
@@ -1953,38 +2156,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_demotes_live_states_to_stopped() {
-        let directory = tempdir().unwrap();
-        let store = Store::open(&directory.path().join("firecrab.db")).unwrap();
-        let states = [
-            VmState::Created,
-            VmState::Starting,
-            VmState::Running,
-            VmState::Stopping,
-            VmState::Stopped,
-            VmState::Error,
-        ];
-        let mut ids = Vec::new();
-        for state in states {
-            let mut vm = record(Uuid::new_v4(), "vm");
-            vm.state = state;
-            store.insert(&vm).unwrap();
-            ids.push((vm.id, state));
-        }
-
-        assert_eq!(store.reset_active_states().unwrap(), 3);
-
-        let all = store.load_all().unwrap();
-        for (id, before) in ids {
-            let expected = match before {
-                VmState::Starting | VmState::Running | VmState::Stopping => VmState::Stopped,
-                other => other,
-            };
-            assert_eq!(all.get(&id).unwrap().state, expected, "{before:?}");
-        }
-    }
-
-    #[test]
     fn migrate_egress_policy_column_adds_it_to_a_pre_existing_table() {
         let directory = tempdir().unwrap();
         let db_file = directory.path().join("firecrab.db");
@@ -2040,6 +2211,16 @@ mod tests {
             crate::model::EgressPolicy::Internet,
             "a column added by migration must default to the pre-existing behavior"
         );
+
+        let promoted = store
+            .micro_network(migrated.micro_network_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            promoted.dns_mode,
+            firecrab_api_types::MicroNetworkDnsMode::LegacyForward
+        );
+        assert_eq!(promoted.subnet_cidr, "172.30.0.0/24");
 
         // And the column is now writable, same as any other field.
         let mut updated = migrated.clone();
@@ -2256,6 +2437,10 @@ mod tests {
             "every network was masqueraded before the toggle existed"
         );
 
+        assert_eq!(
+            network.dns_mode,
+            firecrab_api_types::MicroNetworkDnsMode::LegacyForward
+        );
         // And it is writable from here on.
         store.set_micro_network_internet(id, false).unwrap();
         assert!(!store.micro_network(id).unwrap().unwrap().internet_enabled);
@@ -2301,6 +2486,7 @@ mod tests {
         let store = Store::open(&directory.path().join("firecrab.db")).unwrap();
 
         let ula = MicroNetworkResponse {
+            dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
             id: Uuid::new_v4(),
             name: "ula".to_owned(),
             subnet_cidr: "172.31.0.0/24".to_owned(),
@@ -2416,12 +2602,36 @@ mod tests {
     }
 
     #[test]
+    fn private_dns_round_trips_and_invalid_stored_dns_never_enables_forwarding() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("firecrab.db");
+        let store = Store::open(&path).unwrap();
+        let network: MicroNetworkResponse = serde_json::from_value(serde_json::json!({
+            "id":Uuid::new_v4(), "name":"private", "subnetCidr":"172.31.5.0/24", "gateway":"172.31.5.1",
+            "internetEnabled":false, "dnsMode":"private_only"
+        })).unwrap();
+        store.insert_micro_network(&network).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.micro_network(network.id).unwrap(), Some(network));
+        store
+            .lock()
+            .execute("UPDATE micro_networks SET dns_mode='typo'", [])
+            .unwrap();
+        assert!(matches!(
+            store.list_micro_networks(),
+            Err(PersistenceError::CorruptRecord { .. })
+        ));
+    }
+
+    #[test]
     fn set_micro_network_uplink_round_trips() {
         let directory = tempdir().unwrap();
         let store = Store::open(&directory.path().join("firecrab.db")).unwrap();
         let id = Uuid::new_v4();
         store
             .insert_micro_network(&MicroNetworkResponse {
+                dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 id,
                 name: "prod".to_owned(),
                 subnet_cidr: "172.31.0.0/24".to_owned(),
@@ -2475,6 +2685,18 @@ mod tests {
 
         let loaded = store.load_all().unwrap();
         assert_eq!(loaded[&vm.id].purpose, crate::model::VmPurpose::Builder);
+    }
+
+    #[test]
+    fn pool_purpose_round_trips_through_insert_and_load() {
+        let dir = tempdir().unwrap();
+        let store = Store::open(&dir.path().join("test.db")).unwrap();
+        let mut vm = record(Uuid::new_v4(), "pool-ci-1");
+        vm.purpose = crate::model::VmPurpose::Pool;
+        store.insert(&vm).unwrap();
+
+        let loaded = store.load_all().unwrap();
+        assert_eq!(loaded[&vm.id].purpose, crate::model::VmPurpose::Pool);
     }
 
     #[test]
@@ -2745,6 +2967,43 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(store.list_microregistry_local(None).unwrap(), [entry]);
+    }
+
+    #[test]
+    fn removing_a_local_registration_preserves_other_aliases_and_architectures() {
+        let directory = tempdir().unwrap();
+        let store = Store::open(&directory.path().join("firecrab.db")).unwrap();
+        for (alias, arch) in [
+            ("custom", "x86_64"),
+            ("custom", "aarch64"),
+            ("other", "x86_64"),
+        ] {
+            store
+                .insert_microregistry_local(&local_catalog_entry(alias, arch))
+                .unwrap();
+        }
+        assert!(
+            store
+                .delete_microregistry_local("custom", "x86_64")
+                .unwrap()
+        );
+        assert!(
+            !store
+                .delete_microregistry_local("custom", "x86_64")
+                .unwrap()
+        );
+        assert!(
+            store
+                .microregistry_local("custom", "aarch64")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            store
+                .microregistry_local("other", "x86_64")
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

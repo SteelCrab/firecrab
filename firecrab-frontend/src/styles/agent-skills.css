@@ -1,0 +1,276 @@
+/* Same page margins as the Connect accounts page. */
+.ask {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+  padding: 30px;
+}
+.ask-heading code {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+}
+
+/* One field: the form draws the border, the input inside stays plain. */
+.ask-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 5px 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text-3);
+  min-width: 0;
+}
+.ask-search:focus-within {
+  border-color: var(--text-2);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.ask-search > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.ask .ask-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--text);
+}
+.ask-search .btn {
+  flex: none;
+  height: 34px;
+}
+/* Page-sized buttons would outweigh the 12–14px text around them. */
+.ask .btn {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.ask .btn svg {
+  width: 14px;
+  height: 14px;
+}
+.ask-caution {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ask-caution svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--amber-ink);
+}
+.ask-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--red-soft);
+  color: var(--red-ink);
+  font-size: 13px;
+}
+.ask-note,
+.ask-audit {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* This MicroVM's skills: a compact row of chips above the search results. */
+.ask-installed,
+.ask-results {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 8px;
+}
+.ask-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.ask-section-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ask-section-head h3 span {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+}
+.ask-chips,
+.ask-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ask-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ask-chips li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 4px 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.ask-chips li > span {
+  display: grid;
+  min-width: 0;
+}
+.ask-chips strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ask-chips small {
+  color: var(--text-3);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.ask-chips .icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Results: everything needed to compare and install sits on one row. */
+.ask-count {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ask-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ask-example {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ask-example:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.ask-rows {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ask-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 12px 16px;
+}
+.ask-row + .ask-row {
+  border-top: 1px solid var(--border);
+}
+.ask-row-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ask-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ask-row-main small {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ask-installs {
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ask-links {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+.ask-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-2);
+}
+.ask-links svg {
+  width: 11px;
+  height: 11px;
+}
+.ask-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--green-ink);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.ask-done svg {
+  width: 14px;
+  height: 14px;
+}
+.ask-row > .btn,
+.ask-row > .ask-done {
+  justify-self: end;
+}
+.ask-row .ask-audit {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 760px) {
+  .ask {
+    padding: 20px 16px;
+  }
+  .ask-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ask-installs,
+  .ask-links {
+    grid-row: 2;
+  }
+}

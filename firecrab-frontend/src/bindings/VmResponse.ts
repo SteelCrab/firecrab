@@ -6,11 +6,14 @@ import type { StartupStep } from "./StartupStep";
 import type { StartupStepRun } from "./StartupStepRun";
 import type { VmState } from "./VmState";
 import type { VmUsageSample } from "./VmUsageSample";
+import type { VmReconciliation } from "./VmReconciliation";
 
 export type VmResponse = {
   id: string;
   name: string;
   state: VmState;
+  /** Latest API startup/network retry check, absent with an older API. */
+  reconciliation?: VmReconciliation | null;
   template: string;
   templateVersion: string;
   cpu: number;
@@ -24,6 +27,7 @@ export type VmResponse = {
   mac: string | null;
   hostname: string;
   microNetworkId: string;
+  securityGroupId?: string | null;
   storageRoot: string;
   /**
    * Guest OS CPU busy percent from the Metrics Agent (`FIRECRAB_USAGE cpu_pct=`).
@@ -46,4 +50,6 @@ export type VmResponse = {
   env?: { [key: string]: string };
   /** SHA256 fingerprint of the guest SSH host key; null until first start. */
   sshHostFingerprint?: string | null;
+  /** Why this VM exists. `pool` members are listed but only their pool may start, stop, or delete them. */
+  purpose?: "instance" | "builder" | "pool" | "queue";
 };

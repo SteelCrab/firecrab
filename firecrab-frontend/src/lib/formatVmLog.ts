@@ -21,7 +21,9 @@ export function formatStartupTimeline(timeline: StartupStepRun[]): string {
     .map((run) => {
       const label = STARTUP_STEP_LABEL[run.step] ?? run.step;
       const elapsed =
-        run.endedAtMs != null ? durationMs(run.endedAtMs - run.startedAtMs) : "running";
+        run.endedAtMs != null
+          ? durationMs(run.endedAtMs - run.startedAtMs)
+          : "running";
       const detail = run.detail ? ` — ${run.detail}` : "";
       return `${label}\t${run.outcome}\t${elapsed}${detail}`;
     })
@@ -56,14 +58,25 @@ export function formatVmExportBundle(opts: {
     consoleLog.trimEnd() || "(empty)",
   ];
   if (liveTerminal !== undefined) {
-    lines.push("", "## terminal buffer (session)", liveTerminal.trimEnd() || "(empty)");
+    lines.push(
+      "",
+      "## terminal buffer (session)",
+      liveTerminal.trimEnd() || "(empty)",
+    );
   }
   return lines.join("\n");
 }
 
 /** Serialize an xterm buffer to plain text (no serialize addon required). */
 export function serializeXtermBuffer(term: {
-  buffer: { active: { length: number; getLine: (y: number) => { translateToString: (trimRight?: boolean) => string } | undefined } };
+  buffer: {
+    active: {
+      length: number;
+      getLine: (
+        y: number,
+      ) => { translateToString: (trimRight?: boolean) => string } | undefined;
+    };
+  };
 }): string {
   const buf = term.buffer.active;
   const rows: string[] = [];

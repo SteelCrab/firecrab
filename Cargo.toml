@@ -2,21 +2,25 @@
 resolver = "3"
 members = [
     "firecrab-api",
+    "firecrab-pki",
     "firecrab-api-types",
     "firecrab-cli",
+    "firecrab-stack",
     "firecrab-helper-protocol",
-    "firecrab-net-helper",
+    "firecrab-helper",
+    "firecrab-tunnel",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.4.3"
 edition = "2024"
-rust-version = "1.96.0"
+rust-version = "1.97.1"
 license = "Apache-2.0"
 
 [workspace.dependencies]
 base64 = "0.23.1"
-sha2 = "0.10.9"
+hex = "0.4.3"
+sha2 = "0.11.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 thiserror = "2.0.18"

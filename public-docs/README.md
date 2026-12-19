@@ -1,67 +1,93 @@
-# firecrab technical documentation
+# Firecrab documentation
 
-firecrab runs Firecracker microVMs on one Linux host.
-This directory is the only public technical documentation.
+Firecrab is an open-source microVM platform for apps and AI agents on your own server.
+Create and manage Firecracker microVMs.
+Deploy application images with [MicroService](guides/microservices.md) and manage [updates and rollbacks](guides/deploy.md).
+Run [AI agents](guides/ai-sandbox.md) in isolated MicroVM environments.
+Linux runs the services directly; macOS and Windows use managed Debian.
 
-Every page is short English prose.
-Every page covers one topic.
+## Get started
 
-## Start here
+1. [Install Firecrab](getting-started/installation.md) for your platform.
+2. Open the [dashboard](guides/dashboard.md) at `http://127.0.0.1:5523/`.
+3. Create a network, install an image, then create and start a VM.
 
-1. Read [Architecture](architecture.md).
-2. Follow [Installation](installation.md).
-3. Create a [MicroNetwork](networking.md).
-4. Create and start a VM with the [API](api.md) or [Dashboard](dashboard.md).
-
-## Guides
-
-| Topic | Document |
+| Platform | Setup |
 | --- | --- |
-| Components and data flow | [Architecture](architecture.md) |
-| Terms and resource model | [Core concepts](concepts.md) |
-| Host setup | [Installation](installation.md) |
-| Headless host CLI | [firecrab CLI](firecrab-cli.md) |
-| Browser UI | [Dashboard](dashboard.md) |
-| REST and WebSocket endpoints | [API](api.md) |
-| Bridges, DHCP, NAT, and policy | [Networking](networking.md) |
-| VM disk placement | [Storage](storage.md) |
-| Kernel and rootfs templates | [Images](images.md) |
-| Kernel lifecycle | [Kernel management](kernels.md) |
-| Release upload to R2 | [Publish to Cloudflare R2](publish.md) |
-| OCI inspect and import | [OCI images](oci.md) |
-| Services and maintenance | [Operations](operations.md) |
-| Failure checks | [Troubleshooting](troubleshooting.md) |
-| Clippy warning regression check | [Clippy warning gate](ci.md) |
+| Linux host or remote CLI | [Installation](getting-started/installation.md) |
+| Apple silicon Mac | [microManager on macOS](getting-started/macos.md) |
+| Windows with WSL2 | [microManager on Windows](getting-started/windows.md) |
 
-## Name aliases
+## Use and operate
 
-These symbolic links keep short names stable.
-
-| Alias | Target |
+| Task | Guide |
 | --- | --- |
-| [HOME.md](HOME.md) | [README.md](README.md) |
-| [install.md](install.md) | [installation.md](installation.md) |
-| [web.md](web.md) | [dashboard.md](dashboard.md) |
-| [network.md](network.md) | [networking.md](networking.md) |
-| [micro-network.md](micro-network.md) | [networking.md](networking.md) |
-| [micro-storage.md](micro-storage.md) | [storage.md](storage.md) |
-| [m2image.md](m2image.md) | [images.md](images.md) |
-| [glossary.md](glossary.md) | [concepts.md](concepts.md) |
+| Create VMs, use the console, and connect with SSH | [Dashboard](guides/dashboard.md) |
+| Configure and manage an app | [MicroService](guides/microservices.md) |
+| Register hosts and place VMs through one controller | [Multi-host placement](guides/multihost.md) |
+| Update or roll back a running app through Nginx | [Deploy](guides/deploy.md) |
+| Configure service telemetry export | [OTLP export](guides/otlp.md) |
+| Connect apps with internal RabbitMQ message queues | [Queue](guides/queues.md) |
+| Validate a declarative YAML stack offline | [Stack validation](guides/stacks.md) |
+| Register stack ownership and preview configuration changes | [Stack planning](guides/stack-planning.md) |
+| Apply YAML stacks and inspect durable execution status | [Stack apply](guides/stack-apply.md) |
+| Replace or prune owned resources with default VM disk retention | [Stack lifecycle policies](guides/stack-lifecycle.md) |
+| Connect a GitHub manifest and detect configuration drift | [Git source checks](guides/stack-git-source.md) |
+| Try Terraform against the public REST API | [Experimental Terraform example](../examples/terraform/basic/README.md) |
+| Schedule MicroVM start and stop operations | [Schedules](guides/schedules.md) |
+| Store secrets and transfer them to external stores | [Secrets and PipeSecrets](guides/secrets.md) |
+| Configure subnets, internet access, and IPv6 | [Networking](guides/networking.md) |
+| Restrict VM connections and inherit replica policies | [Security groups](guides/security-groups.md) |
+| Choose a disk location and back up VM data | [Storage](guides/storage.md) |
+| Keep application data when replacing a VM | [Persistent volumes](guides/volumes.md) |
+| Set management VM CPU, RAM, disk, and networking | [microManager resources](guides/micromanager-resources.md) |
+| Edit microManager settings and automatic idle shutdown | [Settings and Sleepy](guides/micromanager-settings.md) |
+| Install and register VM templates | [Images](guides/images.md) |
+| Import a container image | [OCI images](guides/oci.md) |
+| Install or change a guest kernel | [Kernels](guides/kernels.md) |
+| Configure services, upgrade, or uninstall | [Operations](guides/operations.md) |
+| Route domains and paths across apps | [Pipe ingress and tunnel](guides/pipe.md) |
+| Connect AWS and GitHub accounts to Pipe services | [Auth](guides/pipe-auth.md) |
+| Select models, converse, and run isolated project tasks in a MicroVM | [AI Sandbox](guides/ai-sandbox.md) |
+| Manage AI account connections and use shared CLI/MCP integration APIs | [Pipe AI](guides/pipe-ai.md) |
+| Open VS Code for projects linked in AI Sandbox | [CODE VS Code links](guides/ai-sandbox.md#code-vs-code-links) |
+| Connect and browse an existing database | [Pipe databases](guides/pipe-databases.md) |
+| Connect an existing Amazon S3 bucket and manage files | [PipeStorage](guides/pipe-storage.md) |
+| Pull images from Docker Hub, GHCR or Amazon ECR | [Pipe Registry](guides/pipe-registry.md) |
+| Diagnose a failure | [Troubleshooting](guides/troubleshooting.md) |
 
-## Documentation rules
+## Reference
 
-- Write in clear English only.
-- Put one sentence on each source line.
-- Keep each real file at 170 lines or fewer, except [API](api.md).
-- Keep section order consistent: title, body, Related.
-- Use short paragraphs and relative Markdown links.
-- Prefer symbolic links for aliases instead of copy files.
-- Keep tasks, tests, bugs, and design notes out of this tree.
+| Topic | Reference |
+| --- | --- |
+| Resource names and terms | [Core concepts](reference/concepts.md) |
+| Components, VM startup, and recovery | [Architecture](reference/architecture.md) |
+| Commands and host profiles | [CLI](reference/cli.md) |
+| REST and WebSocket contracts | [API](reference/api.md) |
+| Guest init, environment, metrics, and SSH | [Guest runtime](reference/guest-runtime.md) |
+| OCI stages, caches, and archive safety | [OCI import pipeline](reference/oci-import.md) |
+| Managed Debian release inputs and migration | [microManager manifest](reference/micromanager-manifest.md) |
 
-Private project notes stay in local `docs/` and are not published.
+## Develop and validate
 
-Run the documentation check before a commit.
+| Task | Document |
+| --- | --- |
+| Set up a checkout | [Contributing](../CONTRIBUTING.md#run-from-source) |
+| Build Linux services on macOS or Windows | [microManager development](development/micromanager.md) |
+| Build image packages | [Image builds](development/image-builds.md) |
+| Publish the image catalog | [Cloudflare R2 publishing](development/publishing.md) |
+| Run checks and runtime E2E | [CI](development/ci.md) |
+| Choose QA scripts and report results | [QA](development/qa.md) |
+| Run the complete checklist | [English](development/testing.md) · [Korean](development/testing.ko.md) |
+| Validate AI models, isolated tasks, guest execution, and recovery | [AI Sandbox QA](development/ai-sandbox-qa.md) |
+| Test macOS repair | [Repair QA](development/macos-repair.md) |
+| Review past platform results | [Validation history](development/validation-history.md) |
 
-```sh
-python3 scripts/check-doc-links.py
-```
+## Keep documentation short
+
+- Put setup in `getting-started/`, tasks in `guides/`, contracts in `reference/`, and contributor work in `development/`.
+- Explain a behavior once and link to it from other pages.
+- Use short English sentences, with one sentence per source line.
+- Keep the English and Korean test cases aligned.
+- Keep planning notes and bug logs outside this tree.
+- Run `python3 scripts/check-doc-links.py` from the repository root after edits.

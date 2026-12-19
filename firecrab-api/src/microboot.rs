@@ -5,7 +5,7 @@
 //! `TemplateRegistry` under an alias no `/api/images` consumer ever
 //! surfaces, purely so the existing `create_vm` disk-provisioning and
 //! artifact-verification machinery works unchanged. See
-//! `public-docs/images.md`.
+//! `public-docs/guides/images.md`.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -248,7 +248,7 @@ pub(crate) fn spawn_warmup(state: AppState) {
 /// ELF vmlinux or a raw ARM64 Image, create a small
 /// placeholder rootfs artifact (its content is irrelevant — the guest
 /// overwrites the real disk it grows into via `mkfs.ext4 -F`, see the
-/// design doc's "스크래치 디스크" section), and register the spec.
+/// design doc's "Scratch disk" section), and register the spec.
 fn register_blocking(
     templates: &crate::templates::TemplateRegistry,
     image_root: &Path,

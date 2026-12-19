@@ -4,6 +4,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::{CheckResult, DoctorEnv};
+use crate::service::units::helper_unit;
 use crate::shell::CommandRunner;
 
 /// Username for diagnostic detail text. `std::env::var("USER")` stands in
@@ -58,7 +59,7 @@ pub fn check_kvm() -> Vec<CheckResult> {
 }
 
 /// `net.ipv4.ip_forward` must be `1`, or guest outbound NAT never works —
-/// `firecrab-net-helper` also sets this at startup, so a `Fail` here usually
+/// `firecrab-helper` also sets this at startup, so a `Fail` here usually
 /// means the helper hasn't run yet, not a broken host.
 pub fn check_ip_forward() -> Vec<CheckResult> {
     let raw = match fs::read_to_string("/proc/sys/net/ipv4/ip_forward") {
@@ -217,10 +218,11 @@ fn socket_exists(path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Looks for the `inet firecrab` and `bridge firecrab_l2` tables. Missing
-/// tables are only a `Fail` once the helper socket is up with a bridge
-/// already attached — before that, zero MicroNetworks is a normal, empty
-/// state, not a fault.
+/// Looks for the `inet firecrab` table. Missing it is only a `Fail` once the
+/// helper socket is up with a bridge already attached — before that, zero
+/// MicroNetworks is a normal, empty state, not a fault. Each VM's
+/// `netdev firecrab_l2_<vm>` table exists only while that VM runs, so it is
+/// not checked here.
 pub fn check_nft(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckResult> {
     let out = match runner.run("nft", &["list", "tables"]) {
         Ok(o) => o,
@@ -251,7 +253,7 @@ pub fn check_nft(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckResult
         {
             return vec![CheckResult::skip(
                 "nft: cannot list tables (permission denied)",
-                Some("cannot confirm inet firecrab / bridge firecrab_l2"),
+                Some("cannot confirm inet firecrab"),
                 Some("re-run as root: sudo nft list tables"),
             )];
         }
@@ -262,42 +264,34 @@ pub fn check_nft(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckResult
         )];
     }
 
-    let has_inet = combined
-        .lines()
-        .any(|l| l.trim().starts_with("table inet firecrab"));
-    let has_bridge = combined
-        .lines()
-        .any(|l| l.trim().starts_with("table bridge firecrab_l2"));
-    let mut missing = Vec::new();
-    if !has_inet {
-        missing.push("inet firecrab");
-    }
-    if !has_bridge {
-        missing.push("bridge firecrab_l2");
-    }
-    if missing.is_empty() {
+    if combined.lines().any(|l| l.trim() == "table inet firecrab") {
         return vec![CheckResult::pass("nft")];
     }
-    let missing_joined = missing.join(", ");
 
     if socket_exists(&env.helper_sock) {
         if list_firecrab_bridges(runner).is_empty() {
             return vec![CheckResult::skip(
-                format!("nft: firecrab tables not present yet ({missing_joined})"),
+                "nft: inet firecrab table not present yet",
                 Some("ok with zero MicroNetworks until ensure_firewall runs"),
                 Some("POST /api/micro-networks or restart firecrab-api"),
             )];
         }
         return vec![CheckResult::fail(
-            format!("nft: missing firecrab tables: {missing_joined}"),
-            Some("net-helper socket is up but tables are absent"),
-            Some("systemctl restart firecrab-net-helper  (or start a VM so rules are applied)"),
+            "nft: missing the inet firecrab table",
+            Some("net-helper socket is up but the table is absent"),
+            Some(&format!(
+                "systemctl restart {}  (or start a VM so rules are applied)",
+                helper_unit(runner)
+            )),
         )];
     }
     vec![CheckResult::skip(
-        format!("nft: firecrab tables not present yet ({missing_joined})"),
-        Some("expected after firecrab-net-helper is running"),
-        Some("start firecrab-net-helper, then re-run doctor"),
+        "nft: inet firecrab table not present yet",
+        Some("expected after firecrab-helper is running"),
+        Some(&format!(
+            "start {}, then re-run doctor",
+            helper_unit(runner)
+        )),
     )]
 }
 
@@ -345,13 +339,16 @@ pub fn check_dnsmasq(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckRe
                     env.dnsmasq_conf,
                     interfaces.join(" ")
                 )),
-                Some("systemctl restart firecrab-net-helper  (or create a MicroNetwork)"),
+                Some(&format!(
+                    "systemctl restart {}  (or create a MicroNetwork)",
+                    helper_unit(runner)
+                )),
             )];
         }
         return vec![CheckResult::skip(
             "dnsmasq: not running (helper also down)",
             None,
-            Some("start firecrab-net-helper"),
+            Some(&format!("start {}", helper_unit(runner))),
         )];
     }
 
@@ -374,7 +371,8 @@ pub fn check_dnsmasq(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckRe
                     interfaces.join(" ")
                 )),
                 Some(&format!(
-                    "systemctl restart firecrab-net-helper  (rewrites {})",
+                    "systemctl restart {}  (rewrites {})",
+                    helper_unit(runner),
                     env.dnsmasq_conf
                 )),
             )];
@@ -503,7 +501,9 @@ pub fn check_ufw(runner: &dyn CommandRunner) -> Vec<CheckResult> {
     if bridges.is_empty() {
         return vec![CheckResult::skip(
             "ufw: active, but no firecrab bridges (fcbr0/mnb*) yet",
-            Some("new bridges need DHCP/DNS and route allows (public-docs/troubleshooting.md)"),
+            Some(
+                "new bridges need DHCP/DNS and route allows (public-docs/guides/troubleshooting.md)",
+            ),
             Some("after net-helper starts: sudo ufw allow in on fcbr0 to any port 67 proto udp; …"),
         )];
     }
@@ -592,8 +592,9 @@ pub fn check_selinux_domain(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<
         "selinux: a firecrab service runs in systemd's own domain (init_t)",
         Some(&detail),
         Some(&format!(
-            "sudo semanage fcontext -a -t bin_t '{libdir}(/.*)?' && sudo restorecon -R {libdir} && sudo systemctl restart firecrab-net-helper firecrab-api",
-            libdir = env.libdir
+            "sudo semanage fcontext -a -t bin_t '{libdir}(/.*)?' && sudo restorecon -R {libdir} && sudo systemctl restart {helper} firecrab-api",
+            libdir = env.libdir,
+            helper = helper_unit(runner)
         )),
     )]
 }
@@ -626,7 +627,10 @@ pub fn check_helper_socket(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<C
             return vec![CheckResult::fail(
                 format!("helper socket: {sock} does not exist"),
                 Some("API cannot reach the network helper"),
-                Some("systemctl start firecrab-net-helper  (dev: ./scripts/dev-net-helper.sh)"),
+                Some(&format!(
+                    "systemctl start {}  (dev: ./scripts/dev-net-helper.sh)",
+                    helper_unit(runner)
+                )),
             )];
         }
     };
@@ -692,7 +696,7 @@ pub fn check_helper_socket(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<C
         return vec![CheckResult::fail(
             format!("helper socket: mode {mode:o} is too tight for a group-shared socket"),
             Some(&format!("path={sock} owner={owner_uid}:{group_gid}")),
-            Some("ensure firecrab-net-helper runs with Group= shared with the API (chmod 0660)"),
+            Some("ensure firecrab-helper runs with Group= shared with the API (chmod 0660)"),
         )];
     }
     vec![CheckResult::pass("helper_socket")]
@@ -771,11 +775,26 @@ fn datadir_private(datadir: &str) -> bool {
     path.exists() && fs::read_dir(path).is_err()
 }
 
-/// Finds an image root holding the default template set and reports which
-/// artifacts are missing. A root that exists but can't be traversed (e.g. a
-/// service-account-owned `DATADIR`) degrades to `Skip`, not `Fail` — see
-/// [`datadir_private`]. `digest` additionally prints a short sha256 per
-/// artifact to stderr, for confirming exactly which build is installed.
+/// Checks for the rootfs files used by built-in and imported guest images.
+fn holds_image(root: &Path) -> bool {
+    fs::read_dir(root.join("rootfs")).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext == "ext4") && path.is_file()
+        })
+    })
+}
+
+/// Reports whether an image root holds a guest image.
+///
+/// A fresh install has none, on purpose: `install.sh` never fetches one, and
+/// an image comes from the dashboard's Images page or an OCI import. So an
+/// image root without an image is a `Skip`, never a `Fail`, and any installed
+/// image passes whether or not it is one of the built-in templates. A root that
+/// exists but can't be traversed (e.g. a service-account-owned `DATADIR`)
+/// also degrades to `Skip` — see [`datadir_private`]. `digest` additionally
+/// prints a short sha256 per built-in template artifact present, for
+/// confirming exactly which build is installed.
 pub fn check_images(env: &DoctorEnv, digest: bool) -> Vec<CheckResult> {
     let roots = resolve_image_roots(env);
     let artifacts = template_artifacts();
@@ -797,102 +816,37 @@ pub fn check_images(env: &DoctorEnv, digest: bool) -> Vec<CheckResult> {
                 "looked at FIRECRAB_IMAGE_ROOT, ./images, {}/images",
                 env.datadir
             )),
-            Some(
-                "./install.sh   # or build with scripts/firecracker-menual/install-alpine-rootfs.sh",
-            ),
+            Some("./install.sh   # creates it; or set FIRECRAB_IMAGE_ROOT"),
         )];
     }
 
-    let mut root: Option<PathBuf> = None;
-    'outer: for candidate in &roots {
-        for art in &artifacts {
-            if candidate.join(art).is_file() {
-                root = Some(candidate.clone());
-                break 'outer;
-            }
+    let Some(root) = roots.iter().find(|root| holds_image(root)) else {
+        if datadir_private(&env.datadir) {
+            return vec![CheckResult::skip(
+                format!("images: {} is private to the service account", env.datadir),
+                Some(&format!(
+                    "the current user cannot inspect {}/images; accessible roots had no images",
+                    env.datadir
+                )),
+                Some("sudo firecrab doctor   # inspect installed image contents"),
+            )];
         }
-    }
-
-    let root = match root {
-        Some(r) => r,
-        None => {
-            let any_ext4_root = roots.iter().find(|c| {
-                fs::read_dir(c.join("rootfs"))
-                    .map(|it| {
-                        it.filter_map(Result::ok)
-                            .any(|e| e.path().extension().is_some_and(|x| x == "ext4"))
-                    })
-                    .unwrap_or(false)
-            });
-            match any_ext4_root {
-                Some(r) => r.clone(),
-                None => {
-                    if datadir_private(&env.datadir) {
-                        return vec![CheckResult::skip(
-                            format!("images: {} is private to the service account", env.datadir),
-                            Some(&format!(
-                                "the current user cannot inspect {}/images; accessible roots had no images",
-                                env.datadir
-                            )),
-                            Some("sudo firecrab doctor   # inspect installed image contents"),
-                        )];
-                    }
-                    let roots_str = roots
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    return vec![CheckResult::fail(
-                        format!("images: no guest rootfs found under {roots_str}"),
-                        None,
-                        Some(&format!(
-                            "./install.sh  or copy images into {}/images",
-                            env.datadir
-                        )),
-                    )];
-                }
-            }
-        }
-    };
-
-    let mut missing = Vec::new();
-    let mut present = 0u32;
-    for art in &artifacts {
-        if root.join(art).is_file() {
-            present += 1;
-        } else {
-            missing.push(*art);
-        }
-    }
-
-    if present == 0 {
-        return vec![CheckResult::fail(
-            format!(
-                "images: image root {} has none of the default template artifacts",
-                root.display()
-            ),
-            None,
-            Some(&format!("build or copy templates into {}", root.display())),
-        )];
-    }
-
-    if !missing.is_empty() {
+        let roots_str = roots
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
         return vec![CheckResult::skip(
-            format!(
-                "images: some default templates missing under {}",
-                root.display()
-            ),
-            Some(&format!("missing: {}", missing.join(" "))),
-            Some(&format!(
-                "build the missing image(s), copy into {}, restart firecrab-api",
-                root.display()
-            )),
+            format!("images: no guest image installed yet under {roots_str}"),
+            None,
+            Some("install one from the dashboard Images page, or import an OCI image"),
         )];
-    }
+    };
 
     if digest {
         let digests: Vec<String> = artifacts
             .iter()
+            .filter(|art| root.join(art).is_file())
             .map(|art| format!("{art}={}", short_digest(&root.join(art))))
             .collect();
         eprintln!("images: {}", digests.join(" "));
@@ -924,7 +878,7 @@ pub fn check_image_install_tools(env: &DoctorEnv, runner: &dyn CommandRunner) ->
         return vec![CheckResult::skip(
             format!("image-install: remote disabled (FIRECRAB_IMAGE_BASE_URL={base_url})"),
             Some("dashboard will not download packages; seed images/ on the host"),
-            Some("see public-docs/installation.md (M2Image)"),
+            Some("see public-docs/getting-started/installation.md (M2Image)"),
         )];
     }
     vec![CheckResult::pass("image_install_tools")]
@@ -1241,17 +1195,32 @@ mod tests {
     }
 
     #[test]
-    fn nft_pass_when_both_tables_present() {
+    fn nft_pass_when_the_inet_table_is_present() {
+        let mut fake = FakeCommandRunner::new();
+        // No bridge table: the L2 rules live in per-VM netdev tables now.
+        fake.set(
+            "nft",
+            &["list", "tables"],
+            0,
+            "table inet firecrab\ntable netdev firecrab_l2_00000000000000000000000000001234\n",
+            "",
+        );
+        let results = check_nft(&DoctorEnv::default(), &fake);
+        assert_eq!(results[0].status, Status::Pass);
+    }
+
+    #[test]
+    fn nft_does_not_mistake_a_similarly_named_table_for_ours() {
         let mut fake = FakeCommandRunner::new();
         fake.set(
             "nft",
             &["list", "tables"],
             0,
-            "table inet firecrab\ntable bridge firecrab_l2\n",
+            "table inet firecrab_old\n",
             "",
         );
         let results = check_nft(&DoctorEnv::default(), &fake);
-        assert_eq!(results[0].status, Status::Pass);
+        assert_ne!(results[0].status, Status::Pass);
     }
 
     #[test]
@@ -1408,7 +1377,7 @@ mod tests {
             datadir: dir.path().join("nonexistent-datadir").display().to_string(),
             ..DoctorEnv::default()
         };
-        // cwd (crate 소스 트리) has no ./images either.
+        // cwd (crate source tree) has no ./images either.
         let results = check_images(&env, false);
         assert_eq!(results[0].status, Status::Fail);
     }
@@ -1458,8 +1427,10 @@ mod tests {
         assert_eq!(results[0].status, Status::Pass);
     }
 
+    /// Installing one template from the dashboard leaves the others absent,
+    /// which is a healthy host and not something to nag about.
     #[test]
-    fn images_skip_when_some_artifacts_missing() {
+    fn images_pass_when_only_some_default_templates_are_installed() {
         let dir = tempdir().unwrap();
         let images = dir.path().join("images");
         let artifacts = template_artifacts();
@@ -1473,7 +1444,8 @@ mod tests {
             ..DoctorEnv::default()
         };
         let results = check_images(&env, false);
-        assert_eq!(results[0].status, Status::Skip);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, Status::Pass, "{results:?}");
     }
 
     #[test]
@@ -1759,7 +1731,7 @@ mod tests {
         };
         let results = check_nft(&env, &fake);
         assert_eq!(results[0].status, Status::Fail);
-        assert!(results[0].title.contains("missing firecrab tables"));
+        assert!(results[0].title.contains("missing the inet firecrab table"));
     }
 
     #[test]
@@ -2037,39 +2009,83 @@ mod tests {
         assert!(results[0].title.contains("too tight"));
     }
 
+    /// An OCI import registers `rootfs/<alias>.ext4`, not a built-in template's
+    /// files. A host that runs only imported images is healthy.
     #[test]
-    fn images_fail_via_any_ext4_fallback_when_none_of_default_artifacts_present() {
+    fn images_pass_with_only_an_imported_rootfs() {
         let dir = tempdir().unwrap();
         let images = dir.path().join("images");
         fs::create_dir_all(images.join("rootfs")).unwrap();
-        fs::write(images.join("rootfs/custom.ext4"), b"x").unwrap();
+        fs::write(images.join("rootfs/ubuntu-nginx-latest.ext4"), b"x").unwrap();
         let env = DoctorEnv {
             image_root: Some(images.display().to_string()),
             ..DoctorEnv::default()
         };
         let results = check_images(&env, false);
-        assert_eq!(results[0].status, Status::Fail);
-        assert!(
-            results[0]
-                .title
-                .contains("none of the default template artifacts")
-        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, Status::Pass, "{results:?}");
     }
 
+    /// `install.sh` never fetches an image, so right after an install there is
+    /// none. That is a fresh host to be told how to add one to, not a failure.
     #[test]
-    fn images_fail_when_no_ext4_and_root_has_unrelated_files() {
+    fn images_skip_when_the_root_has_no_guest_image() {
         let dir = tempdir().unwrap();
         let images = dir.path().join("images");
         fs::create_dir_all(images.join("rootfs")).unwrap();
         fs::write(images.join("rootfs/readme.txt"), b"x").unwrap();
+        fs::create_dir(images.join("rootfs/incomplete.ext4")).unwrap();
+        let kernel = images.join(template_artifacts()[0]);
+        fs::create_dir_all(kernel.parent().unwrap()).unwrap();
+        fs::write(kernel, b"kernel").unwrap();
         let env = DoctorEnv {
             image_root: Some(images.display().to_string()),
             datadir: dir.path().join("nonexistent-datadir").display().to_string(),
             ..DoctorEnv::default()
         };
         let results = check_images(&env, false);
-        assert_eq!(results[0].status, Status::Fail);
-        assert!(results[0].title.contains("no guest rootfs found"));
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, Status::Skip, "{results:?}");
+        assert!(results[0].title.contains("no guest image installed yet"));
+        assert!(
+            results[0]
+                .fix
+                .as_deref()
+                .is_some_and(|fix| fix.contains("Images page"))
+        );
+    }
+
+    #[test]
+    fn images_skip_for_an_empty_image_root() {
+        let dir = tempdir().unwrap();
+        let images = dir.path().join("images");
+        fs::create_dir_all(&images).unwrap();
+        let env = DoctorEnv {
+            image_root: Some(images.display().to_string()),
+            datadir: dir.path().join("nonexistent-datadir").display().to_string(),
+            ..DoctorEnv::default()
+        };
+        let results = check_images(&env, false);
+        assert_eq!(results[0].status, Status::Skip, "{results:?}");
+    }
+
+    /// The root that holds an image wins over an earlier one that does not.
+    #[test]
+    fn images_pass_when_a_later_root_holds_the_image() {
+        let dir = tempdir().unwrap();
+        let empty = dir.path().join("empty-images");
+        fs::create_dir_all(&empty).unwrap();
+        let datadir = dir.path().join("data");
+        let installed = datadir.join("images");
+        fs::create_dir_all(installed.join("rootfs")).unwrap();
+        fs::write(installed.join("rootfs/custom.ext4"), b"x").unwrap();
+        let env = DoctorEnv {
+            image_root: Some(empty.display().to_string()),
+            datadir: datadir.display().to_string(),
+            ..DoctorEnv::default()
+        };
+        let results = check_images(&env, false);
+        assert_eq!(results[0].status, Status::Pass, "{results:?}");
     }
 
     #[test]
@@ -2118,5 +2134,51 @@ mod tests {
         };
         let results = check_reflink(&env);
         assert_eq!(results[0].status, Status::Pass, "{results:?}");
+    }
+}
+
+/// TLS is optional locally. Configured certificates must remain valid for 30 days.
+pub fn check_tls_certificates(env: &DoctorEnv) -> Vec<CheckResult> {
+    let result = match &env.tls_paths {
+        Ok(paths) => crate::tls::expiry(paths.as_ref()),
+        Err(error) => Err(firecrab_pki::Error(error.to_string())),
+    };
+    let check = match result {
+        Ok(None) => CheckResult::skip("tls_certificates: not configured", None, None),
+        Ok(Some(seconds)) if seconds > 30 * 24 * 60 * 60 => CheckResult::pass("tls_certificates"),
+        Ok(Some(seconds)) => CheckResult::fail(
+            "tls_certificates: expires within 30 days",
+            Some(&format!("{} full days remain", seconds / 86400)),
+            Some("issue replacement certificates and restart the API before expiration"),
+        ),
+        Err(error) => CheckResult::fail(
+            "tls_certificates: invalid configuration",
+            Some(&error.to_string()),
+            Some("check TLS paths, certificate validity, and mode 0600"),
+        ),
+    };
+    vec![check]
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+    use crate::doctor::Status;
+
+    #[test]
+    fn tls_checks_skip_unconfigured_and_report_validity_thresholds() {
+        let mut env = DoctorEnv::default();
+        assert_eq!(check_tls_certificates(&env)[0].status, Status::Skip);
+        let root = tempfile::tempdir().unwrap();
+        let ca = root.path().join("ca");
+        firecrab_pki::init_ca(&ca).unwrap();
+        for (days, expected) in [(7, Status::Fail), (90, Status::Pass)] {
+            env.tls_paths = Ok(Some(
+                firecrab_pki::issue_host_cert(&ca, uuid::Uuid::new_v4(), vec![], days).unwrap(),
+            ));
+            assert_eq!(check_tls_certificates(&env)[0].status, expected);
+        }
+        env.tls_paths = Err(firecrab_pki::Error("incomplete TLS paths".into()));
+        assert_eq!(check_tls_certificates(&env)[0].status, Status::Fail);
     }
 }

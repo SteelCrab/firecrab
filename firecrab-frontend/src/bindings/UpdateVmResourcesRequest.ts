@@ -2,10 +2,14 @@
 import type { EgressPolicy } from "./EgressPolicy";
 
 export type UpdateVmResourcesRequest = {
-  ram: number,
-  cpu: number,
-  diskGb: number,
-  egressPolicy: EgressPolicy,
+  /** Omitted preserves the network; a present UUID moves an inactive VM. */
+  microNetworkId?: string;
+  ram: number;
+  cpu: number;
+  diskGb: number;
+  egressPolicy: EgressPolicy;
+  /** Omitted preserves the attachment; null detaches it. */
+  securityGroupId?: string | null;
   /** Replacement environment map. Omitted keeps the stored map; {} clears. */
-  env?: { [key: string]: string },
+  env?: { [key: string]: string };
 };

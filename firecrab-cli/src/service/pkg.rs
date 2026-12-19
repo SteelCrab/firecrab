@@ -1,4 +1,4 @@
-//! install.sh의 `detect_pkg` / `pkg_name` / `pkg_refresh` / `pkg_install`.
+//! Equivalents of install.sh `detect_pkg` / `pkg_name` / `pkg_refresh` / `pkg_install`.
 
 use crate::shell::CommandRunner;
 
@@ -7,8 +7,8 @@ use super::privileged::Privileged;
 
 /// install.sh `have`: `command -v <cmd>`.
 ///
-/// `sh -c` 경유인 이유는 `command`가 셸 빌트인이라 `std::process::Command`로
-/// 직접 부를 수 없기 때문이다.
+/// Use `sh -c` because `command` is a shell builtin and cannot be invoked
+/// directly with `std::process::Command`.
 pub fn have(runner: &dyn CommandRunner, cmd: &str) -> bool {
     let probe = format!("command -v {cmd}");
     runner
@@ -61,6 +61,22 @@ impl PkgManager {
     /// One generic name can map to two packages, so this returns a list.
     pub fn packages_for<'a>(&self, generic: &'a str) -> Vec<&'a str> {
         match (self, generic) {
+            (Self::AptGet, "kernel-compiler") => vec!["build-essential"],
+            (Self::Dnf | Self::Zypper, "kernel-compiler") => vec!["gcc", "make"],
+            (Self::Pacman, "kernel-compiler") => vec!["base-devel"],
+            (Self::Apk, "kernel-compiler") => vec!["build-base"],
+            (Self::AptGet, "kernel-headers") => vec!["libelf-dev", "libssl-dev"],
+            (Self::Dnf, "kernel-headers") => vec!["elfutils-libelf-devel", "openssl-devel"],
+            (Self::Zypper, "kernel-headers") => vec!["libelf-devel", "libopenssl-devel"],
+            (Self::Pacman, "kernel-headers") => vec!["libelf", "openssl"],
+            (Self::Apk, "kernel-headers") => vec!["elfutils-dev", "openssl-dev"],
+            (Self::AptGet, "mysql-client") => vec!["mariadb-client"],
+            (Self::Dnf, "postgresql-client") => vec!["postgresql"],
+            (Self::Dnf, "mysql-client") => vec!["mariadb"],
+            (Self::Pacman, "postgresql-client") => vec!["postgresql-libs"],
+            (Self::Pacman, "mysql-client") => vec!["mariadb-clients"],
+            (Self::Zypper, "postgresql-client") => vec!["postgresql"],
+            (Self::Zypper, "mysql-client") => vec!["mariadb-client"],
             (Self::Dnf, "iproute2") => vec!["iproute"],
             // dhcp_release ships separately on Debian/Alpine; RHEL has no such package.
             (Self::Dnf, "dnsmasq-utils") => vec!["dnsmasq"],
@@ -76,9 +92,15 @@ impl PkgManager {
             (_, "e2fsprogs") => vec!["e2fsprogs"],
             (_, "fakeroot") => vec!["fakeroot"],
             (_, "xz") => vec!["xz"],
+            (Self::AptGet, "conntrack") => vec!["conntrack"],
+            (_, "conntrack") => vec!["conntrack-tools"],
             (_, "nftables") => vec!["nftables"],
             (_, "dnsmasq") => vec!["dnsmasq"],
             (_, "curl") => vec!["curl"],
+            (Self::AptGet, "openssh-client") => vec!["openssh-client"],
+            (Self::Dnf, "openssh-client") => vec!["openssh-clients"],
+            (Self::Apk, "openssh-client") => vec!["openssh-client-default"],
+            (_, "openssh-client") => vec!["openssh"],
             (_, "findutils") => vec!["findutils"],
             (_, "tar") => vec!["tar"],
             (_, "zstd") => vec!["zstd"],

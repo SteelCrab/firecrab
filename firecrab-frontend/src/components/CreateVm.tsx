@@ -3,6 +3,8 @@ import type { FormEvent } from "react";
 import {
   ApiClientError,
   createVm,
+  fetchJson,
+  listSecurityGroups,
   listImages,
   listMicroNetworks,
   listShells,
@@ -19,9 +21,17 @@ import type {
   StorageRootResponse,
   VmResponse,
 } from "../bindings";
+import type { SecurityGroupResponse } from "../bindings/SecurityGroupResponse";
+type AvailableVolume = {
+  id: string;
+  name: string;
+  state: string;
+  attachedVmId: string | null;
+};
 import { isValidPort } from "../lib/portForward";
-import RamStepper from "./RamStepper";
+import { useHostStatus } from "../hostStatusContext";
 import ShellCheckboxList from "./ShellCheckboxList";
+import MicroNetworkSelect from "./MicroNetworkSelect";
 import { useI18n } from "../i18n";
 
 const FIELDS_WITH_OWN_ERROR = [
@@ -32,6 +42,8 @@ const FIELDS_WITH_OWN_ERROR = [
   "diskGb",
   "microNetworkId",
   "storageRoot",
+  "securityGroupId",
+  "blockStorages",
   "shellIds",
   "portForwards",
   "env",
@@ -45,6 +57,8 @@ const NO_NETWORK = "";
 interface CreateVmProps {
   onCreated: (vm: VmResponse) => void;
   onError: (message: string) => void;
+  onCancel?: () => void;
+  initialResources?: { cpu: number; ram: number; diskGb: number };
 }
 
 function storageLabel(root: StorageRootResponse): string {
@@ -69,21 +83,34 @@ function templateLabel(image: ImageResponse): string {
   return image.alias;
 }
 
-export default function CreateVm({ onCreated, onError }: CreateVmProps) {
+export default function CreateVm({
+  onCreated,
+  onError,
+  onCancel,
+  initialResources,
+}: CreateVmProps) {
   const { t } = useI18n();
+  const host = useHostStatus();
   const [name, setName] = useState("");
   const [template, setTemplate] = useState<string>("");
   const [images, setImages] = useState<ImageResponse[]>([]);
   const [imagesLoading, setImagesLoading] = useState(true);
   const [imagesError, setImagesError] = useState<string | null>(null);
-  const [cpu, setCpu] = useState("1");
-  const [ram, setRam] = useState("512");
-  const [diskGb, setDiskGb] = useState("2");
+  const [cpu, setCpu] = useState(String(initialResources?.cpu ?? 2));
+  const [ram, setRam] = useState(String(initialResources?.ram ?? 1024));
+  const [diskGb, setDiskGb] = useState(String(initialResources?.diskGb ?? 8));
   const [egressPolicy, setEgressPolicy] = useState<EgressPolicy>("internet");
   const [microNetworkId, setMicroNetworkId] = useState<string>(NO_NETWORK);
-  const [microNetworks, setMicroNetworks] = useState<MicroNetworkResponse[]>([]);
+  const [microNetworks, setMicroNetworks] = useState<MicroNetworkResponse[]>(
+    [],
+  );
   const [storageRoots, setStorageRoots] = useState<StorageRootResponse[]>([]);
   const [storageRoot, setStorageRoot] = useState<string>("");
+  const [groups, setGroups] = useState<SecurityGroupResponse[]>([]);
+  const [securityGroupId, setSecurityGroupId] = useState("");
+  const [volumes, setVolumes] = useState<AvailableVolume[]>([]);
+  const [mounts, setMounts] = useState<Record<string, string>>({});
+  const [resourceError, setResourceError] = useState("");
   const [shells, setShells] = useState<ShellResponse[]>([]);
   const [shellIds, setShellIds] = useState<string[]>([]);
   const [portForwards, setPortForwards] = useState<PortForward[]>([]);
@@ -92,7 +119,9 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
   const [formEpoch, setFormEpoch] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<ApiClientError | null>(null);
-  const [portForwardsError, setPortForwardsError] = useState<string | null>(null);
+  const [portForwardsError, setPortForwardsError] = useState<string | null>(
+    null,
+  );
   const [envError, setEnvError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -149,6 +178,30 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
         if (!cancelled) setStorageRoots([]);
       });
 
+    Promise.all([
+      listSecurityGroups(),
+      fetchJson<AvailableVolume[]>("/api/microblockstorage"),
+    ])
+      .then(([nextGroups, nextVolumes]) => {
+        if (!cancelled) {
+          setGroups(nextGroups);
+          setVolumes(
+            nextVolumes.filter(
+              (volume) => volume.state === "available" && !volume.attachedVmId,
+            ),
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled)
+          setResourceError(
+            t(
+              "Could not load security groups or data volumes.",
+              "보안그룹 또는 데이터 볼륨을 불러오지 못했습니다.",
+            ),
+          );
+      });
+
     listShells()
       .then((next) => {
         if (!cancelled) setShells(next);
@@ -169,9 +222,20 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
     [images, template],
   );
   const minDiskGb = selectedImage ? diskFloorGb(selectedImage) : 2;
+  const freeMemory =
+    host &&
+    host.memoryTotalMib > 0 &&
+    host.memoryAvailableMib >= 0 &&
+    host.memoryAvailableMib <= host.memoryTotalMib
+      ? `${t("Free host memory", "남은 호스트 메모리")} ${(host.memoryAvailableMib / 1024).toFixed(1)} GiB`
+      : "";
   const noTemplates = !imagesLoading && images.length === 0;
   const canSubmit =
-    !submitting && !imagesLoading && !noTemplates && Boolean(template) && !imagesError;
+    !submitting &&
+    !imagesLoading &&
+    !noTemplates &&
+    Boolean(template) &&
+    !imagesError;
 
   const onTemplateChange = (alias: string) => {
     setTemplate(alias);
@@ -183,14 +247,21 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
   };
 
   const addPortForward = () => {
-    setPortForwards((current) => [...current, { hostPort: 8080, guestPort: 80, protocol: "tcp" }]);
+    setPortForwards((current) => [
+      ...current,
+      { hostPort: 8080, guestPort: 80, protocol: "tcp" },
+    ]);
   };
 
   const removePortForward = (index: number) => {
     setPortForwards((current) => current.filter((_, i) => i !== index));
   };
 
-  const updatePortForward = (index: number, field: keyof PortForward, value: any) => {
+  const updatePortForward = (
+    index: number,
+    field: keyof PortForward,
+    value: any,
+  ) => {
     setPortForwards((current) => {
       const next = [...current];
       next[index] = { ...next[index], [field]: value };
@@ -229,7 +300,7 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
       setPortForwardsError(
         t(
           "Every port forward needs a host and guest port (1-65535).",
-          "모든 포트 포워딩 규칙에는 호스트/게스트 포트(1-65535)가 필요합니다.",
+          "각 포트 포워딩 규칙에 호스트 포트와 게스트 포트를 입력하세요. 포트 범위는 1~65535입니다.",
         ),
       );
       return;
@@ -241,13 +312,19 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
       const key = row.key.trim();
       if (!key) {
         setEnvError(
-          t("Every environment variable needs a key.", "모든 환경 변수에는 키가 필요합니다."),
+          t(
+            "Every environment variable needs a key.",
+            "각 환경 변수의 이름을 입력하세요.",
+          ),
         );
         return;
       }
       if (key in env) {
         setEnvError(
-          t("Environment keys must be unique.", "환경 변수 키는 중복될 수 없습니다."),
+          t(
+            "Environment keys must be unique.",
+            "환경 변수 이름이 중복되었습니다. 서로 다른 이름을 입력하세요.",
+          ),
         );
         return;
       }
@@ -263,6 +340,11 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
       diskGb: parseInt(diskGb, 10) || 0,
       egressPolicy,
       microNetworkId: microNetworkId,
+      securityGroupId: securityGroupId || null,
+      blockStorages: Object.entries(mounts).map(([volumeId, mountPath]) => ({
+        volumeId,
+        mountPath: mountPath.trim(),
+      })),
       storageRoot: storageRoot || null,
       shellIds: shellIds.length > 0 ? shellIds : undefined,
       portForwards: portForwards.length > 0 ? portForwards : undefined,
@@ -288,7 +370,11 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
       onCreated(vm);
     } catch (error) {
       const apiError = error as ApiClientError;
-      if (FIELDS_WITH_OWN_ERROR.every((field) => apiError.fieldError(field) === undefined)) {
+      if (
+        FIELDS_WITH_OWN_ERROR.every(
+          (field) => apiError.fieldError(field) === undefined,
+        )
+      ) {
         onError(apiError.message);
       }
       setFieldErrors(apiError);
@@ -304,326 +390,622 @@ export default function CreateVm({ onCreated, onError }: CreateVmProps) {
   const imageHint = imagesLoading
     ? t("Loading images…", "이미지 불러오는 중…")
     : imagesError
-      ? t("Unable to load the image catalog", "이미지 목록을 불러오지 못했습니다")
+      ? t(
+          "Unable to load the image catalog",
+          "이미지 목록을 불러오지 못했습니다.",
+        )
       : noTemplates
-        ? t("No installed images. Run install.sh or install an image.", "설치된 이미지가 없습니다 (install.sh 또는 이미지 설치 필요)")
+        ? t(
+            "No installed images. Run install.sh or install an image.",
+            "설치된 이미지가 없습니다. 이미지 메뉴 또는 install.sh로 먼저 설치하세요.",
+          )
         : null;
 
   return (
-    <form className="create-grid" onSubmit={handleSubmit}>
-      <div className="field">
-        <label htmlFor="vm-name">name</label>
-        <input
-          id="vm-name"
-          placeholder="my-vm"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-          minLength={1}
-          maxLength={64}
-        />
-        {fieldError("name")}
-      </div>
-      <div className="field">
-        <label htmlFor="vm-image">image</label>
-        <select
-          id="vm-image"
-          value={template}
-          onChange={(event) => onTemplateChange(event.target.value)}
-          disabled={imagesLoading || noTemplates || Boolean(imagesError)}
-        >
-          {imageHint ? (
-            <option value="">{imageHint}</option>
-          ) : (
-            images.map((image) => (
-              <option key={image.alias} value={image.alias}>
-                {templateLabel(image)}
-              </option>
-            ))
-          )}
-        </select>
-        {fieldError("template")}
-        {(imagesError || noTemplates) && !fieldErrors?.fieldError("template") && (
-          <span className="field-error">{imagesError ?? t("Install an image before creating a VM.", "생성하려면 먼저 이미지를 설치하세요")}</span>
-        )}
-        {selectedImage && !selectedImage.hasGuestService && (
-          <span style={{ fontSize: "0.75rem", color: "var(--muted, #888)" }}>
+    <form id="editor" className="vm-create-form" onSubmit={handleSubmit}>
+      <section className="form-section">
+        <div className="form-section-head">
+          <h3>{t("Basics", "기본 정보")}</h3>
+          <p>
             {t(
-              "Runtime env is ignored: this image has no guest service.",
-              "게스트 서비스가 없는 이미지라 런타임 환경 변수는 적용되지 않습니다.",
+              "Name the VM and choose an installed image.",
+              "이름을 입력하고 설치된 이미지를 선택하세요.",
             )}
-          </span>
-        )}
-      </div>
-      <div className="field">
-        <label htmlFor="vm-cpu">cpu</label>
-        <input
-          id="vm-cpu"
-          type="number"
-          min={1}
-          max={32}
-          value={cpu}
-          onChange={(event) => setCpu(event.target.value)}
-        />
-        {fieldError("cpu")}
-      </div>
-      <div className="field">
-        <label htmlFor="vm-ram">ram (MiB)</label>
-        <RamStepper id="vm-ram" value={ram} onChange={setRam} />
-        {fieldError("ram")}
-      </div>
-      <div className="field">
-        <label htmlFor="vm-disk">disk (GiB)</label>
-        <input
-          id="vm-disk"
-          type="number"
-          min={minDiskGb}
-          max={500}
-          value={diskGb}
-          onChange={(event) => setDiskGb(event.target.value)}
-        />
-        {fieldError("diskGb")}
-      </div>
-      {/* Always render storage so the 5-column grid stays aligned even
-          when the host has no extra storage roots yet. */}
-      <div className="field">
-        <label htmlFor="vm-storage">{t("Storage location", "저장 위치")}</label>
-        <select
-          id="vm-storage"
-          value={storageRoot}
-          onChange={(event) => setStorageRoot(event.target.value)}
-          disabled={storageRoots.length === 0}
-        >
-          {storageRoots.length === 0 ? (
-            <option value="">default</option>
-          ) : (
-            storageRoots.map((root) => (
-              <option key={root.id} value={root.id}>
-                {storageLabel(root)}
-              </option>
-            ))
+          </p>
+        </div>
+        <div className="form-section-fields">
+          <div className="field">
+            <label htmlFor="vm-name">{t("Name", "이름")}</label>
+            <input
+              id="vm-name"
+              placeholder="my-vm"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              minLength={1}
+              maxLength={64}
+            />
+            {fieldError("name")}
+          </div>
+          <div className="field">
+            <label htmlFor="vm-image">{t("Image", "이미지")}</label>
+            <select
+              id="vm-image"
+              value={template}
+              onChange={(event) => onTemplateChange(event.target.value)}
+              disabled={imagesLoading || noTemplates || Boolean(imagesError)}
+            >
+              {imageHint ? (
+                <option value="">{imageHint}</option>
+              ) : (
+                images.map((image) => (
+                  <option key={image.alias} value={image.alias}>
+                    {templateLabel(image)}
+                  </option>
+                ))
+              )}
+            </select>
+            {fieldError("template")}
+            {(imagesError || noTemplates) &&
+              !fieldErrors?.fieldError("template") && (
+                <span className="field-error">
+                  {imagesError ??
+                    t(
+                      "Install an image before creating a VM.",
+                      "VM을 만들려면 먼저 이미지를 설치하세요.",
+                    )}
+                </span>
+              )}
+            {selectedImage && !selectedImage.hasGuestService && (
+              <span style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+                {t(
+                  "Runtime env is ignored: this image has no guest service.",
+                  "이 이미지에는 게스트 서비스가 없어 런타임 환경 변수가 적용되지 않습니다.",
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
+      <section className="form-section">
+        <div className="form-section-head">
+          <h3>{t("Resources", "리소스")}</h3>
+          <p>
+            {t(
+              "Allocate CPU, memory and disk space.",
+              "CPU 수와 메모리, 디스크 용량을 지정하세요.",
+            )}
+          </p>
+        </div>
+        <div className="form-section-fields">
+          <div className="field">
+            <label htmlFor="vm-cpu">vCPU</label>
+            <input
+              id="vm-cpu"
+              type="number"
+              min={1}
+              max={32}
+              value={cpu}
+              onChange={(event) => setCpu(event.target.value)}
+            />
+            {fieldError("cpu")}
+          </div>
+          <div className="field">
+            <label htmlFor="vm-disk">
+              {t("Disk", "디스크")}{" "}
+              <span className="unit" aria-hidden="true">
+                GiB
+              </span>
+            </label>
+            <input
+              id="vm-disk"
+              aria-label={t("Disk", "디스크")}
+              type="number"
+              min={minDiskGb}
+              max={500}
+              value={diskGb}
+              onChange={(event) => setDiskGb(event.target.value)}
+            />
+            {fieldError("diskGb")}
+          </div>
+          <div className="field field-span-2">
+            <fieldset
+              className="memory-picker"
+              role="radiogroup"
+              aria-label={t("Memory", "메모리")}
+              aria-describedby={freeMemory ? "hint-ram" : undefined}
+            >
+              <legend>{t("Memory", "메모리")}</legend>
+              <div className="memory-options">
+                {[128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768].map(
+                  (value) => (
+                    <label
+                      key={value}
+                      className={
+                        Number(ram) === value
+                          ? "memory-chip selected"
+                          : "memory-chip"
+                      }
+                    >
+                      <input
+                        type="radio"
+                        name="memory"
+                        value={value}
+                        checked={Number(ram) === value}
+                        onChange={() => setRam(String(value))}
+                      />
+                      <span>
+                        {value < 1024 ? `${value} MiB` : `${value / 1024} GiB`}
+                      </span>
+                    </label>
+                  ),
+                )}
+              </div>
+            </fieldset>
+            <span id="hint-ram" className="poll-note" hidden={!freeMemory}>
+              {freeMemory}
+            </span>
+            {fieldError("ram")}
+          </div>
+          <div className="field">
+            <label htmlFor="vm-storage">
+              {t("Storage location", "저장 위치")}
+            </label>
+            <select
+              id="vm-storage"
+              value={storageRoot}
+              onChange={(event) => setStorageRoot(event.target.value)}
+              disabled={storageRoots.length === 0}
+            >
+              {storageRoots.length === 0 ? (
+                <option value="">default</option>
+              ) : (
+                storageRoots.map((root) => (
+                  <option key={root.id} value={root.id}>
+                    {storageLabel(root)}
+                  </option>
+                ))
+              )}
+            </select>
+            {fieldError("storageRoot")}
+          </div>
+        </div>
+      </section>
+      <section className="form-section">
+        <div className="form-section-head">
+          <h3>{t("Network", "네트워크")}</h3>
+          <p>
+            {t(
+              "Choose a network and outbound access.",
+              "네트워크와 외부 통신 범위를 선택하세요.",
+            )}
+          </p>
+        </div>
+        <div className="form-section-fields">
+          <div className="field">
+            <label htmlFor="vm-micro-network">MicroNetwork</label>
+            <MicroNetworkSelect
+              id="vm-micro-network"
+              value={microNetworkId}
+              networks={microNetworks}
+              onChange={(id) => {
+                setMicroNetworkId(id);
+                setSecurityGroupId("");
+              }}
+            />
+            {fieldError("microNetworkId")}
+          </div>
+          <div className="field">
+            <label htmlFor="vm-security-group">
+              {t("Security group", "보안그룹")}
+            </label>
+            <select
+              id="vm-security-group"
+              value={securityGroupId}
+              onChange={(event) => setSecurityGroupId(event.target.value)}
+            >
+              <option value="">{t("None", "없음")}</option>
+              {groups
+                .filter((group) => group.microNetworkId === microNetworkId)
+                .map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+            </select>
+            {fieldError("securityGroupId")}
+          </div>
+          {resourceError && (
+            <p className="field-error" role="alert">
+              {resourceError}
+            </p>
           )}
-        </select>
-        {fieldError("storageRoot")}
-      </div>
-      <div className="field">
-        <label htmlFor="vm-micro-network">MicroNetwork</label>
-        <select
-          id="vm-micro-network"
-          value={microNetworkId}
-          onChange={(event) => setMicroNetworkId(event.target.value)}
-        >
-          <option value={NO_NETWORK} disabled>
-            {microNetworks.length === 0
-              ? t("Create a MicroNetwork first", "먼저 MicroNetwork를 만드세요")
-              : t("Select a MicroNetwork", "MicroNetwork 선택")}
-          </option>
-          {microNetworks.map((network) => (
-            <option key={network.id} value={network.id}>
-              {network.name} ({network.subnetCidr})
-            </option>
-          ))}
-        </select>
-        {fieldError("microNetworkId")}
-      </div>
-      <div className="field">
-        <label htmlFor="vm-egress-policy">{t("Egress", "외부 통신")}</label>
-        <select
-          id="vm-egress-policy"
-          value={egressPolicy}
-          onChange={(event) => setEgressPolicy(event.target.value as EgressPolicy)}
-        >
-          {(["internet", "isolated"] as EgressPolicy[]).map((policy) => (
-            <option key={policy} value={policy}>
-              {policy === "internet"
-                ? t("Internet access", "인터넷 허용")
-                : t("Isolated (gateway only)", "격리(게이트웨이만 허용)")}
-            </option>
-          ))}
-        </select>
-        <span className="field-error" aria-hidden />
-      </div>
-      <div className="field">
-        <label id="vm-shells-label">
-          {t("Shells (optional)", "Shell (선택)")}
-        </label>
-        <ShellCheckboxList
-          key={`vm-create-shells-${formEpoch}`}
-          shells={shells}
-          selectedIds={shellIds}
-          onChange={setShellIds}
-          disabled={submitting}
-          idPrefix={`vm-create-shell-${formEpoch}`}
-          emptyLabel={t(
-            "No shells yet — create one under Shells, then come back.",
-            "등록된 Shell이 없습니다. Shell 메뉴에서 만든 뒤 다시 오세요.",
+          <fieldset
+            className="field field-span-2 internet-picker"
+            role="radiogroup"
+            aria-label={t("Internet access", "인터넷 접근")}
+          >
+            <legend>{t("Internet access", "인터넷 접근")}</legend>
+            {(["internet", "isolated"] as EgressPolicy[]).map((policy) => (
+              <label key={policy}>
+                <input
+                  type="radio"
+                  name="egress"
+                  checked={egressPolicy === policy}
+                  onChange={() => setEgressPolicy(policy)}
+                />
+                {policy === "internet"
+                  ? t("Allow internet", "인터넷 허용")
+                  : t("Isolated", "격리")}
+              </label>
+            ))}
+          </fieldset>
+        </div>
+      </section>
+      <details className="form-advanced">
+        <summary>{t("Advanced options", "고급 설정")}</summary>
+        <div className="advanced-fields">
+          {volumes.length > 0 && (
+            <fieldset className="field field-span-2">
+              <legend>{t("Data volumes", "데이터 볼륨")}</legend>
+              {volumes.map((volume) => (
+                <div key={volume.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={Object.hasOwn(mounts, volume.id)}
+                      onChange={(event) =>
+                        setMounts((current) => {
+                          const next = { ...current };
+                          if (event.target.checked) next[volume.id] = "";
+                          else delete next[volume.id];
+                          return next;
+                        })
+                      }
+                    />{" "}
+                    {volume.name}
+                  </label>
+                  {Object.hasOwn(mounts, volume.id) && (
+                    <label>
+                      {t("Mount path", "마운트 경로")}{" "}
+                      <input
+                        required
+                        pattern="/.*"
+                        placeholder="/data"
+                        value={mounts[volume.id]}
+                        onChange={(event) =>
+                          setMounts((current) => ({
+                            ...current,
+                            [volume.id]: event.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+              ))}
+              {fieldError("blockStorages")}
+            </fieldset>
           )}
-        />
-        {fieldError("shellIds")}
-      </div>
-      <div className="field" style={{ gridColumn: "1 / -1" }}>
-        <label>{t("Port Forwarding", "포트 포워딩")}</label>
-        <div className="port-forwards-list" style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-          {portForwards.map((pf, idx) => (
+          <div className="field">
+            <label id="vm-shells-label">
+              {t("Shells (optional)", "Shell (선택)")}
+            </label>
+            <ShellCheckboxList
+              key={`vm-create-shells-${formEpoch}`}
+              shells={shells}
+              selectedIds={shellIds}
+              onChange={setShellIds}
+              disabled={submitting}
+              idPrefix={`vm-create-shell-${formEpoch}`}
+              emptyLabel={t(
+                "No shells yet — create one under Shells, then come back.",
+                "등록된 Shell이 없습니다. Shell 메뉴에서 먼저 만드세요.",
+              )}
+            />
+            {fieldError("shellIds")}
+          </div>
+          <div className="field" style={{ gridColumn: "1 / -1" }}>
+            <label>{t("Port Forwarding", "포트 포워딩")}</label>
             <div
-              key={idx}
+              className="port-forwards-list"
               style={{
                 display: "flex",
-                gap: "0.75rem",
-                alignItems: "flex-end",
-                background: "var(--bg-subtle, rgba(255, 255, 255, 0.03))",
-                padding: "0.6rem 0.8rem",
-                borderRadius: "6px",
-                border: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+                flexDirection: "column",
+                gap: "0.5rem",
               }}
             >
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-                <span style={{ fontSize: "0.75rem", color: "var(--muted, #888)", fontWeight: 500 }}>
-                  {t("VM Guest Port", "VM 내부 포트")}
-                </span>
-                <input
-                  type="number"
-                  placeholder="80"
-                  value={pf.guestPort || ""}
-                  onChange={(e) => updatePortForward(idx, "guestPort", Number(e.target.value))}
+              {portForwards.map((pf, idx) => (
+                <div
+                  key={idx}
                   style={{
-                    width: "130px",
-                    borderColor: isValidPort(pf.guestPort) ? undefined : "var(--danger, #e5484d)",
+                    display: "flex",
+                    gap: "0.75rem",
+                    alignItems: "flex-end",
+                    background: "var(--bg-subtle, rgba(255, 255, 255, 0.03))",
+                    padding: "0.6rem 0.8rem",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
                   }}
-                />
-              </div>
-              <span style={{ fontSize: "1rem", color: "var(--muted, #888)", paddingBottom: "0.4rem" }}>➔</span>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-                <span style={{ fontSize: "0.75rem", color: "var(--muted, #888)", fontWeight: 500 }}>
-                  {t("Host Port", "호스트 포트")}
-                </span>
-                <input
-                  type="number"
-                  placeholder="8080"
-                  value={pf.hostPort || ""}
-                  onChange={(e) => updatePortForward(idx, "hostPort", Number(e.target.value))}
-                  style={{
-                    width: "130px",
-                    borderColor: isValidPort(pf.hostPort) ? undefined : "var(--danger, #e5484d)",
-                  }}
-                />
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-                <span style={{ fontSize: "0.75rem", color: "var(--muted, #888)", fontWeight: 500 }}>
-                  {t("Protocol", "프로토콜")}
-                </span>
-                <select
-                  value={pf.protocol}
-                  onChange={(e) => updatePortForward(idx, "protocol", e.target.value as PortProtocol)}
-                  style={{ width: "85px" }}
                 >
-                  <option value="tcp">TCP</option>
-                  <option value="udp">UDP</option>
-                </select>
-              </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.25rem",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        color: "var(--text-3)",
+                        fontWeight: 500,
+                      }}
+                    >
+                      {t("VM Guest Port", "VM 내부 포트")}
+                    </span>
+                    <input
+                      type="number"
+                      placeholder="80"
+                      aria-label={`${t("Guest port", "내부 포트")} ${idx + 1}`}
+                      value={pf.guestPort || ""}
+                      onChange={(e) =>
+                        updatePortForward(
+                          idx,
+                          "guestPort",
+                          Number(e.target.value),
+                        )
+                      }
+                      style={{
+                        width: "130px",
+                        borderColor: isValidPort(pf.guestPort)
+                          ? undefined
+                          : "var(--red)",
+                      }}
+                    />
+                  </div>
+                  <span
+                    style={{
+                      fontSize: "1rem",
+                      color: "var(--text-3)",
+                      paddingBottom: "0.4rem",
+                    }}
+                  >
+                    ➔
+                  </span>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.25rem",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        color: "var(--text-3)",
+                        fontWeight: 500,
+                      }}
+                    >
+                      {t("Host Port", "호스트 포트")}
+                    </span>
+                    <input
+                      type="number"
+                      placeholder="8080"
+                      aria-label={`${t("Host port", "호스트 포트")} ${idx + 1}`}
+                      value={pf.hostPort || ""}
+                      onChange={(e) =>
+                        updatePortForward(
+                          idx,
+                          "hostPort",
+                          Number(e.target.value),
+                        )
+                      }
+                      style={{
+                        width: "130px",
+                        borderColor: isValidPort(pf.hostPort)
+                          ? undefined
+                          : "var(--red)",
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.25rem",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        color: "var(--text-3)",
+                        fontWeight: 500,
+                      }}
+                    >
+                      {t("Protocol", "프로토콜")}
+                    </span>
+                    <select
+                      value={pf.protocol}
+                      onChange={(e) =>
+                        updatePortForward(
+                          idx,
+                          "protocol",
+                          e.target.value as PortProtocol,
+                        )
+                      }
+                      style={{ width: "85px" }}
+                    >
+                      <option value="tcp">TCP</option>
+                      <option value="udp">UDP</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    onClick={() => removePortForward(idx)}
+                    style={{ padding: "0.4rem 0.75rem" }}
+                  >
+                    {t("Remove", "삭제")}
+                  </button>
+                </div>
+              ))}
               <button
                 type="button"
-                className="btn small danger"
-                onClick={() => removePortForward(idx)}
-                style={{ padding: "0.4rem 0.75rem" }}
+                className="btn small secondary"
+                onClick={addPortForward}
+                style={{ width: "fit-content", marginTop: "0.2rem" }}
               >
-                {t("Remove", "삭제")}
+                + {t("Add Port Forward Rule", "포트 포워딩 규칙 추가")}
               </button>
             </div>
-          ))}
-          <button
-            type="button"
-            className="btn small secondary"
-            onClick={addPortForward}
-            style={{ width: "fit-content", marginTop: "0.2rem" }}
+            {portForwardsError && (
+              <span className="field-error">{portForwardsError}</span>
+            )}
+            {fieldError("portForwards")}
+          </div>
+          <div
+            className="field"
+            role="group"
+            aria-label={t("Environment", "환경 변수")}
+            style={{ gridColumn: "1 / -1" }}
           >
-            + {t("Add Port Forward Rule", "포트 포워딩 규칙 추가")}
-          </button>
-        </div>
-        {portForwardsError && <span className="field-error">{portForwardsError}</span>}
-        {fieldError("portForwards")}
-      </div>
-      <div className="field" style={{ gridColumn: "1 / -1" }}>
-        <label>{t("Environment", "환경 변수")}</label>
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-          {envRows.map((row, idx) => (
+            <label>{t("Environment", "환경 변수")}</label>
             <div
-              key={idx}
               style={{
                 display: "flex",
-                gap: "0.75rem",
-                alignItems: "flex-end",
-                background: "var(--bg-subtle, rgba(255, 255, 255, 0.03))",
-                padding: "0.6rem 0.8rem",
-                borderRadius: "6px",
-                border: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+                flexDirection: "column",
+                gap: "0.5rem",
               }}
             >
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 1 }}>
-                <span style={{ fontSize: "0.75rem", color: "var(--muted, #888)", fontWeight: 500 }}>
-                  {t("Key", "키")}
-                </span>
-                <input
-                  id={`vm-env-key-${idx}`}
-                  type="text"
-                  placeholder="APP_NAME"
-                  value={row.key}
-                  maxLength={256}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) => updateEnvRow(idx, "key", event.target.value)}
-                />
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 2 }}>
-                <span style={{ fontSize: "0.75rem", color: "var(--muted, #888)", fontWeight: 500 }}>
-                  {t("Value", "값")}
-                </span>
-                <input
-                  id={`vm-env-value-${idx}`}
-                  type="text"
-                  placeholder="web"
-                  value={row.value}
-                  maxLength={4096}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) => updateEnvRow(idx, "value", event.target.value)}
-                />
-              </div>
+              {envRows.map((row, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: "flex",
+                    gap: "0.75rem",
+                    alignItems: "flex-end",
+                    background: "var(--bg-subtle, rgba(255, 255, 255, 0.03))",
+                    padding: "0.6rem 0.8rem",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.25rem",
+                      flex: 1,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        color: "var(--text-3)",
+                        fontWeight: 500,
+                      }}
+                    >
+                      {t("Key", "키")}
+                    </span>
+                    <input
+                      id={`vm-env-key-${idx}`}
+                      aria-label={`${t("Variable name", "변수 이름")} ${idx + 1}`}
+                      type="text"
+                      placeholder="APP_NAME"
+                      value={row.key}
+                      maxLength={256}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) =>
+                        updateEnvRow(idx, "key", event.target.value)
+                      }
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.25rem",
+                      flex: 2,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        color: "var(--text-3)",
+                        fontWeight: 500,
+                      }}
+                    >
+                      {t("Value", "값")}
+                    </span>
+                    <input
+                      id={`vm-env-value-${idx}`}
+                      aria-label={`${t("Variable value", "변수 값")} ${idx + 1}`}
+                      type="text"
+                      placeholder="web"
+                      value={row.value}
+                      maxLength={4096}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) =>
+                        updateEnvRow(idx, "value", event.target.value)
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    onClick={() => removeEnvRow(idx)}
+                    style={{ padding: "0.4rem 0.75rem" }}
+                  >
+                    {t("Remove", "삭제")}
+                  </button>
+                </div>
+              ))}
               <button
                 type="button"
-                className="btn small danger"
-                onClick={() => removeEnvRow(idx)}
-                style={{ padding: "0.4rem 0.75rem" }}
+                id="vm-env-add"
+                className="btn small secondary"
+                onClick={addEnvRow}
+                disabled={envRows.length >= 64}
+                style={{ width: "fit-content", marginTop: "0.2rem" }}
               >
-                {t("Remove", "삭제")}
+                + {t("Add variable", "변수 추가")}
               </button>
             </div>
-          ))}
+            {envError && <span className="field-error">{envError}</span>}
+            {fieldError("env")}
+          </div>
+        </div>
+      </details>
+      <div className="form-footer">
+        <span id="form-summary">
+          {cpu || "–"} vCPU ·{" "}
+          {Number(ram) >= 1024 ? `${Number(ram) / 1024} GiB` : `${ram} MiB`} ·{" "}
+          {diskGb} GiB{template ? ` · ${template}` : ""}
+        </span>
+        <div className="form-footer-actions">
+          {onCancel ? (
+            <button type="button" className="btn" onClick={onCancel}>
+              {t("Cancel", "취소")}
+            </button>
+          ) : (
+            <a className="btn" href="#/vms">
+              {t("Cancel", "취소")}
+            </a>
+          )}
           <button
-            type="button"
-            id="vm-env-add"
-            className="btn small secondary"
-            onClick={addEnvRow}
-            disabled={envRows.length >= 64}
-            style={{ width: "fit-content", marginTop: "0.2rem" }}
+            id="vm-create-submit"
+            className="btn primary"
+            type="submit"
+            disabled={!canSubmit}
           >
-            + {t("Add variable", "변수 추가")}
+            {submitting
+              ? t("Creating…", "생성 중…")
+              : t("Create MicroVM", "MicroVM 생성")}
           </button>
         </div>
-        {envError && <span className="field-error">{envError}</span>}
-        {fieldError("env")}
-      </div>
-      <div className="field field-submit">
-        <label htmlFor="vm-create-submit">&nbsp;</label>
-        <button
-          id="vm-create-submit"
-          className="btn primary"
-          type="submit"
-          disabled={!canSubmit}
-        >
-          {submitting ? t("Creating…", "생성 중…") : t("Create", "생성")}
-        </button>
-        <span className="field-error" aria-hidden />
       </div>
     </form>
   );

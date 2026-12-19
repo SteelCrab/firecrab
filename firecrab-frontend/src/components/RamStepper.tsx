@@ -19,12 +19,28 @@ export default function RamStepper({ id, value, onChange }: RamStepperProps) {
 
   return (
     <div className="ram-stepper">
-      <input id={id} className="ram-stepper-value" value={value} readOnly inputMode="numeric" />
+      <input
+        id={id}
+        className="ram-stepper-value"
+        value={value}
+        readOnly
+        inputMode="numeric"
+      />
       <div className="ram-stepper-buttons">
-        <button type="button" className="ram-stepper-btn" onClick={() => step(1)} aria-label={t("Increase RAM", "RAM 증가")}>
+        <button
+          type="button"
+          className="ram-stepper-btn"
+          onClick={() => step(1)}
+          aria-label={t("Increase RAM", "RAM 증가")}
+        >
           ▲
         </button>
-        <button type="button" className="ram-stepper-btn" onClick={() => step(-1)} aria-label={t("Decrease RAM", "RAM 감소")}>
+        <button
+          type="button"
+          className="ram-stepper-btn"
+          onClick={() => step(-1)}
+          aria-label={t("Decrease RAM", "RAM 감소")}
+        >
           ▼
         </button>
       </div>

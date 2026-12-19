@@ -2,4 +2,15 @@
 import type { Ipv6AddressMode } from "./Ipv6AddressMode";
 import type { Ipv6EgressMode } from "./Ipv6EgressMode";
 
-export type MicroNetworkResponse = { id: string, name: string, subnetCidr: string, gateway: string, internetEnabled: boolean, uplink: string | null, ipv6Cidr: string | null, ipv6Gateway: string | null, ipv6AddressMode: Ipv6AddressMode | null, ipv6Egress: Ipv6EgressMode | null, };
+export type MicroNetworkResponse = {
+  id: string;
+  name: string;
+  subnetCidr: string;
+  gateway: string;
+  internetEnabled: boolean;
+  uplink: string | null;
+  ipv6Cidr: string | null;
+  ipv6Gateway: string | null;
+  ipv6AddressMode: Ipv6AddressMode | null;
+  ipv6Egress: Ipv6EgressMode | null;
+};

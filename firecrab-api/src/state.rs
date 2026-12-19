@@ -1,15 +1,15 @@
 //! Shared application state: the in-memory VM record cache, live process
 //! table, and runtime configuration every handler operates against.
 
-use firecrab_api_types::UpdateCheckResponse;
+use firecrab_api_types::{UpdateCheckResponse, VmReconciliation};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 use uuid::Uuid;
 
-use crate::firecracker::{self, VmProcess};
+use crate::firecracker::{self, ShimLauncher, VmProcess};
 use crate::image_install::ImageInstallTracker;
 use crate::model::VmRecord;
 use crate::network::NetworkClient;
@@ -42,11 +42,13 @@ pub struct RuntimeConfig {
     /// never reaches this bound. Only a guest that never gets far enough to
     /// run the script at all does.
     pub network_ready_timeout: Duration,
+    /// How each VM's shim is started.
+    pub shim: ShimLauncher,
 }
 
 impl RuntimeConfig {
     /// Builds config from environment-derived defaults.
-    fn from_defaults(storage: &StorageRegistry) -> Self {
+    fn from_defaults(storage: &StorageRegistry, network: &NetworkClient) -> Self {
         Self {
             vms_dir: storage.default_vms_dir(),
             firecracker_binary: firecracker::default_firecracker_binary(),
@@ -63,8 +65,24 @@ impl RuntimeConfig {
             // template plus room for a loaded host — see the field's doc for
             // why overshooting costs nothing in the ordinary failure case.
             network_ready_timeout: Duration::from_secs(180),
+            shim: default_shim_launcher(network),
         }
     }
+}
+
+#[cfg(not(test))]
+fn default_shim_launcher(network: &NetworkClient) -> ShimLauncher {
+    ShimLauncher::from_setting(
+        std::env::var("FIRECRAB_VM_LAUNCHER").ok().as_deref(),
+        network,
+    )
+}
+
+/// A test binary re-executed as `vm-shim` would run the test suite instead,
+/// so tests always keep their shims in-process.
+#[cfg(test)]
+fn default_shim_launcher(_network: &NetworkClient) -> ShimLauncher {
+    ShimLauncher::InProcess
 }
 
 /// How many `run_start` calls may copy/grow a rootfs disk at once. Each
@@ -72,19 +90,54 @@ impl RuntimeConfig {
 /// starting VM race for disk bandwidth at once makes all of them slower
 /// (seek thrashing) instead of finishing any of them sooner, which reads to
 /// dashboard users as VMs "stuck" in the disk-prep step
-/// (`public-docs/dashboard.md`).
+/// (`public-docs/guides/dashboard.md`).
 const DISK_PREP_CONCURRENCY: usize = 2;
 
 /// Shared state handed to every handler: in-memory VM cache, live process
 /// table, template registry, and runtime config.
 #[derive(Debug, Clone)]
 pub struct AppState {
+    /// Authenticated cluster transport and worker enrollment; journals live in SQLite.
+    pub(crate) cluster: Arc<crate::cluster::Runtime>,
+    /// Loopback fixture override, absent from production builds.
+    #[cfg(test)]
+    pub(crate) s3_test_origin: Option<String>,
+    /// Port of the bound HTTP listener, set before serving requests.
+    pub(crate) api_port: u16,
     /// In-memory cache of every VM record, mirrored to [`AppState::store`].
     pub vms: Arc<Mutex<HashMap<Uuid, VmRecord>>>,
+    /// Results from startup or explicit network retry; never persisted as live health.
+    pub(crate) reconciliation: Arc<Mutex<HashMap<Uuid, VmReconciliation>>>,
     /// Verified boot template registry.
     pub templates: Arc<TemplateRegistry>,
     /// SQLite-backed durable storage.
     pub(crate) store: Store,
+    /// Fixed-endpoint provider client; credentials remain in the private store.
+    pub(crate) pipe_ai: crate::pipe_ai::OpenAi,
+    pub(crate) pipe_ai_anthropic: crate::pipe_ai::anthropic::Anthropic,
+    pub(crate) pipe_ai_logins: Arc<crate::pipe_ai::LoginRegistry>,
+    /// Serializes inference with disconnect/rotation, so successful disconnect blocks new calls.
+    pub(crate) pipe_ai_mutations: Arc<AsyncMutex<()>>,
+    /// Durable AI projects and bounded model/guest execution coordination.
+    pub(crate) sandbox: Arc<crate::ai_sandbox::Runtime>,
+    /// Encrypted, host-local PipeSecrets vault; opened lazily on first use.
+    pub(crate) secrets: Arc<crate::secrets::Vault>,
+    /// Active per-VM lifecycle locks; weak entries do not retain deleted VM IDs.
+    pub(crate) vm_mutations: Arc<Mutex<HashMap<Uuid, Weak<AsyncMutex<()>>>>>,
+    /// Short service configuration/operation claims; never held while booting a guest.
+    pub(crate) service_mutations: Arc<AsyncMutex<()>>,
+    /// Per-service bounded observation exporters.
+    pub(crate) observations: Arc<crate::service_observation::Runtime>,
+    /// Serializes durable apply admission and identical retry lookup, never worker execution.
+    pub(crate) stack_apply_admission: Arc<AsyncMutex<()>>,
+    /// Serializes RabbitMQ engine lifecycle and queue declarations.
+    pub(crate) queue_mutations: Arc<AsyncMutex<()>>,
+    /// Bound Git network work across all sources; checks never mutate host resources.
+    pub(crate) stack_source_permits: Arc<Semaphore>,
+    /// One image/VM deployment at a time bounds replica surge on one host.
+    pub(crate) service_deploy_permits: Arc<Semaphore>,
+    /// Wakes waiting Deploy workers after queue order or ownership changes.
+    pub(crate) service_deploy_changed: Arc<Notify>,
     /// Live VM id -> its running Firecracker process handle.
     pub(crate) processes: Arc<Mutex<HashMap<Uuid, VmProcess>>>,
     /// Environment-derived runtime settings.
@@ -93,7 +146,7 @@ pub struct AppState {
     pub(crate) storage: Arc<StorageRegistry>,
     /// Bounds how many `start_vm` calls copy/grow a rootfs disk at once.
     pub(crate) disk_prep_permits: Arc<Semaphore>,
-    /// Client for the privileged `firecrab-net-helper` (bridge/TAP/firewall).
+    /// Client for the privileged `firecrab-helper` (bridge/TAP/firewall).
     pub(crate) network: NetworkClient,
     /// Serializes desired-state firewall snapshots with per-VM policy/TAP
     /// mutations. Without this, an older snapshot from one concurrent start
@@ -109,6 +162,9 @@ pub struct AppState {
     pub(crate) bootstraps: crate::bootstrap::BootstrapTracker,
     /// Async OCI import jobs (`POST /api/oci/import`).
     pub(crate) oci_imports: ImageInstallTracker,
+    /// Original OCI transfers run separately from M2Image conversion.
+    pub(crate) registry_transfers: ImageInstallTracker,
+    pub(crate) registry_transfer_permits: Arc<Semaphore>,
     /// Async MicroRegistry register jobs (`POST /api/microregistry/register`).
     pub(crate) microregistry_registers: ImageInstallTracker,
     /// Previous `/proc` jiffy samples used to derive host-process CPU %.
@@ -117,6 +173,9 @@ pub struct AppState {
     /// unauthenticated rate limit is 60/hour per IP, so the dashboard's poll
     /// must not reach GitHub on every tick.
     pub(crate) update_check: Arc<AsyncMutex<Option<(std::time::Instant, UpdateCheckResponse)>>>,
+    /// Warm pool reconciler signal and per-pool failures (`crate::pool`).
+    pub(crate) pools: crate::pool::PoolRuntime,
+    pub(crate) workspace_setups: Arc<crate::workspace_setup::Runtime>,
 }
 
 impl AppState {
@@ -125,18 +184,22 @@ impl AppState {
         Self::with_db_file(templates, persistence::default_db_file()).await
     }
 
-    /// Builds state backed by an explicit database path, resetting any
-    /// leftover live states from a previous run to `Stopped` and loading
-    /// every record into the in-memory cache.
+    /// Builds state backed by an explicit database path, loading every
+    /// record into the in-memory cache. Records the previous run left
+    /// active are settled by [`crate::reconcile::reconcile`].
     pub(crate) async fn with_db_file(
         templates: TemplateRegistry,
         db_file: PathBuf,
     ) -> Result<Self, PersistenceError> {
+        let secrets = Arc::new(crate::secrets::Vault::new(
+            db_file.with_extension("secrets"),
+        ));
+        let sandbox_root = db_file.with_extension("sandbox");
+        let sandbox_database = db_file.clone();
         let (store, vms) = tokio::task::spawn_blocking(move || {
             let store = Store::open(&db_file)?;
-            // A fresh server has no processes, so live states from the
-            // previous run are ghosts — demote them before serving.
-            store.reset_active_states()?;
+            // Live states from the previous run stay as they are: the VM
+            // may still be running, and `reconcile::reconcile` decides.
             let vms = store.load_all()?;
             Ok::<_, PersistenceError>((store, vms))
         })
@@ -144,26 +207,71 @@ impl AppState {
         .expect("persistence startup task panicked")?;
 
         let storage = StorageRegistry::from_env();
-        let runtime = RuntimeConfig::from_defaults(&storage);
+        let network = NetworkClient::from_env();
+        let runtime = RuntimeConfig::from_defaults(&storage, &network);
         Ok(AppState {
+            cluster: Arc::new(crate::cluster::Runtime::default()),
+            #[cfg(test)]
+            s3_test_origin: None,
+            api_port: 5523,
             vms: Arc::new(Mutex::new(vms)),
             templates: Arc::new(templates),
             store,
+            stack_apply_admission: Arc::new(AsyncMutex::new(())),
+            stack_source_permits: Arc::new(Semaphore::new(4)),
+            pipe_ai: crate::pipe_ai::OpenAi::new(),
+            pipe_ai_anthropic: crate::pipe_ai::anthropic::Anthropic::new(),
+            pipe_ai_logins: Arc::new(crate::pipe_ai::LoginRegistry::default()),
+            pipe_ai_mutations: Arc::new(AsyncMutex::new(())),
+            sandbox: Arc::new(crate::ai_sandbox::Runtime::new(
+                sandbox_root,
+                sandbox_database,
+            )),
+            vm_mutations: Arc::new(Mutex::new(HashMap::new())),
+            secrets,
+            service_mutations: Arc::new(AsyncMutex::new(())),
+            observations: Arc::new(crate::service_observation::Runtime::default()),
+            queue_mutations: Arc::new(AsyncMutex::new(())),
+            service_deploy_permits: Arc::new(Semaphore::new(1)),
+            service_deploy_changed: Arc::new(Notify::new()),
             processes: Arc::new(Mutex::new(HashMap::new())),
+            reconciliation: Arc::new(Mutex::new(HashMap::new())),
             runtime: Arc::new(runtime),
             storage: Arc::new(storage),
             disk_prep_permits: Arc::new(Semaphore::new(DISK_PREP_CONCURRENCY)),
-            network: NetworkClient::from_env(),
+            network,
             network_mutations: Arc::new(AsyncMutex::new(())),
             image_installs: ImageInstallTracker::from_env(),
             image_packages: ImageInstallTracker::from_env(),
-            kernel_installs: ImageInstallTracker::from_env(),
+            kernel_installs: ImageInstallTracker::with_base_url(
+                crate::oci::kernel::configured_registry_url().unwrap_or_else(|| "none".to_owned()),
+            ),
             bootstraps: crate::bootstrap::BootstrapTracker::default(),
             oci_imports: ImageInstallTracker::default(),
+            registry_transfers: ImageInstallTracker::default(),
+            registry_transfer_permits: Arc::new(Semaphore::new(2)),
             microregistry_registers: ImageInstallTracker::default(),
             process_metrics: Arc::new(Mutex::new(ProcessMetricsTracker::default())),
             update_check: Arc::new(AsyncMutex::new(None)),
+            pools: crate::pool::PoolRuntime::default(),
+            workspace_setups: Arc::new(crate::workspace_setup::Runtime::default()),
         })
+    }
+
+    /// Serializes lifecycle requests for one VM without blocking other VMs.
+    pub(crate) async fn lock_vm(&self, id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.vm_mutations.lock().unwrap_or_else(|p| p.into_inner());
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = locks.get(&id).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(AsyncMutex::new(()));
+                locks.insert(id, Arc::downgrade(&lock));
+                lock
+            }
+        };
+        lock.lock_owned().await
     }
 
     /// `{storage_root}/vms` for this VM. Resolves env/default roots first,
@@ -248,6 +356,7 @@ impl AppState {
             ready_timeout: self.runtime.ready_timeout,
             stop_grace: self.runtime.stop_grace,
             network_ready_timeout: self.runtime.network_ready_timeout,
+            shim: self.runtime.shim.clone(),
         };
         self.storage = Arc::new(storage);
         self.runtime = Arc::new(runtime);

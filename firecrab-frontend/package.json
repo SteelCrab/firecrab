@@ -1,27 +1,31 @@
 {
   "name": "firecrab-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsrs -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --test-concurrency=4 tests/*.test.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.8"
+    "lucide-react": "1.70.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^26.2.0",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.4",
-    "@vitejs/plugin-react": "^6.0.5",
-    "oxlint": "^1.75.0",
-    "typescript": "~7.0.2",
-    "vite": "^8.1.1"
+    "@playwright/test": "1.65.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.2.1",
+    "oxlint": "^1.92.0",
+    "prettier": "3.9.10",
+    "tsrs": "0.18.0-ts7.1.0-dev.20260929",
+    "vite": "^8.3.6"
   }
 }

@@ -4,14 +4,20 @@
 /firecracker-config.json
 /firecracker-console.log
 
-# Rust
+# Rust / Swift
 target/
+.build/
 lcov.info
 doc-coverage.txt
+
+# Python
+__pycache__/
+*.pyc
 
 # Frontend build output / dependencies
 firecrab-frontend/dist/
 node_modules/
+.vite/
 
 # Packaged M2Image release artifacts (scripts/package-m2images.sh)
 /dist/
@@ -42,3 +48,20 @@ id_ed25519*
 # Local design notes and project records are never published.
 /docs/
 .zed/
+
+# Log
+logs
+
+# MacOS
+.DS_Store
+/test-results/
+
+# Local tool and editor state
+/.claude/
+/.icebox/
+/.superpowers/
+/.vscode/
+
+# Release checksum outputs generated in the repository root
+/SHA256SUMS
+/*.sha256

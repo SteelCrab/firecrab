@@ -1,12 +1,7 @@
-//! `firecrab service` — install.sh의 설치/삭제와 systemd 제어를 Rust로.
+//! `firecrab service` — install.sh installation, removal, and systemd control in Rust.
 //!
-//! install.sh 함수 하나가 이 모듈 트리의 함수 하나에 대응한다. 모든 호스트
-//! 변경은 [`privileged::Privileged`]를 거쳐 `sudo <cmd>`로 실행되고, 읽기
-//! 전용 검사는 sudo 없이 실행된다.
-//!
-//! Task 1은 명령 표면과 에러 타입만 세운다. `Error::Sudo`/`NotInstalled`와
-//! `Error::step_fix`는 이후 태스크의 실제 설치/삭제/systemd 제어 구현이
-//! 붙으면 쓰인다.
+//! Installation and reinstallation reuse install.sh from the release bundle.
+//! Service control and removal run through [`privileged::Privileged`].
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -18,6 +13,8 @@ use crate::shell::CommandRunner;
 pub mod deps;
 pub mod env;
 pub mod firecracker;
+pub mod host_state;
+mod installer;
 pub mod layout;
 pub mod output;
 pub mod payload;
@@ -30,6 +27,24 @@ pub mod units;
 /// `firecrab service <sub>`.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Build an isolated development environment without changing host systemd services.
+    #[command(args_conflicts_with_subcommands = true)]
+    Dev {
+        #[command(subcommand)]
+        command: Option<crate::micromanager::DevCommand>,
+        /// Checkout root (defaults to the current directory).
+        #[arg(long, conflicts_with = "restore")]
+        source: Option<PathBuf>,
+        /// Development dashboard port.
+        #[arg(long, default_value_t = 8080, conflicts_with = "restore", value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+        #[arg(long, conflicts_with = "restore")]
+        release: bool,
+        #[arg(long)]
+        restore: bool,
+        #[arg(short, long, conflicts_with = "restore")]
+        yes: bool,
+    },
     /// Install the host services (install.sh equivalent).
     Install(InstallOpts),
     /// Stop and remove units, binaries and the dashboard.
@@ -46,9 +61,9 @@ pub enum Command {
         #[command(flatten)]
         opts: InstallOpts,
     },
-    /// Start firecrab-net-helper then firecrab-api.
+    /// Start firecrab-helper then firecrab-api.
     Start,
-    /// Stop firecrab-api then firecrab-net-helper.
+    /// Stop firecrab-api then firecrab-helper.
     Stop,
     /// Stop then start both units.
     Restart,
@@ -138,9 +153,42 @@ impl Error {
 
 /// Executes one `firecrab service` command.
 pub fn run(runner: &dyn CommandRunner, command: Command) -> Result<(), Error> {
+    #[cfg(target_os = "linux")]
+    if let Command::Dev {
+        command,
+        source,
+        port,
+        release,
+        restore,
+        yes,
+        ..
+    } = command
+    {
+        let code = crate::micromanager::dev::instance::linux_dev(
+            command,
+            source.as_deref(),
+            port,
+            release,
+            restore,
+            yes,
+        )
+        .map_err(|error| Error::step("dev", error.to_string()))?;
+        return if code == 0 {
+            Ok(())
+        } else {
+            Err(Error::step(
+                "dev",
+                format!("development command exited with {code}"),
+            ))
+        };
+    }
     let env = env::ServiceEnv::from_process_env();
     let privileged = privileged::Privileged::detect(runner);
     match command {
+        Command::Dev { .. } => Err(Error::step(
+            "dev",
+            "container development is selected through the native platform dispatcher",
+        )),
         Command::Start | Command::Stop | Command::Restart | Command::Enable | Command::Disable => {
             units::require_installed(&env)?;
             privileged.ensure_ticket()?;
@@ -162,8 +210,7 @@ pub fn run(runner: &dyn CommandRunner, command: Command) -> Result<(), Error> {
             privileged.ensure_ticket()?;
             uninstall::uninstall(&privileged, &env, purge)
         }
-        Command::Install(_) | Command::Reinstall { .. } => {
-            Err(Error::step("service", "not implemented yet"))
-        }
+        Command::Install(opts) => installer::run(opts, false, false),
+        Command::Reinstall { opts, purge } => installer::run(opts, true, purge),
     }
 }

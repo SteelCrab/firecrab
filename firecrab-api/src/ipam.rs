@@ -1,6 +1,6 @@
 //! IP address and MAC allocation management (IPAM): hands out unique
 //! IPv4/MAC leases from a MicroNetwork's subnet
-//! (`public-docs/networking.md`) — backed by SQLite so allocation
+//! (`public-docs/guides/networking.md`) — backed by SQLite so allocation
 //! is atomic under concurrent VM creation.
 
 use std::collections::HashSet;
@@ -63,7 +63,7 @@ const MAX_MAC_ATTEMPTS: u32 = 8;
 
 /// The subnet a lease is allocated from — always a real MicroNetwork.
 /// Addresses are derived from `network`/`prefix` rather than stored, the
-/// same way `firecrab-net-helper`'s bridge derives them.
+/// same way `firecrab-helper`'s bridge derives them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubnetSpec {
     /// The MicroNetwork this subnet belongs to.
@@ -74,7 +74,7 @@ pub struct SubnetSpec {
     pub prefix: u8,
     /// The network's IPv6 plan, when it is dual-stack. IPv4 stays mandatory
     /// — this is a second family, never a replacement
-    /// (`public-docs/networking.md`).
+    /// (`public-docs/guides/networking.md`).
     pub ipv6: Option<MicroNetworkIpv6Spec>,
 }
 
@@ -171,8 +171,14 @@ impl SubnetSpec {
     /// `uplink` are the network's stored posture rather than anything
     /// derivable from the CIDR, so they are passed in. `uplink` of `None`
     /// means the helper should use the host default-route iface.
-    pub fn helper_spec(&self, internet_enabled: bool, uplink: Option<String>) -> MicroNetworkSpec {
+    pub fn helper_spec(
+        &self,
+        internet_enabled: bool,
+        uplink: Option<String>,
+        dns_mode: firecrab_api_types::MicroNetworkDnsMode,
+    ) -> MicroNetworkSpec {
         MicroNetworkSpec {
+            dns_mode,
             micro_network_id: self.micro_network_id,
             gateway: self.gateway(),
             prefix: self.prefix,
@@ -498,7 +504,7 @@ pub fn ipv6_egress_mode(ipv6: &MicroNetworkIpv6Spec) -> firecrab_api_types::Ipv6
 /// then a 16-bit subnet id). Deterministic in both inputs, so a network keeps
 /// the same prefix across restarts and two networks on one host — or the same
 /// network on two hosts — never share one. ULA scope is what makes this
-/// egress through NAT66 (`public-docs/networking.md`).
+/// egress through NAT66 (`public-docs/guides/networking.md`).
 pub fn auto_ula_prefix(host_id: &str, micro_network_id: Uuid) -> MicroNetworkIpv6Spec {
     let global_id = Sha256::digest(host_id.as_bytes());
     let subnet_id = Sha256::digest(micro_network_id.as_bytes());
@@ -625,15 +631,27 @@ mod tests {
     #[test]
     fn helper_spec_threads_internet_and_uplink() {
         let subnet = SubnetSpec::legacy_default_subnet(Uuid::from_u128(1));
-        let auto = subnet.helper_spec(true, None);
+        let auto = subnet.helper_spec(
+            true,
+            None,
+            firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
+        );
         assert!(auto.internet_enabled);
         assert_eq!(auto.uplink, None);
         assert_eq!(auto.gateway, subnet.gateway());
         assert_eq!(auto.prefix, 24);
 
-        let chosen = subnet.helper_spec(false, Some("eth1".to_owned()));
+        let chosen = subnet.helper_spec(
+            false,
+            Some("eth1".to_owned()),
+            firecrab_api_types::MicroNetworkDnsMode::PrivateOnly,
+        );
         assert!(!chosen.internet_enabled);
         assert_eq!(chosen.uplink.as_deref(), Some("eth1"));
+        assert_eq!(
+            chosen.dns_mode,
+            firecrab_api_types::MicroNetworkDnsMode::PrivateOnly
+        );
     }
 
     #[test]

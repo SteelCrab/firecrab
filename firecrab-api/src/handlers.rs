@@ -1,15 +1,51 @@
+pub mod block_storage;
+#[cfg(test)]
+mod block_storage_tests;
 pub mod bootstrap;
 pub mod builder_vm;
 pub mod console;
 pub mod console_sentinel;
 pub mod images;
+#[cfg(test)]
+#[allow(clippy::err_expect)]
+mod images_local_tests;
+pub mod info;
 pub mod kernels;
 pub mod micro_networks;
+pub mod micro_services;
 pub mod micro_storages;
+pub mod micromanager;
 pub mod microregistry;
 pub mod network;
 pub mod oci;
+pub mod pools;
+pub mod queues;
+pub mod registries;
+pub mod schedules;
+pub mod secrets;
+pub mod security_groups;
 pub mod shells;
+pub mod stack_applies;
+pub mod stack_sources;
+pub mod stacks;
 pub mod storage;
 pub mod update;
+pub mod vm_execution;
 pub mod vms;
+
+pub mod ai_sandbox;
+pub mod cloudflare;
+pub mod pipe;
+pub mod pipe_ai;
+/// Provider authentication endpoints shared by supported Pipe services.
+pub mod pipe_auth;
+pub mod pipe_database_bindings;
+pub mod pipe_database_events;
+pub mod pipe_database_maintenance;
+pub mod pipe_databases;
+pub mod pipe_storage;
+#[cfg(test)]
+mod sandbox_control_tests;
+pub mod sandbox_environments;
+pub mod sandbox_guest;
+pub mod sandbox_tunnels;

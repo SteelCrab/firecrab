@@ -5,4 +5,12 @@ import type { MicroNetworkNat } from "./MicroNetworkNat";
 import type { MicroNetworkSubnet } from "./MicroNetworkSubnet";
 import type { MicroNetworkVm } from "./MicroNetworkVm";
 
-export type MicroNetworkDetailResponse = { id: string, name: string, subnet: MicroNetworkSubnet, bridge: MicroNetworkBridge, nat: MicroNetworkNat, firewall: MicroNetworkFirewall, vms: Array<MicroNetworkVm>, };
+export type MicroNetworkDetailResponse = {
+  id: string;
+  name: string;
+  subnet: MicroNetworkSubnet;
+  bridge: MicroNetworkBridge;
+  nat: MicroNetworkNat;
+  firewall: MicroNetworkFirewall;
+  vms: Array<MicroNetworkVm>;
+};

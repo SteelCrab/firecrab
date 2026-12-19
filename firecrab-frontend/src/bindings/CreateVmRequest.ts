@@ -3,6 +3,8 @@ import type { EgressPolicy } from "./EgressPolicy";
 import type { PortForward } from "./PortForward";
 
 export type CreateVmRequest = {
+  blockStorages?: Array<{ volumeId: string; mountPath: string }>;
+  securityGroupId?: string | null;
   name: string;
   template: string;
   ram: number;

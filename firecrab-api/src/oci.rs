@@ -1,4 +1,4 @@
-//! OCI registry access for image import (`public-docs/images.md`).
+//! OCI registry access for image import (`public-docs/guides/images.md`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -77,7 +77,7 @@ impl Sha256Digest {
 
     /// Computes the digest of an in-memory document.
     fn of_bytes(bytes: &[u8]) -> Self {
-        Self(format!("sha256:{:x}", Sha256::digest(bytes)))
+        Self(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
     }
 }
 
@@ -589,6 +589,9 @@ pub struct ResolvedImage {
 /// Why a reference could not be resolved against its registry.
 #[derive(Debug, Error)]
 pub enum ResolveError {
+    /// The caller cancelled the managed kernel installation.
+    #[error("kernel installation cancelled")]
+    Cancelled,
     /// The registry could not be reached or answered malformed bytes.
     #[error("registry request failed: {0}")]
     Transport(String),
@@ -879,21 +882,13 @@ pub enum ResolveError {
         /// What every configured source had to say.
         reason: String,
     },
-    /// The published kernel package could not be downloaded.
+    /// Kernel release metadata or a source archive could not be downloaded.
     #[error("OCI kernel download from {url} failed: {message}")]
     KernelDownloadFailed {
         /// Object URL that was requested.
         url: String,
         /// Transport or filesystem diagnostic.
         message: String,
-    },
-    /// The verified package does not carry the kernel it is pinned for.
-    #[error("OCI kernel package {package} has no member {member}")]
-    KernelPackageMemberMissing {
-        /// Registry object key of the package.
-        package: String,
-        /// Archive member the pin named.
-        member: String,
     },
     /// A filesystem operation failed while inspecting the paired kernel.
     #[error("OCI kernel pairing {operation} failed at {path}: {source}")]
@@ -999,7 +994,13 @@ fn token_request(challenge: &str, base: &str) -> Option<String> {
     }
     let mut realm = None;
     let mut query = Vec::new();
-    for parameter in parameters.split(',') {
+    let mut quoted = false;
+    for parameter in parameters.split(|character| {
+        if character == '"' {
+            quoted = !quoted;
+        }
+        character == ',' && !quoted
+    }) {
         let (key, value) = parameter.trim().split_once('=')?;
         let value = value.trim_matches('"');
         match key {
@@ -1128,7 +1129,7 @@ fn format_error_chain(error: &(dyn std::error::Error + 'static)) -> String {
 /// The registry belongs to the credential rather than to the call site: a
 /// session attaches a login only while talking to the registry it was saved
 /// for, so a Docker Hub token cannot follow a reference to another host.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RegistryCredential {
     /// Registry host this login belongs to.
     pub registry: String,
@@ -1136,6 +1137,17 @@ pub struct RegistryCredential {
     pub username: String,
     /// Password or personal access token.
     pub secret: String,
+}
+
+impl fmt::Debug for RegistryCredential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RegistryCredential")
+            .field("registry", &self.registry)
+            .field("username", &self.username)
+            .field("secret", &"[redacted]")
+            .finish()
+    }
 }
 
 impl RegistryCredential {
@@ -1221,7 +1233,7 @@ impl RegistrySession {
         })
     }
 
-    async fn send_once(
+    async fn send_request(
         &self,
         url: &str,
         accept: Option<&str>,
@@ -1234,13 +1246,13 @@ impl RegistrySession {
         }
         if let Some(token) = token {
             request = request.bearer_auth(token);
+        } else if let Some(basic) = &self.basic {
+            request = request.basic_auth(&basic.username, Some(&basic.secret));
         }
         if let Some(timeout) = timeout {
             request = request.timeout(timeout);
         }
-        request.send().await.map_err(|error| {
-            ResolveError::Transport(format!("GET {url}: {}", format_error_chain(&error)))
-        })
+        transport::get(request, url).await
     }
 
     async fn get(
@@ -1251,60 +1263,80 @@ impl RegistrySession {
     ) -> Result<reqwest::Response, ResolveError> {
         let attempted = self.token.lock().await.clone();
         let response = self
-            .send_once(url, accept, attempted.as_deref(), timeout)
+            .send_request(url, accept, attempted.as_deref(), timeout)
             .await?;
         if response.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(response);
         }
 
+        let token = self.authorize(&response, attempted).await?;
+        let response = self
+            .send_request(url, accept, Some(&token), timeout)
+            .await?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(ResolveError::Authentication(
+                "registry rejected the credentials".into(),
+            ));
+        }
+        Ok(response)
+    }
+
+    async fn authorize(
+        &self,
+        response: &reqwest::Response,
+        attempted: Option<String>,
+    ) -> Result<String, ResolveError> {
         let challenge = response
             .headers()
             .get("www-authenticate")
             .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
+            .unwrap_or_default();
         let mut stored = self.token.lock().await;
-        let token = if stored.is_some() && *stored != attempted {
-            stored.clone().expect("token checked as present")
-        } else {
-            let token_url = token_request(&challenge, &self.base).ok_or_else(|| {
-                ResolveError::Authentication(
-                    "registry sent an unusable bearer challenge".to_owned(),
-                )
-            })?;
-            let mut token_request = self.client.get(&token_url).timeout(Duration::from_secs(20));
-            if let Some(basic) = &self.basic {
-                token_request = token_request.basic_auth(&basic.username, Some(&basic.secret));
-            }
-            let response = token_request.send().await.map_err(|error| {
-                ResolveError::Transport(format!("GET {token_url}: {}", format_error_chain(&error)))
-            })?;
-            if !response.status().is_success() {
-                return Err(ResolveError::Authentication(format!(
-                    "token endpoint answered {}",
-                    response.status().as_u16()
-                )));
-            }
-            let issued = read_token_body(response).await?;
-            let issued: TokenResponse = serde_json::from_slice(&issued)
-                .map_err(|error| ResolveError::Authentication(error.to_string()))?;
-            let Some(token) = issued.issued().map(str::to_owned) else {
-                return Err(ResolveError::Authentication(
-                    "token endpoint returned an empty token".to_owned(),
-                ));
-            };
-            *stored = Some(token.clone());
-            token
-        };
-        drop(stored);
-
-        let response = self.send_once(url, accept, Some(&token), timeout).await?;
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if stored.is_some() && *stored != attempted {
+            return Ok(stored.clone().expect("token is present"));
+        }
+        let token_url = token_request(challenge, &self.base).ok_or_else(|| {
+            ResolveError::Authentication(if self.basic.is_some() {
+                "registry rejected credentials; renew the login token (ECR tokens expire after 12 hours)".into()
+            } else {
+                "registry requires a login; save credentials for this registry".into()
+            })
+        })?;
+        let token_url = reqwest::Url::parse(&token_url)
+            .map_err(|_| ResolveError::Authentication("invalid token URL".into()))?;
+        // A saved secret may go only to its registry's known token service.
+        let base = reqwest::Url::parse(&self.base).expect("validated registry URL");
+        let trusted = token_url.host_str() == base.host_str()
+            && token_url.port_or_known_default() == base.port_or_known_default()
+            || (base.host_str() == Some(DOCKER_HUB_REGISTRY)
+                && token_url.host_str() == Some("auth.docker.io"));
+        if self.basic.is_some() && !trusted {
             return Err(ResolveError::Authentication(
-                "registry rejected the issued bearer token".to_owned(),
+                "untrusted registry token service".into(),
             ));
         }
-        Ok(response)
+        let mut request = self
+            .client
+            .get(token_url.clone())
+            .timeout(Duration::from_secs(20));
+        if let Some(basic) = &self.basic {
+            request = request.basic_auth(&basic.username, Some(&basic.secret));
+        }
+        let response = transport::get(request, token_url.as_str()).await?;
+        if !response.status().is_success() {
+            return Err(ResolveError::Authentication(format!(
+                "token endpoint answered {}",
+                response.status().as_u16()
+            )));
+        }
+        let issued: TokenResponse = serde_json::from_slice(&read_token_body(response).await?)
+            .map_err(|_| ResolveError::Authentication("invalid token response".into()))?;
+        let token = issued
+            .issued()
+            .ok_or_else(|| ResolveError::Authentication("empty registry token".into()))?
+            .to_owned();
+        *stored = Some(token.clone());
+        Ok(token)
     }
 
     async fn fetch_manifest(
@@ -1839,7 +1871,7 @@ impl BlobCache {
                 actual: downloaded,
             });
         }
-        let actual = Sha256Digest(format!("sha256:{:x}", hasher.finalize()));
+        let actual = Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize())));
         if actual != descriptor.digest {
             return Err(ResolveError::DigestMismatch {
                 subject: format!("blob {}", descriptor.digest),
@@ -1971,7 +2003,7 @@ async fn hash_file(path: &Path) -> io::Result<(u64, Sha256Digest)> {
     }
     Ok((
         size,
-        Sha256Digest(format!("sha256:{:x}", hasher.finalize())),
+        Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize()))),
     ))
 }
 
@@ -2079,6 +2111,8 @@ pub(crate) mod provision;
 #[cfg(test)]
 mod provision_tests;
 
+mod compliance;
+
 mod ext4;
 
 #[cfg(test)]
@@ -2090,9 +2124,10 @@ mod boot;
 mod boot_tests;
 
 pub(crate) mod kernel;
+pub(crate) mod kernel_legacy;
 
 #[cfg(test)]
-mod kernel_tests;
+pub(crate) mod kernel_tests;
 
 mod name;
 
@@ -2109,8 +2144,11 @@ pub(crate) mod service;
 #[cfg(test)]
 mod service_tests;
 
+pub mod registries;
+pub mod registry_catalog;
 #[cfg(test)]
 pub(crate) mod registry_fixture;
+mod transport;
 
 /// One verified cache entry together with the descriptor that named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2156,7 +2194,10 @@ impl CompressedReadState {
     fn finish(&self) -> (u64, Sha256Digest) {
         (
             self.size,
-            Sha256Digest(format!("sha256:{:x}", self.hasher.clone().finalize())),
+            Sha256Digest(format!(
+                "sha256:{}",
+                hex::encode(self.hasher.clone().finalize())
+            )),
         )
     }
 }
@@ -2387,7 +2428,7 @@ impl LayerCache {
             });
         }
 
-        let actual = Sha256Digest(format!("sha256:{:x}", hasher.finalize()));
+        let actual = Sha256Digest(format!("sha256:{}", hex::encode(hasher.finalize())));
         if actual != *diff_id {
             return Err(ResolveError::DiffIdMismatch {
                 compressed_digest: source.descriptor.digest.clone(),
@@ -2550,7 +2591,7 @@ impl ProvisionedRootfs {
         &self.path
     }
 
-    /// Digest of the toolbox program installed as the guest's PID 1.
+    /// Digest of the toolbox supplying utilities and the fallback PID 1.
     pub fn toolbox_digest(&self) -> &Sha256Digest {
         &self.toolbox
     }
@@ -2590,7 +2631,7 @@ impl OciExt4Image {
         self.free_bytes
     }
 
-    /// Digest of the toolbox program the provisioned tree will boot.
+    /// Digest of the toolbox program installed in the provisioned tree.
     #[cfg(test)]
     pub fn toolbox_digest(&self) -> &Sha256Digest {
         &self.toolbox
@@ -3139,10 +3180,9 @@ pub async fn ensure_guest_fastfetch(image_root: &Path) -> Option<FastfetchProgra
 
 /// Installs a bootable Firecrab guest runtime into a merged OCI tree.
 ///
-/// A container tree has no PID 1, no DHCP client, and nothing that reports
-/// readiness, so it cannot boot as a MicroVM. This stage adds an init, a
-/// DHCP client, the readiness sentinel, and the metrics agent, editing the
-/// merged tree in place. The merged handle is consumed because injection is
+/// Detects systemd or OpenRC and registers native services, falling back to
+/// BusyBox PID 1 when neither is usable. Adds DHCP, the readiness sentinel,
+/// and the metrics agent, editing the merged tree in place. The merged handle is consumed because injection is
 /// not repeatable, and a failure restores exactly the paths it touched.
 pub async fn provision_merged_rootfs(
     rootfs: MergedRootfs,
@@ -3169,10 +3209,9 @@ pub async fn write_provisioned_ext4(
 /// boot args.
 ///
 /// `TemplateSpec` requires both; an OCI image supplies neither. The kernel is
-/// the digest-pinned artifact Firecrab publishes for this architecture,
-/// fetched once and cached under `image_root`; a host that cannot reach the
-/// registry falls back to an installed catalog kernel. The ext4 is left in
-/// place. This stage does not register a template.
+/// built from kernel.org's current stable source and cached under `image_root`.
+/// A host that cannot fetch or build it reuses a verified installed kernel or
+/// an installed catalog kernel. The ext4 stays in place; nothing is registered.
 pub async fn pair_ext4_with_host_kernel(
     image: OciExt4Image,
     image_root: &Path,
@@ -3244,12 +3283,43 @@ pub async fn run_oci_import(
     alias: String,
     credential: Option<RegistryCredential>,
 ) {
+    run_import(tracker, templates, reference, alias, credential, None).await;
+}
+
+pub(crate) async fn run_deploy_import(
+    tracker: ImageInstallTracker,
+    templates: TemplateRegistry,
+    reference: ImageReference,
+    alias: String,
+    credential: Option<RegistryCredential>,
+    store: crate::persistence::Store,
+) {
+    run_import(
+        tracker,
+        templates,
+        reference,
+        alias,
+        credential,
+        Some(store),
+    )
+    .await;
+}
+
+async fn run_import(
+    tracker: ImageInstallTracker,
+    templates: TemplateRegistry,
+    reference: ImageReference,
+    alias: String,
+    credential: Option<RegistryCredential>,
+    cache_owner: Option<crate::persistence::Store>,
+) {
     if let Err(error) = import_oci_image(
         &tracker,
         &templates,
         &reference,
         &alias,
         credential.as_ref(),
+        cache_owner.as_ref(),
     )
     .await
     {
@@ -3265,16 +3335,23 @@ async fn import_oci_image(
     reference: &ImageReference,
     alias: &str,
     credential: Option<&RegistryCredential>,
+    cache_owner: Option<&crate::persistence::Store>,
 ) -> Result<(), ResolveError> {
     let image_root = templates.image_root_path();
     let scratch = image_root.join(".oci/import").join(alias);
     reset_import_scratch(&scratch).await?;
 
     let result = import_oci_image_in_scratch(
-        tracker, templates, reference, alias, image_root, &scratch, credential,
+        tracker,
+        templates,
+        reference,
+        alias,
+        &scratch,
+        credential,
+        cache_owner,
     )
     .await;
-    if let Err(error) = tokio::fs::remove_dir_all(&scratch).await
+    if let Err(error) = remove_import_scratch(&scratch).await
         && error.kind() != io::ErrorKind::NotFound
     {
         tracing::warn!(
@@ -3288,7 +3365,7 @@ async fn import_oci_image(
 }
 
 async fn reset_import_scratch(scratch: &Path) -> Result<(), ResolveError> {
-    match tokio::fs::remove_dir_all(scratch).await {
+    match remove_import_scratch(scratch).await {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
@@ -3300,15 +3377,59 @@ async fn reset_import_scratch(scratch: &Path) -> Result<(), ResolveError> {
         .map_err(|error| cache_io("create import scratch", scratch.to_owned(), error))
 }
 
+/// Removes a scratch tree, tolerating directories a merged layer stamped
+/// owner-non-writable (Fedora's `/usr/bin`, `/usr/lib*`, `/root`, `/afs`, ...
+/// ship 555/550 by design — see `apply_directory_metadata`). `remove_dir_all`
+/// cannot unlink entries under those without a chmod pass first, which left
+/// every retry wedged on the previous attempt's leftovers.
+async fn remove_import_scratch(scratch: &Path) -> io::Result<()> {
+    let path = scratch.to_owned();
+    tokio::task::spawn_blocking(move || {
+        make_tree_removable(&path)?;
+        std::fs::remove_dir_all(&path)
+    })
+    .await
+    .unwrap_or_else(|error| Err(io::Error::other(format!("removal task failed: {error}"))))
+}
+
+/// Recursively grants the owner write+execute on every directory under
+/// `path` (including `path` itself) so a subsequent removal can unlink
+/// everything beneath it. Missing paths are not an error — the caller's
+/// removal call handles that the same way it always has.
+fn make_tree_removable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_dir() {
+        return Ok(());
+    }
+    let mode = metadata.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o700))?;
+    }
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            make_tree_removable(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 async fn import_oci_image_in_scratch(
     tracker: &ImageInstallTracker,
     templates: &TemplateRegistry,
     reference: &ImageReference,
     alias: &str,
-    image_root: &Path,
     scratch: &Path,
     credential: Option<&RegistryCredential>,
+    cache_owner: Option<&crate::persistence::Store>,
 ) -> Result<(), ResolveError> {
+    let image_root = templates.image_root_path();
     let insecure = is_loopback_registry(&reference.registry);
     let blobs = BlobCache::new(image_root);
     let layers = LayerCache::new(image_root);
@@ -3335,6 +3456,40 @@ async fn import_oci_image_in_scratch(
     tracker.append_log(alias, "merging layers");
     let merged = merge_validated_layers(&validated, &scratch.join("rootfs")).await?;
 
+    tracker.append_log(alias, "detecting OCI package database");
+    let sbom = match compliance::generate_spdx(
+        merged.path(),
+        alias,
+        reference.version.as_str(),
+        cached.resolved.architecture,
+    ) {
+        Ok(Some(document)) => {
+            tracker.append_log(
+                alias,
+                format!(
+                    "generated SPDX SBOM from {} ({} packages)",
+                    document.package_manager, document.package_count
+                ),
+            );
+            Some(document)
+        }
+        Ok(None) => {
+            let warning =
+                "warning: no apk/dpkg/rpm package database detected; importing without an SBOM";
+            tracker.append_log(alias, warning);
+            tracing::warn!(alias, "{warning}");
+            None
+        }
+        Err(error) => {
+            tracker.append_log(
+                alias,
+                format!("warning: OCI SBOM generation failed: {error}; importing without an SBOM"),
+            );
+            tracing::warn!(alias, error = %error, "OCI SBOM generation failed; continuing import");
+            None
+        }
+    };
+
     tracker.append_log(alias, "provisioning guest runtime");
     let options = GuestRuntimeOptions {
         image_root,
@@ -3354,9 +3509,48 @@ async fn import_oci_image_in_scratch(
     tracker.append_log(alias, "pairing host kernel");
     let bootable = pair_ext4_with_host_kernel(ext4, image_root).await?;
 
-    tracker.append_log(alias, "naming and registering template");
+    tracker.append_log(alias, "naming template");
     let named = name_oci_image(bootable, reference, templates)?;
-    register_named_oci_image(named, templates)?;
+
+    let compliance_path = if let Some(document) = sbom.as_ref() {
+        match compliance::write_spdx_bundle(
+            image_root,
+            alias,
+            cached.resolved.architecture,
+            document,
+        ) {
+            Ok(path) => {
+                tracker.append_log(alias, format!("attached SPDX SBOM at {}", path.display()));
+                Some(path)
+            }
+            Err(error) => {
+                tracker.append_log(
+                    alias,
+                    format!("warning: could not persist OCI SBOM: {error}; continuing import"),
+                );
+                tracing::warn!(
+                    alias,
+                    error = %error,
+                    "could not persist OCI SBOM; continuing import"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    tracker.append_log(alias, "registering template");
+    let registered = match cache_owner {
+        Some(store) => register::register_named_image(named, templates, Some(store)),
+        None => register_named_oci_image(named, templates),
+    };
+    if let Err(error) = registered {
+        if compliance_path.is_some() {
+            compliance::remove_bundle(image_root, alias, cached.resolved.architecture);
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -4437,7 +4631,7 @@ mod tests {
         let session = RegistrySession::new(&reference, false, None).unwrap();
 
         let error = session
-            .send_once("http://127.0.0.1:1/v2/", None, None, None)
+            .send_request("http://127.0.0.1:1/v2/", None, None, None)
             .await
             .expect_err("a secure registry session must reject HTTP before connecting");
 
@@ -4794,5 +4988,87 @@ mod tests {
                 "{input} must not parse"
             );
         }
+    }
+
+    /// A hardened image can merge in directories a lower layer stamped
+    /// owner-non-writable (Fedora's `/usr/bin`-style 555 trees). Reusing a
+    /// scratch directory for the next import must chmod its way through
+    /// those before it can unlink them, not wedge on the first entry.
+    #[tokio::test]
+    async fn reset_import_scratch_recreates_trees_with_owner_non_writable_directories() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().expect("create scratch fixture root");
+        let scratch = root.path().join("scratch");
+        let locked = scratch.join("usr/bin");
+        std::fs::create_dir_all(&locked).expect("create locked subtree");
+        std::fs::write(locked.join("payload"), b"merged layer file").expect("write locked file");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
+            .expect("lock down subtree like a hardened image ships it");
+
+        reset_import_scratch(&scratch)
+            .await
+            .expect("reset scratch despite owner-non-writable directories");
+
+        assert!(scratch.is_dir(), "scratch must exist after reset");
+        assert_eq!(
+            std::fs::read_dir(&scratch).unwrap().count(),
+            0,
+            "reset must leave an empty scratch tree"
+        );
+    }
+
+    /// The very first import for an alias has nothing to clean up yet.
+    #[tokio::test]
+    async fn reset_import_scratch_creates_a_fresh_tree_when_none_exists() {
+        let root = tempfile::tempdir().expect("create scratch fixture root");
+        let scratch = root.path().join("never-created").join("scratch");
+
+        reset_import_scratch(&scratch)
+            .await
+            .expect("create scratch when nothing previously existed");
+
+        assert!(scratch.is_dir());
+    }
+
+    /// A `symlink_metadata` failure that is not "missing" — for example, a
+    /// parent directory whose traversal bit was stripped — must propagate
+    /// instead of being swallowed the way a genuinely missing path is.
+    #[test]
+    fn make_tree_removable_propagates_errors_other_than_not_found() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().expect("create fixture root");
+        let blocked = root.path().join("blocked");
+        std::fs::create_dir(&blocked).expect("create blocked directory");
+        let target = blocked.join("child");
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000))
+            .expect("strip traversal permission from blocked directory");
+
+        let result = make_tree_removable(&target);
+
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755))
+            .expect("restore traversal permission so the fixture can be cleaned up");
+        let error = result.expect_err("stat through a non-traversable directory must fail");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    /// The scratch path itself is always a directory in production, but the
+    /// recursive chmod must not mistreat a stray non-directory left in its
+    /// place by, e.g., a prior partial write.
+    #[test]
+    fn make_tree_removable_ignores_non_directory_paths() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().expect("create fixture root");
+        let file_path = root.path().join("not-a-directory");
+        std::fs::write(&file_path, b"stray file").expect("write fixture file");
+        std::fs::set_permissions(&file_path, std::fs::Permissions::from_mode(0o644))
+            .expect("set fixture file mode");
+
+        make_tree_removable(&file_path).expect("non-directory paths are left alone");
+
+        let mode = std::fs::metadata(&file_path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644, "must not chmod a non-directory");
     }
 }

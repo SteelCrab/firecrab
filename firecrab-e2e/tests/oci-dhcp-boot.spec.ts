@@ -6,7 +6,9 @@ import { promisify } from "node:util";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { createNetwork, importOci } from "./support/dashboard";
 import { ApiCleanup } from "../src/api.js";
+import { openVmTab, vmPanel } from "./support/vmPanel";
 import {
   apiUrl,
   DHCP_FIXED_ALIAS,
@@ -15,13 +17,19 @@ import {
   DHCP_SSH_HOST_PORT,
   DHCP_NETWORK_CIDR,
   DHCP_NETWORK_NAME,
+  DHCP_MOVE_NETWORK_NAME,
+  DHCP_MOVE_NETWORK_CIDR,
   DHCP_REGISTRY_PORT,
   DHCP_VM_NAME,
   NETWORK_FAILED,
   NETWORK_READY,
   SKIP_GUEST_BOOT,
 } from "../src/constants.js";
-import { startLocalOciRegistry, type LocalOciRegistry } from "../src/registry.js";
+import {
+  startLocalOciRegistry,
+  type LocalOciRegistry,
+} from "../src/registry.js";
+import { managerProxyArgs } from "../src/manager.js";
 
 /**
  * OCI guest dual-stack DHCP + SSH boot — the nginx-stable dashboard path
@@ -73,11 +81,14 @@ async function cleanupOwned(): Promise<void> {
   const imported = registry?.announcement.alias ?? DHCP_FIXED_ALIAS;
   await api.deleteOwnedVms(imported, DHCP_VM_NAME);
   await api.deleteImportedImage(imported);
-  await api.deleteNetworksByName([DHCP_NETWORK_NAME]);
+  await api.deleteNetworksByName([DHCP_NETWORK_NAME, DHCP_MOVE_NETWORK_NAME]);
   createdNetworkId = null;
 }
 
-async function authenticateWithDownloadedKey(vmId: string, ipv6: string): Promise<void> {
+async function authenticateWithDownloadedKey(
+  vmId: string,
+  ipv6: string,
+): Promise<void> {
   const response = await fetch(`${apiUrl()}/api/vms/${vmId}/ssh-key`);
   expect(response.status, "download operator SSH key").toBe(200);
   const privateKey = await response.text();
@@ -87,7 +98,25 @@ async function authenticateWithDownloadedKey(vmId: string, ipv6: string): Promis
   const keyPath = path.join(scratch, `firecrab-${DHCP_VM_NAME}.pem`);
   try {
     await writeFile(keyPath, privateKey, { encoding: "utf8", mode: 0o600 });
-    const authenticate = async (label: string, targetArgs: string[]): Promise<void> => {
+    // DHCP readiness precedes sshd startup (including additional host-key
+    // generation). Prove that the guest presents its injected host key before
+    // starting the separate port-forward and IPv6 authentication assertions.
+    await expect
+      .poll(
+        async () => {
+          const response = await fetch(
+            `${apiUrl()}/api/vms/${vmId}/ssh-host-key/check`,
+          );
+          if (!response.ok) return `HTTP ${response.status}`;
+          return ((await response.json()) as { status: string }).status;
+        },
+        { timeout: 180_000, intervals: [1_000] },
+      )
+      .toBe("match");
+    const authenticate = async (
+      label: string,
+      targetArgs: string[],
+    ): Promise<void> => {
       let lastError = "ssh did not run";
       let authenticatedOutput: string | null = null;
       const deadline = Date.now() + 60_000;
@@ -138,7 +167,7 @@ async function authenticateWithDownloadedKey(vmId: string, ipv6: string): Promis
       String(DHCP_SSH_HOST_PORT),
       "root@127.0.0.1",
     ]);
-    await authenticate("IPv6 direct", ["-6", `root@${ipv6}`]);
+    await authenticate("IPv6", [...managerProxyArgs(), "-6", `root@${ipv6}`]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -160,28 +189,11 @@ test.afterAll(async () => {
   }
 });
 
-test("inspects the DHCP-boot fixture and imports it as a registered image", async ({ page }) => {
+test("inspects the DHCP-boot fixture and imports it as a registered image", async ({
+  page,
+}) => {
   await openEnglish(page, "/#/images");
-  await expect(page.locator("#oci-reference")).toBeVisible();
-  await expect(page.locator("#oci-import")).toBeDisabled();
-
-  await page.locator("#oci-reference").fill(reference());
-  await page.locator("#oci-inspect").click();
-
-  const oci = page.locator("section.panel", { has: page.getByRole("heading", { name: "OCI" }) });
-  await expect(oci.getByText("Compatible with this host.")).toBeVisible({ timeout: 30_000 });
-  await expect(oci.locator("dd", { hasText: alias() }).first()).toBeVisible();
-  await expect(page.locator("#oci-import")).toBeEnabled();
-
-  await page.locator("#oci-import").click();
-  const status = oci.locator(".state-badge");
-  await expect(status).toHaveText(/Imported|Import failed/, { timeout: 180_000 });
-  if ((await status.textContent())?.includes("failed")) {
-    const log = (await oci.locator(".image-install-log").textContent()) ?? "";
-    throw new Error(`OCI import failed for ${reference()}:\n${log}`);
-  }
-
-  await expect(page.locator("table.image-table")).toContainText(alias());
+  await importOci(page, reference(), alias());
 });
 
 test("boots the imported dual-stack guest and authenticates SSH over IPv4 and IPv6", async ({
@@ -193,81 +205,86 @@ test("boots the imported dual-stack guest and authenticates SSH over IPv4 and IP
   );
 
   await openEnglish(page, "/#/networks");
-  const networkPanel = page.locator("section.panel", {
-    has: page.getByRole("heading", { name: "MicroNetwork" }),
-  });
-  const pendingNetwork = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" && response.url().includes("/api/micro-networks"),
-  );
-  await page.locator("#mn-name").fill(DHCP_NETWORK_NAME);
-  await page.locator("#mn-subnet").fill(DHCP_NETWORK_CIDR);
-  await networkPanel.locator("#mn-ipv6-enable").selectOption("on");
-  await networkPanel.locator('button[type="submit"]').click();
-  const networkResponse = await pendingNetwork;
-  if (!networkResponse.ok()) {
-    throw new Error(
-      `POST /api/micro-networks ${networkResponse.status()}: ${await networkResponse.text()}`,
-    );
-  }
-  const created = networkPanel
-    .locator("table.vm-table tbody tr")
-    .filter({ hasText: DHCP_NETWORK_NAME });
-  await expect(created).toBeVisible({ timeout: 30_000 });
+  await createNetwork(page, DHCP_NETWORK_NAME, DHCP_NETWORK_CIDR, true);
   const networks = await api.listNetworks();
-  createdNetworkId = networks.find((network) => network.name === DHCP_NETWORK_NAME)?.id ?? null;
+  createdNetworkId =
+    networks.find((network) => network.name === DHCP_NETWORK_NAME)?.id ?? null;
   expect(createdNetworkId, `API missing ${DHCP_NETWORK_NAME}`).toBeTruthy();
-  expect(networks.find((network) => network.id === createdNetworkId)?.ipv6Cidr ?? "").toMatch(
-    /^fd[0-9a-f:]+\/64$/i,
-  );
+  expect(
+    networks.find((network) => network.id === createdNetworkId)?.ipv6Cidr ?? "",
+  ).toMatch(/^fd[0-9a-f:]+\/64$/i);
 
   await openEnglish(page, "/#/vms");
   await page.locator("#vm-list-add").click();
   await expect(page).toHaveURL(/#\/vms\/new$/);
-  await expect(page.locator("#vm-image")).toBeEnabled({ timeout: 15_000 });
-  await expect(page.locator(`#vm-image option[value="${alias()}"]`)).toHaveCount(1, {
+  await expect(page.locator("#vm-image")).toBeEnabled({
+    timeout: 15_000,
+  });
+  await expect(
+    page.locator(`#vm-image option[value="${alias()}"]`),
+  ).toHaveCount(1, {
     timeout: 15_000,
   });
   await page.locator("#vm-name").fill(DHCP_VM_NAME);
   await page.locator("#vm-image").selectOption(alias());
+  await page.locator("#vm-micro-network").selectOption(createdNetworkId!);
+  await page.getByText("Advanced options", { exact: true }).click();
   await page
-    .locator("#vm-micro-network")
-    .selectOption({ label: `${DHCP_NETWORK_NAME} (${DHCP_NETWORK_CIDR})` });
-  await page.getByRole("button", { name: /Add Port Forward Rule/ }).click();
-  const hostPort = page.locator(".port-forwards-list input[placeholder='8080']");
-  await expect(hostPort).toHaveValue("8080");
-  await hostPort.fill(String(DHCP_HOST_PORT));
+    .getByRole("button", { name: "+ Add Port Forward Rule", exact: true })
+    .click();
+  await page
+    .getByRole("spinbutton", { name: "Guest port 1", exact: true })
+    .fill("80");
+  await page
+    .getByRole("spinbutton", { name: "Host port 1", exact: true })
+    .fill(String(DHCP_HOST_PORT));
 
-  await page.locator("#vm-create-submit").click();
-  await expect(page).toHaveURL(/#\/vms$/);
-  await expect(page.getByText(`Created: ${DHCP_VM_NAME}`)).toBeVisible({ timeout: 30_000 });
+  await page.locator("#editor button[type=submit]").click();
+  await expect(page).toHaveURL(/#\/vms(?:\?vm=.+)?$/);
 
-  const row = page.locator("table.vm-table tbody tr", { hasText: DHCP_VM_NAME });
+  const row = page.locator("table.vm-list tbody tr", { hasText: DHCP_VM_NAME });
   await expect(row).toBeVisible();
   // Row actions live behind the Actions toggle now.
   await row.getByRole("button", { name: /^Actions$|^작업$/ }).click();
-  await row.getByRole("menuitem", { name: "start" }).click();
-  await expect(row.locator(".state-badge")).toHaveText(/running|error/, { timeout: 240_000 });
-  if ((await row.locator(".state-badge").textContent()) !== "running") {
-    await row.locator("button.link-button").click();
-    await expect(page.locator(".console-title")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Start", exact: true }).click();
+  await expect(row.locator(".vm-status-label")).toHaveAttribute(
+    "data-state",
+    /running|error/,
+    { timeout: 240_000 },
+  );
+  if (
+    (await row.locator(".vm-status-label").getAttribute("data-state")) !==
+    "running"
+  ) {
+    await openVmTab(page, row, "Log");
     const logText = (await page.locator("pre.detail-log").textContent()) ?? "";
-    const banner = (await page.locator(".banner").textContent().catch(() => "")) ?? "";
+    const banner =
+      (await page
+        .locator(".banner")
+        .textContent()
+        .catch(() => "")) ?? "";
     throw new Error(
       `VM ${DHCP_VM_NAME} entered error instead of running.\nbanner: ${banner}\nlog:\n${logText}`,
     );
   }
 
-  await row.locator("button.link-button").click();
+  await openVmTab(page, row, "Log");
   const log = page.locator("pre.detail-log");
   await expect(log).toContainText(NETWORK_READY, { timeout: 30_000 });
   await expect(log).not.toContainText(NETWORK_FAILED);
   await expect(log).toContainText(sentinel(), { timeout: 60_000 });
-  await expect(page.locator("dt").filter({ hasText: /^ip$/ }).locator("+ dd")).toContainText(
-    /^172\.30\.94\./,
-  );
-  await expect(page.locator("dt", { hasText: /^ports$/ })).toBeVisible();
-  await expect(page.getByText(`80:${DHCP_HOST_PORT}/tcp`)).toBeVisible();
+  await vmPanel(page)
+    .getByRole("tab", { name: /^Network/ })
+    .click();
+  await expect(
+    vmPanel(page)
+      .getByText(/^172\.30\.94\./)
+      .first(),
+  ).toContainText(/172\.30\.94\./);
+  const ports = vmPanel(page).getByRole("region", { name: "Port forwarding" });
+  await expect(ports).toContainText(String(DHCP_HOST_PORT));
+  await expect(ports).toContainText("80");
+  await expect(ports).toContainText("tcp");
 
   const vms = await api.listVms();
   const vm = vms.find((row) => row.name === DHCP_VM_NAME);
@@ -286,38 +303,67 @@ test("boots the imported dual-stack guest and authenticates SSH over IPv4 and IP
     ]),
   );
 
-  await expect(page.getByRole("button", { name: /Download key|키 다운로드/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Copy key|키 복사/ })).toBeVisible();
-  await page.locator(".console-panel > .console-bar .console-close").click();
-  await expect(page.locator(".console-overlay")).toHaveCount(0);
+  // The detail is a side panel, not a modal: nothing covers the list.
+  await expect(page.locator(".ssh-overlay")).toHaveCount(0);
+  // Its SSH button opens the same dialog as the row menu below.
+  await vmPanel(page)
+    .getByRole("button", { name: "SSH", exact: true })
+    .click();
+  const panelSsh = page.getByRole("dialog", {
+    name: `SSH — ${DHCP_VM_NAME}`,
+    exact: true,
+  });
+  await expect(
+    panelSsh.getByRole("button", { name: /Download |다운로드/ }),
+  ).toBeVisible();
+  await expect(
+    panelSsh.getByRole("button", { name: /Copy key|키 복사/ }),
+  ).toBeVisible();
+  await panelSsh.getByRole("button", { name: /^(Close|닫기)$/ }).click();
+  await expect(panelSsh).toHaveCount(0);
 
   // SSH from the VM list: Actions → SSH connect opens a dialog with the panel.
   await openEnglish(page, "/#/vms");
-  const sshRow = page.locator("table.vm-table tbody tr", { hasText: DHCP_VM_NAME });
+  const sshRow = page.locator("table.vm-list tbody tr", {
+    hasText: DHCP_VM_NAME,
+  });
   await sshRow.getByRole("button", { name: /^Actions$|^작업$/ }).click();
-  await sshRow.getByRole("menuitem", { name: /SSH connect|SSH 연결/ }).click();
-  const sshDialog = page.getByRole("dialog", { name: new RegExp(`SSH — ${DHCP_VM_NAME}`) });
-  await expect(sshDialog.locator(".console-ssh-block-label", { hasText: /^fingerprint$/i })).toBeVisible();
-  await sshDialog.getByRole("button", { name: "✕" }).click();
+  await page.getByRole("menuitem", { name: /SSH connect|SSH 연결/ }).click();
+  const sshDialog = page.getByRole("dialog", {
+    name: `SSH — ${DHCP_VM_NAME}`,
+    exact: true,
+  });
+  await expect(sshDialog).toContainText(detail!.sshHostFingerprint!);
+  await sshDialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(sshDialog).toHaveCount(0);
 
   await openEnglish(page, `/#/console/${detail!.id}`);
   await page.getByRole("tab", { name: "SSH" }).click();
-  await expect(page.locator(".console-ssh-block-label", { hasText: /^fingerprint$/i })).toBeVisible();
+  await expect(page.locator(".console-ssh")).toContainText(
+    detail!.sshHostFingerprint!,
+  );
   // `check` is a copyable one-liner that decides instead of printing a fingerprint.
-  await expect(page.locator(".console-ssh-block-label", { hasText: /^check ipv4$/ })).toBeVisible();
-  await expect(page.locator(".console-ssh-block-label", { hasText: /^check ipv6$/ })).toBeVisible();
+  await expect(
+    page.locator(".console-ssh-block-label", { hasText: /^check ipv4$/ }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".console-ssh-block-label", { hasText: /^check ipv6$/ }),
+  ).toBeVisible();
   await expect(
     page.locator(".console-ssh-code").filter({ hasText: "echo MATCH" }).first(),
   ).toContainText("ssh-keyscan -t ed25519");
-  await expect(page.locator(".console-ssh-code").filter({ hasText: "ssh -i" }).first()).toContainText(
-    `ssh -i firecrab-${DHCP_VM_NAME}.pem root@`,
-  );
+  await expect(
+    page.locator(".console-ssh-code").filter({ hasText: "ssh -i" }).first(),
+  ).toContainText(`ssh -i firecrab-${DHCP_VM_NAME}.pem root@`);
   await expect(
     page.locator(".console-ssh-code").filter({ hasText: "ssh -6 -i" }).first(),
   ).toContainText(`root@${detail!.ipv6}`);
-  await expect(page.getByRole("button", { name: /Download |다운로드/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Copy key|키 복사/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Download |다운로드/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Copy key|키 복사/ }),
+  ).toBeVisible();
 
   // The key sits behind the eye until asked for.
   await expect(page.locator(".console-ssh-code.is-masked")).toHaveCount(1);
@@ -334,10 +380,21 @@ test("boots the imported dual-stack guest and authenticates SSH over IPv4 and IP
 
   // SSH port forward: the panel writes host:PORT → guest 22 through the same
   // endpoint the detail modal uses, and then prints the `ssh -p` command.
-  await page.locator("#ssh-forward-host-port").fill(String(DHCP_SSH_HOST_PORT));
-  await page.getByRole("button", { name: /Create SSH port forward|SSH 포트 포워드 만들기/ }).click();
+  const hostPort = page.getByRole("spinbutton", {
+    name: "Host port",
+    exact: true,
+  });
+  await hostPort.fill(String(DHCP_SSH_HOST_PORT));
+  await page
+    .getByRole("button", {
+      name: /Create SSH port forward|SSH 포트 포워드 만들기/,
+    })
+    .click();
   await expect(
-    page.locator(".console-ssh-code").filter({ hasText: `ssh -p ${DHCP_SSH_HOST_PORT}` }).first(),
+    page
+      .locator(".console-ssh-code")
+      .filter({ hasText: `ssh -p ${DHCP_SSH_HOST_PORT}` })
+      .first(),
   ).toContainText(`-i firecrab-${DHCP_VM_NAME}.pem root@`);
   const forwarded = await api.getVm(detail!.id);
   expect(forwarded?.portForwards).toEqual(
@@ -355,9 +412,119 @@ test("boots the imported dual-stack guest and authenticates SSH over IPv4 and IP
   await authenticateWithDownloadedKey(detail!.id, detail!.ipv6!);
 
   // Removing takes back only the SSH rule; the guest-80 forward stays.
-  await page.getByRole("button", { name: /Remove SSH port forward|SSH 포트 포워드 제거/ }).click();
-  await expect(page.locator("#ssh-forward-host-port")).toBeVisible();
+  await page
+    .getByRole("button", {
+      name: /Remove SSH port forward|SSH 포트 포워드 제거/,
+    })
+    .click();
+  await expect(hostPort).toBeVisible();
   const afterRemove = await api.getVm(detail!.id);
-  expect(afterRemove?.portForwards?.some((pf) => pf.guestPort === 22)).toBe(false);
-  expect(afterRemove?.portForwards?.some((pf) => pf.guestPort === 80)).toBe(true);
+  expect(afterRemove?.portForwards?.some((pf) => pf.guestPort === 22)).toBe(
+    false,
+  );
+  expect(afterRemove?.portForwards?.some((pf) => pf.guestPort === 80)).toBe(
+    true,
+  );
+});
+
+test("moves the stopped guest to another network and boots with its new DHCP address", async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    SKIP_GUEST_BOOT,
+    "Network reassignment requires the real DHCP guest and helper.",
+  );
+  const vm = (await api.listVms()).find((row) => row.name === DHCP_VM_NAME)!;
+  expect(
+    vm,
+    "the preceding DHCP test must create this suite's guest",
+  ).toBeTruthy();
+  const stopped = await request.post(`${apiUrl()}/api/vms/${vm.id}/stop`);
+  expect(stopped.ok(), await stopped.text()).toBe(true);
+  await expect
+    .poll(async () => (await api.getVm(vm.id))?.state, {
+      timeout: 60_000,
+    })
+    .toBe("stopped");
+
+  await openEnglish(page, "/#/networks");
+  await createNetwork(
+    page,
+    DHCP_MOVE_NETWORK_NAME,
+    DHCP_MOVE_NETWORK_CIDR,
+    true,
+  );
+  const target = (await api.listNetworks()).find(
+    (network) => network.name === DHCP_MOVE_NETWORK_NAME,
+  )!;
+  expect(target).toBeTruthy();
+  await openEnglish(page, "/#/vms");
+  const row = page.locator("table.vm-list tbody tr", { hasText: DHCP_VM_NAME });
+  await openVmTab(page, row, "Network");
+  const panel = vmPanel(page);
+  await panel
+    .getByRole("button", { name: "Edit MicroNetwork", exact: true })
+    .click();
+  await panel
+    .getByLabel("MicroNetwork", { exact: true })
+    .selectOption(target.id);
+  const saving = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      new URL(response.url()).pathname === `/api/vms/${vm.id}`,
+  );
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  const response = await saving;
+  expect(response.status(), await response.text()).toBe(200);
+  const moved = await response.json();
+  expect(moved.microNetworkId).toBe(target.id);
+  expect(moved.ipv4).toMatch(/^172\.30\.95\./);
+  expect(moved.portForwards).toEqual(vm.portForwards);
+
+  const oldNetwork = await request.get(
+    `${apiUrl()}/api/micro-networks/${createdNetworkId}`,
+  );
+  expect(oldNetwork.ok(), await oldNetwork.text()).toBe(true);
+  expect((await oldNetwork.json()).vms).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: vm.id })]),
+  );
+  const removed = await request.delete(
+    `${apiUrl()}/api/micro-networks/${createdNetworkId}`,
+  );
+  expect(removed.status(), await removed.text()).toBe(204);
+  const protectedTarget = await request.delete(
+    `${apiUrl()}/api/micro-networks/${target.id}`,
+  );
+  expect(protectedTarget.status(), await protectedTarget.text()).toBe(409);
+
+  await panel.getByRole("button", { name: "Start", exact: true }).click();
+  await expect
+    .poll(async () => (await api.getVm(vm.id))?.state, {
+      timeout: 240_000,
+    })
+    .toBe("running");
+  await expect
+    .poll(
+      async () => {
+        const log = await request.get(`${apiUrl()}/api/vms/${vm.id}/log`);
+        expect(log.ok(), await log.text()).toBe(true);
+        return (await log.json()).consoleLog;
+      },
+      { timeout: 60_000 },
+    )
+    .toContain(`${NETWORK_READY} ${moved.ipv4}`);
+  // Scanning the injected key at the destination lease proves that the guest
+  // is reachable there, rather than merely trusting the desired-state row.
+  await expect
+    .poll(
+      async () => {
+        const scan = await request.get(
+          `${apiUrl()}/api/vms/${vm.id}/ssh-host-key/check`,
+        );
+        return scan.ok() ? (await scan.json()).status : `HTTP ${scan.status()}`;
+      },
+      { timeout: 180_000, intervals: [1_000] },
+    )
+    .toBe("match");
 });

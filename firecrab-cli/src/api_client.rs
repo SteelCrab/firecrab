@@ -5,9 +5,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Default timeout for API reads and mutations.
-const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Short timeout used only by the host status probe.
 const HOST_STATUS_TIMEOUT: Duration = Duration::from_secs(3);
+/// Registry authentication and manifest retries have a 60s API deadline.
+const OCI_INSPECT_TIMEOUT: Duration = Duration::from_secs(65);
 
 /// Matches firecrab-api's own default (`bind_addr_or_default` in
 /// firecrab-api/src/server.rs) — the API listens on 127.0.0.1:5523 unless
@@ -49,9 +51,20 @@ pub fn resolve_api_base(
         return crate::hosts::normalize_url(&environment);
     }
     let selected = crate::hosts::selected(requested_host)?;
-    Ok(selected
-        .map(|host| host.url)
-        .unwrap_or_else(|| DEFAULT_API_BASE.to_owned()))
+    match selected {
+        Some(host) => Ok(host.url),
+        None => default_api_base(),
+    }
+}
+
+pub(crate) fn default_api_base() -> Result<String, crate::hosts::Error> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(base) =
+        crate::micromanager::local_api_base().map_err(crate::hosts::Error::LocalConfiguration)?
+    {
+        return Ok(base);
+    }
+    Ok(DEFAULT_API_BASE.to_owned())
 }
 
 /// Thin blocking HTTP client for firecrab-api, used by `status`/other
@@ -70,12 +83,24 @@ impl ApiClient {
     /// response instead of timing out first. [`Self::get_host_status`] keeps
     /// its shorter 3s timeout so `status` stays responsive when the API is
     /// down.
-    pub fn new(base: String) -> Self {
-        let client = reqwest::blocking::Client::builder()
+    pub fn try_new(base: String) -> Result<Self, ApiError> {
+        let mut builder = reqwest::blocking::Client::builder()
             .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none());
+        if base.starts_with("https://") {
+            let config =
+                crate::tls::client_config().map_err(|e| ApiError::Unreachable(e.to_string()))?;
+            builder = builder.use_preconfigured_tls(config);
+        }
+        let client = builder
             .build()
-            .expect("reqwest client build");
-        Self { base, client }
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Ok(Self { base, client })
+    }
+
+    #[cfg(test)]
+    pub fn new(base: String) -> Self {
+        Self::try_new(base).expect("test API client")
     }
 
     /// Resolved API origin without a trailing slash.
@@ -100,9 +125,68 @@ impl ApiClient {
         let resp = self
             .client
             .get(self.url(path))
+            .timeout(if path.starts_with("/api/ai-sandbox/") {
+                Duration::from_secs(185)
+            } else {
+                DEFAULT_REQUEST_TIMEOUT
+            })
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::decode_json(resp)
+    }
+
+    /// Per-poll deadlines keep a multi-request wait within the caller's total bound.
+    pub fn get_with_timeout<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<T, ApiError> {
+        let response = self
+            .client
+            .get(self.url(path))
+            .timeout(timeout)
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(response)
+    }
+
+    /// Bound binary artifact reads before decoding or presenting them to a model.
+    pub fn get_bytes_bounded(&self, path: &str, limit: usize) -> Result<Vec<u8>, ApiError> {
+        use std::io::Read;
+        let response = self
+            .client
+            .get(self.url(path))
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        let response = Self::ensure_success(response)?;
+        let mut bytes = Vec::new();
+        response
+            .take(limit.saturating_add(1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ApiError::Unreachable("Artifact download failed".into()))?;
+        if bytes.len() > limit {
+            return Err(ApiError::Unreachable(
+                "Artifact exceeds this client's download bound".into(),
+            ));
+        }
+        Ok(bytes)
+    }
+
+    /// Explicit final-deletion authorization belongs in typed JSON, never a query string.
+    pub fn delete_with_body<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ApiError> {
+        let response = self
+            .client
+            .delete(self.url(path))
+            .json(body)
+            .timeout(Duration::from_secs(185))
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(response)
     }
 
     /// Sends a JSON `GET` request with URL-encoded query parameters and
@@ -116,6 +200,13 @@ impl ApiClient {
             .client
             .get(self.url(path))
             .query(query)
+            .timeout(if path.starts_with("/api/ai-sandbox/") {
+                std::time::Duration::from_secs(185)
+            } else if path == "/api/oci/inspect" {
+                OCI_INSPECT_TIMEOUT
+            } else {
+                DEFAULT_REQUEST_TIMEOUT
+            })
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::decode_json(resp)
@@ -132,6 +223,13 @@ impl ApiClient {
             .client
             .post(self.url(path))
             .json(body)
+            .timeout(if path.starts_with("/api/ai-sandbox/") {
+                std::time::Duration::from_secs(185)
+            } else if path.starts_with("/api/pipe/ai/") {
+                self.mutation_timeout().max(OCI_INSPECT_TIMEOUT)
+            } else {
+                self.mutation_timeout()
+            })
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::decode_json(resp)
@@ -143,6 +241,113 @@ impl ApiClient {
         let resp = self
             .client
             .post(self.url(path))
+            .timeout(self.mutation_timeout())
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(resp)
+    }
+    /// A successful signal accepts no JSON body in its response and proves no termination.
+    pub fn post_no_content<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<(), ApiError> {
+        let response = self
+            .client
+            .post(self.url(path))
+            .json(body)
+            .timeout(Duration::from_secs(185))
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::ensure_success(response).map(|_| ())
+    }
+
+    /// Sends a body-less `POST` with an `Idempotency-Key` header when `key`
+    /// is set, so a retried request can be recognized by the API.
+    pub fn post_empty_idempotent<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        key: Option<&str>,
+    ) -> Result<T, ApiError> {
+        let mut request = self.client.post(self.url(path));
+        if let Some(key) = key {
+            request = request.header(firecrab_api_types::IDEMPOTENCY_KEY_HEADER, key);
+        }
+        let resp = request
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(resp)
+    }
+
+    /// A JSON mutation whose retry identity survives an unknown HTTP result.
+    pub fn post_idempotent<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        key: &str,
+    ) -> Result<T, ApiError> {
+        let response = self
+            .client
+            .post(self.url(path))
+            .json(body)
+            .header(firecrab_api_types::IDEMPOTENCY_KEY_HEADER, key)
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(response)
+    }
+
+    /// Sends `body` as JSON with `PATCH` and deserializes any successful 2xx
+    /// response body.
+    pub fn patch<B, T>(&self, path: &str, body: &B) -> Result<T, ApiError>
+    where
+        B: Serialize + ?Sized,
+        T: DeserializeOwned,
+    {
+        let resp = self
+            .client
+            .patch(self.url(path))
+            .json(body)
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(resp)
+    }
+
+    /// Sends a `DELETE` request and deserializes the successful response
+    /// body, for endpoints that answer with the resource they changed.
+    pub fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+        let resp = self
+            .client
+            .delete(self.url(path))
+            .timeout(if path.starts_with("/api/ai-sandbox/") {
+                std::time::Duration::from_secs(185)
+            } else if path.starts_with("/api/pipe/ai/") {
+                self.mutation_timeout().max(OCI_INSPECT_TIMEOUT)
+            } else {
+                self.mutation_timeout()
+            })
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::decode_json(resp)
+    }
+
+    /// Sends `body` as JSON with `PUT` and deserializes any successful 2xx
+    /// response body.
+    pub fn put<B, T>(&self, path: &str, body: &B) -> Result<T, ApiError>
+    where
+        B: Serialize + ?Sized,
+        T: DeserializeOwned,
+    {
+        let resp = self
+            .client
+            .put(self.url(path))
+            .json(body)
+            .timeout(if path.starts_with("/api/ai-sandbox/") {
+                std::time::Duration::from_secs(185)
+            } else if path.starts_with("/api/pipe/ai/") {
+                self.mutation_timeout().max(OCI_INSPECT_TIMEOUT)
+            } else {
+                self.mutation_timeout()
+            })
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::decode_json(resp)
@@ -154,9 +359,128 @@ impl ApiClient {
         let resp = self
             .client
             .delete(self.url(path))
+            .timeout(self.mutation_timeout())
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::ensure_success(resp).map(|_| ())
+    }
+
+    /// Send a DELETE with URL-encoded identity guards and accept an empty 2xx response.
+    pub fn delete_query<Q: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        query: &Q,
+    ) -> Result<(), ApiError> {
+        let resp = self
+            .client
+            .delete(self.url(path))
+            .query(query)
+            .timeout(self.mutation_timeout())
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::ensure_success(resp).map(|_| ())
+    }
+
+    fn mutation_timeout(&self) -> Duration {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if reqwest::Url::parse(self.base_url())
+            .ok()
+            .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+        {
+            // Includes a cold microManager boot before the request is forwarded.
+            return Duration::from_secs(360);
+        }
+        DEFAULT_REQUEST_TIMEOUT
+    }
+
+    /// Stream a known-size file with a deadline matching PipeStorage's transfer routes.
+    pub fn upload_object(&self, path: &str, file: &std::path::Path) -> Result<(), ApiError> {
+        let input = std::fs::File::open(file)
+            .map_err(|_| ApiError::Unreachable("Could not open upload file".into()))?;
+        let metadata = input
+            .metadata()
+            .map_err(|_| ApiError::Unreachable("Could not inspect upload file".into()))?;
+        if !metadata.is_file() || metadata.len() > 512 * 1024 * 1024 {
+            return Err(ApiError::Unreachable(
+                "Upload must be a regular file of at most 512 MiB".into(),
+            ));
+        }
+        let response = self
+            .client
+            .put(self.url(path))
+            .timeout(Duration::from_secs(125))
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(reqwest::blocking::Body::sized(input, metadata.len()))
+            .send()
+            .map_err(|_| {
+                ApiError::Unreachable(
+                    "S3 upload interrupted; inspect the object before retrying".into(),
+                )
+            })?;
+        Self::ensure_success(response).map(|_| ())
+    }
+
+    /// Keep interrupted downloads private and leave existing destination files intact.
+    pub fn download_object(
+        &self,
+        path: &str,
+        file: &std::path::Path,
+        overwrite: bool,
+    ) -> Result<(), ApiError> {
+        let response = self
+            .client
+            .get(self.url(path))
+            .timeout(Duration::from_secs(125))
+            .send()
+            .map_err(|_| ApiError::Unreachable("Could not start S3 download".into()))?;
+        let mut response = Self::ensure_success(response)?;
+        let length = response
+            .content_length()
+            .filter(|n| *n <= 512 * 1024 * 1024)
+            .ok_or_else(|| ApiError::Unreachable("Invalid S3 download size".into()))?;
+        if file.exists() && !overwrite {
+            return Err(ApiError::Unreachable(
+                "Destination exists; use --overwrite explicitly".into(),
+            ));
+        }
+        let parent = file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|_| ApiError::Unreachable("Could not create download file".into()))?;
+        let copied = std::io::copy(&mut response, &mut temporary).map_err(|_| {
+            ApiError::Unreachable("S3 download interrupted; destination was not replaced".into())
+        })?;
+        if copied != length {
+            return Err(ApiError::Unreachable(
+                "Incomplete S3 download; destination was not replaced".into(),
+            ));
+        }
+        let result = if overwrite {
+            temporary.persist(file)
+        } else {
+            temporary.persist_noclobber(file)
+        };
+        result.map_err(|_| {
+            ApiError::Unreachable("Could not save download; destination was not replaced".into())
+        })?;
+        Ok(())
+    }
+
+    /// Sends `GET` and returns the raw successful body. Used for attachments
+    /// such as `GET /api/vms/{id}/ssh-key` that are not JSON.
+    #[cfg(test)]
+    pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
+        let resp = self
+            .client
+            .get(self.url(path))
+            .send()
+            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+        Self::ensure_success(resp)?
+            .bytes()
+            .map(|bytes| bytes.to_vec())
+            .map_err(|e| ApiError::Unreachable(format!("bad response body: {e}")))
     }
 
     /// Joins the resolved origin and an absolute API path.
@@ -202,6 +526,34 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn interrupted_s3_download_keeps_the_existing_destination_and_removes_temporary_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = ApiClient::new(format!("http://{}", listener.local_addr().unwrap()));
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            let count = stream.read(&mut request).unwrap();
+            assert!(count > 0);
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial",
+                )
+                .unwrap();
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("destination.bin");
+        std::fs::write(&file, b"original bytes").unwrap();
+        assert!(
+            client
+                .download_object("/api/pipe/storage/id/object?key=team/file", &file, true)
+                .is_err()
+        );
+        server.join().unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"original bytes");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
     #[derive(Debug)]
     struct CapturedRequest {
         method: String,
@@ -231,6 +583,15 @@ mod tests {
         content_type: Option<&str>,
         body: &str,
     ) -> (String, Receiver<CapturedRequest>, JoinHandle<()>) {
+        serve_once_after(status, content_type, body, Duration::ZERO)
+    }
+
+    fn serve_once_after(
+        status: &str,
+        content_type: Option<&str>,
+        body: &str,
+        delay: Duration,
+    ) -> (String, Receiver<CapturedRequest>, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let response_body = body.as_bytes().to_vec();
@@ -241,6 +602,7 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let request = read_request(&mut stream);
             tx.send(request).unwrap();
+            thread::sleep(delay);
 
             let mut headers = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -419,6 +781,21 @@ url = "https://prod.example:5523/"
     }
 
     #[test]
+    fn registry_inspection_can_outlast_the_normal_cli_deadline() {
+        let (base, _requests, server) = serve_once_after(
+            "200 OK",
+            Some("application/json"),
+            r#"{"value":"inspected"}"#,
+            DEFAULT_REQUEST_TIMEOUT + Duration::from_secs(1),
+        );
+        let response: FixtureResponse = ApiClient::new(base)
+            .get_query("/api/oci/inspect", &[("reference", "alpine:3.21")])
+            .unwrap();
+        assert_eq!(response.value, "inspected");
+        server.join().unwrap();
+    }
+
+    #[test]
     fn post_sends_path_and_json_body_and_accepts_created() {
         let (base, requests, server) = serve_once(
             "201 Created",
@@ -470,6 +847,48 @@ url = "https://prod.example:5523/"
         let request = requests.recv().unwrap();
         assert_eq!(request.method, "DELETE");
         assert_eq!(request.path, "/api/micro-networks/123");
+        assert!(request.body.is_empty());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn put_sends_path_and_json_body() {
+        let (base, requests, server) =
+            serve_once("200 OK", Some("application/json"), r#"{"value":"updated"}"#);
+        let client = ApiClient::new(base);
+        let body = FixtureRequest {
+            name: "example",
+            count: 3,
+        };
+
+        let response: FixtureResponse = client.put("/api/vms/123", &body).unwrap();
+
+        assert_eq!(response.value, "updated");
+        let request = requests.recv().unwrap();
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.path, "/api/vms/123");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&request.body).unwrap(),
+            serde_json::json!({"name": "example", "count": 3})
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn get_bytes_returns_the_raw_body() {
+        let (base, requests, server) = serve_once(
+            "200 OK",
+            Some("application/x-pem-file"),
+            "-----BEGIN KEY-----\n",
+        );
+        let client = ApiClient::new(base);
+
+        let body = client.get_bytes("/api/vms/123/ssh-key").unwrap();
+
+        assert_eq!(body, b"-----BEGIN KEY-----\n");
+        let request = requests.recv().unwrap();
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, "/api/vms/123/ssh-key");
         assert!(request.body.is_empty());
         server.join().unwrap();
     }

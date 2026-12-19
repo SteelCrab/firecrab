@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { createNetwork } from "./support/dashboard";
 import { ApiCleanup } from "../src/api.js";
 import {
   IPV6_E2E_V4_CIDR,
@@ -30,12 +31,6 @@ async function openEnglish(page: Page, hash: string): Promise<void> {
   await page.goto(hash);
 }
 
-function networkPanel(page: Page) {
-  return page.locator("section.panel", {
-    has: page.getByRole("heading", { name: "MicroNetwork" }),
-  });
-}
-
 test.beforeAll(async () => {
   await api.deleteNetworksByName(OWNED);
 });
@@ -44,56 +39,45 @@ test.afterAll(async () => {
   await api.deleteNetworksByName(OWNED);
 });
 
-test("IPv6 create fields stay off until the select is enabled", async ({ page }) => {
+test("IPv6 defaults to IPv4-only and supports SLAAC or DHCPv6", async ({
+  page,
+}) => {
   await openEnglish(page, "/#/networks");
-  const panel = networkPanel(page);
-  await expect(panel.locator("#mn-ipv6-enable")).toHaveValue("off");
-  await expect(panel.locator("#mn-ipv6")).toHaveCount(0);
-  await expect(panel.locator("#mn-ipv6-mode")).toHaveCount(0);
-
-  await panel.locator("#mn-ipv6-enable").selectOption("on");
-  await expect(panel.locator("#mn-ipv6")).toBeVisible();
-  await expect(panel.locator("#mn-ipv6-mode")).toBeVisible();
-  await expect(panel.locator("#mn-ipv6-mode")).toHaveValue("slaac");
+  await page
+    .locator(".screen-header")
+    .getByRole("button", { name: "New network", exact: true })
+    .click();
+  const mode = page.getByRole("radiogroup", {
+    name: "IPv6 address mode",
+    exact: true,
+  });
+  await expect(
+    mode.getByRole("radio", { name: "Default", exact: true }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("textbox", { name: "IPv6 prefix (optional)", exact: true }),
+  ).toHaveValue("");
+  await mode.getByRole("radio", { name: "SLAAC", exact: true }).check();
+  await expect(
+    mode.getByRole("radio", { name: "SLAAC", exact: true }),
+  ).toBeChecked();
+  await mode.getByRole("radio", { name: "DHCPv6", exact: true }).check();
+  await expect(
+    mode.getByRole("radio", { name: "DHCPv6", exact: true }),
+  ).toBeChecked();
 });
 
-async function submitCreate(page: Page, panel: ReturnType<typeof networkPanel>): Promise<void> {
-  const pending = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" && response.url().includes("/api/micro-networks"),
-  );
-  await panel.locator('button[type="submit"]').click();
-  const response = await pending;
-  if (!response.ok()) {
-    throw new Error(`POST /api/micro-networks ${response.status()}: ${await response.text()}`);
-  }
-}
-
-test("creates an IPv4-only network and an auto-ULA dual-stack network", async ({ page }) => {
+test("creates an IPv4-only network and an auto-ULA dual-stack network", async ({
+  page,
+}) => {
   test.skip(
     SKIP_GUEST_BOOT,
     "FIRECRAB_E2E_SKIP_GUEST_BOOT is set — form coverage already ran. Unset the flag (and run ./scripts/dev-net-helper.sh) to create networks.",
   );
 
   await openEnglish(page, "/#/networks");
-  const panel = networkPanel(page);
-  const rows = panel.locator("table.vm-table tbody tr");
-
-  await page.locator("#mn-name").fill(IPV6_E2E_V4_NAME);
-  await page.locator("#mn-subnet").fill(IPV6_E2E_V4_CIDR);
-  await expect(panel.locator("#mn-ipv6-enable")).toHaveValue("off");
-  await submitCreate(page, panel);
-  const v4row = rows.filter({ hasText: IPV6_E2E_V4_NAME });
-  await expect(v4row).toBeVisible();
-  await expect(v4row).toContainText("Off");
-
-  await page.locator("#mn-name").fill(IPV6_E2E_V6_NAME);
-  await page.locator("#mn-subnet").fill(IPV6_E2E_V6_CIDR);
-  await panel.locator("#mn-ipv6-enable").selectOption("on");
-  await submitCreate(page, panel);
-  const v6row = rows.filter({ hasText: IPV6_E2E_V6_NAME });
-  await expect(v6row).toBeVisible();
-  await expect(v6row).toContainText("NAT66");
+  await createNetwork(page, IPV6_E2E_V4_NAME, IPV6_E2E_V4_CIDR);
+  await createNetwork(page, IPV6_E2E_V6_NAME, IPV6_E2E_V6_CIDR, true);
 
   const networks = await api.listNetworks();
   const v4 = networks.find((row) => row.name === IPV6_E2E_V4_NAME);

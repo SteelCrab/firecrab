@@ -1,5 +1,5 @@
 //! Internal VM/lease record types, re-exporting the wire types shared with
-//! `firecrab-frontend` from `firecrab-api-types` alongside server-only
+//! the WASM frontend from `firecrab-api-types` alongside server-only
 //! fields (e.g. template artifact hashes) that never cross the API boundary.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ pub use firecrab_api_types::{StartupStep, StartupStepOutcome, StartupStepRun};
 pub use firecrab_helper_protocol::network::MacAddr;
 
 /// An active IPv4 + MAC assignment for one VM, drawn from the shared bridge
-/// subnet (see `firecrab-net-helper/src/bridge.rs`).
+/// subnet (see `firecrab-helper/src/bridge.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lease {
     /// The VM this lease belongs to.
@@ -29,9 +29,9 @@ pub struct Lease {
     pub mac: MacAddr,
 }
 
-/// What a VM record represents. Only `Builder` VMs are hidden from the
-/// dashboard's normal list — everything else about their lifecycle (start,
-/// console, stop, delete) is identical to a user-created instance.
+/// What a VM record represents. `Builder` VMs stay out of `list_vms`.
+/// `Pool` and `Queue` VMs are listed with user instances. Mutating VM routes
+/// still refuse a pool member; only its pool starts, stops, or deletes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VmPurpose {
@@ -41,6 +41,11 @@ pub enum VmPurpose {
     /// A short-lived VM driving an image job (`handlers::bootstrap`) — never
     /// shown in `list_vms`; its own session endpoint reports on it instead.
     Builder,
+    /// A warm pool member (`crate::pool`). Listed by `list_vms`, and refused by
+    /// every mutating VM route: only its pool starts, stops, or deletes it.
+    Pool,
+    /// Stateful RabbitMQ engine; managed only by Queue lifecycle routes.
+    Queue,
 }
 
 impl VmPurpose {
@@ -48,6 +53,8 @@ impl VmPurpose {
         match self {
             VmPurpose::Instance => "instance",
             VmPurpose::Builder => "builder",
+            VmPurpose::Pool => "pool",
+            VmPurpose::Queue => "queue",
         }
     }
 }
@@ -96,6 +103,9 @@ pub struct VmRecord {
     /// lease comes out of that network's subnet, so moving it would mean
     /// reallocating the address its guest already booted with.
     pub micro_network_id: Uuid,
+    /// Same-network firewall policy; legacy records keep no attachment.
+    #[serde(default)]
+    pub security_group_id: Option<Uuid>,
     /// Storage root id (from `FIRECRAB_STORAGE_ROOTS` / `GET /api/storage`).
     /// Disks live at `{root}/vms/{id}/`. Defaults to `"default"` so records
     /// written before multi-disk support keep the legacy `data/vms` path.

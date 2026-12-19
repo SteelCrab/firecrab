@@ -1,19 +1,21 @@
-//! install.sh `ensure` / `ensure_runtime_deps`: 두 데몬이 런타임에 shell out 하는
-//! 명령들과 설치 스크립트 자체가 필요로 하는 몇 가지를 채운다.
+//! install.sh `ensure` / `ensure_runtime_deps`: provide the external commands
+//! both daemons call at runtime, plus a few tools needed by the installer itself.
 
 use super::output;
 use super::pkg::{Packages, PkgManager, have};
 
-/// 무엇이 빠졌고 무엇을 경고했는지. `missing`이 비면 성공이다.
+const KERNEL_HEADER_PROBE: &str = "printf '#include <libelf.h>\\n#include <gelf.h>\\n#include <openssl/opensslv.h>\\n' | cc -x c -fsyntax-only - >/dev/null 2>&1";
+
+/// Missing dependencies and warnings. An empty `missing` list means success.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DepsOutcome {
-    /// 설치하지 못한, 반드시 필요한 명령들.
+    /// Required commands that could not be installed.
     pub missing: Vec<String>,
-    /// 없어도 진행 가능한 항목에 대한 경고.
+    /// Warnings about optional dependencies.
     pub warnings: Vec<String>,
 }
 
-/// install.sh `ensure`: 실제로 없는 것만 설치한다.
+/// install.sh `ensure`: install only missing dependencies.
 fn ensure(
     packages: &mut Packages<'_>,
     outcome: &mut DepsOutcome,
@@ -74,7 +76,7 @@ fn ensure(
     }
 }
 
-/// install.sh `ensure_runtime_deps` 전체.
+/// Full equivalent of install.sh `ensure_runtime_deps`.
 pub fn ensure_runtime_deps(
     packages: &mut Packages<'_>,
     install_deps: bool,
@@ -95,6 +97,20 @@ pub fn ensure_runtime_deps(
             install_deps,
             check_only,
         );
+    }
+
+    let mut optional = DepsOutcome::default();
+    if !ensure(
+        packages,
+        &mut optional,
+        "conntrack",
+        "conntrack",
+        install_deps,
+        check_only,
+    ) {
+        outcome
+            .warnings
+            .push("conntrack is required when using security groups".into());
     }
 
     // dhcp_release releases DHCP leases on VM stop; VMs still run without it,
@@ -148,6 +164,8 @@ pub fn ensure_runtime_deps(
         ("mkfs.ext4", "e2fsprogs"),
         ("fakeroot", "fakeroot"),
         ("curl", "curl"),
+        ("git", "git"),
+        ("ssh", "openssh-client"),
         ("find", "findutils"),
         ("tar", "tar"),
         ("zstd", "zstd"),
@@ -163,10 +181,83 @@ pub fn ensure_runtime_deps(
         );
     }
 
+    if !ensure_kernel_build_deps(packages, install_deps, check_only) {
+        outcome.warnings.push("kernel builds and first-time OCI/Queue installation require the missing kernel build dependencies".into());
+    }
+
+    // DB connections work without native clients, but logical backup/restore
+    // needs these tools. Install them by default without blocking other services.
+    for (command, generic) in [
+        ("pg_dump", "postgresql-client"),
+        ("pg_restore", "postgresql-client"),
+        ("psql", "postgresql-client"),
+        ("mysqldump", "mysql-client"),
+        ("mysql", "mysql-client"),
+    ] {
+        let mut probe = DepsOutcome::default();
+        if !ensure(
+            packages,
+            &mut probe,
+            command,
+            generic,
+            install_deps,
+            check_only,
+        ) {
+            outcome.warnings.push(format!(
+                "{command} is missing; database backup/restore is unavailable for this engine"
+            ));
+        }
+    }
     for warning in &outcome.warnings {
         output::warn(warning);
     }
     outcome
+}
+
+/// Match the standalone installer's optional native-kernel dependencies.
+fn ensure_kernel_build_deps(
+    packages: &mut Packages<'_>,
+    install_deps: bool,
+    check_only: bool,
+) -> bool {
+    let mut outcome = DepsOutcome::default();
+    for (command, generic) in [
+        ("make", "kernel-compiler"),
+        ("cc", "kernel-compiler"),
+        ("flex", "flex"),
+        ("bison", "bison"),
+        ("bc", "bc"),
+        ("perl", "perl"),
+        ("xz", "xz"),
+    ] {
+        ensure(
+            packages,
+            &mut outcome,
+            command,
+            generic,
+            install_deps,
+            check_only,
+        );
+    }
+    let headers_present = |packages: &Packages<'_>| {
+        packages
+            .runner()
+            .run("sh", &["-c", KERNEL_HEADER_PROBE])
+            .is_ok_and(|output| output.status.success())
+    };
+    if !headers_present(packages) {
+        let Some(manager) = packages.manager().filter(|_| install_deps && !check_only) else {
+            output::warn(
+                "missing kernel build headers: install libelf and OpenSSL development packages",
+            );
+            return false;
+        };
+        let names = manager.packages_for("kernel-headers");
+        if packages.install("deps", &names).is_err() || !headers_present(packages) {
+            return false;
+        }
+    }
+    outcome.missing.is_empty()
 }
 
 #[cfg(test)]
@@ -196,6 +287,8 @@ mod tests {
             "mkfs.ext4",
             "fakeroot",
             "curl",
+            "git",
+            "ssh",
             "find",
             "tar",
             "zstd",
@@ -217,12 +310,86 @@ mod tests {
         "mkfs.ext4",
         "fakeroot",
         "curl",
+        "git",
+        "ssh",
         "find",
         "tar",
         "zstd",
         "sha256sum",
         "semanage",
     ];
+
+    #[test]
+    fn missing_kernel_compiler_is_installed_for_first_queue_import() {
+        let mut fake = fake_with_present(ALL);
+        fake.set_seq(
+            "sh",
+            &["-c", "command -v make"],
+            &[(1, "", ""), (0, "/usr/bin/make", "")],
+        );
+        let privileged = Privileged::with_sudo(&fake, true);
+        let mut packages = Packages::new(Some(PkgManager::AptGet), &privileged);
+        let outcome = ensure_runtime_deps(&mut packages, true, false, false);
+        assert!(outcome.missing.is_empty());
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|call| call.ends_with("apt-get install -y -qq build-essential"))
+        );
+        assert!(
+            !outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("kernel build dependencies"))
+        );
+    }
+
+    #[test]
+    fn missing_kernel_headers_are_installed_and_checked_again() {
+        let mut fake = fake_with_present(ALL);
+        fake.set_seq(
+            "sh",
+            &["-c", KERNEL_HEADER_PROBE],
+            &[(1, "", ""), (0, "", "")],
+        );
+        let privileged = Privileged::with_sudo(&fake, true);
+        let mut packages = Packages::new(Some(PkgManager::AptGet), &privileged);
+        let outcome = ensure_runtime_deps(&mut packages, true, false, false);
+        assert!(
+            !outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("kernel build dependencies"))
+        );
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|call| call.ends_with("apt-get install -y -qq libelf-dev libssl-dev"))
+        );
+    }
+
+    #[test]
+    fn no_deps_and_check_only_report_missing_kernel_tools_without_installing() {
+        for (install_deps, check_only) in [(false, false), (true, true)] {
+            let mut fake = fake_with_present(ALL);
+            fake.set("sh", &["-c", "command -v make"], 1, "", "");
+            let privileged = Privileged::with_sudo(&fake, true);
+            let mut packages = Packages::new(Some(PkgManager::AptGet), &privileged);
+            let outcome = ensure_runtime_deps(&mut packages, install_deps, check_only, false);
+            assert!(
+                outcome
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("kernel build dependencies"))
+            );
+            assert!(
+                !fake
+                    .calls()
+                    .iter()
+                    .any(|call| call.contains("apt-get install"))
+            );
+        }
+    }
 
     #[test]
     fn nothing_is_installed_when_everything_is_present() {
@@ -247,6 +414,8 @@ mod tests {
             "mkfs.ext4",
             "fakeroot",
             "curl",
+            "git",
+            "ssh",
             "find",
             "tar",
             "zstd",
@@ -284,6 +453,8 @@ mod tests {
             "mkfs.ext4",
             "fakeroot",
             "curl",
+            "git",
+            "ssh",
             "find",
             "tar",
             "zstd",
@@ -343,6 +514,8 @@ mod tests {
             "mkfs.ext4",
             "fakeroot",
             "curl",
+            "git",
+            "ssh",
             "find",
             "tar",
             "zstd",
@@ -374,6 +547,8 @@ mod tests {
             "mkfs.ext4",
             "fakeroot",
             "curl",
+            "git",
+            "ssh",
             "find",
             "tar",
             "zstd",

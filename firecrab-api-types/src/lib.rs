@@ -1,5 +1,4 @@
-//! Wire types shared between `firecrab-api` and `firecrab-frontend`'s
-//! generated bindings: request/response bodies and the VM lifecycle state
+//! Wire types shared between `firecrab-api` and browser clients and test fixtures: request/response bodies and the VM lifecycle state
 //! machine.
 
 use std::collections::BTreeMap;
@@ -9,8 +8,59 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod workspace_setup;
+pub use workspace_setup::*;
+
+mod queues;
+pub use queues::*;
+mod pool;
+pub use pool::*;
+mod cluster;
+pub use cluster::*;
+mod cluster_services;
+pub use cluster_services::*;
+mod ai_sandbox;
+mod sandbox_tunnel;
+pub use sandbox_tunnel::*;
+mod sandbox_control;
+pub use sandbox_control::*;
+mod sandbox_canvas;
+pub use sandbox_canvas::*;
+mod block_storage;
+mod network_dns;
+mod sandbox_environment;
+mod sandbox_guest;
+pub use block_storage::*;
+mod auto_deploy;
+pub use auto_deploy::{AutoDeployPause, AutoDeployPolicy, AutoDeployStatus};
+mod ci_deploy;
+pub use ci_deploy::*;
+mod micro_services;
+mod service_recovery;
+pub use service_recovery::*;
+mod pipe_ai;
+mod pipe_storage;
+mod schedules;
+mod security_groups;
+pub use ai_sandbox::*;
+pub use micro_services::{
+    DeployMicroServiceRequest, DeployStrategy, MicroServiceDeployment, MicroServiceResponse,
+    MicroServiceSpec, RetryServiceRequest, RollbackServiceRequest, ServiceInstance, ServicePhase,
+    ServiceRouteTransition, ServiceRuntime, ServiceUpdate, UpdateServiceRequest,
+};
+pub use network_dns::*;
+pub use pipe_ai::*;
+pub use pipe_storage::{
+    PipeStorageResponse, PipeStorageSpec, StorageCredentialRef, StorageObject, StorageObjectPage,
+    StorageServiceRef,
+};
+pub use sandbox_environment::*;
+pub use sandbox_guest::*;
+pub use schedules::*;
+pub use security_groups::*;
+
 /// The egress policies the API may request for a VM. New policies are added
-/// here and mirrored in `firecrab-net-helper`'s own (deliberately separate)
+/// here and mirrored in `firecrab-helper`'s own (deliberately separate)
 /// `EgressPolicy`; the helper is the trust boundary and re-validates every
 /// ID it receives rather than trusting this type directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -66,6 +116,12 @@ pub enum VmState {
     Starting,
     /// Firecracker process is up and the guest has booted.
     Running,
+    /// Pause requested; runtime confirmation is pending.
+    Pausing,
+    /// Guest execution is paused; the VMM and RAM remain allocated.
+    Paused,
+    /// Resume requested; runtime confirmation is pending.
+    Resuming,
     /// Shutdown requested, process not yet confirmed gone.
     Stopping,
     /// Process exited cleanly.
@@ -77,15 +133,39 @@ pub enum VmState {
 impl VmState {
     /// Whether the lifecycle table allows moving from `self` to `to`.
     pub fn can_transition(self, to: Self) -> bool {
-        use VmState::{Created, Error, Running, Starting, Stopped, Stopping};
+        use VmState::{
+            Created, Error, Paused, Pausing, Resuming, Running, Starting, Stopped, Stopping,
+        };
         matches!(
             (self, to),
             (Created, Starting)
                 | (Starting, Running | Error)
-                | (Running, Stopping | Stopped | Error)
+                | (Running, Pausing | Resuming | Stopping | Stopped | Error)
+                | (
+                    Pausing,
+                    Paused | Resuming | Running | Stopping | Stopped | Error
+                )
+                | (Paused, Pausing | Resuming | Stopping | Stopped | Error)
+                | (
+                    Resuming,
+                    Running | Pausing | Paused | Stopping | Stopped | Error
+                )
                 | (Stopping, Stopped | Error)
                 | (Stopped, Starting)
                 | (Error, Starting)
+        )
+    }
+
+    /// Whether a live VMM may still own this VM's memory, disks, and network.
+    pub fn has_live_runtime(self) -> bool {
+        matches!(
+            self,
+            Self::Starting
+                | Self::Running
+                | Self::Pausing
+                | Self::Paused
+                | Self::Resuming
+                | Self::Stopping
         )
     }
 
@@ -114,6 +194,9 @@ impl VmState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CreateVmRequest {
+    /// Existing data disks, reserved exclusively for this VM at creation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_storages: Vec<VmBlockStorageMount>,
     /// 1–64 chars, alphanumeric plus `.`/`_`/`-`.
     pub name: String,
     /// Template registry alias (e.g. `ubuntu-26.04`), not a specific version.
@@ -131,6 +214,9 @@ pub struct CreateVmRequest {
     /// MicroNetwork to place this VM in. Required — firecrab has no
     /// implicit default subnet; create a MicroNetwork first.
     pub micro_network_id: Uuid,
+    /// Optional allow-only policy from the same IPv4 MicroNetwork.
+    #[serde(default)]
+    pub security_group_id: Option<Uuid>,
     /// Storage root id from `GET /api/storage` / `FIRECRAB_STORAGE_ROOTS`.
     /// Omitted (or null) uses the first registered root (the legacy
     /// `data/vms` layout when the env var is unset).
@@ -181,7 +267,7 @@ pub struct PortForward {
 }
 
 /// Body for `PUT /api/vms/{id}/shells`: replace pinned shells (inactive VMs).
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UpdateVmShellsRequest {
     /// Shell ids to pin (latest revision each). Empty clears all pins.
@@ -189,7 +275,7 @@ pub struct UpdateVmShellsRequest {
 }
 
 /// Body for `PUT /api/vms/{id}/port-forwards`: replace port forwarding rules.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UpdateVmPortForwardsRequest {
     /// Inbound port forwarding rules (DNAT).
@@ -263,7 +349,7 @@ pub struct ShellRevisionSummary {
 }
 
 /// Body for `POST /api/shells` — creates the shell and its first revision.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CreateShellRequest {
     /// 1–64 safe name characters.
@@ -275,7 +361,7 @@ pub struct CreateShellRequest {
 }
 
 /// Body for `POST /api/shells/{id}/revisions` — appends an immutable revision.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CreateShellRevisionRequest {
     /// New script body.
@@ -297,9 +383,17 @@ pub struct ShellRevisionResponse {
 
 /// Body for `PUT /api/vms/{id}`: replaces cpu/ram/disk for a VM that isn't
 /// currently running. Takes effect on the next start, not live.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UpdateVmResourcesRequest {
+    /// Omitted keeps the current network. A present UUID moves an inactive VM.
+    /// Explicit null is rejected; detaching the network is not supported.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_network_update",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub micro_network_id: Option<Uuid>,
     /// New RAM in MiB.
     pub ram: u32,
     /// New vCPU count.
@@ -313,11 +407,30 @@ pub struct UpdateVmResourcesRequest {
     /// `Some({})` clears it.
     #[serde(default)]
     pub env: Option<BTreeMap<String, String>>,
+    /// Omission keeps the attachment; explicit null detaches it.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_security_group_update",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub security_group_id: Option<Option<Uuid>>,
+}
+
+fn deserialize_network_update<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Uuid>, D::Error> {
+    Uuid::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_security_group_update<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<Uuid>>, D::Error> {
+    Option::<Uuid>::deserialize(deserializer).map(Some)
 }
 
 /// A named phase of `start_vm`'s pipeline, exposed only while `state ==
 /// Starting` so the dashboard can show *why* a VM hasn't reached `running`
-/// yet instead of a bare spinner (`public-docs/api.md`).
+/// yet instead of a bare spinner (`public-docs/reference/api.md`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum StartupStep {
@@ -329,7 +442,7 @@ pub enum StartupStep {
     StartingProcess,
     /// Waiting for the guest to confirm (over its serial console) that
     /// DHCP and DNS actually came up, since there's no guest agent to ask
-    /// directly (`public-docs/networking.md`).
+    /// directly (`public-docs/guides/networking.md`).
     ConfiguringNetwork,
 }
 
@@ -351,7 +464,7 @@ pub enum StartupStepOutcome {
 /// steps take — timing them client-side would round a 2-second disk copy up
 /// to the poll interval or miss it entirely. So the server records when each
 /// step opened and closed, and the client only formats it
-/// (`public-docs/api.md`).
+/// (`public-docs/reference/api.md`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupStepRun {
@@ -367,6 +480,47 @@ pub struct StartupStepRun {
     pub detail: Option<String>,
 }
 
+/// What a VM record represents.
+///
+/// Wire values are `instance`, `builder`, `pool`, and `queue`.
+/// `GET /api/vms` excludes image builders.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VmPurpose {
+    /// A user-created MicroVM.
+    #[default]
+    Instance,
+    /// An image-build VM. `GET /api/vms` does not list it.
+    Builder,
+    /// A warm-pool member. `GET /api/vms` lists it.
+    Pool,
+    /// Stateful RabbitMQ engine, managed through Queue lifecycle controls.
+    Queue,
+}
+
+/// What the latest API startup or operator network retry learned about a VM.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VmReconciliationOutcome {
+    Reconnected,
+    Gone,
+    Mismatched,
+    NetworkFailed,
+    Interrupted,
+    Exited,
+}
+
+/// A startup/operator retry snapshot, not a continuous health check.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VmReconciliation {
+    pub outcome: VmReconciliationOutcome,
+    /// When the API checked this VM, in milliseconds since the Unix epoch.
+    pub checked_at_ms: u64,
+    /// Diagnostic information, when available.
+    pub detail: Option<String>,
+}
+
 /// A VM record as returned by the list/detail/create/update endpoints.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -375,8 +529,14 @@ pub struct VmResponse {
     pub id: Uuid,
     /// User-supplied name.
     pub name: String,
+    /// What this record represents. Omitted JSON is [`VmPurpose::Instance`].
+    #[serde(default)]
+    pub purpose: VmPurpose,
     /// Current lifecycle state.
     pub state: VmState,
+    /// Latest API startup/network retry check; cleared when a new start is accepted.
+    #[serde(default)]
+    pub reconciliation: Option<VmReconciliation>,
     /// Template alias this VM was created from.
     pub template: String,
     /// Pinned template version the alias resolved to at creation time.
@@ -396,7 +556,7 @@ pub struct VmResponse {
     /// stop/start, freed only on delete).
     pub ipv4: Option<String>,
     /// Allocated IPv6 address, when this VM's MicroNetwork is dual-stack.
-    /// `null` for an IPv4-only network (`public-docs/networking.md`).
+    /// `null` for an IPv4-only network (`public-docs/guides/networking.md`).
     pub ipv6: Option<String>,
     /// Allocated MAC address, alongside `ipv4`.
     pub mac: Option<String>,
@@ -409,8 +569,11 @@ pub struct VmResponse {
     /// kept after the start finishes so the timeline stays readable.
     pub startup_timeline: Vec<StartupStepRun>,
     /// MicroNetwork this VM belongs to. Fixed at creation — its lease comes
-    /// out of that network's subnet (`public-docs/networking.md`).
+    /// out of that network's subnet (`public-docs/guides/networking.md`).
     pub micro_network_id: Uuid,
+    /// Selected security group, or null for legacy networking.
+    #[serde(default)]
+    pub security_group_id: Option<Uuid>,
     /// Storage root id this VM's disk lives under (`{root}/vms/{id}/`).
     /// Fixed at creation so a later config change cannot orphan the files.
     pub storage_root: String,
@@ -438,7 +601,7 @@ pub struct VmResponse {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// SHA256 fingerprint of the guest SSH host key. `null` until first start
-    /// has generated the per-VM host key (`public-docs/oci.md`).
+    /// has generated the per-VM host key (`public-docs/guides/oci.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_host_fingerprint: Option<String>,
 }
@@ -509,7 +672,7 @@ pub struct VmUsageSample {
 }
 
 /// One selectable place a VM disk may be created — env root, default, or a
-/// MicroStorage (`public-docs/storage.md`). Clients
+/// MicroStorage (`public-docs/guides/storage.md`). Clients
 /// pick by `id` only; paths are never free-form on create.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -529,7 +692,7 @@ pub struct StorageRootResponse {
 }
 
 /// A MicroStorage — a named host path that VMs can put disks on
-/// (EBS analogue; 4주차 MicroStorage).
+/// (EBS analogue; week 4 MicroStorage).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MicroStorageResponse {
@@ -681,6 +844,9 @@ pub struct CreateMicroNetworkRequest {
     /// network it expects.
     #[serde(default = "internet_enabled_default")]
     pub internet_enabled: bool,
+    /// DNS resolver posture. Omission preserves gateway forwarding for existing clients.
+    #[serde(default)]
+    pub dns_mode: MicroNetworkDnsMode,
     /// Host NIC this network should masquerade out of. Omitted or `null`
     /// means the host default-route iface. An empty string is rejected by
     /// the API (400), not stored as auto.
@@ -689,7 +855,7 @@ pub struct CreateMicroNetworkRequest {
     /// The network's IPv6 prefix, alongside — never instead of —
     /// `subnet_cidr`. Giving one turns IPv6 on for the network: a Unique
     /// Local `/64` egresses through NAT66, a global one is forwarded
-    /// untranslated (`public-docs/networking.md`). Omitted with
+    /// untranslated (`public-docs/guides/networking.md`). Omitted with
     /// `ipv6_address_mode` set, the API generates a per-host ULA `/64`.
     #[serde(default)]
     pub ipv6_cidr: Option<String>,
@@ -723,7 +889,7 @@ fn internet_enabled_default() -> bool {
 }
 
 /// A MicroNetwork — one of firecrab's own virtual networks
-/// (`public-docs/networking.md`). A named CIDR reservation backed by a real
+/// (`public-docs/guides/networking.md`). A named CIDR reservation backed by a real
 /// host bridge; routing-table separation and VM membership are follow-up work.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -739,8 +905,11 @@ pub struct MicroNetworkResponse {
     pub gateway: String,
     /// Whether its VMs may reach anything outside Firecrab. `false` is a
     /// closed network: no NAT, and nothing routed out of it
-    /// (`public-docs/networking.md`).
+    /// (`public-docs/guides/networking.md`).
     pub internet_enabled: bool,
+    /// Stored DNS posture, independently enforced from routed egress policy.
+    #[serde(default)]
+    pub dns_mode: MicroNetworkDnsMode,
     /// Stored host NIC for NAT, or `null` to use the host default route.
     pub uplink: Option<String>,
     /// The network's IPv6 prefix, or `null` for a network created before
@@ -756,7 +925,7 @@ pub struct MicroNetworkResponse {
 }
 
 /// Response for `GET /api/network`: the host network firecrab has set up,
-/// read-only for now (see `public-docs/networking.md` — making
+/// read-only for now (see `public-docs/guides/networking.md` — making
 /// this genuinely editable needs a larger IPAM/bridge refactor).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -777,7 +946,7 @@ pub struct NetworkInfoResponse {
 /// Response for `GET /api/micro-networks/{id}`: one network broken out into
 /// the services it is actually made of, so the dashboard can show what a
 /// MicroNetwork gives a VM rather than just its name and CIDR
-/// (`public-docs/networking.md`).
+/// (`public-docs/guides/networking.md`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MicroNetworkDetailResponse {
@@ -905,6 +1074,181 @@ pub struct HostStatusResponse {
     pub disk_available_gib: u64,
     /// Seconds since the host booted (`/proc/uptime`'s first field).
     pub uptime_seconds: u64,
+    /// The machine behind the dashboard. Absent from APIs that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<HostPlatformResponse>,
+}
+
+/// Which operating system the machine behind the dashboard runs. On macOS
+/// and Windows, Firecrab itself runs inside microManager's Linux VM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostOs {
+    /// Firecrab runs directly on this Linux host.
+    Linux,
+    /// microManager runs Firecrab in a Virtualization.framework VM.
+    Macos,
+    /// microManager runs Firecrab in a WSL2 distribution.
+    Windows,
+}
+
+/// Native microManager allocation. Changes take effect after an explicit apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ManagerResources {
+    pub cpu: u32,
+    pub memory_mib: u64,
+    pub disk_gib: u64,
+    pub network_mode: ManagerNetworkMode,
+    pub network_interface: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ManagerNetworkMode {
+    Nat,
+    Bridged,
+    Mirrored,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagerHostCapacity {
+    pub cpu: u32,
+    pub memory_mib: u64,
+    pub disk_available_gib: u64,
+    pub network_interfaces: Vec<String>,
+    pub network_modes: Vec<ManagerNetworkMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagerResourceOperation {
+    pub id: String,
+    /// `applying`, `complete`, or `failed`.
+    pub state: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagerResourceStatus {
+    pub controller_id: String,
+    pub os: HostOs,
+    pub settings: ManagerResources,
+    pub current: Option<ManagerResources>,
+    pub host: ManagerHostCapacity,
+    pub pending: bool,
+    pub shared_wsl: bool,
+    pub operation: Option<ManagerResourceOperation>,
+}
+
+/// What microManager records about the machine it runs on, so the API inside
+/// its Linux VM can report it. Written to [`HOST_PLATFORM_DESCRIPTOR_PATH`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPlatformDescriptor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller_id: Option<String>,
+    /// `macos` or `windows`.
+    pub os: HostOs,
+    /// Product name, such as `Windows 11` or `macOS`.
+    pub name: String,
+    /// Product version, such as `10.0.26200.9457` or `26.6.2`.
+    pub version: String,
+    /// `x86_64` or `arm64`.
+    pub architecture: String,
+    /// How the Linux VM is hosted, such as `WSL2 2.7.14.0`.
+    pub virtualization: String,
+}
+
+/// Where microManager leaves a [`HostPlatformDescriptor`] inside its Linux VM.
+pub const HOST_PLATFORM_DESCRIPTOR_PATH: &str = "/etc/firecrab/host-platform.json";
+
+/// The `platform` part of `GET /api/host`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPlatformResponse {
+    /// Matches this API to the native resource controller; absent on older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller_id: Option<String>,
+    /// The operating system of the machine behind the dashboard.
+    pub os: HostOs,
+    /// Its product name; on Linux, the distribution's `PRETTY_NAME`.
+    pub name: String,
+    /// Its product version, when microManager reported one.
+    pub version: Option<String>,
+    /// `x86_64` or `arm64`.
+    pub architecture: String,
+    /// How microManager hosts Firecrab's VM; `None` on a Linux host.
+    pub virtualization: Option<String>,
+    /// The Linux system Firecrab runs on: the host itself, or microManager's VM.
+    pub system: String,
+    /// That system's kernel release.
+    pub kernel: String,
+}
+
+/// `GET /api/info`, and the `--json` output of `firecrab info`: this build and
+/// where it is installed. One type for both so the CLI's report and the API's
+/// answer cannot drift, and `install.sh`'s defaults are written down once.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FirecrabInfo {
+    /// `CARGO_PKG_VERSION` of the binary that answered, not of another one.
+    pub version: String,
+    /// From `$PREFIX`, or `install.sh`'s default.
+    pub prefix: String,
+    /// From `$DATADIR`, or `install.sh`'s default.
+    pub datadir: String,
+    /// From `$CONFDIR`, or `install.sh`'s default.
+    pub confdir: String,
+    /// From `$UNITDIR`, or `install.sh`'s default.
+    pub unitdir: String,
+    /// The API's base URL: the endpoint the CLI resolved, or the address the
+    /// API itself listens on.
+    pub api_base: String,
+}
+
+impl FirecrabInfo {
+    /// Reads the install layout from the environment, falling back to
+    /// `install.sh`'s own defaults (`PREFIX=/usr/local`, `DATADIR=/var/lib/firecrab`,
+    /// `CONFDIR=/etc/firecrab`, `UNITDIR=/etc/systemd/system`).
+    pub fn from_env(version: &str, api_base: &str) -> Self {
+        Self::from_lookup(version, api_base, |name| std::env::var(name).ok())
+    }
+
+    /// [`from_env`](Self::from_env) over any source of variables, so the
+    /// defaults can be tested without touching the process environment.
+    pub fn from_lookup(
+        version: &str,
+        api_base: &str,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let value = |name: &str, default: &str| lookup(name).unwrap_or_else(|| default.to_owned());
+        Self {
+            version: version.to_owned(),
+            prefix: value("PREFIX", "/usr/local"),
+            datadir: value("DATADIR", "/var/lib/firecrab"),
+            confdir: value("CONFDIR", "/etc/firecrab"),
+            unitdir: value("UNITDIR", "/etc/systemd/system"),
+            api_base: api_base.to_owned(),
+        }
+    }
+}
+
+/// GET /api/info adds runtime probes without changing the CLI's six-field report.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FirecrabInfoResponse {
+    #[serde(flatten)]
+    pub info: FirecrabInfo,
+    /// Version of the configured Firecracker binary, or null when unavailable.
+    pub firecracker_version: Option<String>,
+    /// systemd ActiveState, or "unknown" if it cannot be queried.
+    pub api_service: String,
+    pub net_helper_service: String,
+    /// Canonical or legacy helper unit actually queried.
+    pub helper_unit: String,
 }
 
 /// `GET /api/update`, and the `--json` output of `firecrab update --check`.
@@ -924,6 +1268,99 @@ pub struct UpdateCheckResponse {
     /// unparsable tag). `None` on a successful check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What the newest release changed, as Markdown: the changelog section of
+    /// its GitHub release notes, cut to a bounded length. Treat it as
+    /// untrusted text. `None` when there is no `latest` or the release has no
+    /// notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// The newest release's page on GitHub, always an `https://` URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+}
+
+/// Where a `firecrab update --apply` run stands.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdatePhase {
+    /// No update has been started, or its record is gone.
+    Idle,
+    /// Looking up the newest release.
+    Checking,
+    /// Fetching the host bundle.
+    Downloading,
+    /// Comparing the bundle's SHA-256 with the one the release lists.
+    Verifying,
+    /// `firecrab-helper` is replacing the installed binaries.
+    Applying,
+    /// The helper accepted the bundle and is restarting the services.
+    Restarting,
+    /// The API that answers runs the new version.
+    Done,
+    /// The run stopped; `error` says why.
+    Failed,
+}
+
+impl UpdatePhase {
+    /// A run in this phase still has something to do.
+    pub fn is_running(self) -> bool {
+        matches!(
+            self,
+            Self::Checking
+                | Self::Downloading
+                | Self::Verifying
+                | Self::Applying
+                | Self::Restarting
+        )
+    }
+}
+
+/// `GET /api/update/progress`, and the record the updater keeps for it. One
+/// type for both so the CLI's record and the API's answer cannot drift.
+///
+/// The record lives in a file rather than in the API's memory because the last
+/// step of an update restarts the API itself.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressResponse {
+    pub phase: UpdatePhase,
+    /// Overall progress from 0 to 100, not the current stage's.
+    pub percent: u8,
+    /// Version being installed, without a leading `v`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Bundle bytes received so far, while downloading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub downloaded_bytes: Option<u64>,
+    /// Size of the bundle, when the server said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    /// Why the run failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// PID of the updater that wrote the record, matching the `pid` that
+    /// `POST /api/update` answered, so a caller can tell this run from an
+    /// earlier one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// When the record was last written, in milliseconds since the Unix epoch.
+    pub updated_at_ms: u64,
+}
+
+impl UpdateProgressResponse {
+    /// The answer when no update has run.
+    pub fn idle() -> Self {
+        Self {
+            phase: UpdatePhase::Idle,
+            percent: 0,
+            target: None,
+            downloaded_bytes: None,
+            total_bytes: None,
+            error: None,
+            pid: None,
+            updated_at_ms: 0,
+        }
+    }
 }
 
 /// `POST /api/update`: the detached updater was launched, nothing more.
@@ -938,7 +1375,7 @@ pub struct UpdateStartResponse {
 
 /// One entry from `GET /api/images` — a template registry alias the create
 /// form can offer, with digests and a disk floor. Host paths are never
-/// exposed (`public-docs/images.md`).
+/// exposed (`public-docs/guides/images.md`).
 ///
 /// Uninstalled built-in templates still appear so the dashboard can offer
 /// **official package links** (`package_url`) and kick off
@@ -998,20 +1435,32 @@ pub struct ImageResponse {
     pub has_guest_service: bool,
 }
 
-/// A kernel release known to this Firecracker build, plus its local cache
-/// state. Kernels are managed independently from M2Image rootfs artifacts.
+/// An upstream stable or locally cached kernel release, plus its cache state.
+/// Kernels are managed independently from M2Image rootfs artifacts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct KernelResponse {
     /// Upstream Linux release, for example `7.2.2`.
     pub version: String,
+    /// Upstream publication date in ISO 8601 calendar format (YYYY-MM-DD).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_at: Option<String>,
+    /// Registry package publication timestamp (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    /// Installation mode reported by this API; omitted by older services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_source: Option<String>,
+    /// Upstream EOL status when the release appears in the publication catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_of_life: Option<bool>,
     /// Firecracker architecture label (`x86_64` or `aarch64`).
     pub architecture: String,
-    /// Kernel filename inside the verified package.
+    /// Registry or previously installed kernel filename.
     pub image: String,
-    /// SHA256 of the unpacked kernel image.
+    /// SHA256 of the kernel image; empty before installation.
     pub image_sha256: String,
-    /// SHA256 of the compressed MicroRegistry package.
+    /// SHA256 of the registry package archive; empty when unavailable.
     pub package_sha256: String,
     /// Local unpacked image size when installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1020,7 +1469,7 @@ pub struct KernelResponse {
     pub installed: bool,
     /// Whether an installed image currently references this kernel.
     pub in_use: bool,
-    /// Remote package URL when kernel downloads are enabled.
+    /// Registry package URL when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_url: Option<String>,
 }
@@ -1041,6 +1490,10 @@ pub struct KernelInstallResponse {
     pub version: String,
     /// Current job state.
     pub status: ImageInstallStatus,
+    /// Whether the worker is stopping and cleaning up. Present (including false)
+    /// on hosts supporting cancellation; absent in older API responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelling: Option<bool>,
     /// Multi-line acquisition and verification log.
     pub log: String,
     /// Epoch millis when the attempt started, if any.
@@ -1107,7 +1560,7 @@ pub struct MicroRegistryResponse {
     pub images: Vec<MicroRegistryImageResponse>,
 }
 
-/// Lifecycle of an image install job (`POST/GET /api/images/{alias}/install`).
+/// Lifecycle of an image or managed kernel install job.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ImageInstallStatus {
@@ -1119,6 +1572,8 @@ pub enum ImageInstallStatus {
     Succeeded,
     /// Last attempt failed; see `log` for details. Can retry.
     Failed,
+    /// The worker stopped and removed its temporary files. Can retry.
+    Cancelled,
 }
 
 /// Status + log for `GET /api/images/{alias}/install` (and the POST response).
@@ -1236,7 +1691,7 @@ pub enum BootstrapStatus {
 /// that mean something to an operator, mirroring [`StartupStep`]'s four —
 /// with the fine-grained detail of the longest one left to the live
 /// console instead of more enum variants
-/// (`public-docs/images.md`).
+/// (`public-docs/guides/images.md`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum BootstrapStep {
@@ -1328,6 +1783,15 @@ pub struct VmLogResponse {
     pub truncated: bool,
 }
 
+/// Close code `/ws/vms/{id}/console` sends when the guest's serial login
+/// session ended (`exit`), as opposed to the VM stopping or the connection
+/// dropping. Clients end the session instead of reattaching to the shell the
+/// guest respawns. RFC 6455 private-use range.
+pub const CONSOLE_SESSION_ENDED_CLOSE_CODE: u16 = 4000;
+
+/// Close reason sent with [`CONSOLE_SESSION_ENDED_CLOSE_CODE`].
+pub const CONSOLE_SESSION_ENDED_CLOSE_REASON: &str = "session_ended";
+
 /// JSON error body wrapper: `{"error": {...}}`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1355,9 +1819,13 @@ pub struct ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use VmState::{Created, Error, Running, Starting, Stopped, Stopping};
+    use VmState::{
+        Created, Error, Paused, Pausing, Resuming, Running, Starting, Stopped, Stopping,
+    };
 
-    const ALL_STATES: [VmState; 6] = [Created, Starting, Running, Stopping, Stopped, Error];
+    const ALL_STATES: [VmState; 9] = [
+        Created, Starting, Running, Pausing, Paused, Resuming, Stopping, Stopped, Error,
+    ];
 
     #[test]
     fn egress_policy_id_round_trips_through_from_str() {
@@ -1416,6 +1884,25 @@ mod tests {
             (Created, Starting),
             (Starting, Running),
             (Starting, Error),
+            (Running, Pausing),
+            (Running, Resuming),
+            (Pausing, Paused),
+            (Pausing, Resuming),
+            (Pausing, Running),
+            (Pausing, Stopping),
+            (Pausing, Stopped),
+            (Pausing, Error),
+            (Paused, Resuming),
+            (Paused, Pausing),
+            (Paused, Stopping),
+            (Paused, Stopped),
+            (Paused, Error),
+            (Resuming, Running),
+            (Resuming, Pausing),
+            (Resuming, Paused),
+            (Resuming, Stopping),
+            (Resuming, Stopped),
+            (Resuming, Error),
             (Running, Stopping),
             (Running, Stopped),
             (Running, Error),
@@ -1476,6 +1963,8 @@ mod tests {
         assert_eq!(
             request,
             UpdateVmResourcesRequest {
+                micro_network_id: None,
+                security_group_id: None,
                 ram: 1024,
                 cpu: 2,
                 disk_gb: 8,
@@ -1528,6 +2017,49 @@ mod tests {
     }
 
     #[test]
+    fn network_update_preserves_omission_and_requires_a_non_null_uuid_when_present() {
+        let mut body = serde_json::json!({"cpu":1,"ram":128,"diskGb":1});
+        let omitted: UpdateVmResourcesRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(omitted.micro_network_id, None);
+        assert!(
+            serde_json::to_value(omitted)
+                .unwrap()
+                .get("microNetworkId")
+                .is_none()
+        );
+        let id = Uuid::from_u128(42);
+        body["microNetworkId"] = serde_json::json!(id);
+        let selected: UpdateVmResourcesRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(selected.micro_network_id, Some(id));
+        body["microNetworkId"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<UpdateVmResourcesRequest>(body).is_err());
+    }
+
+    #[test]
+    fn security_group_update_distinguishes_omission_clear_and_selection() {
+        let mut body = serde_json::json!({"ram":128,"cpu":1,"diskGb":1});
+        let omitted: UpdateVmResourcesRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(omitted.security_group_id, None);
+        assert!(
+            serde_json::to_value(omitted)
+                .unwrap()
+                .get("securityGroupId")
+                .is_none()
+        );
+        body["securityGroupId"] = serde_json::Value::Null;
+        let cleared: UpdateVmResourcesRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(cleared.security_group_id, Some(None));
+        assert_eq!(
+            serde_json::to_value(cleared).unwrap()["securityGroupId"],
+            serde_json::Value::Null
+        );
+        let id = uuid::Uuid::from_u128(1);
+        body["securityGroupId"] = serde_json::json!(id);
+        let selected: UpdateVmResourcesRequest = serde_json::from_value(body).unwrap();
+        assert_eq!(selected.security_group_id, Some(Some(id)));
+    }
+
+    #[test]
     fn running_may_edit_env_but_not_cpu_ram_or_disk() {
         use VmState::*;
         assert!(Running.can_edit_env());
@@ -1537,11 +2069,62 @@ mod tests {
     }
 
     #[test]
+    fn vm_purpose_serializes_snake_case_and_defaults_when_absent() {
+        for (purpose, wire) in [
+            (VmPurpose::Instance, "instance"),
+            (VmPurpose::Builder, "builder"),
+            (VmPurpose::Pool, "pool"),
+        ] {
+            assert_eq!(serde_json::to_value(purpose).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_value::<VmPurpose>(serde_json::Value::String(wire.to_owned()))
+                    .unwrap(),
+                purpose
+            );
+        }
+        assert_eq!(VmPurpose::default(), VmPurpose::Instance);
+
+        let legacy = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000000",
+            "name": "legacy",
+            "state": "created",
+            "template": "ubuntu-rootfs-26.04",
+            "templateVersion": "v1",
+            "cpu": 1,
+            "ram": 512,
+            "diskGb": 2,
+            "startupStep": null,
+            "egressPolicy": "internet",
+            "ipv4": null,
+            "ipv6": null,
+            "mac": null,
+            "hostname": "fc-abc",
+            "startupTimeline": [],
+            "microNetworkId": "00000000-0000-0000-0000-000000000000",
+            "storageRoot": "default",
+            "cpuUsagePercent": null,
+            "memoryUsedMib": null,
+            "memoryTotalMib": null,
+            "memoryUsedPercent": null,
+            "usageHistory": []
+        });
+        let decoded: VmResponse = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.purpose, VmPurpose::Instance);
+    }
+
+    #[test]
     fn vm_response_round_trips() {
         let response = VmResponse {
+            security_group_id: None,
             id: Uuid::nil(),
             name: "test-vm".to_owned(),
+            purpose: VmPurpose::Instance,
             state: VmState::Created,
+            reconciliation: Some(VmReconciliation {
+                outcome: VmReconciliationOutcome::NetworkFailed,
+                checked_at_ms: 1_700_000_000_000,
+                detail: Some("TAP recovery failed".to_owned()),
+            }),
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
             cpu: 1,
@@ -1576,16 +2159,50 @@ mod tests {
         let json = serde_json::to_string(&response).expect("serialize response");
         assert_eq!(serde_json::from_str::<VmResponse>(&json).unwrap(), response);
         assert!(json.contains("\"env\":{\"FOO\":\"bar\"}"));
+        assert!(json.contains("\"purpose\":\"instance\""));
         assert!(json.contains("\"cpuUsagePercent\":12.5"));
         assert!(json.contains("\"memoryUsedMib\":180"));
         assert!(json.contains("\"memoryTotalMib\":512"));
         assert!(json.contains("\"memoryUsedPercent\":35.2"));
         assert!(json.contains("\"usageHistory\""));
         assert!(!json.contains("packageUpdate"));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy.as_object_mut().unwrap().remove("reconciliation");
+        assert_eq!(
+            serde_json::from_value::<VmResponse>(legacy)
+                .unwrap()
+                .reconciliation,
+            None
+        );
+    }
+
+    #[test]
+    fn reconciliation_outcomes_match_dashboard_bindings() {
+        for (outcome, wire) in [
+            (VmReconciliationOutcome::Reconnected, "reconnected"),
+            (VmReconciliationOutcome::Gone, "gone"),
+            (VmReconciliationOutcome::Mismatched, "mismatched"),
+            (VmReconciliationOutcome::NetworkFailed, "networkFailed"),
+            (VmReconciliationOutcome::Interrupted, "interrupted"),
+            (VmReconciliationOutcome::Exited, "exited"),
+        ] {
+            let result = VmReconciliation {
+                outcome,
+                checked_at_ms: 1_700_000_000_000,
+                detail: None,
+            };
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["outcome"], wire);
+            assert_eq!(json["checkedAtMs"], 1_700_000_000_000_u64);
+            assert_eq!(
+                serde_json::from_value::<VmReconciliation>(json).unwrap(),
+                result
+            );
+        }
     }
 
     /// The dashboard switches on these exact strings
-    /// (`firecrab-frontend/src/bindings/SshHostKeyCheckStatus.ts`).
+    /// (`firecrab-e2e/types/bindings/SshHostKeyCheckStatus.ts`).
     #[test]
     fn ssh_host_key_check_status_serializes_camel_case() {
         for (status, json) in [
@@ -1637,9 +2254,12 @@ mod tests {
         }
 
         let response = VmResponse {
+            security_group_id: None,
             id: Uuid::nil(),
             name: "test-vm".to_owned(),
+            purpose: VmPurpose::Instance,
             state: VmState::Starting,
+            reconciliation: None,
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
             cpu: 1,
@@ -1727,6 +2347,10 @@ mod tests {
     fn kernel_management_types_keep_the_wire_names_and_status() {
         let kernel = KernelResponse {
             version: "7.2.2".to_owned(),
+            released_at: Some("2026-08-30".to_owned()),
+            published_at: None,
+            install_source: None,
+            end_of_life: Some(true),
             architecture: "x86_64".to_owned(),
             image: "vmlinux-7.2.2-x86_64".to_owned(),
             image_sha256: "a".repeat(64),
@@ -1743,6 +2367,17 @@ mod tests {
         assert_eq!(json["packageSha256"], "b".repeat(64));
         assert_eq!(json["sizeBytes"], 52 * 1024 * 1024);
         assert_eq!(json["inUse"], false);
+        assert_eq!(json["releasedAt"], "2026-08-30");
+        assert_eq!(json["endOfLife"], true);
+        let mut legacy = json.clone();
+        legacy.as_object_mut().unwrap().remove("releasedAt");
+        legacy.as_object_mut().unwrap().remove("endOfLife");
+        let legacy: KernelResponse = serde_json::from_value(legacy).unwrap();
+        assert_eq!(legacy.released_at, None);
+        assert_eq!(legacy.end_of_life, None);
+        let legacy = serde_json::to_value(legacy).unwrap();
+        assert!(legacy.get("releasedAt").is_none());
+        assert!(legacy.get("endOfLife").is_none());
 
         let request: UpdateImageKernelRequest = serde_json::from_value(serde_json::json!({
             "kernelVersion": "7.2.2"
@@ -1753,16 +2388,25 @@ mod tests {
         let job = KernelInstallResponse {
             version: "7.2.2".to_owned(),
             status: ImageInstallStatus::Succeeded,
+            cancelling: None,
             log: "kernel ready".to_owned(),
             started_at_ms: Some(1),
             ended_at_ms: Some(2),
             downloaded_bytes: None,
             total_bytes: None,
         };
-        let json = serde_json::to_value(job).unwrap();
+        let json = serde_json::to_value(&job).unwrap();
         assert_eq!(json["status"], "succeeded");
         assert_eq!(json["startedAtMs"], 1);
         assert!(json.get("downloadedBytes").is_none());
+        let cancelled = KernelInstallResponse {
+            status: ImageInstallStatus::Cancelled,
+            cancelling: Some(false),
+            ..job
+        };
+        let json = serde_json::to_value(cancelled).unwrap();
+        assert_eq!(json["status"], "cancelled");
+        assert_eq!(json["cancelling"], false);
     }
 
     #[test]
@@ -1873,6 +2517,49 @@ mod tests {
             "{\"loadAverage1m\":0.0,\"memoryTotalMib\":0,\"memoryAvailableMib\":0,\
              \"diskTotalGib\":0,\"diskAvailableGib\":0,\"uptimeSeconds\":0}"
         );
+    }
+
+    #[test]
+    fn host_status_response_reads_apis_that_predate_the_platform() {
+        let old = "{\"loadAverage1m\":0.5,\"memoryTotalMib\":1,\"memoryAvailableMib\":1,\
+                   \"diskTotalGib\":1,\"diskAvailableGib\":1,\"uptimeSeconds\":9}";
+        let status: HostStatusResponse = serde_json::from_str(old).unwrap();
+        assert_eq!(status.platform, None);
+    }
+
+    #[test]
+    fn host_platform_response_serializes_camel_case() {
+        let platform = HostPlatformResponse {
+            controller_id: None,
+            os: HostOs::Windows,
+            name: "Windows 11".to_owned(),
+            version: Some("10.0.26200.9457".to_owned()),
+            architecture: "x86_64".to_owned(),
+            virtualization: Some("WSL2 2.7.14.0".to_owned()),
+            system: "Debian GNU/Linux 13 (trixie)".to_owned(),
+            kernel: "6.18.33.2-microsoft-standard-WSL2".to_owned(),
+        };
+        let json = serde_json::to_value(HostStatusResponse {
+            platform: Some(platform),
+            ..HostStatusResponse::default()
+        })
+        .unwrap();
+        assert_eq!(json["platform"]["os"], "windows");
+        assert_eq!(json["platform"]["virtualization"], "WSL2 2.7.14.0");
+        assert_eq!(
+            json["platform"]["kernel"],
+            "6.18.33.2-microsoft-standard-WSL2"
+        );
+    }
+
+    #[test]
+    fn host_platform_descriptor_is_the_file_micromanager_writes() {
+        let text = "{\"os\":\"macos\",\"name\":\"macOS\",\"version\":\"26.6.2\",\
+                    \"architecture\":\"arm64\",\"virtualization\":\"Virtualization.framework\"}";
+        let descriptor: HostPlatformDescriptor = serde_json::from_str(text).unwrap();
+        assert_eq!(descriptor.os, HostOs::Macos);
+        assert_eq!(serde_json::to_string(&descriptor).unwrap(), text);
+        assert!(HOST_PLATFORM_DESCRIPTOR_PATH.starts_with("/etc/firecrab/"));
     }
 
     #[test]
@@ -2002,6 +2689,7 @@ mod tests {
     #[test]
     fn a_dual_stack_micro_network_response_carries_its_v6_plan() {
         let response = MicroNetworkResponse {
+            dns_mode: crate::MicroNetworkDnsMode::LegacyForward,
             id: Uuid::from_u128(0x1234),
             name: "prod".to_owned(),
             subnet_cidr: "172.31.0.0/24".to_owned(),
@@ -2027,6 +2715,7 @@ mod tests {
     #[test]
     fn micro_network_response_round_trips() {
         let response = MicroNetworkResponse {
+            dns_mode: crate::MicroNetworkDnsMode::LegacyForward,
             id: Uuid::from_u128(0x1234),
             name: "prod".to_owned(),
             subnet_cidr: "172.31.0.0/24".to_owned(),
@@ -2084,6 +2773,8 @@ mod tests {
             latest: Some("0.1.2".to_owned()),
             update_available: true,
             error: None,
+            notes: None,
+            release_url: None,
         };
         let json = serde_json::to_string(&response).unwrap();
         assert_eq!(
@@ -2103,6 +2794,8 @@ mod tests {
             latest: None,
             update_available: false,
             error: Some("unreachable: connection refused".to_owned()),
+            notes: None,
+            release_url: None,
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(
@@ -2112,6 +2805,128 @@ mod tests {
         assert!(json.contains("\"error\":\"unreachable: connection refused\""));
         assert_eq!(
             serde_json::from_str::<UpdateCheckResponse>(&json).unwrap(),
+            response
+        );
+    }
+
+    #[test]
+    fn update_check_response_carries_release_notes_in_camel_case() {
+        let response = UpdateCheckResponse {
+            current: "0.3.0".to_owned(),
+            latest: Some("0.3.1".to_owned()),
+            update_available: true,
+            error: None,
+            notes: Some("### Added\n\n- `service shell`".to_owned()),
+            release_url: Some(
+                "https://github.com/SteelCrab/firecrab/releases/tag/v0.3.1".to_owned(),
+            ),
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        assert_eq!(json["notes"], "### Added\n\n- `service shell`");
+        assert_eq!(
+            json["releaseUrl"],
+            "https://github.com/SteelCrab/firecrab/releases/tag/v0.3.1"
+        );
+        assert_eq!(
+            serde_json::from_value::<UpdateCheckResponse>(json).unwrap(),
+            response
+        );
+        // An older updater's output has neither field.
+        let old: UpdateCheckResponse =
+            serde_json::from_str("{\"current\":\"0.3.0\",\"updateAvailable\":false}").unwrap();
+        assert_eq!(old.notes, None);
+        assert_eq!(old.release_url, None);
+    }
+
+    #[test]
+    fn update_progress_serializes_camel_case_and_omits_what_is_unknown() {
+        let record = UpdateProgressResponse {
+            phase: UpdatePhase::Downloading,
+            percent: 47,
+            target: Some("0.3.1".to_owned()),
+            downloaded_bytes: Some(5_242_880),
+            total_bytes: Some(11_178_942),
+            error: None,
+            pid: Some(4242),
+            updated_at_ms: 1_791_000_000_000,
+        };
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(
+            json,
+            "{\"phase\":\"downloading\",\"percent\":47,\"target\":\"0.3.1\",\"downloadedBytes\":5242880,\"totalBytes\":11178942,\"pid\":4242,\"updatedAtMs\":1791000000000}"
+        );
+        assert_eq!(
+            serde_json::from_str::<UpdateProgressResponse>(&json).unwrap(),
+            record
+        );
+
+        let idle = serde_json::to_string(&UpdateProgressResponse::idle()).unwrap();
+        assert_eq!(idle, "{\"phase\":\"idle\",\"percent\":0,\"updatedAtMs\":0}");
+    }
+
+    #[test]
+    fn only_the_phases_between_start_and_end_are_running() {
+        use UpdatePhase::*;
+        for phase in [Checking, Downloading, Verifying, Applying, Restarting] {
+            assert!(phase.is_running(), "{phase:?}");
+        }
+        for phase in [Idle, Done, Failed] {
+            assert!(!phase.is_running(), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn firecrab_info_defaults_are_install_shs() {
+        let info = FirecrabInfo::from_lookup("0.3.1", "http://127.0.0.1:5523", |_| None);
+        assert_eq!(info.version, "0.3.1");
+        assert_eq!(info.prefix, "/usr/local");
+        assert_eq!(info.datadir, "/var/lib/firecrab");
+        assert_eq!(info.confdir, "/etc/firecrab");
+        assert_eq!(info.unitdir, "/etc/systemd/system");
+        assert_eq!(info.api_base, "http://127.0.0.1:5523");
+    }
+
+    #[test]
+    fn firecrab_info_reads_what_the_environment_sets() {
+        let info = FirecrabInfo::from_lookup("0.3.1", "http://127.0.0.1:5523", |name| match name {
+            "PREFIX" => Some("/opt/fc".to_owned()),
+            "DATADIR" => Some("/srv/fc".to_owned()),
+            _ => None,
+        });
+        assert_eq!(info.prefix, "/opt/fc");
+        assert_eq!(info.datadir, "/srv/fc");
+        assert_eq!(info.confdir, "/etc/firecrab");
+    }
+
+    #[test]
+    fn firecrab_info_serializes_camel_case_like_firecrab_info_json() {
+        let info = FirecrabInfo::from_lookup("0.3.1", "http://127.0.0.1:5523", |_| None);
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["version"], "0.3.1");
+        assert_eq!(json["apiBase"], "http://127.0.0.1:5523");
+        assert_eq!(json.as_object().unwrap().len(), 6);
+        assert_eq!(serde_json::from_value::<FirecrabInfo>(json).unwrap(), info);
+    }
+
+    #[test]
+    fn firecrab_info_response_keeps_cli_fields_flat_and_adds_runtime_fields() {
+        let response = FirecrabInfoResponse {
+            info: FirecrabInfo::from_lookup("0.3.1", "http://127.0.0.1:5523", |_| None),
+            firecracker_version: Some("v1.17.0".to_owned()),
+            api_service: "active".to_owned(),
+            net_helper_service: "failed".to_owned(),
+            helper_unit: "firecrab-helper.service".to_owned(),
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        assert_eq!(json["version"], "0.3.1");
+        assert_eq!(json["apiBase"], "http://127.0.0.1:5523");
+        assert_eq!(json["firecrackerVersion"], "v1.17.0");
+        assert_eq!(json["apiService"], "active");
+        assert_eq!(json["netHelperService"], "failed");
+        assert_eq!(json["helperUnit"], "firecrab-helper.service");
+        assert_eq!(json.as_object().unwrap().len(), 10);
+        assert_eq!(
+            serde_json::from_value::<FirecrabInfoResponse>(json).unwrap(),
             response
         );
     }

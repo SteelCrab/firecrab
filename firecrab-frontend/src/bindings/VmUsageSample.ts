@@ -2,13 +2,13 @@
 
 export type VmUsageSample = {
   /** Unix epoch milliseconds when the sample was taken. */
-  atMs: number,
+  atMs: number;
   /** Guest CPU busy percent for the interval ending at this sample. */
-  cpuUsagePercent: number | null,
+  cpuUsagePercent: number | null;
   /** Guest used memory in MiB at this sample. */
-  memoryUsedMib: number | null,
+  memoryUsedMib: number | null;
   /** Guest total memory in MiB at this sample. */
-  memoryTotalMib: number | null,
+  memoryTotalMib: number | null;
   /** Guest used memory percent of MemTotal at this sample. */
-  memoryUsedPercent: number | null,
+  memoryUsedPercent: number | null;
 };

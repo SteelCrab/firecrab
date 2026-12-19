@@ -35,7 +35,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale]);
 
   const value = useMemo<I18nValue>(
-    () => ({ locale, setLocale, t: (english, korean) => (locale === "ko" ? korean : english) }),
+    () => ({
+      locale,
+      setLocale,
+      t: (english, korean) => (locale === "ko" ? korean : english),
+    }),
     [locale],
   );
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

@@ -54,7 +54,7 @@ pub enum Command {
     },
 }
 
-/// A named host entry in `~/firecrab/config.toml`.
+/// A named host entry in `~/.firecrab/config.toml`.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct HostEntry {
@@ -85,6 +85,13 @@ pub struct SelectedHost {
 /// Configuration and host-selection failures.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Invalid TLS files or HTTPS client configuration.
+    #[error("API TLS configuration: {0}")]
+    Tls(String),
+    /// An activated local microManager has an invalid endpoint marker.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[error("invalid local microManager configuration: {0}")]
+    LocalConfiguration(String),
     /// No supported home-directory variable is available.
     #[error("cannot locate the user home directory; set HOME, USERPROFILE, or FIRECRAB_CONFIG_DIR")]
     NoHomeDirectory,
@@ -288,10 +295,10 @@ fn config_path_from(
     } else {
         non_empty(home).or_else(|| non_empty(user_profile))
     }?;
-    Some(PathBuf::from(home).join("firecrab").join(CONFIG_FILE))
+    Some(PathBuf::from(home).join(".firecrab").join(CONFIG_FILE))
 }
 
-/// Returns the configured path, normally `~/firecrab/config.toml`.
+/// Returns the configured path, normally `~/.firecrab/config.toml`.
 pub fn config_path() -> Result<PathBuf, Error> {
     config_path_from(
         std::env::var_os("FIRECRAB_CONFIG_DIR"),
@@ -439,7 +446,9 @@ fn format_list(config: &HostsConfig) -> String {
 
 /// Probes and prints one fully resolved host.
 fn show_host(selected: SelectedHost, json: bool) -> Result<(), Error> {
-    let status = ApiClient::new(selected.url.clone()).get_host_status();
+    let status = ApiClient::try_new(selected.url.clone())
+        .map_err(|error| Error::Tls(error.to_string()))?
+        .get_host_status();
     let name = selected.name.unwrap_or_else(|| "default".to_owned());
     let host = status.map_err(|source| Error::Connection {
         name: name.clone(),
@@ -494,10 +503,13 @@ fn selection_for_show_at(
             url: normalize_url(&environment)?,
         });
     }
-    Ok(selected_at(path, global_host)?.unwrap_or(SelectedHost {
-        name: None,
-        url: crate::api_client::DEFAULT_API_BASE.to_owned(),
-    }))
+    match selected_at(path, global_host)? {
+        Some(host) => Ok(host),
+        None => Ok(SelectedHost {
+            name: None,
+            url: crate::api_client::default_api_base()?,
+        }),
+    }
 }
 
 /// Resolves `host show` without requiring a config directory for direct endpoints.
@@ -527,7 +539,7 @@ fn selection_for_show(
         Ok(path) => selection_for_show_at(&path, None, None, global_host),
         Err(Error::NoHomeDirectory) if global_host.is_none() => Ok(SelectedHost {
             name: None,
-            url: crate::api_client::DEFAULT_API_BASE.to_owned(),
+            url: crate::api_client::default_api_base()?,
         }),
         Err(error) => Err(error),
     }
@@ -613,7 +625,7 @@ mod tests {
     #[test]
     fn config_path_uses_the_requested_cross_platform_home() {
         let unix = config_path_from(None, Some("/home/alice".into()), None, false).unwrap();
-        assert_eq!(unix, Path::new("/home/alice/firecrab/config.toml"));
+        assert_eq!(unix, Path::new("/home/alice/.firecrab/config.toml"));
 
         let windows = config_path_from(
             None,
@@ -622,7 +634,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(windows, Path::new(r"C:\Users\alice/firecrab/config.toml"));
+        assert_eq!(windows, Path::new(r"C:\Users\alice/.firecrab/config.toml"));
     }
 
     #[test]

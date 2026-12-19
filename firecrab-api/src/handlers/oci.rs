@@ -1,4 +1,4 @@
-//! OCI inspect and import (`public-docs/oci.md`).
+//! OCI inspect and import (`public-docs/guides/oci.md`).
 //!
 //! `GET /api/oci/inspect` is metadata-only: it resolves a reference to the
 //! manifest this host would pull so a wrong-architecture image is caught
@@ -41,7 +41,7 @@ pub async fn inspect_oci_image(
         .alias;
 
     let insecure = is_loopback_registry(&reference.registry);
-    let credential = stored_credential(&state, request_id).await;
+    let credential = stored_credential_for(&state, &reference.registry, request_id).await?;
     let resolved = resolve(&reference, Architecture::HOST, insecure, credential)
         .await
         .map_err(|error| {
@@ -85,6 +85,7 @@ pub async fn start_oci_import(
         Err(error) => return Err(validation_reference(error.to_string(), request_id.0)),
     };
 
+    let credential = stored_credential_for(&state, &reference.registry, request_id).await?;
     let response = match state.oci_imports.begin_with(&named.alias, "import started") {
         Ok(snapshot) => snapshot,
         Err("running") => {
@@ -97,7 +98,6 @@ pub async fn start_oci_import(
         Err(_) => return Err(AppError::internal(request_id.0)),
     };
 
-    let credential = stored_credential(&state, request_id).await;
     let tracker = state.oci_imports.clone();
     let templates = (*state.templates).clone();
     let alias = named.alias.clone();
@@ -113,7 +113,10 @@ pub async fn start_oci_import(
 /// A read failure is logged and answered as "no login": an anonymous pull is
 /// still worth attempting, so a broken credential row never makes every
 /// public image unreachable.
-async fn stored_credential(state: &AppState, request_id: RequestId) -> Option<RegistryCredential> {
+pub(crate) async fn stored_credential(
+    state: &AppState,
+    request_id: RequestId,
+) -> Option<RegistryCredential> {
     let store = state.store.clone();
     match tokio::task::spawn_blocking(move || store.docker_hub_credential()).await {
         Ok(Ok(stored)) => stored.map(RegistryCredential::from),
@@ -127,6 +130,32 @@ async fn stored_credential(state: &AppState, request_id: RequestId) -> Option<Re
         }
         Err(_) => None,
     }
+}
+
+/// Resolve the credential for this exact registry; preserve Docker Hub compatibility.
+pub(crate) async fn stored_credential_for(
+    state: &AppState,
+    registry: &str,
+    request_id: RequestId,
+) -> Result<Option<RegistryCredential>, AppError> {
+    if crate::oci::is_docker_hub_registry(registry) {
+        return Ok(stored_credential(state, request_id).await);
+    }
+    let registry = registry.to_ascii_lowercase();
+    for auth in super::pipe_auth::saved(state, request_id).await? {
+        if auth.connection().registry.as_deref() == Some(registry.as_str()) {
+            return auth
+                .registry_credential()
+                .await
+                .map(Some)
+                .map_err(|message| super::pipe_auth::auth_error(message, request_id));
+        }
+    }
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || store.registry_credential(&registry))
+        .await
+        .map_err(|_| AppError::internal(request_id.0))?
+        .map_err(|_| AppError::internal(request_id.0))
 }
 
 /// `GET /api/oci/import/{alias}` — latest import snapshot, including idle.
@@ -211,7 +240,7 @@ mod tests {
             }]
         }))
         .expect("serialize image manifest fixture");
-        let selected_digest = format!("sha256:{:x}", Sha256::digest(&image_manifest));
+        let selected_digest = format!("sha256:{}", hex::encode(Sha256::digest(&image_manifest)));
         let image_manifest_size = image_manifest.len();
         let image_manifest_route = format!("/v2/team/app/manifests/{selected_digest}");
 
@@ -436,7 +465,9 @@ mod tests {
         .expect("job accepted");
 
         let mut snapshot = state.oci_imports.snapshot(&started.alias);
-        for _ in 0..80 {
+        // Connection retries include 3s + 6s backoff. The accepted job must
+        // still reach Failed and remove its scratch within a bounded wait.
+        for _ in 0..300 {
             if snapshot.status == ImageInstallStatus::Failed {
                 break;
             }

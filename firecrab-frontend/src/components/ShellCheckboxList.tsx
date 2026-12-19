@@ -40,7 +40,11 @@ export default function ShellCheckboxList({
 
   const toggle = (shellId: string, checked: boolean) => {
     if (checked) {
-      if (selectedIds.includes(shellId) || selectedIds.length >= MAX_SHELLS_PER_VM) return;
+      if (
+        selectedIds.includes(shellId) ||
+        selectedIds.length >= MAX_SHELLS_PER_VM
+      )
+        return;
       onChange([...selectedIds, shellId]);
       return;
     }
@@ -68,10 +72,15 @@ export default function ShellCheckboxList({
                 disabled={disabled || blockNew}
                 onChange={(event) => toggle(shell.id, event.target.checked)}
               />
-              <span className="shell-check-name" title={shell.description ?? shell.name}>
+              <span
+                className="shell-check-name"
+                title={shell.description ?? shell.name}
+              >
                 {shell.name}
               </span>
-              <span className="shell-check-meta mono">v{shell.latestVersion}</span>
+              <span className="shell-check-meta mono">
+                v{shell.latestVersion}
+              </span>
             </label>
           </li>
         );

@@ -1,0 +1,324 @@
+/* CODE → VS Code: read-only links to AI Sandbox project editors.
+   Sizes follow readability.css: rows 17-18px, secondary text 15-16px. */
+.code-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.code-lead {
+  margin: 0;
+  max-width: 65ch;
+  color: var(--text-2);
+  font-size: 16px;
+}
+.code-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.code-search {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: 8px;
+  max-width: 440px;
+  height: var(--control-height);
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-3);
+}
+.code-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.code-search svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+.code-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 17px;
+}
+.code-count,
+.code-footnote {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-project {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+.code-project-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 14px;
+  padding: 14px 16px;
+}
+.code-project-head > .btn {
+  margin-left: auto;
+}
+.code-project-id {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.code-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-repo strong {
+  font: 500 17px var(--mono);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.code-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font: 14px var(--mono);
+}
+.code-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.code-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 15px;
+}
+.code-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.code-meta svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.code-meta code {
+  color: var(--text-2);
+  font: 14px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.code-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--gray-soft);
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.code-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.code-pill:is(.ready, .done) {
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+.code-pill:is(.preparing, .blocked) {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+.code-pill.working {
+  background: var(--indigo-soft);
+  color: var(--indigo-ink);
+}
+.code-pill:is(.failed, .interrupted, .disconnected) {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+
+.code-agents {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border-soft);
+  list-style: none;
+}
+.code-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  font-size: 17px;
+}
+.code-agent + .code-agent {
+  border-top: 1px solid var(--border-soft);
+}
+.code-agent-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.code-agent-name .am-agent-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+}
+.code-agent-name .am-agent-brand > :is(svg, img) {
+  width: 20px;
+  height: 20px;
+}
+.code-agent-name b {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.code-agent-name span:last-child {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-agent .btn[aria-disabled="true"] {
+  color: var(--text-4);
+  box-shadow: none;
+  pointer-events: none;
+}
+.code-hint {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-3);
+  font-size: 16px;
+}
+
+.code-empty,
+.code-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 64px 20px;
+  text-align: center;
+}
+.code-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  color: var(--text-3);
+}
+.code-empty-icon svg {
+  width: 24px;
+  height: 24px;
+}
+.code-empty h2,
+.code-notice h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.code-empty p,
+.code-notice p {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 16px;
+}
+.code-empty .btn {
+  margin-top: 8px;
+}
+.code-notice code,
+.code-commands code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--gray-soft);
+  color: var(--text);
+  font: 15px var(--mono);
+  overflow-wrap: anywhere;
+}
+.code-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 620px);
+  margin: 10px 0 0;
+  text-align: left;
+}
+.code-commands > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.code-commands dt {
+  color: var(--text-3);
+  font-size: 15px;
+}
+.code-commands dd {
+  margin: 0;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .code-agent {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .code-agent > .btn {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .code-project-head > .btn {
+    margin-left: 0;
+  }
+  .code-commands > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}

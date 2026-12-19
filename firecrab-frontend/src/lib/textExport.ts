@@ -65,7 +65,11 @@ export function sanitizeFilenamePart(value: string): string {
 }
 
 /** `firecrab-<kind>-<name>-YYYYMMDD-HHMMSS.txt` */
-export function logDownloadFilename(kind: string, nameOrId: string, at = new Date()): string {
+export function logDownloadFilename(
+  kind: string,
+  nameOrId: string,
+  at = new Date(),
+): string {
   const pad = (n: number, w = 2) => String(n).padStart(w, "0");
   const stamp =
     `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}` +
