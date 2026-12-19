@@ -173,6 +173,12 @@ host "test -S '$RUNTIME/shim.sock' && test -f '$RUNTIME/console.log'" || fail R1
 [ "$(host "ps -o ppid= -p $SHIM" | tr -d ' ')" = 1 ] || fail R1 "shim $SHIM is not a child of PID 1"
 api_user=$(host "systemctl show -p User --value firecrab-api")
 [ "$(host "ps -o user= -p $SHIM" | tr -d ' ')" = "${api_user:-root}" ] || fail R1 "shim does not run as ${api_user:-root}"
+api_uid=$(host "id -u ${api_user:-root}")
+check_tap_owner() {
+    [ "$(host "cat /sys/class/net/$TAP/owner")" = "$api_uid" ] \
+        || fail "$1" "TAP $TAP is not owned by runtime uid $api_uid"
+}
+check_tap_owner R1
 RAM=${FIRECRAB_QA_RAM:-512}
 ALLOWANCE=$((RAM / 8))
 [ "$ALLOWANCE" -ge 256 ] || ALLOWANCE=256
@@ -196,6 +202,7 @@ start_vm
 curl -fsS -o /dev/null --max-time 120 -X POST "$API/api/vms/$VM/stop"
 start_vm
 [ "$(settled_state)" = running ] || fail R3 "VM is $(vm_state) after a stop and an immediate start, expected running"
+check_tap_owner R3
 SHIM=$(shim_pid)
 VMM=$(vmm_pid)
 pass "R3 a start right after a stop reached running"
@@ -248,6 +255,7 @@ check_recovered() {
     curl -fsS "$API/api/vms/$VM" | python3 -c 'import json,sys; assert json.load(sys.stdin)["reconciliation"]["outcome"] == "reconnected"' \
         || fail "$id" "network recovery did not report success"
     host "ip -o link show $TAP | grep -q 'master $BRIDGE'" || fail "$id" "TAP attachment is wrong"
+    check_tap_owner "$id"
     host "ip -o addr show dev $BRIDGE | grep -q '$GATEWAY/$PREFIX'" || fail "$id" "gateway prefix is wrong"
     host "nft list chain inet firecrab vm_${SIMPLE}_dnat_out | grep -q '$IPV4:80'" || fail "$id" "DNAT policy is absent"
     host "nft list map inet firecrab vm_egress | grep -q '$IPV4'" || fail "$id" "egress dispatch is absent"

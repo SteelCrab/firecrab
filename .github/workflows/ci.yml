@@ -135,6 +135,18 @@ jobs:
           # Fork/exec tests can temporarily inherit another test's TCP listener.
           # Keep helper port-release assertions isolated from those processes.
           cargo test -p firecrab-helper --locked -- --test-threads=1
+          # Exercise the persistent TAP in a disposable network namespace.
+          helper_test=$(cargo test -p firecrab-helper --locked --no-run --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "firecrab-helper" and .executable) | .executable')
+          tap_test=tap::tests::persistent_tap_sets_owner_and_rejects_exclusive_collision
+          "$helper_test" --ignored --list --exact "$tap_test" | grep -Fx "$tap_test: test"
+          (
+            namespace="tap-test-$$"
+            sudo ip netns add "$namespace"
+            trap 'sudo ip netns del "$namespace"' EXIT
+            sudo --preserve-env=LLVM_PROFILE_FILE ip netns exec "$namespace" "$helper_test" \
+              --ignored --exact "$tap_test"
+          )
           # The guest contract creates real users. Run only this test binary in
           # an isolated disposable root container; retain its instrumented profile.
           api_test_binary=$(cargo test -p firecrab-api --bin firecrab-api --no-run --message-format=json | python3 -c 'import json,sys; entries=[json.loads(line) for line in sys.stdin]; print(next(item["executable"] for item in entries if item.get("reason") == "compiler-artifact" and item.get("profile", {}).get("test") and item.get("target", {}).get("name") == "firecrab-api" and item.get("executable")))')
