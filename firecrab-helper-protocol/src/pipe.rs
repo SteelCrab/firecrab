@@ -321,7 +321,7 @@ impl Config {
             )),
         }
         .expect("serializable pipe routes");
-        format!("{:x}", Sha256::digest(bytes))
+        hex::encode(Sha256::digest(bytes))
     }
 
     /// Standalone config: never includes or edits the host's nginx.conf.

@@ -91,7 +91,7 @@ fn dependency_revision(frontend: &Path) -> Result<String, Error> {
         revision.update(fs::read(frontend.join(name))?);
         revision.update([0]);
     }
-    Ok(format!("{:x}", revision.finalize()))
+    Ok(hex::encode(revision.finalize()))
 }
 
 /// Prepare Node and locked frontend dependencies before changing the guest deployment.

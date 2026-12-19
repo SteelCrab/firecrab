@@ -87,7 +87,7 @@ pub fn start(home: &Path) -> Result<(), Error> {
     let mut revision = sha2::Sha256::new();
     revision.update(fs::read(std::env::current_exe()?)?);
     revision.update(serde_json::to_vec(&runtime).map_err(|e| Error::Native(e.to_string()))?);
-    let revision = format!("{:x}", revision.finalize());
+    let revision = hex::encode(revision.finalize());
     let revision_changed = fs::read_to_string(home.join("runtime/controller-revision"))
         .ok()
         .as_deref()

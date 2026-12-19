@@ -512,7 +512,7 @@ async fn foreign_architecture_oci_import_fails_before_creating_a_network_or_vm()
         }]
     }))
     .unwrap();
-    let digest = format!("sha256:{:x}", sha2::Sha256::digest(&manifest));
+    let digest = format!("sha256:{}", hex::encode(sha2::Sha256::digest(&manifest)));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let source = format!("{}/ubuntu@{digest}", listener.local_addr().unwrap());
     let router = axum::Router::new().route(

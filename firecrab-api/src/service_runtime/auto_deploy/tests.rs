@@ -372,7 +372,10 @@ async fn registry_metadata_verifies_authenticated_manifest_and_bounds_version_di
         assert_eq!(selected.0, "v1");
         assert_eq!(selected.1, {
             use sha2::Digest;
-            format!("sha256:{:x}", sha2::Sha256::digest(&registry.manifest))
+            format!(
+                "sha256:{}",
+                hex::encode(sha2::Sha256::digest(&registry.manifest))
+            )
         });
         // Both authenticated tag pages contain only non-semver names; never silently select latest.
         assert!(

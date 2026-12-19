@@ -51,7 +51,7 @@ fn artifact_export_is_binary_exact_atomic_and_never_overwrites_an_existing_file(
     let artifact = Uuid::new_v4();
     let bytes = b"owned\0binary\n";
     let sentinel = b"existing\0\xffsentinel\n";
-    let metadata = json!({"id":artifact,"taskId":id,"attemptId":attempt,"path":"result.bin","size":bytes.len(),"sha256":format!("{:x}",Sha256::digest(bytes))});
+    let metadata = json!({"id":artifact,"taskId":id,"attemptId":attempt,"path":"result.bin","size":bytes.len(),"sha256":hex::encode(Sha256::digest(bytes))});
     let row = task(id, attempt, json!([metadata]), "result");
     let directory = tempfile::tempdir().unwrap();
     let output = directory.path().join("result.bin");
@@ -114,7 +114,7 @@ fn artifact_export_rejects_foreign_attempt_oversize_and_corrupt_bytes_without_cr
         "corrupt",
         "short",
     ] {
-        let mut metadata = json!({"id":artifact,"taskId":id,"attemptId":attempt,"path":"result.bin","size":bytes.len(),"sha256":format!("{:x}",Sha256::digest(bytes))});
+        let mut metadata = json!({"id":artifact,"taskId":id,"attemptId":attempt,"path":"result.bin","size":bytes.len(),"sha256":hex::encode(Sha256::digest(bytes))});
         let (response_task, response_attempt) = if case == "wrong-response-task" {
             let task = Uuid::new_v4();
             let attempt = Uuid::new_v4();

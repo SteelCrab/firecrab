@@ -229,7 +229,7 @@ pub(crate) fn artifact_bytes(
         &format!("/api/ai-sandbox/tasks/{requested_task}/artifacts/{artifact}"),
         limit,
     )?;
-    if bytes.len() != metadata.size || format!("{:x}", Sha256::digest(&bytes)) != metadata.sha256 {
+    if bytes.len() != metadata.size || hex::encode(Sha256::digest(&bytes)) != metadata.sha256 {
         return Err("Artifact size or SHA-256 did not match the retained result".into());
     }
     Ok((metadata, bytes))

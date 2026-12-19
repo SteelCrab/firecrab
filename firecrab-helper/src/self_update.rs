@@ -119,7 +119,7 @@ fn hash_reader<R: Read>(reader: &mut R) -> std::io::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// Every path this update replaces, in swap order: `$LIBDIR` first, then the

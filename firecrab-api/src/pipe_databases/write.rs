@@ -859,7 +859,7 @@ pub async fn mutate(
     let audit = format!("{}.audit", quote(engine, &internal_schema(id)));
     let encoded =
         serde_json::to_vec(request).map_err(|_| Error::Invalid("Cannot encode the change"))?;
-    let hash = format!("{:x}", Sha256::digest(encoded));
+    let hash = hex::encode(Sha256::digest(encoded));
     let request_id = request.request_id.to_string();
     let receipt = Receipt {
         request_id: request.request_id,

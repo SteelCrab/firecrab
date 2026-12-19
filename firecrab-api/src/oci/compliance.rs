@@ -519,7 +519,7 @@ fn make_spdx(
 
 fn stable_package_id(package: &PackageRecord) -> String {
     let seed = format!("{}\0{}\0{}", package.name, package.version, package.arch);
-    let digest = format!("{:x}", Sha256::digest(seed.as_bytes()));
+    let digest = hex::encode(Sha256::digest(seed.as_bytes()));
     let clean: String = package
         .name
         .chars()
@@ -552,7 +552,7 @@ fn package_fingerprint(packages: &[PackageRecord]) -> String {
         digest.update(package.source.as_bytes());
         digest.update([0xff]);
     }
-    format!("{:x}", digest.finalize())
+    hex::encode(digest.finalize())
 }
 
 fn rfc3339_now() -> String {

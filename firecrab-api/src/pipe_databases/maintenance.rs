@@ -118,13 +118,10 @@ pub(crate) fn target_hash(record: &DatabaseRecord) -> Result<String, Error> {
         .settings(record.id)
         .map_err(Error::Invalid)?
         .summary;
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(s.engine, s.host, s.port, s.database))
-                .map_err(|_| Error::Invalid("Invalid database target"))?
-        )
-    ))
+    Ok(hex::encode(Sha256::digest(
+        serde_json::to_vec(&(s.engine, s.host, s.port, s.database))
+            .map_err(|_| Error::Invalid("Invalid database target"))?,
+    )))
 }
 /// Save private job progress and recovery state.
 fn persist(state: &AppState, job: &Job) -> Result<(), Error> {
@@ -346,7 +343,7 @@ async fn digest(path: &Path) -> Result<(String, u64), Error> {
     if bytes == 0 {
         return Err(Error::Invalid("The backup is empty"));
     }
-    Ok((format!("{:x}", hash.finalize()), bytes))
+    Ok((hex::encode(hash.finalize()), bytes))
 }
 
 /// Stream a bounded native backup into a private, synchronized file.
@@ -687,7 +684,7 @@ pub async fn apply_migration(record: &DatabaseRecord, job: &Job) -> Result<(), E
     validate_version(version)?;
     let statements =
         migration_statements(settings.summary.engine, &settings.summary.database, sql)?;
-    let hash = format!("{:x}", Sha256::digest(sql.as_bytes()));
+    let hash = hex::encode(Sha256::digest(sql.as_bytes()));
     let mut c = DatabaseConnection::connect_write(&record.input, &settings).await?;
     write::initialize(&mut c, record.id).await?;
     let ledger = format!(
