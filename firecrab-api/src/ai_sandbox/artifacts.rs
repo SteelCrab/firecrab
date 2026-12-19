@@ -61,7 +61,7 @@ pub fn retain(
             "Artifact contains provider credentials and cannot be exported",
         ));
     }
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = hex::encode(Sha256::digest(&bytes));
     if let Some(artifact) = saved
         .task
         .artifacts
@@ -117,7 +117,7 @@ pub fn read(saved: &SavedTask, id: Uuid) -> io::Result<Vec<u8>> {
         .as_ref()
         .ok_or_else(|| io::Error::other("Artifact workspace is unavailable"))?;
     let bytes = files::Root::open(&attempt.join("artifacts"))?.read(&id.to_string())?;
-    if bytes.len() != artifact.size || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
+    if bytes.len() != artifact.size || hex::encode(Sha256::digest(&bytes)) != artifact.sha256 {
         return Err(io::Error::other(
             "Artifact export is missing or changed; cleanup is blocked",
         ));

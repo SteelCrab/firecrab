@@ -75,6 +75,34 @@ The helper allows DHCP, DNS, and forwarding on each bridge in the enforcing host
 It supports UFW, firewalld's trusted zone, iptables/ip6tables, and supported nftables host chains.
 A later host drop rule can still block traffic; inspect the active firewall when diagnosis requires it.
 
+### Custom host firewall policies (IPv4)
+
+An independent nftables base chain with a default-drop policy can reject
+traffic even when another chain has accepted it. Inspect all enforcing host
+input chains, not just the Firecrab table.
+
+If your custom policy blocks an isolated MicroNetwork, identify its bridge,
+subnet, and gateway from the network details and host interface state.
+Review the following narrowly scoped host-input allowances:
+
+- DHCP: UDP source port 68 to destination port 67, arriving on that bridge
+  from the guest subnet or the initial unspecified address (0.0.0.0),
+  destined for the gateway or limited broadcast (255.255.255.255).
+- Private DNS: TCP and UDP destination port 53, arriving on that bridge
+  from the guest subnet and destined for that network's gateway.
+
+Adapt the rules to the host's existing firewall management and ordering.
+Do not add broad interface trust, enable forwarding or internet access,
+expose DNS on public interfaces, or edit Firecrab-owned rules manually.
+These are IPv4 requirements; review IPv6 separately if enabled.
+
+To diagnose, inspect the complete active ruleset with
+`sudo nft list ruleset`, check counters on the relevant input chains,
+and confirm that the resolver is serving the intended bridge.
+Observe the DHCP DISCOVER/OFFER/REQUEST/ACK exchange and then check
+guest-side address configuration, gateway reachability, and private DNS.
+A DHCP ACK observed on the host does not prove guest network readiness.
+
 ## IPv6
 
 Choose IPv6 when creating the network.

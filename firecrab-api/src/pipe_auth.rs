@@ -1,7 +1,7 @@
 //! Provider credentials are shared by Pipe services. Only connection metadata is public.
 use crate::oci::RegistryCredential;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use reqwest::{
     Client, Response,
     header::{HeaderMap, HeaderValue},
@@ -501,14 +501,14 @@ fn ecr_headers(
         .collect();
     let signed_headers = values.keys().copied().collect::<Vec<_>>().join(";");
     let canonical = format!(
-        "POST\n/\n\n{canonical_headers}\n{signed_headers}\n{:x}",
-        Sha256::digest(body.as_bytes())
+        "POST\n/\n\n{canonical_headers}\n{signed_headers}\n{}",
+        hex::encode(Sha256::digest(body.as_bytes()))
     );
     let date = &timestamp[..8];
     let scope = format!("{date}/{}/ecr/aws4_request", credentials.region);
     let to_sign = format!(
-        "AWS4-HMAC-SHA256\n{timestamp}\n{scope}\n{:x}",
-        Sha256::digest(canonical.as_bytes())
+        "AWS4-HMAC-SHA256\n{timestamp}\n{scope}\n{}",
+        hex::encode(Sha256::digest(canonical.as_bytes()))
     );
     let mut key = format!("AWS4{}", credentials.secret_access_key).into_bytes();
     for value in [date, &credentials.region, "ecr", "aws4_request", &to_sign] {

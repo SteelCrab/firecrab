@@ -182,11 +182,7 @@ fn private_dev_failures_never_recommend_primary_service_commands() {
         &checkout,
     ))
     .unwrap();
-    let id = format!(
-        "{:x}",
-        Sha256::digest(git_dir.as_os_str().as_encoded_bytes())
-    )[..16]
-        .to_owned();
+    let id = hex::encode(Sha256::digest(git_dir.as_os_str().as_encoded_bytes()))[..16].to_owned();
     let primary_home = root.join("micromanager");
     let instance_root = root.join("dev-instances").join(&id);
     let private_home = instance_root.join("micromanager");

@@ -141,8 +141,7 @@ pub struct ApplyStatus {
 
 /// Canonical desired identity used only for exact operation-ID retries.
 pub fn desired_hash(stack: &Stack) -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(stack).expect("stack is JSON"))
-    )
+    hex::encode(Sha256::digest(
+        serde_json::to_vec(stack).expect("stack is JSON"),
+    ))
 }

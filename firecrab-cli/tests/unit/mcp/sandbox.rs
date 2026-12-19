@@ -413,7 +413,7 @@ fn artifact_mcp_checks_attempt_size_digest_and_stream_bound_before_returning_byt
     let attempt = Uuid::new_v4();
     let artifact = Uuid::new_v4();
     let payload = b"retained\0artifact\n";
-    let metadata = json!({"id":artifact,"taskId":id,"attemptId":attempt,"path":"proof.bin","size":payload.len(),"sha256":format!("{:x}",Sha256::digest(payload))});
+    let metadata = json!({"id":artifact,"taskId":id,"attemptId":attempt,"path":"proof.bin","size":payload.len(),"sha256":hex::encode(Sha256::digest(payload))});
     for case in [
         "valid",
         "foreign-attempt",

@@ -121,9 +121,10 @@ pub fn install(home: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let bytes = fs::read(&exe).map_err(|e| e.to_string())?;
     use sha2::Digest;
-    let staged = home
-        .join("runtime")
-        .join(format!("controller-{:x}", sha2::Sha256::digest(&bytes)));
+    let staged = home.join("runtime").join(format!(
+        "controller-{}",
+        hex::encode(sha2::Sha256::digest(&bytes))
+    ));
     if !staged.exists() {
         fs::copy(&exe, &staged).map_err(|e| e.to_string())?;
     }

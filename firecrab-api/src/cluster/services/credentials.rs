@@ -18,10 +18,7 @@ pub(super) struct WorkerRequest {
 fn snapshot_key(
     references: &BTreeMap<String, ClusterServiceCredential>,
 ) -> Result<String, ClusterError> {
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(references)?)
-    ))
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(references)?)))
 }
 
 /// External state must use a remote service, never a guest path or loopback endpoint.

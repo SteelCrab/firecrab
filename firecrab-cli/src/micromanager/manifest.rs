@@ -182,7 +182,7 @@ impl Manifest {
         // Editing connection policy must never invalidate a provisioned OS.
         let mut releases = self.clone();
         releases.runtime = None;
-        Ok(format!("{:x}", Sha256::digest(toml::to_string(&releases)?)))
+        Ok(hex::encode(Sha256::digest(toml::to_string(&releases)?)))
     }
 
     pub fn matches_marker(&self, marker: &str) -> Result<bool, Error> {
@@ -437,7 +437,7 @@ mod tests {
         let mut legacy = Manifest::bundled().unwrap();
         assert_eq!(legacy.runtime, Some(Runtime::default()));
         legacy.runtime = None;
-        let original = format!("{:x}", Sha256::digest(toml::to_string(&legacy).unwrap()));
+        let original = hex::encode(Sha256::digest(toml::to_string(&legacy).unwrap()));
         let parsed = Manifest::parse(&toml::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(parsed.fingerprint().unwrap(), original);
         let with_defaults = Manifest {

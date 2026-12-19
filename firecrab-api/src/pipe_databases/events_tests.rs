@@ -32,7 +32,7 @@ async fn receive(State(state): State<Receiver>, headers: HeaderMap, body: Bytes)
     signature.update(&body);
     assert_eq!(
         headers["x-firecrab-signature"],
-        format!("sha256={:x}", signature.finalize().into_bytes())
+        format!("sha256={}", hex::encode(signature.finalize().into_bytes()))
     );
     let event: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let id = event["id"].as_str().unwrap().to_owned();
