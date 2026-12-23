@@ -6,6 +6,10 @@ pub const GUEST_SSHD_SERVICE: &str = "/etc/firecrab/services.d/sshd";
 /// Drop-in loaded by OpenSSH 8+; the service also passes `-o` flags.
 pub const GUEST_SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/50-firecrab.conf";
 
+/// The operator's public key for logins as any guest user. Users can read this
+/// folder, so no private key may ever go there.
+pub const GUEST_SHARED_AUTHORIZED_KEYS: &str = "/etc/firecrab/ssh/authorized_keys";
+
 /// Guest `services.d/sshd` body. Host keys are already on disk; `-A` fills
 /// any extra types. Distroless images without a binary exit 0.
 ///
@@ -33,6 +37,9 @@ done
 $BB chown 0:0 /root /root/.ssh /root/.ssh/authorized_keys 2>/dev/null
 $BB chmod 700 /root/.ssh
 $BB chmod 600 /root/.ssh/authorized_keys 2>/dev/null
+# For the shared key, sshd checks every folder above it too.
+$BB chown 0:0 /etc/firecrab /etc/firecrab/ssh /etc/firecrab/ssh/authorized_keys 2>/dev/null
+$BB chmod go-w /etc/firecrab /etc/firecrab/ssh /etc/firecrab/ssh/authorized_keys 2>/dev/null
 /usr/bin/ssh-keygen -A >/dev/null 2>&1
 # Keep authentication records out of the interactive serial console.
 previous_umask=$(umask)
@@ -52,17 +59,22 @@ exec /usr/sbin/sshd -D -E "$log_file" \
   -o PermitRootLogin=prohibit-password \
   -o PasswordAuthentication=no \
   -o PubkeyAuthentication=yes \
-  -o AuthorizedKeysFile=/root/.ssh/authorized_keys
+  -o 'AuthorizedKeysFile=/etc/firecrab/ssh/authorized_keys /root/.ssh/authorized_keys' \
+  -o 'Subsystem=sftp internal-sftp' \
+  -o AcceptEnv=COLORTERM
 "#
     .to_owned()
 }
 
-/// sshd_config.d contents matching the `-o` flags.
+/// sshd_config.d contents matching the `-o` flags, except `Subsystem`: the
+/// default sshd of a catalog disk reads this file beside its own settings, and
+/// an older one may refuse to start when `Subsystem` appears twice.
 pub fn sshd_dropin() -> &'static [u8] {
     b"PermitRootLogin prohibit-password\n\
 PasswordAuthentication no\n\
 PubkeyAuthentication yes\n\
-AuthorizedKeysFile /root/.ssh/authorized_keys\n"
+AuthorizedKeysFile /etc/firecrab/ssh/authorized_keys /root/.ssh/authorized_keys\n\
+AcceptEnv COLORTERM\n"
 }
 
 #[cfg(test)]
@@ -140,6 +152,7 @@ mod tests {
             "/var/lib/empty",
             "/var/empty",
             "/var/log/firecrab",
+            "/etc/firecrab",
             "/dev/console",
         ]
         .into_iter()
@@ -180,5 +193,70 @@ mod tests {
             0o700
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sshd_gets_each_option_as_one_argument() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        let directory = tempfile::tempdir().unwrap();
+        let executable = |name: &str, body: &str| {
+            let path = directory.path().join(name);
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        // The key paths stay real because they are what is tested, so this
+        // busybox must do nothing: CI runs as root and has a real /root/.ssh.
+        let nothing = executable("nothing", "#!/bin/sh\nexit 0\n");
+        let daemon = executable("sshd", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
+        let script = sshd_service_script()
+            .replace("/etc/firecrab/busybox", &nothing)
+            .replace("/usr/bin/ssh-keygen", &nothing)
+            .replace("/usr/sbin/sshd", &daemon);
+
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let argv: Vec<_> = stdout.lines().collect();
+        assert!(
+            argv.contains(
+                &"AuthorizedKeysFile=/etc/firecrab/ssh/authorized_keys /root/.ssh/authorized_keys"
+            ),
+            "{argv:?}"
+        );
+        assert!(
+            argv.contains(&"Subsystem=sftp internal-sftp") && argv.contains(&"AcceptEnv=COLORTERM"),
+            "{argv:?}"
+        );
+    }
+
+    #[test]
+    fn the_dropin_keeps_passwords_off_and_defines_no_subsystem() {
+        let text = std::str::from_utf8(sshd_dropin()).unwrap();
+        assert!(text.contains("PasswordAuthentication no") && !text.contains("Subsystem"));
+        assert!(
+            text.contains(
+                "AuthorizedKeysFile /etc/firecrab/ssh/authorized_keys /root/.ssh/authorized_keys\n"
+            ) && text.contains("AcceptEnv COLORTERM\n"),
+            "{text}"
+        );
+    }
+
+    /// StrictModes also checks the folders above the shared key.
+    #[test]
+    fn the_shared_key_and_its_folders_belong_to_root_before_sshd_starts() {
+        let script = sshd_service_script();
+        let start = script.find("exec /usr/sbin/sshd").unwrap();
+        for repair in ["chown 0:0", "chmod go-w"] {
+            let line = format!(
+                "$BB {repair} /etc/firecrab /etc/firecrab/ssh {GUEST_SHARED_AUTHORIZED_KEYS} 2>/dev/null\n"
+            );
+            assert!(script.find(&line).is_some_and(|at| at < start), "{script}");
+        }
     }
 }

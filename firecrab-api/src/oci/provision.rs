@@ -907,6 +907,11 @@ $BB mkdir -p /dev/pts
 $BB mount -t devpts -o nosuid,noexec devpts /dev/pts 2>/dev/null
 $BB mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run 2>/dev/null
 fi
+# Browsers and databases need shared memory, and not every native init mounts it.
+$BB grep -q ' /dev/shm ' /proc/mounts || {{
+  $BB mkdir -p /dev/shm
+  $BB mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm 2>/dev/null
+}}
 # Official images expect the Linux fd nodes Docker always provides.
 # Bash process substitution (initdb, entrypoints) opens /dev/fd/N.
 [ -e /dev/fd ] || $BB ln -sf /proc/self/fd /dev/fd

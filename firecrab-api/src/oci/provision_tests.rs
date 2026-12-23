@@ -620,6 +620,20 @@ fn the_boot_script_exposes_dev_fd_for_process_substitution() {
     );
 }
 
+/// Not every native init mounts it, so the mount cannot depend on the init.
+#[test]
+fn every_init_gets_shared_memory() {
+    for fallback in [true, false] {
+        let boot = provision::boot_script_for(fallback);
+        let mount = boot
+            .find("mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm")
+            .expect("shared memory is mounted");
+        let early_mounts_end = boot.find("\nfi\n").expect("early mounts");
+        let services = boot.find("for service in").expect("services start");
+        assert!(early_mounts_end < mount && mount < services, "{boot}");
+    }
+}
+
 #[test]
 fn image_services_start_while_optional_package_install_waits() {
     check_image_services_start(false);
