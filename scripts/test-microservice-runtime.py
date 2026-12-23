@@ -31,13 +31,13 @@ def main():
     if args.with_secrets:
         greeting += "_" + uuid.uuid4().hex
 
-    def request(method, path, body=None):
+    def request(method, path, body=None, timeout=15):
         payload = None if body is None else json.dumps(body).encode()
         req = Request(args.api.rstrip("/") + path, data=payload, method=method)
         if payload is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            with urlopen(req, timeout=15) as response:
+            with urlopen(req, timeout=timeout) as response:
                 content = response.read()
                 return json.loads(content) if content else None
         except HTTPError as error:
@@ -119,7 +119,7 @@ def main():
                     "name": secret["name"], "value": "rotated-" + uuid.uuid4().hex, "version": secret["version"],
                 })
                 vm_id = status["instances"][0]["vmId"]
-                request("POST", f"/api/vms/{vm_id}/stop")
+                request("POST", f"/api/vms/{vm_id}/stop", timeout=75)
                 wait_vm(vm_id, "stopped")
                 request("POST", f"/api/vms/{vm_id}/start")
                 wait_vm(vm_id, "running")

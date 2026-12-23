@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use clap::ValueEnum;
 use firecrab_api_types::{
     CreateVmRequest, EgressPolicy, MicroNetworkResponse, PortForward, PortProtocol, VmLogResponse,
-    VmResponse, VmState,
+    VmNetworkWarning, VmResponse, VmShutdownVerdict, VmState, VmStopOutcome,
 };
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::api_client::{ApiClient, ApiError, DEFAULT_REQUEST_TIMEOUT};
+use crate::api_client::{ApiClient, ApiError, DEFAULT_REQUEST_TIMEOUT, VM_STOP_TIMEOUT};
 use crate::vm_console;
 
 /// How often `vm run` rereads a VM that is still starting.
@@ -217,6 +217,9 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
         Command::List { json } => {
             let vms: Vec<VmResponse> = client.get("/api/vms")?;
             print_output(json, &vms, format_list_human(&vms));
+            if !json {
+                eprint!("{}", format_list_warnings(&vms));
+            }
         }
         Command::Create(args) => {
             let json = args.json;
@@ -288,7 +291,12 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
 /// Sends one lifecycle action to the VM that `target` names.
 fn change_state(client: &ApiClient, target: &str, action: &str, json: bool) -> Result<(), Error> {
     let id = resolve_vm_target(client, target)?;
-    let vm: VmResponse = client.post_empty(&format!("/api/vms/{id}/{action}"))?;
+    let path = format!("/api/vms/{id}/{action}");
+    let vm: VmResponse = if action == "stop" {
+        client.post_empty_at_least(&path, VM_STOP_TIMEOUT)?
+    } else {
+        client.post_empty(&path)?
+    };
     print_output(json, &vm, format_vm_human(&vm));
     Ok(())
 }
@@ -504,6 +512,17 @@ fn format_list_human(vms: &[VmResponse]) -> String {
     out
 }
 
+/// One line per notice, kept apart from the table because scripts read that.
+fn format_list_warnings(vms: &[VmResponse]) -> String {
+    let mut out = String::new();
+    for vm in vms {
+        for warning in vm_warnings(vm) {
+            writeln!(out, "warning: {}: {warning}", vm.name).unwrap();
+        }
+    }
+    out
+}
+
 fn format_vm_human(vm: &VmResponse) -> String {
     let mut out = String::new();
     writeln!(out, "VM {}", vm.id).unwrap();
@@ -520,7 +539,25 @@ fn format_vm_human(vm: &VmResponse) -> String {
     writeln!(out, "  ipv4:      {}", vm.ipv4.as_deref().unwrap_or("-")).unwrap();
     writeln!(out, "  egress:    {}", vm.egress_policy).unwrap();
     writeln!(out, "  storage:   {}", vm.storage_root).unwrap();
+    for warning in vm_warnings(vm) {
+        writeln!(out, "  warning:   {warning}").unwrap();
+    }
     out
+}
+
+/// What a person should know about the VM's last stop and latest start.
+fn vm_warnings(vm: &VmResponse) -> Vec<&'static str> {
+    let mut warnings = Vec::new();
+    if vm.last_stop == Some(VmStopOutcome::Forced) {
+        warnings.push("the last stop was forced; files written just before it may be lost");
+    }
+    if vm.previous_shutdown == Some(VmShutdownVerdict::Unclean) {
+        warnings.push("the previous shutdown was not clean; check recently written files");
+    }
+    if vm.network_warning == Some(VmNetworkWarning::DnsUnreachable) {
+        warnings.push("no internet: the VM could not resolve DNS names when it started");
+    }
+    warnings
 }
 
 fn state_name(state: VmState) -> &'static str {
@@ -927,6 +964,23 @@ mod tests {
     }
 
     #[test]
+    fn list_warnings_name_the_vm_and_stay_out_of_the_table() {
+        let mut noticed = sample_vm();
+        noticed.previous_shutdown = Some(VmShutdownVerdict::Unclean);
+        noticed.network_warning = Some(VmNetworkWarning::DnsUnreachable);
+        let mut quiet = sample_vm();
+        quiet.name = "web-2".to_owned();
+
+        assert_eq!(
+            format_list_warnings(&[noticed.clone(), quiet.clone()]),
+            "warning: web-1: the previous shutdown was not clean; check recently written files\n\
+             warning: web-1: no internet: the VM could not resolve DNS names when it started\n"
+        );
+        assert_eq!(format_list_warnings(&[quiet]), "");
+        assert!(!format_list_human(&[noticed]).contains("warning"));
+    }
+
+    #[test]
     fn single_vm_human_includes_core_fields() {
         let text = format_vm_human(&sample_vm());
         assert!(text.contains("VM aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"));
@@ -935,6 +989,44 @@ mod tests {
         assert!(text.contains("resources: 2 vCPU, 1024 MiB RAM, 4 GiB disk"));
         assert!(text.contains("network:   bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"));
         assert!(text.contains("egress:    internet"));
+    }
+
+    #[test]
+    fn single_vm_human_lists_warnings() {
+        let mut vm = sample_vm();
+        vm.last_stop = Some(VmStopOutcome::Forced);
+        vm.previous_shutdown = Some(VmShutdownVerdict::Unclean);
+        vm.network_warning = Some(VmNetworkWarning::DnsUnreachable);
+        let text = format_vm_human(&vm);
+        assert!(text.contains("  warning:   the last stop was forced;"));
+        let warnings: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("warning"))
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                "  warning:   the last stop was forced; files written just before it may be lost",
+                "  warning:   the previous shutdown was not clean; check recently written files",
+                "  warning:   no internet: the VM could not resolve DNS names when it started",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unknown_notice_prints_nothing() {
+        let mut vm = sample_vm();
+        vm.last_stop = Some(VmStopOutcome::Unknown);
+        vm.previous_shutdown = Some(VmShutdownVerdict::Unknown);
+        vm.network_warning = Some(VmNetworkWarning::Unknown);
+        let text = format_vm_human(&vm);
+        assert!(!text.contains("warning"));
+
+        vm.last_stop = Some(VmStopOutcome::Orderly);
+        vm.previous_shutdown = Some(VmShutdownVerdict::Clean);
+        vm.network_warning = None;
+        let text = format_vm_human(&vm);
+        assert!(!text.contains("warning"));
     }
 
     #[test]

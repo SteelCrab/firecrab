@@ -10,6 +10,8 @@ pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const HOST_STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 /// Registry authentication and manifest retries have a 60s API deadline.
 const OCI_INSPECT_TIMEOUT: Duration = Duration::from_secs(65);
+/// An orderly guest shutdown answers late; the API's own deadline for it is 60s.
+pub(crate) const VM_STOP_TIMEOUT: Duration = Duration::from_secs(75);
 
 /// Matches firecrab-api's own default (`bind_addr_or_default` in
 /// firecrab-api/src/server.rs) — the API listens on 127.0.0.1:5523 unless
@@ -238,10 +240,19 @@ impl ApiClient {
     /// Sends a body-less `POST` request to an API path and deserializes any
     /// successful 2xx response body.
     pub fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+        self.post_empty_at_least(path, Duration::ZERO)
+    }
+
+    /// [`Self::post_empty`] for an action that may need `minimum` to answer.
+    pub fn post_empty_at_least<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        minimum: Duration,
+    ) -> Result<T, ApiError> {
         let resp = self
             .client
             .post(self.url(path))
-            .timeout(self.mutation_timeout())
+            .timeout(self.mutation_timeout().max(minimum))
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::decode_json(resp)
@@ -792,6 +803,46 @@ url = "https://prod.example:5523/"
             .get_query("/api/oci/inspect", &[("reference", "alpine:3.21")])
             .unwrap();
         assert_eq!(response.value, "inspected");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn vm_stop_waits_past_the_normal_deadline() {
+        let vm = r#"{
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "web-1", "state": "stopped",
+            "template": "alpine-3.24.1", "templateVersion": "3.24.1", "cpu": 1, "ram": 512, "diskGb": 2,
+            "startupStep": null, "startupTimeline": [], "egressPolicy": "internet", "ipv4": null,
+            "ipv6": null, "mac": null, "hostname": "fc-aaaaaaaaaaaa",
+            "microNetworkId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "storageRoot": "default",
+            "cpuUsagePercent": null, "memoryUsedMib": null, "memoryTotalMib": null,
+            "memoryUsedPercent": null, "usageHistory": []
+        }"#;
+        let (base, requests, server) = serve_once_after(
+            "200 OK",
+            Some("application/json"),
+            vm,
+            DEFAULT_REQUEST_TIMEOUT + Duration::from_secs(1),
+        );
+        // macOS already gives 127.0.0.1 a long deadline; 0.0.0.0 reaches the
+        // same listener without it.
+        #[cfg(target_os = "macos")]
+        let base = base.replace("127.0.0.1", "0.0.0.0");
+
+        crate::vm::run(
+            &ApiClient::new(base),
+            crate::vm::Command::Stop {
+                target: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
+                json: true,
+            },
+        )
+        .unwrap();
+
+        let request = requests.recv().unwrap();
+        assert_eq!(request.method, "POST");
+        assert_eq!(
+            request.path,
+            "/api/vms/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/stop"
+        );
         server.join().unwrap();
     }
 

@@ -25,6 +25,7 @@ import {
   startupStepLabel,
 } from "../startup";
 import { vmSpec } from "../vmFormat";
+import VmNotices from "../VmNotices";
 import VmUsage from "../VmUsage";
 import { DetailProp, DetailSection } from "../../ui/DetailSection";
 import { EditActions, EditButton, EditableProp, FieldError } from "./parts";
@@ -75,6 +76,8 @@ export default function OverviewTab({
           </div>
         </div>
       )}
+
+      <VmNotices vm={vm} />
 
       {vm.reconciliation && (
         <section className="detail-sec vm-api-status" aria-label="API-STATUS">
