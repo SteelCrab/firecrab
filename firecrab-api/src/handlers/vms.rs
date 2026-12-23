@@ -1750,6 +1750,15 @@ pub(super) async fn persist_update(
 
 async fn run_start(state: &AppState, vm: &VmRecord) -> Result<FirecrackerProcess, String> {
     let guest_env = crate::service_runtime::secrets::guest_env(state, vm).await?;
+    let store = state.store.clone();
+    let record = vm.clone();
+    let user_vm = tokio::task::spawn_blocking(move || store.is_user_vm(&record))
+        .await
+        .map_err(|_| "Could not read the VM owner".to_owned())?
+        .map_err(|error| {
+            tracing::error!(vm_id = %vm.id, %error, "failed to read the VM owner");
+            "Could not read the VM owner".to_owned()
+        })?;
     let template = state
         .templates
         .resolve_version(&vm.template, &vm.template_version)
@@ -1795,7 +1804,7 @@ async fn run_start(state: &AppState, vm: &VmRecord) -> Result<FirecrackerProcess
     )
     .await?;
 
-    let result = finish_run_start(state, vm, template, &network, guest_env).await;
+    let result = finish_run_start(state, vm, template, &network, guest_env, user_vm).await;
     if result.is_err() {
         teardown_vm_network(state, vm.id).await;
     }
@@ -1808,6 +1817,7 @@ async fn finish_run_start(
     template: std::sync::Arc<crate::templates::TemplateVersion>,
     network: &VmNetwork,
     mut guest_env: BTreeMap<String, String>,
+    user_vm: bool,
 ) -> Result<FirecrackerProcess, String> {
     // Capture transport-derived values before the template Arc is moved into
     // the blocking disk/configuration task below. `runtime_boot_args` also
@@ -1955,6 +1965,9 @@ async fn finish_run_start(
             &rootfs,
             Some(&network),
         );
+        if user_vm {
+            config.honor_root_flushes();
+        }
         for (id, path) in data_drives {
             config.add_data_drive(id, &path);
         }
@@ -4203,6 +4216,89 @@ while True:
         assert_eq!(stopped.state, VmState::Stopped);
         assert_eq!(db_state(&state, vm.id), Some(VmState::Stopped));
         assert!(!process_alive(pid));
+        assert!(state.processes.lock().unwrap().is_empty());
+    }
+
+    /// Starts `vm` and returns the root drive its Firecracker was given.
+    async fn started_root_drive(state: &AppState, vm: &VmRecord) -> serde_json::Value {
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            axum::extract::Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.state, VmState::Running);
+        let runtime_id = state.vms.lock().unwrap()[&vm.id]
+            .last_runtime_id
+            .expect("start must record its runtime");
+        let config = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id)
+            .runtime(runtime_id)
+            .config;
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+        assert_eq!(json["drives"][0]["is_root_device"], true);
+        json["drives"][0].clone()
+    }
+
+    #[tokio::test]
+    async fn a_user_vm_starts_with_a_writeback_root_drive() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("user", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let drive = started_root_drive(&state, &vm).await;
+
+        assert_eq!(drive["cache_type"], "Writeback");
+    }
+
+    #[tokio::test]
+    async fn a_service_vm_keeps_its_unbuffered_root_drive() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("replica", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        state
+            .store
+            .link_database_service_vm(vm.id, Uuid::new_v4())
+            .unwrap();
+
+        let drive = started_root_drive(&state, &vm).await;
+
+        assert!(drive.get("cache_type").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_vm_owner_fails_the_start() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("unknown-owner", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        // No store function writes a damaged record.
+        rusqlite::Connection::open(root.join("data/firecrab.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO database_managed_rabbitmq VALUES (1,'damaged')",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(
+            run_start(&state, &vm).await.err().as_deref(),
+            Some("Could not read the VM owner")
+        );
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            axum::extract::Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(memory_state(&state, vm.id), Some(VmState::Error));
         assert!(state.processes.lock().unwrap().is_empty());
     }
 

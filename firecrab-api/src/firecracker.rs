@@ -143,7 +143,8 @@ struct Drive {
     is_root_device: bool,
     /// Whether the drive is exposed read-only to the guest.
     is_read_only: bool,
-    /// Data disks honor guest flush requests before reporting completion.
+    /// `Writeback` makes a guest flush reach the host disk before it reports
+    /// completion. Without it Firecracker does not offer flushes to the guest.
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_type: Option<&'static str>,
 }
@@ -230,6 +231,13 @@ impl FirecrackerConfig {
             is_read_only: false,
             cache_type: Some("Writeback"),
         });
+    }
+
+    /// Lets the guest's flushes of its root disk reach the host disk.
+    pub(crate) fn honor_root_flushes(&mut self) {
+        for drive in self.drives.iter_mut().filter(|drive| drive.is_root_device) {
+            drive.cache_type = Some("Writeback");
+        }
     }
 
     /// Saves this boot configuration in the VM's private runtime directory.
@@ -1229,6 +1237,34 @@ mod tests {
             json["vsock"]["uds_path"],
             runtime.vsock_socket.to_str().unwrap()
         );
+    }
+
+    #[test]
+    fn root_flushes_reach_the_host_only_when_asked() {
+        let directory = tempdir().unwrap();
+        let vm = record(1, 512);
+        let runtime = runtime_for(&directory.path().join("vms"), vm.id);
+        let config = || {
+            FirecrackerConfig::for_vm(
+                &vm,
+                Path::new("/images/vmlinux"),
+                None,
+                "console=ttyS0",
+                Path::new("/vm/rootfs.ext4"),
+                None,
+            )
+        };
+        let written = |config: FirecrackerConfig| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(config.write(&runtime).unwrap()).unwrap()).unwrap()
+        };
+
+        let json = written(config());
+        assert!(json["drives"][0].get("cache_type").is_none());
+
+        let mut flushing = config();
+        flushing.honor_root_flushes();
+        let json = written(flushing);
+        assert_eq!(json["drives"][0]["cache_type"], "Writeback");
     }
 
     #[test]
