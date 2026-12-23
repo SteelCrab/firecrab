@@ -128,7 +128,13 @@ async fn block_storage_data_survives_vm_delete_reconnect_and_database_reopen() {
     seed_vm(&state, &b);
     let volume = volume(&state, "database").await;
     let disk = block_storage::disk_path(&state, &volume).unwrap();
-    crate::rootfs::write_into_image(&disk, "/payload", b"persistent application data\n").unwrap();
+    crate::rootfs::write_into_image(
+        &disk,
+        "/payload",
+        b"persistent application data\n",
+        crate::rootfs::GuestMode::Public,
+    )
+    .unwrap();
     let _ = connect(&state, volume.id, a.id, "/data").await.unwrap();
     crate::handlers::vms::delete_vm(State(state.clone()), request(), Path(a.id.to_string()))
         .await

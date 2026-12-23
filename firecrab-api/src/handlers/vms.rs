@@ -1895,7 +1895,7 @@ async fn finish_run_start(
             crate::pipe_databases::bindings::guest_inputs(&store_for_shells, record.id)
                 .map_err(|_| "Could not load private database bindings".to_owned())?;
         rootfs::apply_private_service_inputs(&rootfs, &guest_env, &private_env, &private_files)
-            .map_err(|_| "Could not install private database bindings".to_owned())?;
+            .map_err(|error| format!("Could not install private database bindings: {error}"))?;
         let volumes = store_for_shells
             .vm_block_storages(record.id)
             .map_err(|error| format!("volume attachment load failed: {error}"))?;

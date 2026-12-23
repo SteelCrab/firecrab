@@ -1110,7 +1110,13 @@ mod tests {
             .status()
             .unwrap();
         for (name, content) in files {
-            crate::rootfs::write_into_image(disk_path, &format!("/{name}"), content).unwrap();
+            crate::rootfs::write_into_image(
+                disk_path,
+                &format!("/{name}"),
+                content,
+                crate::rootfs::GuestMode::Public,
+            )
+            .unwrap();
         }
     }
 

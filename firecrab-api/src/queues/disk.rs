@@ -46,8 +46,13 @@ pub(crate) fn prepare_engine_disk(store: &Store, id: Uuid, image: &Path) -> Resu
             ))
         })
         .ok_or("RabbitMQ user is missing from the broker image")?;
-    rootfs::write_into_image(image, COOKIE, cookie(&engine)?.as_bytes())
-        .map_err(|_| "Could not prepare Queue node authentication")?;
+    rootfs::write_into_image(
+        image,
+        COOKIE,
+        cookie(&engine)?.as_bytes(),
+        rootfs::GuestMode::Private,
+    )
+    .map_err(|error| format!("Could not prepare Queue node authentication: {error}"))?;
     for field in [
         "mode 0100400".to_owned(),
         format!("uid {uid}"),

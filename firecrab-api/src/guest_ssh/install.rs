@@ -59,17 +59,39 @@ pub fn install_on_guest(
     // on a working `chown` inside a stripped-down image.
     let _ = crate::rootfs::run_debugfs(rootfs, "set_inode_field /root uid 0");
     let _ = crate::rootfs::run_debugfs(rootfs, "set_inode_field /root gid 0");
-    crate::rootfs::write_into_image(rootfs, "/root/.ssh/authorized_keys", &authorized)?;
-    crate::rootfs::set_guest_file_mode(rootfs, "/root/.ssh/authorized_keys", "0100600");
+    crate::rootfs::write_into_image(
+        rootfs,
+        "/root/.ssh/authorized_keys",
+        &authorized,
+        crate::rootfs::GuestMode::Private,
+    )?;
 
-    crate::rootfs::write_into_image(rootfs, "/etc/ssh/ssh_host_ed25519_key", &host_priv)?;
-    crate::rootfs::write_into_image(rootfs, "/etc/ssh/ssh_host_ed25519_key.pub", &host_pub)?;
-    crate::rootfs::set_guest_file_mode(rootfs, "/etc/ssh/ssh_host_ed25519_key", "0100600");
+    crate::rootfs::write_into_image(
+        rootfs,
+        "/etc/ssh/ssh_host_ed25519_key",
+        &host_priv,
+        crate::rootfs::GuestMode::Private,
+    )?;
+    crate::rootfs::write_into_image(
+        rootfs,
+        "/etc/ssh/ssh_host_ed25519_key.pub",
+        &host_pub,
+        crate::rootfs::GuestMode::Public,
+    )?;
 
-    crate::rootfs::write_into_image(rootfs, GUEST_SSHD_DROPIN, sshd_dropin())?;
+    crate::rootfs::write_into_image(
+        rootfs,
+        GUEST_SSHD_DROPIN,
+        sshd_dropin(),
+        crate::rootfs::GuestMode::Public,
+    )?;
 
-    crate::rootfs::write_into_image(rootfs, GUEST_SSHD_SERVICE, sshd_service_script().as_bytes())?;
-    crate::rootfs::set_guest_file_mode(rootfs, GUEST_SSHD_SERVICE, "0100755");
+    crate::rootfs::write_into_image(
+        rootfs,
+        GUEST_SSHD_SERVICE,
+        sshd_service_script().as_bytes(),
+        crate::rootfs::GuestMode::Executable,
+    )?;
     Ok(())
 }
 
@@ -182,5 +204,27 @@ mod tests {
         assert!(script.contains("exec /usr/sbin/sshd -D"), "{script}");
         let stat = stat(&rootfs, super::super::GUEST_SSHD_SERVICE);
         assert!(stat.contains("Mode:  0755"), "{stat}");
+    }
+
+    /// sshd refuses a host key other users can read, and guest users need
+    /// the public half and the sshd settings.
+    #[test]
+    fn install_on_guest_keeps_only_the_secrets_private() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        guest_image(&rootfs);
+        let paths = artifacts(directory.path());
+
+        install_on_guest(&rootfs, &paths).unwrap();
+
+        for (path, want) in [
+            ("/root/.ssh/authorized_keys", "Mode:  0600"),
+            ("/etc/ssh/ssh_host_ed25519_key", "Mode:  0600"),
+            ("/etc/ssh/ssh_host_ed25519_key.pub", "Mode:  0644"),
+            (GUEST_SSHD_DROPIN, "Mode:  0644"),
+        ] {
+            let stat = stat(&rootfs, path);
+            assert!(stat.contains(want), "{path}: {stat}");
+        }
     }
 }

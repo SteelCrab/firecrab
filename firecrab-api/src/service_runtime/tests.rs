@@ -660,6 +660,7 @@ async fn s3_and_service_secrets_reach_the_guest_together_after_vm_restart() {
         &image,
         "/etc/firecrab/services.d/app",
         b"#!/bin/sh\nexec /bin/true\n",
+        crate::rootfs::GuestMode::Executable,
     )
     .unwrap();
     let template = state.templates.resolve_alias(&alias).unwrap();
