@@ -40,8 +40,8 @@ Both paths publish one network result on the console:
 Only VMs that a user or a stack created may use it, and only on networks without private DNS.
 VMs of databases, services, queues, pools, image builds, clusters, and AI environments still fail without DNS.
 The host decides this itself; creating the file inside a guest has no effect.
-The guest must already have an SSH server; its DNS check then takes only a few seconds.
-An image without one downloads it on its first boot. That boot makes up to 15 DNS tries and fails without DNS.
+The guest must already have OpenSSH (`/usr/sbin/sshd`); its DNS check then takes only a few seconds.
+An image without OpenSSH downloads it on its first boot. That boot makes up to 15 DNS tries and fails without DNS.
 
 The image's app runs after the network result and is never PID 1.
 Before starting services on each boot, Firecrab runs `systemd-tmpfiles` when available
@@ -66,7 +66,7 @@ cat /etc/firecrab/init-system
 A stop runs `/etc/firecrab/shutdown` in the guest over SSH.
 Programs get `TERM`, then up to 3 seconds (5 with systemd) to end, then `KILL`.
 The guest then writes its files to the disk, makes its filesystems read-only, and reboots, which ends Firecracker.
-The stop may take 15 seconds, or 10 during a [host shutdown](../guides/operations.md#host-shutdown).
+The guest gets 15 seconds for this, or 10 during a [host shutdown](../guides/operations.md#host-shutdown).
 
 Firecrab ends the VM by force after that time, and also when the guest cannot answer:
 
