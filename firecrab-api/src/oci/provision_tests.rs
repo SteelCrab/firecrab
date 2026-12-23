@@ -634,10 +634,11 @@ fn every_init_gets_shared_memory() {
     }
 }
 
-/// What the name check of `rc.boot` did in a guest whose every lookup fails.
+/// What the name check of `rc.boot` did in a guest whose lookups fail.
 struct BootWithoutDns {
     console: String,
     lookups: usize,
+    limited: bool,
     sleeps: usize,
     continued: bool,
 }
@@ -645,6 +646,17 @@ struct BootWithoutDns {
 /// `sockets` are the guest's `/proc/net` files, by name. `tcp-later` takes the
 /// place of `tcp` at the fourth sleep, which is after the last lookup.
 fn boot_without_dns(offline_ok: bool, sockets: &[(&str, &str)]) -> BootWithoutDns {
+    boot_with_late_dns(offline_ok, true, 0, sockets)
+}
+
+/// Lookup number `answered` succeeds; 0 is none. `sshd` tells whether `rc.boot`
+/// found an SSH server to start.
+fn boot_with_late_dns(
+    offline_ok: bool,
+    sshd: bool,
+    answered: usize,
+    sockets: &[(&str, &str)],
+) -> BootWithoutDns {
     let directory = tempdir().unwrap();
     let root = directory.path();
     let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
@@ -658,8 +670,8 @@ fn boot_without_dns(offline_ok: bool, sockets: &[(&str, &str)]) -> BootWithoutDn
         path("bb"),
         r#"#!/bin/sh
 case "$1" in
-  timeout) [ "$2" = 2 ] || exit 99; shift 2; exec "$@" ;;
-  nslookup) echo "$2" >> "$QA_LOOKUPS"; exit 1 ;;
+  timeout) echo "$2" >> "$QA_LIMITS"; [ "$2" = 2 ] || exit 99; shift 2; exec "$@" ;;
+  nslookup) echo "$2" >> "$QA_LOOKUPS"; [ "$(wc -l < "$QA_LOOKUPS")" -eq "$QA_ANSWERED" ] ;;
   sleep)
     echo "$2" >> "$QA_SLEEPS"
     [ "$(wc -l < "$QA_SLEEPS")" -ne 4 ] || [ ! -f "$QA_TCP-later" ] || cp "$QA_TCP-later" "$QA_TCP" ;;
@@ -679,6 +691,9 @@ esac
         .args(["-c", &format!("{script}\n: > \"$QA_CONTINUED\"\n")])
         .env("BB", path("bb"))
         .env("ipv4", "172.30.0.5")
+        .env("prestarted_sshd_pid", if sshd { "41" } else { "" })
+        .env("QA_ANSWERED", answered.to_string())
+        .env("QA_LIMITS", path("limits"))
         .env("QA_LOOKUPS", path("lookups"))
         .env("QA_SLEEPS", path("sleeps"))
         .env("QA_TCP", path("tcp"))
@@ -697,6 +712,7 @@ esac
     BootWithoutDns {
         console: std::fs::read_to_string(path("console")).unwrap(),
         lookups: lookups.lines().count(),
+        limited: root.join("limits").exists(),
         sleeps: std::fs::read_to_string(path("sleeps"))
             .unwrap()
             .lines()
@@ -759,6 +775,20 @@ fn an_offline_user_vm_without_a_listener_for_ssh_stops_booting() {
         assert_eq!(boot.lookups, 3);
         assert!(!boot.continued);
     }
+}
+
+/// Its first boot has to download sshd, so a slow DNS server gets the full time.
+#[test]
+fn an_image_without_sshd_waits_for_dns_as_long_as_before() {
+    let boot = boot_with_late_dns(true, false, 5, &[]);
+    assert_eq!(boot.console, "FIRECRAB_NETWORK_READY 172.30.0.5\n");
+    assert_eq!((boot.lookups, boot.sleeps), (5, 4));
+    assert!(boot.continued && !boot.limited);
+
+    let boot = boot_with_late_dns(true, false, 0, &[]);
+    assert_eq!(boot.console, "FIRECRAB_NETWORK_FAILED dns-unreachable\n");
+    assert_eq!((boot.lookups, boot.sleeps), (15, 15), "no wait for sshd");
+    assert!(!boot.continued && !boot.limited);
 }
 
 #[test]

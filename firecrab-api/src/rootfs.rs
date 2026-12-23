@@ -918,6 +918,11 @@ const NETWORK_READY_OPENRC_PATH: &str = "/etc/init.d/firecrab-network-ready";
 
 /// Hardened readiness probe body (IPv4 + DNS). Metrics Agent kick is
 /// prepended from [`crate::guest_agent`] so agent paths stay single-sourced.
+///
+/// Unlike the check of an OCI guest, this one and the OpenRC one report
+/// `OFFLINE` without looking for a listener on port 22: the release templates
+/// (Ubuntu, Rocky, Alpine) ship an enabled sshd, and every start installs its
+/// keys and settings ([`crate::guest_ssh::install_on_guest`]).
 const NETWORK_READY_PROBE: &str = r#"
 ipv4=""
 for _ in $(seq 1 15); do

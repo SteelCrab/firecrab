@@ -823,8 +823,9 @@ url = "https://prod.example:5523/"
             vm,
             DEFAULT_REQUEST_TIMEOUT + Duration::from_secs(1),
         );
-        // macOS already gives 127.0.0.1 a long deadline; 0.0.0.0 reaches the
-        // same listener without it.
+        // macOS and Windows already give 127.0.0.1 a long deadline; 0.0.0.0
+        // reaches the same listener without it. Windows cannot connect to
+        // 0.0.0.0, so this test proves nothing there.
         #[cfg(target_os = "macos")]
         let base = base.replace("127.0.0.1", "0.0.0.0");
 

@@ -27,7 +27,7 @@ pub(crate) fn root_command(
         || private.permissions().mode() & 0o077 != 0
     {
         return Err(io::Error::other(
-            "Sandbox requires /usr/bin/ssh and a private owner-only VM operator key",
+            "guest SSH needs /usr/bin/ssh and an operator key that only its owner can read",
         ));
     }
     let key = std::fs::read_to_string(&keys.host_public)?;

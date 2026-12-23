@@ -6062,6 +6062,49 @@ while True:
         );
     }
 
+    /// Ends an offline guest by a signal nobody asked the API for, with its
+    /// record in `before`. Returns the notices left once the exit is saved.
+    async fn notices_after_the_vmm_dies(before: VmState) -> Option<VmNotices> {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("ended", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            started.network_warning,
+            Some(VmNetworkWarning::DnsUnreachable)
+        );
+        set_memory_state(&state, vm.id, before);
+        let process = state.processes.lock().unwrap()[&vm.id].clone();
+
+        firecracker::sigkill(process.pid);
+
+        assert!(process.ends_within(Duration::from_secs(5)).await);
+        state.vm_notices.lock().unwrap().get(&vm.id).copied()
+    }
+
+    #[tokio::test]
+    async fn a_vm_that_ends_by_itself_loses_its_notices() {
+        assert!(notices_after_the_vmm_dies(VmState::Running).await.is_none());
+    }
+
+    /// The stop writes its own notices; the exit monitor must not remove them.
+    #[tokio::test]
+    async fn the_exit_monitor_leaves_the_notices_of_a_stopping_vm() {
+        assert!(
+            notices_after_the_vmm_dies(VmState::Stopping)
+                .await
+                .is_some()
+        );
+    }
+
     #[tokio::test]
     async fn restart_demotes_active_states_to_stopped() {
         let directory = tempdir().unwrap();

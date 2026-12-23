@@ -500,6 +500,7 @@ mod tests {
         record_boot(&rootfs, Uuid::new_v4(), existing(None)).unwrap();
 
         force_check(&rootfs, Some(1_600_000_000));
+        assert_eq!(read_superblock(&rootfs).unwrap().mounted_at, 1_600_000_000);
 
         assert_eq!(
             record_boot(&rootfs, Uuid::new_v4(), existing(None)).unwrap(),

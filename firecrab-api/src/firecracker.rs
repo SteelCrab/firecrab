@@ -665,19 +665,28 @@ pub fn register_and_watch(state: &AppState, id: Uuid, mut process: FirecrackerPr
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             match vms.get_mut(&id) {
                 Some(vm) if still_ours && vm.state.has_live_runtime() => {
-                    vm.state = if vm.state == VmState::Stopping || clean_exit || requested {
+                    let stopping = vm.state == VmState::Stopping;
+                    vm.state = if stopping || clean_exit || requested {
                         VmState::Stopped
                     } else {
                         VmState::Error
                     };
                     vm.startup_step = None;
-                    Some(vm.clone())
+                    Some((vm.clone(), stopping))
                 }
                 _ => None,
             }
         };
 
-        if let Some(record) = updated {
+        if let Some((record, stopping)) = updated {
+            // They describe the run that just ended. A stop writes its own.
+            if !stopping {
+                state
+                    .vm_notices
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&id);
+            }
             tracing::info!(
                 vm_id = %id,
                 clean_exit,

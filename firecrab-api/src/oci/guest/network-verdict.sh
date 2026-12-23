@@ -1,8 +1,10 @@
 # A user's own VM may run without internet. The host leaves this file on the
-# disk before such a start, and the check then has to be short.
+# disk before such a start, and the check then has to be short. An image whose
+# sshd was not there to start keeps the long check: its first boot has to
+# download the package, and nobody could log in without it.
 attempts=15
 limit=""
-if [ -f /etc/firecrab/offline-ok ]; then
+if [ -f /etc/firecrab/offline-ok ] && [ -n "$prestarted_sshd_pid" ]; then
   attempts=3
   limit="$BB timeout 2"
 fi
