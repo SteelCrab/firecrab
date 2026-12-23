@@ -24,7 +24,8 @@ Keep the unauthenticated listener on a trusted loopback path.
 - JSON bodies require `Content-Type: application/json` and are limited to 64 KiB.
 - Every response includes `X-Request-Id`.
 - REST requests have a ten-second deadline, except `POST /api/network/reconcile`,
-  `POST /api/vms/{id}/stop` (60 seconds) and `POST /api/host/stop-vms`.
+  `POST /api/host/stop-vms`, and `POST /api/vms/{id}/stop` and
+  `POST /api/cluster/placements/{id}/reconcile` (60 seconds each).
 - Invalid paths return a JSON error.
 - Browser mutations must use an allowed origin.
 

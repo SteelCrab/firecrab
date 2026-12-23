@@ -753,7 +753,8 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             "/api/network/reconcile",
             post(handlers::network::reconcile_network),
         )
-        // Bounds itself with `timeoutSecs`.
+        // Gives the guests `timeoutSecs`. Ending a VM by force and cleaning up
+        // after it can take a few seconds more.
         .route("/api/host/stop-vms", post(handlers::host_stop::stop_vms))
         .layer(cors.clone())
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))

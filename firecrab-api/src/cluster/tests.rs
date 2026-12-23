@@ -994,6 +994,38 @@ async fn two_and_three_tls_hosts_place_retry_drain_and_delete_through_the_record
     }
 }
 
+/// The answer comes after the worker's, and a worker's stop waits for its guest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_manual_reconcile_outlives_the_normal_request_deadline() {
+    use tower::ServiceExt;
+    let world = World::new(1).await;
+    let p = world
+        .controller
+        .store
+        .cluster_admit("slow-worker", world.spec(), now_ms())
+        .unwrap();
+    let mut config = crate::server::HttpConfig::load().unwrap();
+    config.static_root = None;
+    config.request_timeout = Duration::from_millis(100);
+    let app = crate::server::build_router(world.controller.clone(), &config);
+    let worker = world.hosts[0].state.clone();
+    let busy = worker.cluster.admission.lock().await;
+
+    let answer = tokio::spawn(
+        app.oneshot(
+            axum::http::Request::post(format!("/api/cluster/placements/{}/reconcile", p.id))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        ),
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(busy);
+
+    assert_eq!(answer.await.unwrap().unwrap().status(), 200);
+    let settled = world.controller.store.cluster_placement(p.id).unwrap();
+    assert_eq!(settled.phase, PlacementPhase::Confirmed);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delete_recovery_releases_a_lease_after_the_vm_row_is_already_gone() {
     let world = World::new(1).await;
