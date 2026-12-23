@@ -37,6 +37,8 @@ const STOP_TIMEOUT_SLACK_SECS: u64 = 10;
 const ROOT_UID: u32 = 0;
 /// The API's unit, whose private `/tmp` every VM unit shares.
 const API_UNIT: &str = "firecrab-api.service";
+/// Asks every guest to shut down before the host does.
+const VMS_STOP_UNIT: &str = "firecrab-vms-stop.service";
 
 /// The connecting process, as `SO_PEERCRED` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,6 +292,9 @@ pub fn start_args(
         // systemd's SIGKILL to the whole unit is the backstop.
         "--property=KillMode=mixed".into(),
         format!("--property=TimeoutStopSec={stop_timeout}").into(),
+        // systemd stops units in reverse order: at a host shutdown the unit
+        // that asks every guest to shut down ends before this one is stopped.
+        format!("--property=Before={VMS_STOP_UNIT}").into(),
         "--property=NoNewPrivileges=yes".into(),
     ];
     // The API derives these from the VM's RAM and vCPUs. They only lower what
@@ -597,6 +602,8 @@ mod tests {
         assert!(options.contains(&"--property=ProtectHome=yes".to_owned()));
         assert!(options.contains(&"--property=ProtectSystem=full".to_owned()));
         assert!(options.contains(&"--property=TimeoutStopSec=15".to_owned()));
+        // At a host shutdown the guests are asked first.
+        assert!(options.contains(&"--property=Before=firecrab-vms-stop.service".to_owned()));
         assert!(options.contains(&format!(
             "--working-directory={}",
             directory.path().display()

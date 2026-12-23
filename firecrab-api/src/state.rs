@@ -7,7 +7,7 @@ use firecrab_api_types::{
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 use uuid::Uuid;
 
@@ -130,6 +130,10 @@ fn default_shim_launcher(_network: &NetworkClient) -> ShimLauncher {
 /// (`public-docs/guides/dashboard.md`).
 const DISK_PREP_CONCURRENCY: usize = 2;
 
+/// How long no VM starts after a host shutdown asked for every VM to stop.
+/// Ends by itself, because that shutdown can be cancelled.
+const HOST_STOP_LIMIT: Duration = Duration::from_secs(120);
+
 /// The optional [`firecrab_api_types::VmResponse`] fields that describe the
 /// latest stop and start of one VM.
 #[derive(Debug, Default, Clone, Copy)]
@@ -156,6 +160,8 @@ pub struct AppState {
     pub(crate) reconciliation: Arc<Mutex<HashMap<Uuid, VmReconciliation>>>,
     /// What the latest stop and start of each VM found out; never persisted.
     pub(crate) vm_notices: Arc<Mutex<HashMap<Uuid, VmNotices>>>,
+    /// When the host last began to shut down.
+    pub(crate) host_stop_began: Arc<Mutex<Option<Instant>>>,
     /// Verified boot template registry.
     pub templates: Arc<TemplateRegistry>,
     /// SQLite-backed durable storage.
@@ -285,6 +291,7 @@ impl AppState {
             processes: Arc::new(Mutex::new(HashMap::new())),
             reconciliation: Arc::new(Mutex::new(HashMap::new())),
             vm_notices: Arc::new(Mutex::new(HashMap::new())),
+            host_stop_began: Arc::new(Mutex::new(None)),
             runtime: Arc::new(runtime),
             storage: Arc::new(storage),
             disk_prep_permits: Arc::new(Semaphore::new(DISK_PREP_CONCURRENCY)),
@@ -321,6 +328,27 @@ impl AppState {
             }
         };
         lock.lock_owned().await
+    }
+
+    /// Refuses VM starts from now on, for [`HOST_STOP_LIMIT`].
+    pub(crate) fn begin_host_stop(&self) {
+        *self
+            .host_stop_began
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+    }
+
+    pub(crate) fn host_is_stopping(&self) -> bool {
+        self.last_host_stop()
+            .is_some_and(|began| began.elapsed() < HOST_STOP_LIMIT)
+    }
+
+    /// When a host stop last began, also after it ran out.
+    pub(crate) fn last_host_stop(&self) -> Option<Instant> {
+        *self
+            .host_stop_began
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// `{storage_root}/vms` for this VM. Resolves env/default roots first,

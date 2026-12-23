@@ -832,6 +832,8 @@ jobs:
         run: |
           systemctl is-active --quiet firecrab-helper
           systemctl is-active --quiet firecrab-api
+          systemctl is-enabled --quiet firecrab-vms-stop
+          systemctl is-active --quiet firecrab-vms-stop
           # The socket's group is what lets the unprivileged API reach the
           # helper at all; getting it wrong is a silent, confusing failure.
           # Needs sudo to look at: /run/firecrab is 0750 root:firecrab, so the
@@ -1073,12 +1075,17 @@ jobs:
 
       - name: Re-running is safe
         run: |
+          # A stop of this unit, also as part of a restart, stops every VM.
+          vms_stop_since() { systemctl show -p ActiveEnterTimestampMonotonic --value firecrab-vms-stop; }
+          before=$(vms_stop_since)
           sudo -E env "PATH=$PATH" ./install.sh \
             --bin-dir target/release \
             --dashboard-dir firecrab-frontend/dist
           systemctl is-active --quiet firecrab-api
           # The MicroNetwork created above has to survive a re-install.
           curl -fsS http://127.0.0.1:5523/api/micro-networks | grep -q '"ci"'
+          test "$(vms_stop_since)" = "$before" \
+            || { echo 'FAILED: a re-install restarted firecrab-vms-stop'; exit 1; }
 
       - name: Uninstall keeps data, purge removes it
         run: |
@@ -1097,6 +1104,7 @@ jobs:
             exit 1
           fi
           test ! -e /etc/systemd/system/firecrab-api.service
+          test ! -e /etc/systemd/system/firecrab-vms-stop.service
           test ! -e /usr/local/bin/firecrab
           # The whole library directory goes, kernel extract scripts included.
           test ! -e /usr/local/lib/firecrab

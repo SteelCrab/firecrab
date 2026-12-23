@@ -753,6 +753,8 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             "/api/network/reconcile",
             post(handlers::network::reconcile_network),
         )
+        // Bounds itself with `timeoutSecs`.
+        .route("/api/host/stop-vms", post(handlers::host_stop::stop_vms))
         .layer(cors.clone())
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
         .layer(middleware::from_fn_with_state(

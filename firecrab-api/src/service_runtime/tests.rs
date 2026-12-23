@@ -585,7 +585,9 @@ async fn manifest_registry() -> (String, String) {
 
 /// A VM test state whose fake Firecracker boots, plus a registered template
 /// for a loopback image so deployment skips the OCI import.
-async fn bootable_service(root: &std::path::Path) -> (AppState, Uuid, MicroServiceSpec, String) {
+pub(super) async fn bootable_service(
+    root: &std::path::Path,
+) -> (AppState, Uuid, MicroServiceSpec, String) {
     use crate::firecracker::test_support::{SERVE_LOOP, fake_firecracker};
     let binary = fake_firecracker(
         root,

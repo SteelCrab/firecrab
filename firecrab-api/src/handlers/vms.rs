@@ -1805,6 +1805,16 @@ fn claim_transition(
         .vms
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Under the lock that a host stop lists the live VMs with: a start is
+    // either on that list or refused here.
+    if to == VmState::Starting && state.host_is_stopping() {
+        return Err(AppError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_stopping",
+            "the host is shutting down; no VM can start now",
+            request_id,
+        ));
+    }
     let vm = vms
         .get_mut(&id)
         .ok_or_else(|| AppError::not_found(request_id))?;

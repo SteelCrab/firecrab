@@ -69,6 +69,8 @@ test -f "$unpacked/firecrab-net-helper" && test ! -L "$unpacked/firecrab-net-hel
 cmp "$unpacked/firecrab-helper" "$unpacked/firecrab-net-helper"
 grep -q 'ExecStart=@LIBDIR@/firecrab-net-helper' "$unpacked/systemd/firecrab-net-helper.service"
 grep -q 'Wants=firecrab-net-helper.service' "$unpacked/systemd/firecrab-api.service"
+# install.sh skips this unit where it is missing, so nothing else would tell.
+cmp "$ROOT/packaging/systemd/firecrab-vms-stop.service" "$unpacked/systemd/firecrab-vms-stop.service"
 
 cmp "$dashboard/assets/dashboard.js" "$unpacked/dashboard/assets/dashboard.js"
 cmp "$ROOT/LICENSE" "$unpacked/LICENSE"
