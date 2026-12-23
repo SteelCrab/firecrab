@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::rootfs::{
-    RootfsError, guest_path_exists, remove_from_image, run_debugfs, set_guest_file_mode,
+    GuestMode, RootfsError, ensure_guest_dir, guest_path_exists, remove_from_image, run_debugfs,
     write_into_image,
 };
 
@@ -80,16 +80,29 @@ pub fn install(rootfs: &Path, scripts: &[ShellScript]) -> Result<(), RootfsError
         // `remove_from_image` (debugfs has no directory listing).
         let guest_path = format!("{SHELLS_DIR}/{index:02}.sh");
         let stamped = stamp_script_body(script.revision_id, &script.content);
-        write_into_image(rootfs, &guest_path, stamped.as_bytes())?;
-        set_guest_file_mode(rootfs, &guest_path, "0100755");
+        write_into_image(
+            rootfs,
+            &guest_path,
+            stamped.as_bytes(),
+            GuestMode::Executable,
+        )?;
     }
 
-    write_into_image(rootfs, RUNNER_PATH, runner_script().as_bytes())?;
-    set_guest_file_mode(rootfs, RUNNER_PATH, "0100755");
+    write_into_image(
+        rootfs,
+        RUNNER_PATH,
+        runner_script().as_bytes(),
+        GuestMode::Executable,
+    )?;
 
     // Ubuntu + Rocky: systemd oneshot enabled under multi-user.target.
     if guest_path_exists(rootfs, "/etc/systemd/system") {
-        write_into_image(rootfs, SYSTEMD_UNIT, systemd_unit().as_bytes())?;
+        write_into_image(
+            rootfs,
+            SYSTEMD_UNIT,
+            systemd_unit().as_bytes(),
+            GuestMode::Public,
+        )?;
         if guest_path_exists(rootfs, "/etc/systemd/system/multi-user.target.wants") {
             ensure_symlink(rootfs, SYSTEMD_WANTS, SYSTEMD_UNIT)?;
         }
@@ -101,8 +114,12 @@ pub fn install(rootfs: &Path, scripts: &[ShellScript]) -> Result<(), RootfsError
     if guest_path_exists(rootfs, "/etc/init.d")
         && guest_path_exists(rootfs, "/etc/runlevels/default")
     {
-        write_into_image(rootfs, OPENRC_PATH, openrc_service().as_bytes())?;
-        set_guest_file_mode(rootfs, OPENRC_PATH, "0100755");
+        write_into_image(
+            rootfs,
+            OPENRC_PATH,
+            openrc_service().as_bytes(),
+            GuestMode::Executable,
+        )?;
         ensure_symlink(rootfs, OPENRC_RUNLEVEL, OPENRC_PATH)?;
     }
 
@@ -301,20 +318,6 @@ fn clear_previous_shells(rootfs: &Path) {
     for index in 0..MAX_SHELLS_PER_VM {
         remove_from_image(rootfs, &format!("{SHELLS_DIR}/{index:02}.sh"));
     }
-}
-
-fn ensure_guest_dir(rootfs: &Path, path: &str) -> Result<(), RootfsError> {
-    if guest_path_exists(rootfs, path) {
-        return Ok(());
-    }
-    let _ = run_debugfs(rootfs, &format!("mkdir {path}"));
-    if !guest_path_exists(rootfs, path) {
-        return Err(RootfsError::Specialize {
-            path: rootfs.to_owned(),
-            detail: format!("debugfs failed to create {path}"),
-        });
-    }
-    Ok(())
 }
 
 fn ensure_sbin(rootfs: &Path) -> Result<bool, RootfsError> {

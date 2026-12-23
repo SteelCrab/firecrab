@@ -122,6 +122,7 @@ impl NetworkClient {
             firecracker,
             enable_pci,
             stop_grace_ms: u64::try_from(stop_grace.as_millis()).unwrap_or(u64::MAX),
+            memory_high_mib: Some(limits.memory_high_mib),
             memory_max_mib: Some(limits.memory_max_mib),
             cpu_quota_percent: Some(limits.cpu_quota_percent),
         })

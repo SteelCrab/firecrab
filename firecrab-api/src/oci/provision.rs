@@ -769,6 +769,10 @@ fn guest_path_unusable(guest_path: &str, reason: GuestPathViolation) -> ResolveE
 /// does not have. When the image ships util-linux `agetty`, the serial
 /// console is `ttyS0 → agetty → login → bash`. Otherwise the injected
 /// wrapper still prints MOTD and drops into ash.
+///
+/// `reboot` without `-f` asks init, which runs the `shutdown` line first. The
+/// disk may lack that script when it was full at start. init ignores the
+/// failed command and still ends every process and syncs before it reboots.
 pub(crate) fn inittab(agetty: Option<&str>) -> String {
     let console = match agetty {
         // Wrapped so `exit` prints a session-boundary banner (issue #223)
@@ -781,8 +785,8 @@ pub(crate) fn inittab(agetty: Option<&str>) -> String {
         "# Firecrab guest runtime for an imported OCI image (public-docs/guides/oci.md).\n\
          ::sysinit:{GUEST_TOOLBOX} sh {GUEST_BOOT_SCRIPT}\n\
          {console}\n\
-         ::ctrlaltdel:{GUEST_TOOLBOX} poweroff -f\n\
-         ::shutdown:{GUEST_TOOLBOX} sync\n\
+         ::ctrlaltdel:{GUEST_TOOLBOX} reboot\n\
+         ::shutdown:{GUEST_TOOLBOX} sh {GUEST_SHUTDOWN_WORKER}\n\
          ::restart:{GUEST_INIT}\n"
     )
 }
@@ -903,6 +907,11 @@ $BB mkdir -p /dev/pts
 $BB mount -t devpts -o nosuid,noexec devpts /dev/pts 2>/dev/null
 $BB mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run 2>/dev/null
 fi
+# Browsers and databases need shared memory, and not every native init mounts it.
+$BB grep -q ' /dev/shm ' /proc/mounts || {{
+  $BB mkdir -p /dev/shm
+  $BB mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm 2>/dev/null
+}}
 # Official images expect the Linux fd nodes Docker always provides.
 # Bash process substitution (initdb, entrypoints) opens /dev/fd/N.
 [ -e /dev/fd ] || $BB ln -sf /proc/self/fd /dev/fd
@@ -960,44 +969,29 @@ if [ -z "$ipv4" ]; then
   exit 0
 fi
 
-dns_probe=example.com
-if [ -r /etc/firecrab/dns-probe ]; then
-  dns_probe=$($BB cat /etc/firecrab/dns-probe)
-fi
-dns_ok=0
-tries=0
-while [ "$tries" -lt 15 ]; do
-  if $BB nslookup "$dns_probe" >/dev/null 2>&1; then
-    dns_ok=1
-    break
-  fi
-  tries=$((tries + 1))
-  $BB sleep 1
-done
-
-if [ "$dns_ok" -ne 1 ]; then
-  echo "FIRECRAB_NETWORK_FAILED dns-unreachable" >/dev/console
-  exit 0
-fi
-
-echo "FIRECRAB_NETWORK_READY $ipv4" >/dev/console
-
-{prepare_runtime}
-
-# The image carries its application dependencies. Preinstalled SSH must also
-# work on an isolated network, before optional package downloads complete.
+# Preinstalled SSH must work without a name server, so it does not wait for the
+# name check below or for the optional package downloads.
 $BB mkdir -p /run/firecrab
 prestarted_sshd_pid=""
+if [ -x {services}/sshd ] && [ -x /usr/sbin/sshd ]; then
+  $BB setsid {services}/sshd >/dev/console 2>&1 &
+  prestarted_sshd_pid=$!
+  echo "$prestarted_sshd_pid" > /run/firecrab/sshd.pid
+fi
+
+{network_verdict}
+{prepare_runtime}
+
+# The image carries its application dependencies, so the application does not
+# wait for the optional package downloads.
 for service in {services}/*; do
   [ -x "$service" ] || continue
   name=${{service##*/}}
   case "$name" in
     app) ;;
-    sshd) [ -x /usr/sbin/sshd ] || continue ;;
     *) continue ;;
   esac
   $BB setsid "$service" >/dev/console 2>&1 &
-  [ "$name" != sshd ] || prestarted_sshd_pid=$!
   echo $! > /run/firecrab/$name.pid
   [ "$name" = app ] && echo $! > /run/firecrab-app.pid
 done
@@ -1041,13 +1035,29 @@ exit 0
         dhcp = GUEST_DHCP_SCRIPT,
         services = GUEST_SERVICES,
         base_packages = BASE_PACKAGE_INSTALL,
+        network_verdict = NETWORK_VERDICT,
         prepare_runtime = PREPARE_RUNTIME,
     )
 }
 
+/// Checks that names resolve and tells the host the result over the console.
+/// Ends the boot when they do not and this VM must not run without internet.
+pub(in crate::oci) const NETWORK_VERDICT: &str = include_str!("guest/network-verdict.sh");
+
 pub(in crate::oci) const PREPARE_RUNTIME: &str = include_str!("guest/prepare-runtime.sh");
 
 pub(in crate::oci) const BASE_PACKAGE_INSTALL: &str = include_str!("guest/install-packages.sh");
+
+/// Script the host calls to begin an orderly stop. It prints
+/// `firecrab_stopping_v1` and does nothing until it reads `go`, so host and
+/// guest agree on whether the stop has begun.
+pub(crate) const GUEST_SHUTDOWN_ENTRY: &str = "/etc/firecrab/shutdown";
+/// Script that ends every process, makes the disks read-only and reboots.
+pub(crate) const GUEST_SHUTDOWN_WORKER: &str = "/etc/firecrab/rc.shutdown";
+/// Content of [`GUEST_SHUTDOWN_ENTRY`] on a disk that has the toolbox.
+pub(crate) const SHUTDOWN_ENTRY: &str = include_str!("guest/shutdown-entry.sh");
+/// Content of [`GUEST_SHUTDOWN_WORKER`] on a disk that has the toolbox.
+pub(crate) const SHUTDOWN_WORKER: &str = include_str!("guest/shutdown-worker.sh");
 
 /// Guest path of the agetty respawn wrapper (issue #223).
 pub(crate) const GUEST_AGETTY_WRAPPER: &str = "/etc/firecrab/rc.agetty";

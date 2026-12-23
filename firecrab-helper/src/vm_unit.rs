@@ -37,6 +37,8 @@ const STOP_TIMEOUT_SLACK_SECS: u64 = 10;
 const ROOT_UID: u32 = 0;
 /// The API's unit, whose private `/tmp` every VM unit shares.
 const API_UNIT: &str = "firecrab-api.service";
+/// Asks every guest to shut down before the host does.
+const VMS_STOP_UNIT: &str = "firecrab-vms-stop.service";
 
 /// The connecting process, as `SO_PEERCRED` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,9 @@ pub struct UnitRequest {
     pub enable_pci: bool,
     /// The shim's SIGTERM-to-SIGKILL grace.
     pub stop_grace_ms: u64,
+    /// Memory use in MiB above which the kernel reclaims the unit's page cache
+    /// (`MemoryHigh`); `None` leaves it unset.
+    pub memory_high_mib: Option<u32>,
     /// Ceiling on the unit's memory in MiB (`MemoryMax`); `None` is unlimited.
     pub memory_max_mib: Option<u32>,
     /// Ceiling on the unit's CPU time as a percentage of one core
@@ -190,6 +195,15 @@ pub fn validate_request(request: &UnitRequest) -> Result<(), VmUnitError> {
             request.stop_grace_ms
         )));
     }
+    if let Some(memory) = request.memory_high_mib
+        && !UNIT_MEMORY_MAX_MIB.contains(&memory)
+    {
+        return Err(VmUnitError::Invalid(format!(
+            "memory reclaim threshold {memory} MiB is outside {}..={} MiB",
+            UNIT_MEMORY_MAX_MIB.start(),
+            UNIT_MEMORY_MAX_MIB.end()
+        )));
+    }
     if let Some(memory) = request.memory_max_mib
         && !UNIT_MEMORY_MAX_MIB.contains(&memory)
     {
@@ -290,10 +304,17 @@ pub fn start_args(
         // systemd's SIGKILL to the whole unit is the backstop.
         "--property=KillMode=mixed".into(),
         format!("--property=TimeoutStopSec={stop_timeout}").into(),
+        // systemd stops units in reverse order: at a host shutdown the unit
+        // that asks every guest to shut down ends before this one is stopped.
+        format!("--property=Before={VMS_STOP_UNIT}").into(),
         "--property=NoNewPrivileges=yes".into(),
     ];
     // The API derives these from the VM's RAM and vCPUs. They only lower what
     // the unit may use, so within sane bounds the helper applies them as given.
+    // `MemoryHigh` is no cap: above it the kernel reclaims and slows the unit.
+    if let Some(memory) = request.memory_high_mib {
+        args.push(format!("--property=MemoryHigh={memory}M").into());
+    }
     if let Some(memory) = request.memory_max_mib {
         args.push(format!("--property=MemoryMax={memory}M").into());
     }
@@ -370,6 +391,7 @@ mod tests {
             firecracker: PathBuf::from("/usr/local/bin/firecracker"),
             enable_pci: false,
             stop_grace_ms: 5000,
+            memory_high_mib: None,
             memory_max_mib: None,
             cpu_quota_percent: None,
         }
@@ -597,6 +619,8 @@ mod tests {
         assert!(options.contains(&"--property=ProtectHome=yes".to_owned()));
         assert!(options.contains(&"--property=ProtectSystem=full".to_owned()));
         assert!(options.contains(&"--property=TimeoutStopSec=15".to_owned()));
+        // At a host shutdown the guests are asked first.
+        assert!(options.contains(&"--property=Before=firecrab-vms-stop.service".to_owned()));
         assert!(options.contains(&format!(
             "--working-directory={}",
             directory.path().display()
@@ -636,11 +660,13 @@ mod tests {
     fn the_start_command_limits_the_unit_when_the_request_carries_limits() {
         let directory = private_dir();
         let mut unit_request = request(directory.path());
+        unit_request.memory_high_mib = Some(640);
         unit_request.memory_max_mib = Some(768);
         unit_request.cpu_quota_percent = Some(200);
 
         let options = unit_options(&unit_request);
 
+        assert!(options.contains(&"--property=MemoryHigh=640M".to_owned()));
         assert!(options.contains(&"--property=MemoryMax=768M".to_owned()));
         assert!(options.contains(&"--property=CPUQuota=200%".to_owned()));
     }
@@ -651,6 +677,10 @@ mod tests {
 
         let options = unit_options(&request(directory.path()));
 
+        assert!(
+            !options.iter().any(|option| option.contains("MemoryHigh")),
+            "{options:?}"
+        );
         assert!(
             !options
                 .iter()
@@ -666,6 +696,13 @@ mod tests {
             let mut unit_request = request(directory.path());
             unit_request.memory_max_mib = Some(memory);
             assert!(validate_request(&unit_request).is_err(), "{memory} MiB");
+
+            let mut unit_request = request(directory.path());
+            unit_request.memory_high_mib = Some(memory);
+            assert!(
+                validate_request(&unit_request).is_err(),
+                "high {memory} MiB"
+            );
         }
         for percent in [0, 99, 6_401] {
             let mut unit_request = request(directory.path());
@@ -675,6 +712,7 @@ mod tests {
 
         for (memory, percent) in [(128, 100), (768, 200), (1_048_576, 6_400)] {
             let mut unit_request = request(directory.path());
+            unit_request.memory_high_mib = Some(memory);
             unit_request.memory_max_mib = Some(memory);
             unit_request.cpu_quota_percent = Some(percent);
             validate_request(&unit_request).unwrap();

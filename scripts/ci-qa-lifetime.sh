@@ -182,10 +182,12 @@ check_tap_owner R1
 RAM=${FIRECRAB_QA_RAM:-512}
 ALLOWANCE=$((RAM / 8))
 [ "$ALLOWANCE" -ge 256 ] || ALLOWANCE=256
+WANT_MEMORY_HIGH=$(((RAM + ALLOWANCE / 2) * 1024 * 1024))
 WANT_MEMORY_MAX=$(((RAM + ALLOWANCE) * 1024 * 1024))
+[ "$(host "systemctl show -p MemoryHigh --value $UNIT")" = "$WANT_MEMORY_HIGH" ] || fail R1 "$UNIT MemoryHigh is not $WANT_MEMORY_HIGH bytes"
 [ "$(host "systemctl show -p MemoryMax --value $UNIT")" = "$WANT_MEMORY_MAX" ] || fail R1 "$UNIT MemoryMax is not $WANT_MEMORY_MAX bytes"
 [ "$(host "systemctl show -p CPUQuotaPerSecUSec --value $UNIT")" = 2s ] || fail R1 "$UNIT CPUQuota is not 200%"
-pass "R1 shim $SHIM owns Firecracker $VMM in $UNIT, parent PID 1, user ${api_user:-root}, ceilings $((WANT_MEMORY_MAX / 1048576)) MiB and 200% CPU"
+pass "R1 shim $SHIM owns Firecracker $VMM in $UNIT, parent PID 1, user ${api_user:-root}, reclaim from $((WANT_MEMORY_HIGH / 1048576)) MiB, ceilings $((WANT_MEMORY_MAX / 1048576)) MiB and 200% CPU"
 
 # R2: a stop from outside the API (`systemctl stop`, as at host shutdown)
 # records stopped, whatever signal ended Firecracker.
@@ -379,17 +381,30 @@ else
     pass "R6 interrupted start recorded error and left no unit"
 fi
 
-# R7: a normal stop records stopped and leaves no failed unit.
+# R7: a normal stop records stopped and leaves no failed unit. The guest ends by
+# itself then; only a stop by force is one that Firecracker was asked for.
 if [ "$(vm_state)" != running ]; then
     start_vm
     [ "$(settled_state)" = running ] || fail R7 "VM did not reach running"
 fi
 RUNTIME=$(runtime_dir "$(shim_pid)")
-curl -fsS -o /dev/null --max-time 120 -X POST "$API/api/vms/$VM/stop"
+last_stop=$(curl -fsS --max-time 120 -X POST "$API/api/vms/$VM/stop" | json_field lastStop)
 [ "$(settled_state)" = stopped ] || fail R7 "VM is $(vm_state) after stop, expected stopped"
-host "grep -q '\"stop_requested\":true' '$RUNTIME/exit.json'" || fail R7 "exit.json does not record the requested stop"
+exit_record=$(host "cat '$RUNTIME/exit.json'") || fail R7 "exit.json is missing"
+exit_code=$(printf '%s' "$exit_record" | json_field code)
+stop_requested=$(printf '%s' "$exit_record" | json_field stop_requested)
+case "$last_stop" in
+    orderly)
+        [ "$exit_code/$stop_requested" = 0/false ] || fail R7 "the stop was orderly, but exit.json is $exit_record"
+        ;;
+    forced)
+        [ "$stop_requested" = true ] || fail R7 "the stop was forced, but exit.json is $exit_record"
+        warning R7 "the guest did not shut itself down"
+        ;;
+    *) fail R7 "lastStop is '$last_stop', expected orderly or forced" ;;
+esac
 host "! systemctl --failed --plain --no-legend | grep -q '$UNIT'" || fail R7 "$UNIT is failed"
-pass "R7 stop recorded stopped and left no failed unit"
+pass "R7 $last_stop stop recorded stopped and left no failed unit"
 
 curl -fsS -o /dev/null --max-time 30 -X DELETE "$API/api/vms/$VM"
 VM=

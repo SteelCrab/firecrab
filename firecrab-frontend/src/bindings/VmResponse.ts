@@ -14,6 +14,12 @@ export type VmResponse = {
   state: VmState;
   /** Latest API startup/network retry check, absent with an older API. */
   reconciliation?: VmReconciliation | null;
+  /** How the latest stop ended; absent when the API does not know. */
+  lastStop?: "orderly" | "forced" | "unknown";
+  /** Whether the shutdown before the latest start was clean; absent when not known. */
+  previousShutdown?: "clean" | "unclean" | "unknown";
+  /** Set when the VM runs although its network check failed. */
+  networkWarning?: "dnsUnreachable" | "unknown";
   template: string;
   templateVersion: string;
   cpu: number;

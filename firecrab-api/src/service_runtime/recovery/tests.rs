@@ -371,3 +371,24 @@ async fn repair_keeps_the_release_and_encrypted_environment_after_database_reope
         "recovery-private-frozen-value"
     );
 }
+
+#[tokio::test]
+async fn nothing_is_admitted_while_the_host_is_stopping() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state(root.path()).await;
+    let record = running();
+    state
+        .store
+        .insert_micro_service(&MicroServiceResponse {
+            id: record.service_id,
+            spec: record.spec.clone(),
+        })
+        .unwrap();
+    state.store.save_service_deployment(&record).unwrap();
+    state.begin_host_stop();
+
+    reconcile(&state, 0).await.unwrap();
+
+    let saved = state.store.service_deployment(record.service_id).unwrap();
+    assert_eq!(saved, Some(record));
+}

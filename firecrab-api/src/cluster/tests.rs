@@ -529,6 +529,48 @@ fn a_worker_cannot_adopt_or_delete_a_preexisting_unmanaged_vm() {
     assert!(store.cluster_worker(id).unwrap().is_none());
 }
 
+/// A worker's stop waits for its guest, so it outlasts the client's limit.
+#[tokio::test]
+async fn an_intent_waits_longer_than_other_cluster_requests() {
+    let host = report(1);
+    let id = Uuid::new_v4();
+    let intent = WorkerIntent {
+        generation: 1,
+        action: PlacementAction::Stop,
+        target: target(&host),
+        spec: spec(&[host]),
+    };
+    let receipt = WorkerReceipt {
+        id,
+        controller_id: Uuid::new_v4(),
+        intent: intent.clone(),
+        phase: PlacementPhase::Confirmed,
+        observed: None,
+        error: None,
+    };
+    let answer = receipt.clone();
+    let worker = axum::Router::new().route(
+        "/",
+        axum::routing::put(move || async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            axum::Json(answer)
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, worker).await });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(100))
+        .build()
+        .unwrap();
+
+    let received = send_intent(&client, &url, &intent).await.unwrap();
+
+    assert_eq!(received.id, receipt.id);
+    server.abort();
+}
+
 #[tokio::test]
 async fn enrollment_rejects_plaintext_and_spoofed_http_identity() {
     use axum::{body::Body, http::Request};
@@ -950,6 +992,38 @@ async fn two_and_three_tls_hosts_place_retry_drain_and_delete_through_the_record
             count as usize - 1
         );
     }
+}
+
+/// The answer comes after the worker's, and a worker's stop waits for its guest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_manual_reconcile_outlives_the_normal_request_deadline() {
+    use tower::ServiceExt;
+    let world = World::new(1).await;
+    let p = world
+        .controller
+        .store
+        .cluster_admit("slow-worker", world.spec(), now_ms())
+        .unwrap();
+    let mut config = crate::server::HttpConfig::load().unwrap();
+    config.static_root = None;
+    config.request_timeout = Duration::from_millis(100);
+    let app = crate::server::build_router(world.controller.clone(), &config);
+    let worker = world.hosts[0].state.clone();
+    let busy = worker.cluster.admission.lock().await;
+
+    let answer = tokio::spawn(
+        app.oneshot(
+            axum::http::Request::post(format!("/api/cluster/placements/{}/reconcile", p.id))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        ),
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(busy);
+
+    assert_eq!(answer.await.unwrap().unwrap().status(), 200);
+    let settled = world.controller.store.cluster_placement(p.id).unwrap();
+    assert_eq!(settled.phase, PlacementPhase::Confirmed);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

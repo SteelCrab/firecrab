@@ -1,7 +1,7 @@
 //! Controller registry and placement commands, separate from saved `host` profiles.
 mod services;
 
-use crate::api_client::{ApiClient, ApiError};
+use crate::api_client::{ApiClient, ApiError, VM_STOP_TIMEOUT};
 use firecrab_api_types::{ClusterHost, DrainHostRequest, PlacementSpec, VmPlacement};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -231,7 +231,10 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
                     json,
                 ),
                 VmCommand::Reconcile { id, json } => (
-                    vec![client.post_empty(&format!("/api/cluster/placements/{id}/reconcile"))?],
+                    vec![client.post_empty_at_least(
+                        &format!("/api/cluster/placements/{id}/reconcile"),
+                        VM_STOP_TIMEOUT,
+                    )?],
                     json,
                 ),
             };

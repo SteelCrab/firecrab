@@ -34,6 +34,9 @@ case "$_src" in
 esac
 unset _src
 UNITS=(firecrab-helper.service firecrab-api.service)
+# Asks the API to stop every VM in order before the host shuts down. Not in
+# UNITS: those are restarted below, and a restart of this one stops every VM.
+VMS_STOP_UNIT=firecrab-vms-stop.service
 
 # Placeholder @FIRECRAB_RELEASE_TAG@ is replaced by the tag on a published
 # install.sh (v0.1.0). The repo copy keeps the placeholder and means "latest".
@@ -864,10 +867,14 @@ install_units() {
         $SUDO systemctl disable --now firecrab-net-helper.service
         $SUDO rm -f "$legacy"
     fi
-    for unit in "${UNITS[@]}"; do
+    for unit in "${UNITS[@]}" "$VMS_STOP_UNIT"; do
         source="$PAYLOAD_UNITS/$unit"
         if [ "$unit" = firecrab-helper.service ] && [ ! -f "$source" ]; then
             source="$PAYLOAD_UNITS/firecrab-net-helper.service"
+        fi
+        # Older bundles do not have it.
+        if [ "$unit" = "$VMS_STOP_UNIT" ] && [ ! -f "$source" ]; then
+            continue
         fi
         sed -e 's/firecrab-net-helper/firecrab-helper/g' \
             -e '/^Alias=/d' \
@@ -906,6 +913,11 @@ start_units() {
     $SUDO systemctl restart "${UNITS[@]}"
     sleep 1
     local failed=0
+    # Changes nothing where it is active already, so running VMs stay up.
+    if [ -f "$UNITDIR/$VMS_STOP_UNIT" ] && ! $SUDO systemctl enable --now "$VMS_STOP_UNIT"; then
+        warn "$VMS_STOP_UNIT failed to start — a host shutdown will not wait for the guests"
+        failed=1
+    fi
     for unit in "${UNITS[@]}"; do
         if systemctl is-active --quiet "$unit"; then
             log "$unit is running"
@@ -1142,6 +1154,10 @@ restore_host_baseline() {
 # Removes what this script installed; data only with --purge.
 do_uninstall() {
     require_sudo_ticket
+    # Stopping it lets the guests shut themselves down, which stopping the
+    # units of their VMs does not.
+    $SUDO systemctl disable --now "$VMS_STOP_UNIT" 2>/dev/null || true
+    $SUDO rm -f "$UNITDIR/$VMS_STOP_UNIT"
     stop_vm_units
     for unit in firecrab-address-updater.service firecrab-tunnel.service firecrab-ingress.service firecrab-api.service firecrab-helper.service firecrab-net-helper.service; do
         $SUDO systemctl disable --now "$unit" 2>/dev/null || true

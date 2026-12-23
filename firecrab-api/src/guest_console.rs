@@ -1,7 +1,7 @@
 //! Installs the small static resize helper beside the existing metrics agent.
 use std::path::Path;
 
-use crate::rootfs::{RootfsError, set_guest_file_mode, write_into_image};
+use crate::rootfs::{GuestMode, RootfsError, rewrite_in_image, write_into_image};
 
 /// Fixed path invoked by the guest metrics service, never a caller-selected command.
 pub(crate) const GUEST_PATH: &str = "/usr/local/sbin/firecrab-console-resize";
@@ -49,10 +49,8 @@ pub(crate) fn configure_app_log(rootfs: &Path, key: Option<&str>) -> Result<bool
         path: rootfs.to_owned(),
         detail: "app script has no valid interpreter line".into(),
     })?;
-    write_into_image(rootfs, APP_SCRIPT, script.as_bytes())?;
-    set_guest_file_mode(rootfs, APP_SCRIPT, "0100755");
-    write_into_image(rootfs, APP_KEY, key.as_bytes())?;
-    set_guest_file_mode(rootfs, APP_KEY, "0100600");
+    rewrite_in_image(rootfs, APP_SCRIPT, script.as_bytes(), GuestMode::Executable)?;
+    write_into_image(rootfs, APP_KEY, key.as_bytes(), GuestMode::Private)?;
     let stat = run_debugfs(rootfs, &format!("stat {APP_KEY}"))?;
     if !String::from_utf8_lossy(&stat.stdout).contains("Mode:  0600") {
         remove_from_image(rootfs, APP_KEY);
@@ -125,8 +123,7 @@ fn install_binary(rootfs: &Path, path: &Path) -> Result<(), RootfsError> {
             detail: "guest console helper must be a small static Linux executable".into(),
         });
     }
-    write_into_image(rootfs, GUEST_PATH, &bytes)?;
-    set_guest_file_mode(rootfs, GUEST_PATH, "0100755");
+    write_into_image(rootfs, GUEST_PATH, &bytes, GuestMode::Executable)?;
     Ok(())
 }
 

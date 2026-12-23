@@ -112,9 +112,9 @@ impl<'de> Deserialize<'de> for MacAddr {
     }
 }
 
-/// What `StartVmUnit::memory_max_mib` may ask for. Sanity bounds, not policy:
-/// no guest runs in less than its smallest RAM, and the top is far beyond any
-/// host this runs on.
+/// What `StartVmUnit::memory_high_mib` and `StartVmUnit::memory_max_mib` may
+/// ask for. Sanity bounds, not policy: no guest runs in less than its smallest
+/// RAM, and the top is far beyond any host this runs on.
 pub const UNIT_MEMORY_MAX_MIB: RangeInclusive<u32> = 128..=1_048_576;
 
 /// What `StartVmUnit::cpu_quota_percent` may ask for: one core to 64 cores.
@@ -245,6 +245,11 @@ pub enum NetworkRequest {
         enable_pci: bool,
         /// The shim's SIGTERM-to-SIGKILL grace.
         stop_grace_ms: u64,
+        /// Memory use in MiB above which the kernel reclaims the unit's page
+        /// cache (`MemoryHigh`); it never kills. `None` leaves it unset, as an
+        /// API from before this field sends. An older helper ignores it.
+        #[serde(default)]
+        memory_high_mib: Option<u32>,
         /// Ceiling on the unit's memory in MiB (`MemoryMax`). `None` leaves
         /// it unlimited, as an API from before limits existed sends.
         #[serde(default)]
@@ -1071,6 +1076,7 @@ mod tests {
             "stop_grace_ms": 5000,
         });
         let NetworkRequest::StartVmUnit {
+            memory_high_mib,
             memory_max_mib,
             cpu_quota_percent,
             ..
@@ -1078,6 +1084,7 @@ mod tests {
         else {
             panic!("expected a StartVmUnit request");
         };
+        assert_eq!(memory_high_mib, None);
         assert_eq!(memory_max_mib, None);
         assert_eq!(cpu_quota_percent, None);
     }
@@ -1090,10 +1097,12 @@ mod tests {
             firecracker: PathBuf::from("/usr/local/bin/firecracker"),
             enable_pci: false,
             stop_grace_ms: 5000,
+            memory_high_mib: Some(640),
             memory_max_mib: Some(768),
             cpu_quota_percent: Some(200),
         };
         let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["memory_high_mib"], 640);
         assert_eq!(json["memory_max_mib"], 768);
         assert_eq!(json["cpu_quota_percent"], 200);
         assert_eq!(

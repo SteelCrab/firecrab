@@ -163,3 +163,76 @@ test("stopped VM security groups stay within their network and preserve a reject
     await fixture.close();
   }
 });
+
+test("VM notices follow the selected language, and unknown ones stay hidden", async () => {
+  const fixture = await createFixtureServer(
+    fileURLToPath(new URL("../dist", import.meta.url)),
+    1,
+  );
+  const vm = fixture.state.vms[0];
+  fixture.handlers.set("POST /api/vms/" + vm.id + "/stop", ({ send }) => {
+    Object.assign(vm, { state: "stopped", lastStop: "forced" });
+    send(200, vm);
+  });
+  const browser = await chromium.launch({ headless: true });
+  const errors = [];
+  const notices = (panel) => panel.getByRole("status").locator(".alert");
+  const openDetail = async (locale) => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(
+      (value) => localStorage.setItem("firecrab.locale", value),
+      locale,
+    );
+    await page.goto(`${fixture.url}/#/vms?vm=${vm.id}`);
+    const panel = page.getByRole("complementary", {
+      name: locale === "ko" ? "MicroVM 상세" : "MicroVM detail",
+      exact: true,
+    });
+    await expect(panel.getByText(vm.hostname).first()).toBeVisible();
+    return panel;
+  };
+  try {
+    vm.networkWarning = "later";
+    let panel = await openDetail("en");
+    // The live region must exist before its text, or a screen reader skips it.
+    const live = await panel.getByRole("status").elementHandle();
+    assert.equal(await live.textContent(), "");
+    assert.equal((await live.boundingBox()).height, 0);
+
+    delete vm.networkWarning;
+    await panel.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(notices(panel)).toHaveText([
+      "The last stop was forced. Files written just before it may be lost.",
+    ]);
+    assert.equal(
+      await live.textContent(),
+      "The last stop was forced. Files written just before it may be lost.",
+    );
+
+    panel = await openDetail("ko");
+    await expect(notices(panel)).toHaveText([
+      "마지막 정지가 강제로 끝났습니다. 직전에 쓴 파일이 없을 수 있습니다.",
+    ]);
+
+    Object.assign(vm, {
+      lastStop: "orderly",
+      previousShutdown: "unclean",
+      networkWarning: "dnsUnreachable",
+    });
+    panel = await openDetail("ko");
+    await expect(notices(panel)).toHaveText([
+      "앞선 종료가 정상이 아니었습니다. 최근에 쓴 파일을 확인하세요.",
+      "인터넷 없음: VM이 켜질 때 이름을 찾지 못했습니다.",
+    ]);
+    panel = await openDetail("en");
+    await expect(notices(panel)).toHaveText([
+      "The previous shutdown was not clean. Check recently written files.",
+      "No internet: the VM could not resolve DNS names when it started.",
+    ]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await fixture.close();
+  }
+});

@@ -71,6 +71,7 @@ impl Fixture {
                 exited,
                 console: Arc::new(ConsoleBroker::new()),
                 control: crate::vm_shim::client::ShimControl::for_test().0,
+                exit: tokio::sync::watch::channel(None).1,
             },
         );
         let native = Arc::new(Mutex::new(Native::default()));

@@ -7,6 +7,11 @@ pub const UNITS: [&str; 2] = ["firecrab-helper.service", "firecrab-api.service"]
 /// Previous installations keep working until the installer migrates their unit.
 pub const LEGACY_HELPER_UNIT: &str = "firecrab-net-helper.service";
 
+/// Asks the API to stop every VM in order before the host shuts down. Not in
+/// [`UNITS`]: those are restarted by every install, and a restart of this one
+/// stops every VM.
+pub const VMS_STOP_UNIT: &str = "firecrab-vms-stop.service";
+
 /// Installation accounts and paths. Resolve `PREFIX`/`FIRECRAB_LIBDIR` using
 /// the same rules as `firecrab update`'s `resolve_layout` to match the helper's `host_layout`.
 #[derive(Debug, Clone, PartialEq, Eq)]

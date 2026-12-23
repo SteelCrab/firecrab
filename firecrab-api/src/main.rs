@@ -1,6 +1,7 @@
 mod ai_sandbox;
 mod artifacts;
 mod block_storage;
+mod boot_record;
 mod bootstrap;
 mod ci_deploy;
 mod cluster;
@@ -13,6 +14,7 @@ mod extract;
 mod firecracker;
 mod guest_agent;
 mod guest_console;
+mod guest_shutdown;
 mod guest_ssh;
 mod handlers;
 mod host_platform;

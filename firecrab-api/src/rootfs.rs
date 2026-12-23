@@ -5,12 +5,12 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 #[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -101,6 +101,15 @@ pub enum RootfsError {
         path: PathBuf,
         /// Combined diagnostic output from `e2fsck`.
         detail: String,
+    },
+    /// Couldn't store on the host whether the previous shutdown was clean.
+    /// Recovery would erase the traces on the disk, so it must not run.
+    #[error("failed to keep the shutdown evidence at {path}: {source}")]
+    Evidence {
+        /// The host file or directory that couldn't be written.
+        path: PathBuf,
+        #[source]
+        source: io::Error,
     },
     /// `debugfs` didn't confirm writing a file into the guest's rootfs.
     #[error("failed to specialize guest rootfs at {path}: {detail}")]
@@ -304,22 +313,46 @@ pub fn specialize_guest(
     recover_before_specialization(rootfs)?;
 
     let hostname = firecrab_helper_protocol::network::guest_hostname(id);
-    write_into_image(rootfs, "/etc/hostname", format!("{hostname}\n").as_bytes())?;
-    write_into_image(rootfs, "/etc/motd", FIRECRAB_MOTD.as_bytes())?;
+    let written = write_into_image(
+        rootfs,
+        "/etc/hostname",
+        format!("{hostname}\n").as_bytes(),
+        GuestMode::Public,
+    );
+    warn_and_continue(rootfs, "/etc/hostname", written);
+    let written = write_into_image(
+        rootfs,
+        "/etc/motd",
+        FIRECRAB_MOTD.as_bytes(),
+        GuestMode::Public,
+    );
+    warn_and_continue(rootfs, "/etc/motd", written);
     let _ = run_debugfs(rootfs, "mkdir /etc/profile.d");
     let _ = run_debugfs(rootfs, "mkdir /etc/default");
     let _ = write_into_image(
         rootfs,
         "/etc/profile.d/firecrab-welcome.sh",
         FIRECRAB_WELCOME_PROFILE.as_bytes(),
+        GuestMode::Public,
     );
     let _ = write_into_image(
         rootfs,
         "/etc/profile.d/firecrab-locale.sh",
         FIRECRAB_LOCALE_PROFILE.as_bytes(),
+        GuestMode::Public,
     );
-    let _ = write_into_image(rootfs, "/etc/default/locale", FIRECRAB_LOCALE_CONF);
-    let _ = write_into_image(rootfs, "/etc/locale.conf", FIRECRAB_LOCALE_CONF);
+    let _ = write_into_image(
+        rootfs,
+        "/etc/default/locale",
+        FIRECRAB_LOCALE_CONF,
+        GuestMode::Public,
+    );
+    let _ = write_into_image(
+        rootfs,
+        "/etc/locale.conf",
+        FIRECRAB_LOCALE_CONF,
+        GuestMode::Public,
+    );
     // Already-imported OCI disks still have the old `respawn busybox sh`.
     // Rewrite the console wrapper on every start so MOTD/fastfetch appear
     // without requiring a re-import.
@@ -340,8 +373,21 @@ pub fn specialize_guest(
     // worked. Rewrite the readiness script whenever the path already exists.
     patch_network_ready_script(rootfs)?;
     // Metrics Agent: guest OS CPU/mem samples for the dashboard (own module).
-    crate::guest_agent::install(rootfs)?;
+    warn_and_continue(rootfs, "metrics agent", crate::guest_agent::install(rootfs));
     Ok(())
+}
+
+/// For what a VM can start without. A user whose guest disk is full has to get
+/// into the VM to delete files, so such a failure must not stop the start.
+pub(crate) fn warn_and_continue(rootfs: &Path, what: &str, result: Result<(), RootfsError>) {
+    if let Err(error) = result {
+        tracing::warn!(
+            path = %rootfs.display(),
+            what,
+            %error,
+            "failed to update the guest disk, starting without the update"
+        );
+    }
 }
 
 /// Root-owned readiness input. A private resolver is tested with a DHCP-owned
@@ -367,8 +413,24 @@ pub fn apply_dns_posture(
         rootfs,
         PRIVATE_DNS_PROBE_PATH,
         format!("{hostname}.internal\n").as_bytes(),
+        GuestMode::Public,
     )?;
     Ok(())
+}
+
+/// While this file exists, the guest's readiness check reports missing DNS as
+/// `FIRECRAB_NETWORK_OFFLINE` and lets the boot go on.
+pub(crate) const OFFLINE_OK_PATH: &str = "/etc/firecrab/offline-ok";
+
+/// Allows or forbids this start to go on without working DNS. A permission from
+/// an earlier start never stays. An error leaves the strict rule in place.
+pub fn apply_offline_policy(rootfs: &Path, offline_ok: bool) -> Result<(), RootfsError> {
+    remove_from_image(rootfs, OFFLINE_OK_PATH);
+    if !offline_ok {
+        return Ok(());
+    }
+    ensure_guest_dir(rootfs, "/etc/firecrab")?;
+    write_into_image(rootfs, OFFLINE_OK_PATH, b"1\n", GuestMode::Public)
 }
 
 /// Guest path of the sysctl drop-in [`ipv6_sysctl_conf`] is written to.
@@ -400,7 +462,12 @@ fn ipv6_sysctl_conf() -> String {
 /// logged so an image that silently kept its own IPv6 defaults is visible.
 fn install_ipv6_sysctl(rootfs: &Path) {
     let _ = run_debugfs(rootfs, "mkdir /etc/sysctl.d");
-    if let Err(error) = write_into_image(rootfs, IPV6_SYSCTL_PATH, ipv6_sysctl_conf().as_bytes()) {
+    if let Err(error) = write_into_image(
+        rootfs,
+        IPV6_SYSCTL_PATH,
+        ipv6_sysctl_conf().as_bytes(),
+        GuestMode::Public,
+    ) {
         tracing::warn!(
             path = %rootfs.display(),
             %error,
@@ -421,9 +488,12 @@ pub(crate) fn install_guest_fastfetch(rootfs: &Path, program: &Path) {
     let Ok(bytes) = fs::read(program) else {
         return;
     };
-    if write_into_image(rootfs, crate::oci::fastfetch::GUEST_PATH, &bytes).is_ok() {
-        set_guest_file_mode(rootfs, crate::oci::fastfetch::GUEST_PATH, "0100755");
-    }
+    let _ = write_into_image(
+        rootfs,
+        crate::oci::fastfetch::GUEST_PATH,
+        &bytes,
+        GuestMode::Executable,
+    );
 }
 
 /// Rewrites the injected busybox console on an OCI-imported disk.
@@ -444,8 +514,8 @@ fn patch_oci_console(rootfs: &Path) {
                     rootfs,
                     "/etc/firecrab/rc.boot",
                     crate::oci::provision::boot_script_for(false).as_bytes(),
+                    GuestMode::Executable,
                 );
-                set_guest_file_mode(rootfs, "/etc/firecrab/rc.boot", "0100755");
             }
             return;
         }
@@ -471,29 +541,26 @@ fn patch_oci_console(rootfs: &Path) {
         rootfs,
         "/etc/inittab",
         crate::oci::provision::inittab(agetty).as_bytes(),
+        GuestMode::Public,
     );
     let _ = write_into_image(
         rootfs,
         "/etc/firecrab/rc.boot",
         crate::oci::provision::boot_script().as_bytes(),
+        GuestMode::Executable,
     );
     let _ = write_into_image(
         rootfs,
         "/etc/firecrab/rc.console",
         crate::oci::provision::console_script().as_bytes(),
+        GuestMode::Executable,
     );
-    set_guest_file_mode(rootfs, "/etc/firecrab/rc.boot", "0100755");
-    set_guest_file_mode(rootfs, "/etc/firecrab/rc.console", "0100755");
     if let Some(agetty) = agetty {
         let _ = write_into_image(
             rootfs,
             crate::oci::provision::GUEST_AGETTY_WRAPPER,
             crate::oci::provision::agetty_wrapper_script(agetty).as_bytes(),
-        );
-        set_guest_file_mode(
-            rootfs,
-            crate::oci::provision::GUEST_AGETTY_WRAPPER,
-            "0100755",
+            GuestMode::Executable,
         );
     }
 }
@@ -563,20 +630,26 @@ fn patch_template_console(rootfs: &Path) {
         rootfs,
         TEMPLATE_CONSOLE_SESSION_PATH,
         TEMPLATE_CONSOLE_SESSION_SCRIPT.as_bytes(),
+        GuestMode::Executable,
     )
     .is_err()
     {
         return;
     }
-    set_guest_file_mode(rootfs, TEMPLATE_CONSOLE_SESSION_PATH, "0100755");
     if let Some(inittab) = wrapped_inittab {
-        let _ = write_into_image(rootfs, "/etc/inittab", inittab.as_bytes());
+        let _ = rewrite_in_image(
+            rootfs,
+            "/etc/inittab",
+            inittab.as_bytes(),
+            GuestMode::Public,
+        );
     }
     if systemd_getty {
         let _ = write_into_image(
             rootfs,
             &format!("{SERIAL_GETTY_DROPIN_DIR}/firecrab-session.conf"),
             SERIAL_GETTY_SESSION_DROPIN.as_bytes(),
+            GuestMode::Public,
         );
     }
 }
@@ -608,24 +681,51 @@ fn refresh_native_serial_console(rootfs: &Path) {
         return;
     }
     let script = crate::oci::provision::serial_console_script();
-    if write_into_image(rootfs, path, script.as_bytes()).is_ok() {
-        set_guest_file_mode(rootfs, path, "0100755");
+    let _ = write_into_image(rootfs, path, script.as_bytes(), GuestMode::Executable);
+}
+
+/// Installs the scripts for an orderly stop. A disk without the toolbox runs
+/// them with its own shell and tools.
+///
+/// The worker goes first, and the entry never stays without it: the host would
+/// wait for a stop that cannot begin. A guest without the entry gets a `sync`
+/// before it is stopped.
+///
+/// Call it after every write that a start requires: on a nearly full disk the
+/// scripts would take the last blocks.
+pub(crate) fn install_guest_shutdown(rootfs: &Path) {
+    use crate::oci::provision::{
+        GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER, SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
+    };
+    let toolbox = is_oci_disk(rootfs);
+    let install = |path: &str, script: &str| {
+        let script = if toolbox {
+            script.to_owned()
+        } else {
+            script.replacen("#!/etc/firecrab/busybox sh\n", "#!/bin/sh\n", 1)
+        };
+        write_into_image(rootfs, path, script.as_bytes(), GuestMode::Executable)
+    };
+    let installed = ensure_guest_dir(rootfs, "/etc/firecrab")
+        .and_then(|()| install(GUEST_SHUTDOWN_WORKER, SHUTDOWN_WORKER))
+        .and_then(|()| install(GUEST_SHUTDOWN_ENTRY, SHUTDOWN_ENTRY));
+    if installed.is_err() && !guest_path_exists(rootfs, GUEST_SHUTDOWN_WORKER) {
+        remove_from_image(rootfs, GUEST_SHUTDOWN_ENTRY);
     }
+    warn_and_continue(rootfs, "shutdown scripts", installed);
 }
 
 /// Refresh the managed DHCP hook on existing OCI disks too, including those
 /// whose native init runs rc.boot. Ordinary templates have no injected hook.
 fn patch_oci_dhcp_hook(rootfs: &Path) {
     let path = crate::oci::provision::GUEST_DHCP_SCRIPT;
-    if guest_path_exists(rootfs, path)
-        && write_into_image(
+    if guest_path_exists(rootfs, path) {
+        let _ = write_into_image(
             rootfs,
             path,
             crate::oci::provision::dhcp_script().as_bytes(),
-        )
-        .is_ok()
-    {
-        set_guest_file_mode(rootfs, path, "0100755");
+            GuestMode::Executable,
+        );
     }
 }
 
@@ -693,8 +793,15 @@ pub(crate) fn apply_private_service_inputs(
     apply_vm_env(rootfs, &merged)?;
     protect_vm_credentials(rootfs)?;
     for (path, value) in files {
-        write_into_image(rootfs, path, value.as_bytes())?;
-        if path == "/etc/firecrab/rabbitmq.key" {
+        let is_broker_key = path == "/etc/firecrab/rabbitmq.key";
+        // CA certificates are public trust anchors. Non-root drivers read them.
+        let mode = if is_broker_key {
+            GuestMode::Private
+        } else {
+            GuestMode::Public
+        };
+        write_into_image(rootfs, path, value.as_bytes(), mode)?;
+        if is_broker_key {
             // The official image drops to its rabbitmq account. Only that UID
             // may read its TLS private key; certificates remain public.
             let staging = rootfs.with_extension("rabbitmq-passwd.tmp");
@@ -716,9 +823,6 @@ pub(crate) fn apply_private_service_inputs(
             set_guest_file_mode(rootfs, path, "0100400");
             run_debugfs(rootfs, &format!("set_inode_field {path} uid {}", owner.0))?;
             run_debugfs(rootfs, &format!("set_inode_field {path} gid {}", owner.1))?;
-        } else {
-            // CA certificates are public trust anchors. Non-root drivers read them.
-            set_guest_file_mode(rootfs, path, "0100644");
         }
     }
     Ok(())
@@ -758,6 +862,7 @@ fn apply_vm_env(rootfs: &Path, env: &BTreeMap<String, String>) -> Result<(), Roo
         rootfs,
         crate::oci::service::GUEST_VM_ENV_FILE,
         file.as_bytes(),
+        GuestMode::Private,
     )?;
     let guest_env = crate::oci::service::GUEST_VM_ENV_FILE;
     run_debugfs(rootfs, &format!("set_inode_field {guest_env} mode 0100600"))?;
@@ -779,23 +884,30 @@ fn apply_vm_env(rootfs: &Path, env: &BTreeMap<String, String>) -> Result<(), Roo
         Ok(crate::oci::service::rewrite_vm_env_block(&script, env))
     })();
     let _ = fs::remove_file(&staging);
-    write_into_image(rootfs, GUEST_VM_SERVICE, rewritten?.as_bytes())?;
-    set_guest_file_mode(rootfs, GUEST_VM_SERVICE, "0100755");
+    rewrite_in_image(
+        rootfs,
+        GUEST_VM_SERVICE,
+        rewritten?.as_bytes(),
+        GuestMode::Executable,
+    )?;
     Ok(())
 }
 
+/// Points root's login shell at `shell`. Only a complete `/etc/passwd` is
+/// rewritten: starting from a partial or missing one would drop the guest's
+/// users, and a symlink there means the image keeps the list somewhere else.
 fn set_image_root_shell(rootfs: &Path, shell: &str) {
-    let staging = rootfs.with_extension("passwd.tmp");
-    let current = if dump_from_image(rootfs, "/etc/passwd", &staging).is_ok() {
-        fs::read_to_string(&staging).unwrap_or_default()
-    } else {
-        String::new()
+    let Ok(OldFile::Saved(passwd)) = read_guest_file(rootfs, "/etc/passwd") else {
+        return;
     };
-    let _ = fs::remove_file(&staging);
-    let _ = write_into_image(
+    let Ok(current) = String::from_utf8(passwd.content) else {
+        return;
+    };
+    let _ = rewrite_in_image(
         rootfs,
         "/etc/passwd",
         crate::oci::provision::rewrite_root_shell(&current, shell).as_bytes(),
+        GuestMode::Public,
     );
 }
 
@@ -806,6 +918,11 @@ const NETWORK_READY_OPENRC_PATH: &str = "/etc/init.d/firecrab-network-ready";
 
 /// Hardened readiness probe body (IPv4 + DNS). Metrics Agent kick is
 /// prepended from [`crate::guest_agent`] so agent paths stay single-sourced.
+///
+/// Unlike the check of an OCI guest, this one and the OpenRC one report
+/// `OFFLINE` without looking for a listener on port 22: the release templates
+/// (Ubuntu, Rocky, Alpine) ship an enabled sshd, and every start installs its
+/// keys and settings ([`crate::guest_ssh::install_on_guest`]).
 const NETWORK_READY_PROBE: &str = r#"
 ipv4=""
 for _ in $(seq 1 15); do
@@ -838,6 +955,13 @@ if [ -r /etc/firecrab/dns-probe ]; then
   private_dns=1
 fi
 
+attempts=15
+limit=""
+if [ -f /etc/firecrab/offline-ok ]; then
+  attempts=3
+  limit="timeout 2"
+fi
+
 dns_ok() {
   if [ "$private_dns" -eq 1 ]; then
     [ -n "$gw" ] || return 1
@@ -845,23 +969,28 @@ dns_ok() {
       nslookup "$dns_probe" "$gw" >/dev/null 2>&1 && return 0
     fi
   else
-    getent hosts "$dns_probe" >/dev/null 2>&1 && return 0
+    $limit getent hosts "$dns_probe" >/dev/null 2>&1 && return 0
   fi
-  if [ -n "$gw" ] && command -v dig >/dev/null 2>&1; then
+  # An offline start has to be short, and dig asks the same resolver again.
+  if [ -z "$limit" ] && [ -n "$gw" ] && command -v dig >/dev/null 2>&1; then
     ans=$(dig +short +time=2 +tries=1 @"$gw" "$dns_probe" A 2>/dev/null || true)
     [ -n "$ans" ] && return 0
   fi
   return 1
 }
 
-for _ in $(seq 1 15); do
+for attempt in $(seq 1 "$attempts"); do
   if dns_ok; then
     echo "FIRECRAB_NETWORK_READY $ipv4"
     exit 0
   fi
-  sleep 1
+  [ -n "$limit" ] && [ "$attempt" -eq "$attempts" ] || sleep 1
 done
-echo "FIRECRAB_NETWORK_FAILED dns-unreachable"
+if [ -n "$limit" ]; then
+  echo "FIRECRAB_NETWORK_OFFLINE $ipv4 dns-unreachable"
+else
+  echo "FIRECRAB_NETWORK_FAILED dns-unreachable"
+fi
 "#;
 
 /// Alpine OpenRC network-ready probe body (kick injected separately).
@@ -876,10 +1005,27 @@ const NETWORK_READY_OPENRC_PROBE: &str = r#"
 	if [ -r /etc/firecrab/dns-probe ]; then
 		dns_probe=$(cat /etc/firecrab/dns-probe)
 	fi
+	attempts=1
+	limit=""
+	if [ -f /etc/firecrab/offline-ok ]; then
+		attempts=3
+		limit="timeout 2"
+	fi
+	dns_ok=0
+	while [ -n "$ipv4" ] && [ "$attempts" -gt 0 ]; do
+		if { [ -r /etc/firecrab/dns-probe ] && nslookup "$dns_probe" >/dev/null 2>&1; } || { [ ! -r /etc/firecrab/dns-probe ] && $limit getent hosts "$dns_probe" >/dev/null 2>&1; }; then
+			dns_ok=1
+			break
+		fi
+		attempts=$((attempts - 1))
+		[ "$attempts" -eq 0 ] || sleep 1
+	done
 	if [ -z "$ipv4" ]; then
 		echo "FIRECRAB_NETWORK_FAILED no-ipv4-address" >/dev/console
-	elif { [ -r /etc/firecrab/dns-probe ] && nslookup "$dns_probe" >/dev/null 2>&1; } || { [ ! -r /etc/firecrab/dns-probe ] && getent hosts "$dns_probe" >/dev/null 2>&1; }; then
+	elif [ "$dns_ok" -eq 1 ]; then
 		echo "FIRECRAB_NETWORK_READY $ipv4" >/dev/console
+	elif [ -n "$limit" ]; then
+		echo "FIRECRAB_NETWORK_OFFLINE $ipv4 dns-unreachable" >/dev/console
 	else
 		echo "FIRECRAB_NETWORK_FAILED dns-unreachable" >/dev/console
 	fi
@@ -956,29 +1102,28 @@ fn patch_network_ready_script(rootfs: &Path) -> Result<(), RootfsError> {
     }
     let has_systemd_script = guest_path_exists(rootfs, NETWORK_READY_SCRIPT_PATH);
     if has_systemd_script {
-        write_into_image(
-            rootfs,
-            NETWORK_READY_SCRIPT_PATH,
-            network_ready_script().as_bytes(),
-        )?;
-        // debugfs `write` creates regular files as 0664; the oneshot unit
-        // invokes this path directly, so it must stay executable.
-        set_guest_file_mode(rootfs, NETWORK_READY_SCRIPT_PATH, "0100755");
+        refresh_network_ready(rootfs, NETWORK_READY_SCRIPT_PATH, &network_ready_script())?;
         ensure_network_ready_unit_enabled(rootfs)?;
     }
     let has_openrc_script = guest_path_exists(rootfs, NETWORK_READY_OPENRC_PATH);
     if has_openrc_script {
-        write_into_image(
-            rootfs,
-            NETWORK_READY_OPENRC_PATH,
-            network_ready_openrc().as_bytes(),
-        )?;
-        set_guest_file_mode(rootfs, NETWORK_READY_OPENRC_PATH, "0100755");
+        refresh_network_ready(rootfs, NETWORK_READY_OPENRC_PATH, &network_ready_openrc())?;
         ensure_network_ready_openrc_enabled(rootfs)?;
     }
     if !has_systemd_script && !has_openrc_script {
         install_network_ready_fallback(rootfs)?;
     }
+    Ok(())
+}
+
+/// Replaces a readiness script. An older one does its job too, so a failure
+/// only counts when no script is left at `path`.
+fn refresh_network_ready(rootfs: &Path, path: &str, script: &str) -> Result<(), RootfsError> {
+    let written = write_into_image(rootfs, path, script.as_bytes(), GuestMode::Executable);
+    if written.is_err() && !guest_path_exists(rootfs, path) {
+        return written;
+    }
+    warn_and_continue(rootfs, path, written);
     Ok(())
 }
 
@@ -998,6 +1143,7 @@ fn ensure_network_ready_unit_enabled(rootfs: &Path) -> Result<(), RootfsError> {
             rootfs,
             NETWORK_READY_UNIT_PATH,
             NETWORK_READY_UNIT.as_bytes(),
+            GuestMode::Public,
         )?;
     }
     if guest_path_exists(rootfs, "/etc/systemd/system/multi-user.target.wants")
@@ -1039,14 +1185,15 @@ fn install_network_ready_fallback(rootfs: &Path) -> Result<(), RootfsError> {
         rootfs,
         NETWORK_READY_SCRIPT_PATH,
         network_ready_script().as_bytes(),
+        GuestMode::Executable,
     )?;
-    set_guest_file_mode(rootfs, NETWORK_READY_SCRIPT_PATH, "0100755");
 
     if guest_path_exists(rootfs, "/etc/systemd/system") {
         write_into_image(
             rootfs,
             NETWORK_READY_UNIT_PATH,
             NETWORK_READY_UNIT.as_bytes(),
+            GuestMode::Public,
         )?;
         // systemd only honors *symlinks* under multi-user.target.wants.
         if guest_path_exists(rootfs, "/etc/systemd/system/multi-user.target.wants") {
@@ -1062,8 +1209,8 @@ fn install_network_ready_fallback(rootfs: &Path) -> Result<(), RootfsError> {
             rootfs,
             NETWORK_READY_OPENRC_PATH,
             network_ready_openrc().as_bytes(),
+            GuestMode::Executable,
         )?;
-        set_guest_file_mode(rootfs, NETWORK_READY_OPENRC_PATH, "0100755");
         if guest_path_exists(rootfs, "/etc/runlevels/default") {
             ensure_symlink(
                 rootfs,
@@ -1132,7 +1279,10 @@ pub(crate) fn guest_path_exists(rootfs: &Path, guest_path: &str) -> bool {
 /// direct `debugfs -w` changes. `-p` deliberately limits e2fsck to its
 /// automatic safe repairs; unlike `-y`, it does not make a destructive or
 /// ambiguous repair decision on behalf of the VM owner.
-pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<(), RootfsError> {
+///
+/// Returns whether e2fsck had to repair something. A replayed journal alone
+/// does not count: e2fsck reports it like a clean disk.
+pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<bool, RootfsError> {
     let output = Command::new("e2fsck")
         .arg("-p")
         .arg(rootfs)
@@ -1145,12 +1295,8 @@ pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<(), RootfsE
     // e2fsck uses 1 to report that it safely corrected errors. Any other
     // non-zero status needs operator attention, so refuse to write further
     // into the image and leave its existing contents available for recovery.
-    if output
-        .status
-        .code()
-        .is_some_and(|code| code == 0 || code == 1)
-    {
-        return Ok(());
+    if let Some(code @ (0 | 1)) = output.status.code() {
+        return Ok(code == 1);
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -1167,10 +1313,42 @@ pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<(), RootfsE
     })
 }
 
-/// Writes `content` as `guest_path` inside `rootfs`'s ext4 image.
-/// `debugfs`'s own `write` command refuses to overwrite an existing file,
-/// so any prior version is removed first — making this safe to call again
-/// against an already-specialized disk.
+/// Who may read or run a file Firecrab writes into a guest. The files belong
+/// to root, so anything but [`GuestMode::Private`] is for ordinary users too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuestMode {
+    /// Settings every guest user may read (`0644`).
+    Public,
+    /// Keys and credentials only root may read (`0600`).
+    Private,
+    /// Scripts and programs (`0755`).
+    Executable,
+}
+
+impl GuestMode {
+    fn bits(self) -> u32 {
+        match self {
+            Self::Public => 0o644,
+            Self::Private => 0o600,
+            Self::Executable => 0o755,
+        }
+    }
+}
+
+/// Writes `content` as `guest_path` inside `rootfs`'s ext4 image, owned by
+/// root with `mode`. `debugfs`'s own `write` command refuses to overwrite an
+/// existing file, so any prior version is removed first — making this safe to
+/// call again against an already-specialized disk.
+///
+/// A prior regular file is read first and put back when the write fails: a
+/// guest that lost its boot script or user list would not start again. A
+/// symlink at `guest_path` is replaced, not followed, and is not put back.
+/// Neither is a file above [`OLD_FILE_LIMIT`].
+///
+/// For files Firecrab generates in full: a prior file that cannot be read is
+/// replaced, because nothing in it is worth stopping every later start.
+/// Anything built from the guest's own content goes through
+/// [`rewrite_in_image`].
 ///
 /// `pub(crate)` (rather than private) so `handlers::bootstrap`'s own tests
 /// can seed a fixture disk with the exact guest-side output paths a real
@@ -1180,17 +1358,97 @@ pub(crate) fn write_into_image(
     rootfs: &Path,
     guest_path: &str,
     content: &[u8],
+    mode: GuestMode,
 ) -> Result<(), RootfsError> {
+    let previous = read_guest_file(rootfs, guest_path).unwrap_or_else(|error| {
+        tracing::warn!(
+            path = %rootfs.display(),
+            guest_path,
+            %error,
+            "replacing a guest file that cannot be read"
+        );
+        OldFile::Unreadable
+    });
+    replace_in_image(rootfs, guest_path, content, mode, previous)
+}
+
+/// [`write_into_image`] for a file that also holds the guest's own content,
+/// such as `/etc/fstab`. Fails before anything is removed when the prior file
+/// cannot be read, so the damaged original stays for the VM owner to rescue.
+pub(crate) fn rewrite_in_image(
+    rootfs: &Path,
+    guest_path: &str,
+    content: &[u8],
+    mode: GuestMode,
+) -> Result<(), RootfsError> {
+    let previous = read_guest_file(rootfs, guest_path)?;
+    replace_in_image(rootfs, guest_path, content, mode, previous)
+}
+
+fn replace_in_image(
+    rootfs: &Path,
+    guest_path: &str,
+    content: &[u8],
+    mode: GuestMode,
+    previous: OldFile,
+) -> Result<(), RootfsError> {
+    if let OldFile::TooLarge { size } = previous {
+        tracing::warn!(
+            path = %rootfs.display(),
+            guest_path,
+            size,
+            "replacing a guest file that is too large to be kept for a failed write"
+        );
+    }
+
+    let staging = stage_content(rootfs, guest_path, content, mode)?;
+    let remove = (!matches!(previous, OldFile::Missing)).then(|| format!("rm {guest_path}"));
+    let written = copy_staged(
+        rootfs,
+        guest_path,
+        &staging,
+        content.len() as u64,
+        remove.as_slice(),
+        &[],
+    );
+    let _ = fs::remove_file(&staging);
+
+    if written.is_err()
+        && let OldFile::Saved(previous) = previous
+        // It is still there when debugfs could not remove it.
+        && !guest_path_exists(rootfs, guest_path)
+        && let Err(error) = restore_guest_file(rootfs, guest_path, &previous)
+    {
+        tracing::warn!(
+            path = %rootfs.display(),
+            guest_path,
+            %error,
+            "failed to put back the previous guest file after a failed write"
+        );
+    }
+    written
+}
+
+/// Puts `content` in a host file next to `rootfs` for `debugfs write`, which
+/// copies the host file's permission bits into the guest.
+fn stage_content(
+    rootfs: &Path,
+    guest_path: &str,
+    content: &[u8],
+    mode: GuestMode,
+) -> Result<PathBuf, RootfsError> {
     let staging = rootfs.with_extension("specialize.tmp");
     // The content can contain service credentials. Never stage it with the process umask.
     let _ = fs::remove_file(&staging);
     let staged = (|| {
-        OpenOptions::new()
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&staging)?
-            .write_all(content)
+            .open(&staging)?;
+        file.write_all(content)?;
+        // Unlike the mode given to `open`, this one ignores the umask.
+        file.set_permissions(fs::Permissions::from_mode(mode.bits()))
     })();
     if let Err(source) = staged {
         let _ = fs::remove_file(&staging);
@@ -1199,25 +1457,283 @@ pub(crate) fn write_into_image(
             detail: format!("failed to stage content for {guest_path}: {source}"),
         });
     }
-    remove_from_image(rootfs, guest_path);
-    let output = run_debugfs(rootfs, &format!("write {} {guest_path}", staging.display()));
-    let _ = fs::remove_file(&staging);
-    let output = output?;
+    Ok(staging)
+}
 
-    // debugfs's own exit code is always 0 regardless of whether the -R
-    // command actually succeeded, so success is confirmed positively from
-    // stdout instead of trusting the exit status or absence of stderr.
-    if String::from_utf8_lossy(&output.stdout).contains("Allocated inode") {
-        Ok(())
+/// Runs `before`, copies `staging` to `guest_path`, then runs `after`, all in
+/// one debugfs process because a start writes about 30 files. Removes whatever
+/// a failed copy left at `guest_path`.
+fn copy_staged(
+    rootfs: &Path,
+    guest_path: &str,
+    staging: &Path,
+    length: u64,
+    before: &[String],
+    after: &[String],
+) -> Result<(), RootfsError> {
+    let mut commands = before.to_vec();
+    commands.push(format!("write {} {guest_path}", staging.display()));
+    commands.extend_from_slice(after);
+    commands.push(format!("stat {guest_path}"));
+    let output = run_debugfs_commands(rootfs, &["-w"], &commands)?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let Some(problem) = write_problem(&stdout, &stderr, length) else {
+        return Ok(());
+    };
+    // Asked before the cleanup below frees blocks again.
+    let reason = if disk_is_full(rootfs) {
+        "the guest disk is full, "
     } else {
-        Err(RootfsError::Specialize {
+        ""
+    };
+    // Without a new inode this write created nothing, so a file at that path
+    // is an old one that could not be removed.
+    if stdout.contains(ALLOCATED_INODE) {
+        remove_from_image(rootfs, guest_path);
+    }
+    Err(RootfsError::Specialize {
+        path: rootfs.to_owned(),
+        detail: format!("{reason}debugfs did not confirm writing {guest_path}: {problem}"),
+    })
+}
+
+/// What debugfs prints once a `write` has created its file.
+const ALLOCATED_INODE: &str = "Allocated inode";
+
+/// Why a `write` followed by a `stat` did not produce a file of `length`
+/// bytes. debugfs always exits with 0, and on a full disk it also prints
+/// `Allocated inode` and records the full size; only stderr tells that blocks
+/// are missing. So all three have to agree.
+fn write_problem(stdout: &str, stderr: &str, length: u64) -> Option<String> {
+    let complaints = debugfs_complaints(stderr);
+    if !complaints.is_empty() {
+        return Some(complaints);
+    }
+    if !stdout.contains(ALLOCATED_INODE) {
+        return Some("no inode was allocated".to_owned());
+    }
+    let found = match parse_guest_stat(stdout) {
+        Some(stat) if stat.is_regular && stat.size == length => return None,
+        Some(stat) if stat.is_regular => format!("{} bytes", stat.size),
+        Some(_) => "something that is not a regular file".to_owned(),
+        None => "nothing".to_owned(),
+    };
+    Some(format!("expected a file of {length} bytes, found {found}"))
+}
+
+/// What debugfs wrote to stderr besides its version line.
+fn debugfs_complaints(stderr: &str) -> String {
+    let lines: Vec<_> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("debugfs "))
+        .collect();
+    lines.join("; ")
+}
+
+/// Whether the image has no free block or no free inode left.
+fn disk_is_full(rootfs: &Path) -> bool {
+    run_debugfs(rootfs, "show_super_stats -h").is_ok_and(|output| {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("Free blocks:")
+                    .or_else(|| line.strip_prefix("Free inodes:"))
+            })
+            .any(|count| count.trim() == "0")
+    })
+}
+
+/// The `debugfs stat` fields needed to check a file and to put it back.
+struct GuestFileStat {
+    is_regular: bool,
+    /// Permission bits, without the file type.
+    mode: u32,
+    uid: u32,
+    gid: u32,
+    size: u64,
+}
+
+/// Reads the first `stat` in debugfs's output, `None` when there is none.
+fn parse_guest_stat(stdout: &str) -> Option<GuestFileStat> {
+    let fields: Vec<_> = stdout.split_ascii_whitespace().collect();
+    // The first match is the inode's own; `Size:` appears again for fragments.
+    let field = |name: &str| {
+        fields
+            .windows(2)
+            .find(|pair| pair[0] == name)
+            .map(|pair| pair[1])
+    };
+    // debugfs prints owner ids as signed numbers: 2^32 - 2 becomes -2.
+    let owner = |name: &str| {
+        let id = field(name)?;
+        id.parse::<u32>()
+            .or_else(|_| id.parse::<i32>().map(i32::cast_unsigned))
+            .ok()
+    };
+    Some(GuestFileStat {
+        is_regular: field("Type:")? == "regular",
+        mode: u32::from_str_radix(field("Mode:")?, 8).ok()?,
+        uid: owner("User:")?,
+        gid: owner("Group:")?,
+        size: field("Size:")?.parse().ok()?,
+    })
+}
+
+/// Largest old file [`write_into_image`] keeps in memory. The guest's root user
+/// controls these files, and a sparse one can claim terabytes without using
+/// any disk space.
+const OLD_FILE_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// A complete regular file, with what it takes to put it back.
+pub(crate) struct GuestFile {
+    stat: GuestFileStat,
+    pub(crate) content: Vec<u8>,
+}
+
+/// What [`read_guest_file`] found. Not `Debug`, because it can hold a secret.
+pub(crate) enum OldFile {
+    Missing,
+    /// Only [`write_into_image`] uses this, for a file it may replace anyway.
+    Unreadable,
+    /// A symlink, a directory or a device.
+    NotRegular,
+    /// Above [`OLD_FILE_LIMIT`], so its content was not read.
+    TooLarge {
+        size: u64,
+    },
+    Saved(GuestFile),
+}
+
+/// Reads what is at `guest_path` without following a symlink there. An error
+/// means that debugfs could not look the path up, or could not read a regular
+/// file within the limit completely.
+pub(crate) fn read_guest_file(rootfs: &Path, guest_path: &str) -> Result<OldFile, RootfsError> {
+    /// Covers the `stat` fields, which come first, and little else.
+    const HEAD_LIMIT: u64 = 4096;
+    /// Room for the rest of `stat`, which lists every extent and attribute.
+    const STAT_LIMIT: u64 = 1024 * 1024;
+    const STDERR_LIMIT: u64 = 64 * 1024;
+
+    let cat = format!("cat {guest_path}");
+    let commands = [format!("stat {guest_path}"), cat.clone()];
+    let tool_error = |source| RootfsError::ResizeTool {
+        path: rootfs.to_owned(),
+        tool: "debugfs",
+        source,
+    };
+    let mut child = spawn_debugfs(rootfs, &[], &commands).map_err(tool_error)?;
+    // Read beside stdout, because debugfs would block on a full pipe.
+    let stderr = child.stderr.take().map(|pipe| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = pipe.take(STDERR_LIMIT).read_to_end(&mut text);
+            text
+        })
+    });
+    let mut stdout = child.stdout.take();
+    let mut output = Vec::new();
+    let mut read_up_to = |limit: u64, output: &mut Vec<u8>| match stdout.as_mut() {
+        Some(pipe) => pipe.take(limit).read_to_end(output),
+        None => Ok(0),
+    };
+
+    // The size decides before any more output is accepted.
+    let mut read = read_up_to(HEAD_LIMIT, &mut output);
+    let stat = parse_guest_stat(&String::from_utf8_lossy(&output));
+    if read.is_ok()
+        && let Some(stat) = &stat
+        && stat.is_regular
+        && stat.size <= OLD_FILE_LIMIT
+    {
+        read = read_up_to(stat.size + STAT_LIMIT, &mut output);
+    }
+    // The image is open read-only, so debugfs can be stopped in the middle of
+    // a file. It has usually exited by now, and then this does nothing.
+    let _ = child.kill();
+    let _ = child.wait();
+    let stderr = stderr
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let complaints = debugfs_complaints(&String::from_utf8_lossy(&stderr));
+    read.map_err(tool_error)?;
+
+    let Some(stat) = stat else {
+        // Any other reason must not pass for a missing file: the caller would
+        // not remove the old one, and the write would fail at every start.
+        if complaints.contains("File not found") {
+            return Ok(OldFile::Missing);
+        }
+        return Err(RootfsError::Specialize {
+            path: rootfs.to_owned(),
+            detail: format!("could not look up {guest_path}: {complaints}"),
+        });
+    };
+    if !stat.is_regular {
+        return Ok(OldFile::NotRegular);
+    }
+    if stat.size > OLD_FILE_LIMIT {
+        return Ok(OldFile::TooLarge { size: stat.size });
+    }
+    // debugfs echoes each command, so a complete file is the last `size` bytes
+    // and directly follows the echo of `cat`. Searching for the echo instead
+    // could match the guest's own data.
+    let echo = format!("debugfs: {cat}\n");
+    let start = output.len().saturating_sub(stat.size as usize);
+    if !output[..start].ends_with(echo.as_bytes()) {
+        return Err(RootfsError::Specialize {
             path: rootfs.to_owned(),
             detail: format!(
-                "debugfs did not confirm writing {guest_path}: {}",
-                String::from_utf8_lossy(&output.stderr)
+                "could not read all {} bytes of {guest_path}: {complaints}",
+                stat.size
             ),
-        })
+        });
     }
+    let content = output.split_off(start);
+    Ok(OldFile::Saved(GuestFile { stat, content }))
+}
+
+/// Writes back a file [`write_into_image`] removed, private until its own
+/// owner and mode are set again.
+fn restore_guest_file(
+    rootfs: &Path,
+    guest_path: &str,
+    file: &GuestFile,
+) -> Result<(), RootfsError> {
+    let staging = stage_content(rootfs, guest_path, &file.content, GuestMode::Private)?;
+    let set = |field: String| format!("set_inode_field {guest_path} {field}");
+    let written = copy_staged(
+        rootfs,
+        guest_path,
+        &staging,
+        file.stat.size,
+        &[],
+        &[
+            set(format!("uid {}", file.stat.uid)),
+            set(format!("gid {}", file.stat.gid)),
+            // debugfs sets the type bits too, so they have to say "regular file".
+            set(format!("mode 0{:o}", 0o100_000 | file.stat.mode)),
+        ],
+    );
+    let _ = fs::remove_file(&staging);
+    written
+}
+
+/// Creates the directory `path` unless it exists. Its parent must exist.
+pub(crate) fn ensure_guest_dir(rootfs: &Path, path: &str) -> Result<(), RootfsError> {
+    if guest_path_exists(rootfs, path) {
+        return Ok(());
+    }
+    let _ = run_debugfs(rootfs, &format!("mkdir {path}"));
+    if !guest_path_exists(rootfs, path) {
+        return Err(RootfsError::Specialize {
+            path: rootfs.to_owned(),
+            detail: format!("debugfs failed to create {path}"),
+        });
+    }
+    Ok(())
 }
 
 /// Extracts `guest_path` from `rootfs`'s ext4 image to `dest` on the host,
@@ -1274,6 +1790,43 @@ pub(crate) fn run_debugfs(
             tool: "debugfs",
             source,
         })
+}
+
+/// Runs several commands in one `debugfs` process and collects its output.
+fn run_debugfs_commands(
+    rootfs: &Path,
+    options: &[&str],
+    commands: &[String],
+) -> Result<std::process::Output, RootfsError> {
+    spawn_debugfs(rootfs, options, commands)
+        .and_then(Child::wait_with_output)
+        .map_err(|source| RootfsError::ResizeTool {
+            path: rootfs.to_owned(),
+            tool: "debugfs",
+            source,
+        })
+}
+
+/// Starts one `debugfs` process for several commands. Each command is echoed
+/// on stdout as `debugfs: <command>` before its own output, and a failed
+/// command does not stop the ones after it.
+fn spawn_debugfs(rootfs: &Path, options: &[&str], commands: &[String]) -> io::Result<Child> {
+    let mut script = commands.join("\n");
+    script.push('\n');
+    let mut child = Command::new("debugfs")
+        .args(options)
+        .args(["-f", "-"])
+        .arg(rootfs)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // The script fits the pipe, so this cannot block. debugfs may have exited
+    // already, and then its own message says more than a broken pipe.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(script.as_bytes());
+    }
+    Ok(child)
 }
 
 /// Which mechanism produced a VM disk from its template.
@@ -1364,13 +1917,84 @@ fn publish(template: &mut File, tmp: &Path, rootfs: &Path) -> Result<(), RootfsE
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// The block size is fixed because distributions choose different ones for
+    /// small images, and it decides what still fits on a nearly full disk.
+    pub(crate) fn make_ext4(path: &Path, size: &str) {
+        let status = Command::new("mkfs.ext4")
+            .args(["-q", "-F", "-b", "1024"])
+            .arg(path)
+            .arg(size)
+            .status()
+            .expect("mkfs.ext4 must be installed for this test");
+        assert!(status.success(), "mkfs.ext4 failed");
+    }
+
+    /// A real small ext4 image with the directories a specialization run
+    /// needs to already exist (a blank `mkfs.ext4` image has no `/etc`).
+    pub(crate) fn real_rootfs_with_guest_dirs(path: &Path) {
+        make_ext4(path, "8M");
+        for dir in ["/etc", "/etc/ssh", "/var", "/var/lib", "/var/lib/systemd"] {
+            let output = run_debugfs(path, &format!("mkdir {dir}")).unwrap();
+            assert!(
+                output.stderr.is_empty()
+                    || !String::from_utf8_lossy(&output.stderr).contains("File not found"),
+                "mkdir {dir} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    pub(crate) fn debugfs_cat(path: &Path, guest_path: &str) -> String {
+        let output = Command::new("debugfs")
+            .arg("-R")
+            .arg(format!("cat {guest_path}"))
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    pub(crate) fn stat(rootfs: &Path, guest_path: &str) -> String {
+        let output = run_debugfs(rootfs, &format!("stat {guest_path}")).unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    pub(crate) fn free_blocks(rootfs: &Path) -> u64 {
+        let stats = run_debugfs(rootfs, "show_super_stats -h").unwrap();
+        String::from_utf8_lossy(&stats.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("Free blocks:"))
+            .and_then(|count| count.trim().parse().ok())
+            .expect("debugfs prints the free blocks")
+    }
+
+    /// A partly written filler keeps every block debugfs could still get.
+    pub(crate) fn fill_the_whole_disk(rootfs: &Path) {
+        let filler = rootfs.with_extension("filler");
+        fs::write(&filler, vec![1; 16 << 20]).unwrap();
+        run_debugfs(rootfs, &format!("write {} /fill", filler.display())).unwrap();
+        assert_eq!(free_blocks(rootfs), 0);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs::OpenOptions;
     use std::io::Write;
 
     use tempfile::tempdir;
 
+    use super::test_support::{
+        debugfs_cat, fill_the_whole_disk, real_rootfs_with_guest_dirs, stat,
+    };
     use super::*;
+    use crate::oci::provision::{
+        GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER, GUEST_TOOLBOX, INIT_SYSTEM_PATH,
+        SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
+    };
     use core::assert_matches;
 
     #[test]
@@ -1671,37 +2295,6 @@ mod tests {
         );
     }
 
-    /// A real small ext4 image with the directories a specialization run
-    /// needs to already exist (a blank `mkfs.ext4` image has no `/etc`).
-    fn real_rootfs_with_guest_dirs(path: &Path) {
-        let status = Command::new("mkfs.ext4")
-            .args(["-q", "-F"])
-            .arg(path)
-            .arg("8M")
-            .status()
-            .expect("mkfs.ext4 must be installed for this test");
-        assert!(status.success(), "mkfs.ext4 failed");
-        for dir in ["/etc", "/etc/ssh", "/var", "/var/lib", "/var/lib/systemd"] {
-            let output = run_debugfs(path, &format!("mkdir {dir}")).unwrap();
-            assert!(
-                output.stderr.is_empty()
-                    || !String::from_utf8_lossy(&output.stderr).contains("File not found"),
-                "mkdir {dir} failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
-
-    fn debugfs_cat(path: &Path, guest_path: &str) -> String {
-        let output = Command::new("debugfs")
-            .arg("-R")
-            .arg(format!("cat {guest_path}"))
-            .arg(path)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    }
-
     fn filesystem_state(path: &Path) -> String {
         let output = Command::new("debugfs")
             .arg("-R")
@@ -1762,6 +2355,109 @@ mod tests {
     }
 
     #[test]
+    fn the_offline_marker_is_removed_unless_this_start_allows_it() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+
+        apply_offline_policy(&rootfs, true).unwrap();
+        assert_eq!(debugfs_cat(&rootfs, OFFLINE_OK_PATH), "1\n");
+        assert!(stat(&rootfs, OFFLINE_OK_PATH).contains("Mode:  0644"));
+
+        apply_offline_policy(&rootfs, false).unwrap();
+        assert!(!guest_path_exists(&rootfs, OFFLINE_OK_PATH));
+    }
+
+    #[test]
+    fn an_offline_marker_that_does_not_fit_leaves_the_strict_rule() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        fill_the_whole_disk(&rootfs);
+
+        assert!(apply_offline_policy(&rootfs, true).is_err());
+
+        assert!(!guest_path_exists(&rootfs, OFFLINE_OK_PATH));
+    }
+
+    /// Runs a readiness probe in a guest that has an address and whose every
+    /// lookup fails. Returns the console and how often it ran `getent`, `dig`
+    /// and `sleep`.
+    fn probe_without_dns(probe: &str, offline_ok: bool) -> (String, [usize; 3]) {
+        let directory = tempdir().unwrap();
+        let root = directory.path();
+        let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        for (name, body) in [
+            (
+                "ip",
+                r#"case "$*" in *route*) echo "default via 172.30.0.1 dev eth0" ;; *) echo "2: eth0 inet 172.30.0.5/24 scope global eth0" ;; esac"#,
+            ),
+            ("getent", r#"echo getent >> "$QA_CALLS"; exit 2"#),
+            ("dig", r#"echo dig >> "$QA_CALLS""#),
+            ("nslookup", "exit 1"),
+            ("timeout", r#"[ "$1" = 2 ] || exit 99; shift; exec "$@""#),
+            ("sleep", r#"echo sleep >> "$QA_CALLS""#),
+        ] {
+            let program = bin.join(name);
+            fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        if offline_ok {
+            fs::write(path("offline-ok"), "1\n").unwrap();
+        }
+        let script = probe
+            .replace(OFFLINE_OK_PATH, &path("offline-ok"))
+            .replace(PRIVATE_DNS_PROBE_PATH, &path("dns-probe"))
+            .replace("/etc/resolv.conf", &path("resolv.conf"))
+            .replace("/dev/console", "/dev/stdout");
+        let output = Command::new("sh")
+            .args(["-c", &format!("set -eu\n{script}\necho continued\n")])
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("QA_CALLS", path("calls"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let calls = fs::read_to_string(path("calls")).unwrap();
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            ["getent", "dig", "sleep"]
+                .map(|name| calls.lines().filter(|call| *call == name).count()),
+        )
+    }
+
+    #[test]
+    fn catalog_probes_report_offline_only_with_the_marker() {
+        for (probe, strict_calls) in [
+            (NETWORK_READY_PROBE, [15, 15, 15]),
+            (NETWORK_READY_OPENRC_PROBE, [1, 0, 0]),
+        ] {
+            assert_eq!(
+                probe_without_dns(probe, true),
+                (
+                    "FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\ncontinued\n".to_owned(),
+                    [3, 0, 2]
+                )
+            );
+            assert_eq!(
+                probe_without_dns(probe, false),
+                (
+                    "FIRECRAB_NETWORK_FAILED dns-unreachable\ncontinued\n".to_owned(),
+                    strict_calls
+                )
+            );
+        }
+    }
+
+    #[test]
     fn specialize_guest_writes_the_deterministic_hostname() {
         let directory = tempdir().unwrap();
         let id = Uuid::new_v4();
@@ -1794,7 +2490,13 @@ mod tests {
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
         run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
-        write_into_image(&rootfs, crate::oci::provision::GUEST_TOOLBOX, b"busybox").unwrap();
+        write_into_image(
+            &rootfs,
+            crate::oci::provision::GUEST_TOOLBOX,
+            b"busybox",
+            GuestMode::Executable,
+        )
+        .unwrap();
 
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
 
@@ -1891,7 +2593,13 @@ mod tests {
         let directory = tempdir().unwrap();
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
-        write_into_image(&rootfs, "/etc/inittab", ALPINE_INITTAB.as_bytes()).unwrap();
+        write_into_image(
+            &rootfs,
+            "/etc/inittab",
+            ALPINE_INITTAB.as_bytes(),
+            GuestMode::Public,
+        )
+        .unwrap();
 
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
@@ -1916,7 +2624,13 @@ mod tests {
         let directory = tempdir().unwrap();
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
-        write_into_image(&rootfs, "/etc/inittab", ALPINE_INITTAB.as_bytes()).unwrap();
+        write_into_image(
+            &rootfs,
+            "/etc/inittab",
+            ALPINE_INITTAB.as_bytes(),
+            GuestMode::Public,
+        )
+        .unwrap();
         run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
         run_debugfs(&rootfs, "mkdir /etc/firecrab/services.d").unwrap();
 
@@ -1987,12 +2701,14 @@ mod tests {
             &rootfs,
             crate::oci::provision::INIT_SYSTEM_PATH,
             b"systemd\n",
+            GuestMode::Public,
         )
         .unwrap();
         write_into_image(
             &rootfs,
             crate::oci::provision::GUEST_SERIAL_SCRIPT,
             b"#!/bin/sh\nold console\n",
+            GuestMode::Executable,
         )
         .unwrap();
 
@@ -2014,7 +2730,13 @@ mod tests {
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
         run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
-        write_into_image(&rootfs, "/etc/firecrab/busybox", b"busybox").unwrap();
+        write_into_image(
+            &rootfs,
+            "/etc/firecrab/busybox",
+            b"busybox",
+            GuestMode::Executable,
+        )
+        .unwrap();
 
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
 
@@ -2037,6 +2759,7 @@ mod tests {
             &rootfs,
             "/usr/local/bin/systemctl",
             b"#!/bin/sh\n# Firecrab systemctl (public-docs/guides/oci.md). Not systemd.\n",
+            GuestMode::Executable,
         )
         .unwrap();
 
@@ -2056,11 +2779,24 @@ mod tests {
                 &rootfs,
                 crate::oci::provision::INIT_SYSTEM_PATH,
                 format!("{init}\n").as_bytes(),
+                GuestMode::Public,
             )
             .unwrap();
-            write_into_image(&rootfs, "/etc/firecrab/rc.boot", b"native boot runtime\n").unwrap();
+            write_into_image(
+                &rootfs,
+                "/etc/firecrab/rc.boot",
+                b"native boot runtime\n",
+                GuestMode::Executable,
+            )
+            .unwrap();
             let hook = crate::oci::provision::GUEST_DHCP_SCRIPT;
-            write_into_image(&rootfs, hook, b"#!/bin/sh\nip addr flush dev eth0\n").unwrap();
+            write_into_image(
+                &rootfs,
+                hook,
+                b"#!/bin/sh\nip addr flush dev eth0\n",
+                GuestMode::Executable,
+            )
+            .unwrap();
 
             specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
 
@@ -2083,6 +2819,99 @@ mod tests {
     }
 
     #[test]
+    fn every_start_installs_the_shutdown_scripts() {
+        for init in [Some("busybox"), Some("systemd"), Some("openrc"), None] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            real_rootfs_with_guest_dirs(&rootfs);
+            if let Some(init) = init {
+                run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+                for (path, content, mode) in [
+                    (INIT_SYSTEM_PATH, format!("{init}\n"), GuestMode::Public),
+                    (GUEST_TOOLBOX, "busybox".to_owned(), GuestMode::Executable),
+                    // What an older Firecrab left behind is replaced.
+                    (GUEST_SHUTDOWN_WORKER, "old\n".to_owned(), GuestMode::Public),
+                ] {
+                    write_into_image(&rootfs, path, content.as_bytes(), mode).unwrap();
+                }
+            }
+            let shebang = match init {
+                Some(_) => "#!/etc/firecrab/busybox sh\n",
+                None => "#!/bin/sh\n",
+            };
+
+            install_guest_shutdown(&rootfs);
+
+            for (path, script) in [
+                (GUEST_SHUTDOWN_ENTRY, SHUTDOWN_ENTRY),
+                (GUEST_SHUTDOWN_WORKER, SHUTDOWN_WORKER),
+            ] {
+                assert!(
+                    stat(&rootfs, path).contains("Mode:  0755"),
+                    "{init:?} {path}"
+                );
+                let installed = debugfs_cat(&rootfs, path);
+                assert!(installed.starts_with(shebang), "{init:?} {path}");
+                assert_eq!(
+                    installed.split_once('\n').unwrap().1,
+                    script.split_once('\n').unwrap().1,
+                    "{init:?} {path}: only the first line depends on the disk"
+                );
+            }
+        }
+    }
+
+    /// The host sends `go` to any guest that has the entry script and then
+    /// waits. Without the worker nothing would happen in that time.
+    #[test]
+    fn a_full_disk_never_keeps_the_shutdown_entry_without_its_worker() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        write_into_image(
+            &rootfs,
+            GUEST_SHUTDOWN_ENTRY,
+            SHUTDOWN_ENTRY.as_bytes(),
+            GuestMode::Executable,
+        )
+        .unwrap();
+        fill_the_whole_disk(&rootfs);
+
+        install_guest_shutdown(&rootfs);
+
+        assert!(!guest_path_exists(&rootfs, GUEST_SHUTDOWN_WORKER));
+        assert!(!guest_path_exists(&rootfs, GUEST_SHUTDOWN_ENTRY));
+    }
+
+    #[test]
+    fn a_full_disk_keeps_the_shutdown_scripts_of_an_earlier_start() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        // One block each. The current worker needs two, and removing the old
+        // one frees only one.
+        assert!(SHUTDOWN_WORKER.len() > 1024);
+        let earlier = [
+            (GUEST_SHUTDOWN_WORKER, "#!/bin/sh\n# earlier worker\n"),
+            (GUEST_SHUTDOWN_ENTRY, "#!/bin/sh\n# earlier entry\n"),
+        ];
+        for (path, script) in earlier {
+            write_into_image(&rootfs, path, script.as_bytes(), GuestMode::Executable).unwrap();
+        }
+        fill_the_whole_disk(&rootfs);
+
+        install_guest_shutdown(&rootfs);
+
+        // The earlier text also proves that the new worker was not written.
+        for (path, script) in earlier {
+            assert_eq!(debugfs_cat(&rootfs, path), script, "{path}");
+            assert!(stat(&rootfs, path).contains("Mode:  0755"), "{path}");
+        }
+    }
+
+    #[test]
     fn install_guest_fastfetch_copies_the_program_into_a_glibc_disk() {
         let directory = tempdir().unwrap();
         let rootfs = directory.path().join("rootfs.ext4");
@@ -2090,7 +2919,13 @@ mod tests {
         run_debugfs(&rootfs, "mkdir /lib64").unwrap();
         run_debugfs(&rootfs, "mkdir /usr").unwrap();
         run_debugfs(&rootfs, "mkdir /usr/bin").unwrap();
-        write_into_image(&rootfs, "/lib64/ld-linux-x86-64.so.2", b"ldso").unwrap();
+        write_into_image(
+            &rootfs,
+            "/lib64/ld-linux-x86-64.so.2",
+            b"ldso",
+            GuestMode::Executable,
+        )
+        .unwrap();
         let program = directory.path().join("fastfetch");
         std::fs::write(&program, b"fastfetch-bytes").unwrap();
 
@@ -2126,13 +2961,31 @@ mod tests {
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
         run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
-        write_into_image(&rootfs, crate::oci::provision::GUEST_TOOLBOX, b"busybox").unwrap();
+        write_into_image(
+            &rootfs,
+            crate::oci::provision::GUEST_TOOLBOX,
+            b"busybox",
+            GuestMode::Executable,
+        )
+        .unwrap();
         run_debugfs(&rootfs, "mkdir /usr").unwrap();
         run_debugfs(&rootfs, "mkdir /usr/sbin").unwrap();
         run_debugfs(&rootfs, "mkdir /bin").unwrap();
-        write_into_image(&rootfs, "/usr/sbin/agetty", b"agetty").unwrap();
-        write_into_image(&rootfs, "/bin/bash", b"bash").unwrap();
-        write_into_image(&rootfs, "/etc/passwd", b"root:x:0:0:root:/root:/bin/sh\n").unwrap();
+        write_into_image(
+            &rootfs,
+            "/usr/sbin/agetty",
+            b"agetty",
+            GuestMode::Executable,
+        )
+        .unwrap();
+        write_into_image(&rootfs, "/bin/bash", b"bash", GuestMode::Executable).unwrap();
+        write_into_image(
+            &rootfs,
+            "/etc/passwd",
+            b"root:x:0:0:root:/root:/bin/sh\n",
+            GuestMode::Public,
+        )
+        .unwrap();
 
         specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
 
@@ -2279,6 +3132,7 @@ mod tests {
             &rootfs,
             NETWORK_READY_SCRIPT_PATH,
             b"#!/bin/sh\necho stale placeholder\n",
+            GuestMode::Executable,
         )
         .unwrap();
 
@@ -2316,6 +3170,7 @@ mod tests {
             &rootfs,
             NETWORK_READY_SCRIPT_PATH,
             b"#!/bin/sh\necho stale placeholder\n",
+            GuestMode::Executable,
         )
         .unwrap();
         // The unit file and its enablement symlink are both absent — the
@@ -2351,12 +3206,14 @@ mod tests {
             &rootfs,
             NETWORK_READY_SCRIPT_PATH,
             b"#!/bin/sh\necho stale placeholder\n",
+            GuestMode::Executable,
         )
         .unwrap();
         write_into_image(
             &rootfs,
             NETWORK_READY_UNIT_PATH,
             b"[Unit]\nDescription=the image's own unit\n",
+            GuestMode::Public,
         )
         .unwrap();
         ensure_symlink(
@@ -2446,7 +3303,13 @@ mod tests {
     fn seed_services_d_app(rootfs: &Path, script: &str) {
         run_debugfs(rootfs, "mkdir /etc/firecrab").unwrap();
         run_debugfs(rootfs, "mkdir /etc/firecrab/services.d").unwrap();
-        write_into_image(rootfs, "/etc/firecrab/services.d/app", script.as_bytes()).unwrap();
+        write_into_image(
+            rootfs,
+            "/etc/firecrab/services.d/app",
+            script.as_bytes(),
+            GuestMode::Executable,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -2595,6 +3458,7 @@ mod tests {
             &rootfs,
             "/etc/passwd",
             b"rabbitmq:x:999:998::/var/lib/rabbitmq:/bin/sh\n",
+            GuestMode::Public,
         )
         .unwrap();
         apply_private_service_inputs(
@@ -2698,6 +3562,7 @@ mod tests {
             &rootfs,
             "/etc/firecrab/services.d/app",
             b"\xff\xfe not utf-8",
+            GuestMode::Executable,
         )
         .unwrap();
 
@@ -2715,11 +3580,381 @@ mod tests {
     }
 
     #[test]
+    fn guest_files_get_the_mode_their_caller_chose() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for (path, mode, want) in [
+            ("/etc/a", GuestMode::Public, "Mode:  0644"),
+            ("/etc/b", GuestMode::Private, "Mode:  0600"),
+            ("/etc/c", GuestMode::Executable, "Mode:  0755"),
+        ] {
+            write_into_image(&rootfs, path, b"x", mode).unwrap();
+            assert!(stat(&rootfs, path).contains(want));
+            assert!(stat(&rootfs, path).contains("User:     0"));
+        }
+    }
+
+    #[test]
+    fn ordinary_users_can_read_the_files_a_start_writes() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        for path in [
+            "/etc/hostname",
+            "/etc/motd",
+            "/etc/profile.d/firecrab-locale.sh",
+            "/etc/locale.conf",
+        ] {
+            assert!(stat(&rootfs, path).contains("Mode:  0644"), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_write_that_did_not_fit_is_an_error_and_leaves_no_fragment() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+
+        assert!(
+            write_into_image(&rootfs, "/etc/big", &vec![7; 16 << 20], GuestMode::Public).is_err()
+        );
+        assert!(!guest_path_exists(&rootfs, "/etc/big"));
+    }
+
+    /// A Firecrab update may ship larger scripts. A user whose disk is full
+    /// still has to get into the VM to delete files.
+    #[test]
+    fn a_full_disk_still_starts_with_the_old_scripts() {
+        let directory = tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for dir in [
+            "/usr",
+            "/usr/local",
+            "/usr/local/sbin",
+            "/etc/systemd",
+            "/etc/systemd/system",
+            "/etc/systemd/system/multi-user.target.wants",
+        ] {
+            run_debugfs(&rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+        specialize_guest(&rootfs, id, &BTreeMap::new()).unwrap();
+        let old_agent = "#!/bin/sh\n# old agent\n";
+        let old_ready = "#!/bin/sh\n# old readiness\n";
+        for (path, script) in [
+            (crate::guest_agent::BIN_PATH, old_agent),
+            (NETWORK_READY_SCRIPT_PATH, old_ready),
+        ] {
+            write_into_image(&rootfs, path, script.as_bytes(), GuestMode::Executable).unwrap();
+        }
+        fill_the_whole_disk(&rootfs);
+
+        specialize_guest(&rootfs, id, &BTreeMap::new()).unwrap();
+
+        for (path, script) in [
+            (crate::guest_agent::BIN_PATH, old_agent),
+            (NETWORK_READY_SCRIPT_PATH, old_ready),
+        ] {
+            assert_eq!(debugfs_cat(&rootfs, path), script, "{path}");
+            assert!(stat(&rootfs, path).contains("Mode:  0755"), "{path}");
+        }
+        let hostname = firecrab_helper_protocol::network::guest_hostname(id);
+        assert_eq!(
+            debugfs_cat(&rootfs, "/etc/hostname"),
+            format!("{hostname}\n"),
+            "a file that still fits is refreshed as usual"
+        );
+    }
+
+    #[test]
+    fn credentials_that_do_not_fit_stop_the_start_and_name_the_full_disk() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        seed_services_d_app(&rootfs, &sample_app_service());
+        let id = Uuid::new_v4();
+        specialize_guest(&rootfs, id, &BTreeMap::new()).unwrap();
+        fill_the_whole_disk(&rootfs);
+
+        let env = BTreeMap::from([("TOKEN".to_owned(), "x".repeat(4096))]);
+        let error = specialize_guest(&rootfs, id, &env).unwrap_err().to_string();
+
+        assert!(error.contains("guest disk is full"), "{error}");
+        assert!(error.contains("/etc/firecrab/vm.env"), "{error}");
+    }
+
+    /// Leaves about 1.4 MiB free on the 8 MiB image. The filler is not zero
+    /// because debugfs stores zero blocks as holes.
+    fn fill_most_of_the_disk(rootfs: &Path) {
+        write_into_image(rootfs, "/etc/fill", &vec![1; 5 << 20], GuestMode::Public).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/a", b"old", GuestMode::Public).unwrap();
+        fill_most_of_the_disk(&rootfs);
+
+        assert!(write_into_image(&rootfs, "/etc/a", &vec![7; 2 << 20], GuestMode::Public).is_err());
+        assert_eq!(debugfs_cat(&rootfs, "/etc/a"), "old");
+    }
+
+    /// The allocation bitmap is damaged and has no free block left, while the
+    /// superblock still promises megabytes.
+    #[test]
+    fn a_write_that_fails_despite_free_space_keeps_the_old_file() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/a", b"old", GuestMode::Public).unwrap();
+        run_debugfs(&rootfs, "setb 1 8191").unwrap();
+        let stats = run_debugfs(&rootfs, "show_super_stats -h").unwrap();
+        let stats = String::from_utf8_lossy(&stats.stdout).into_owned();
+        let free_blocks: u64 = stats
+            .lines()
+            .find_map(|line| line.strip_prefix("Free blocks:"))
+            .and_then(|count| count.trim().parse().ok())
+            .unwrap();
+        assert!(free_blocks > 4096, "{stats}");
+
+        let error = write_into_image(&rootfs, "/etc/a", &[7; 8192], GuestMode::Public)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(debugfs_cat(&rootfs, "/etc/a"), "old");
+        assert!(!error.contains("guest disk is full"), "{error}");
+    }
+
+    /// Claims 1 TiB without using a block, as a guest's root user could.
+    fn make_huge(rootfs: &Path, guest_path: &str) {
+        run_debugfs(
+            rootfs,
+            &format!("set_inode_field {guest_path} size {}", 1_u64 << 40),
+        )
+        .unwrap();
+        assert!(stat(rootfs, guest_path).contains("Size: 1099511627776"));
+    }
+
+    #[test]
+    fn an_old_file_above_the_limit_is_replaced_without_being_saved() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/motd", b"old", GuestMode::Public).unwrap();
+        make_huge(&rootfs, "/etc/motd");
+
+        assert!(matches!(
+            read_guest_file(&rootfs, "/etc/motd").unwrap(),
+            OldFile::TooLarge {
+                size: 0x100_0000_0000
+            }
+        ));
+        write_into_image(&rootfs, "/etc/motd", b"new", GuestMode::Public).unwrap();
+
+        assert_eq!(debugfs_cat(&rootfs, "/etc/motd"), "new");
+    }
+
+    #[test]
+    fn an_old_file_is_saved_up_to_exactly_the_limit() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        // Zeros become holes, so these fit on the 8 MiB image.
+        let mut content = vec![0; OLD_FILE_LIMIT as usize];
+        write_into_image(&rootfs, "/etc/a", &content, GuestMode::Public).unwrap();
+        assert!(
+            matches!(read_guest_file(&rootfs, "/etc/a").unwrap(), OldFile::Saved(file) if file.content == content)
+        );
+
+        content.push(0);
+        write_into_image(&rootfs, "/etc/a", &content, GuestMode::Public).unwrap();
+        assert!(matches!(
+            read_guest_file(&rootfs, "/etc/a").unwrap(),
+            OldFile::TooLarge { .. }
+        ));
+    }
+
+    #[test]
+    fn a_passwd_above_the_limit_is_left_alone() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(
+            &rootfs,
+            "/etc/passwd",
+            b"root:x:0:0::/root:/bin/sh\n",
+            GuestMode::Public,
+        )
+        .unwrap();
+        make_huge(&rootfs, "/etc/passwd");
+
+        set_image_root_shell(&rootfs, "/bin/bash");
+
+        assert!(stat(&rootfs, "/etc/passwd").contains("Size: 1099511627776"));
+    }
+
+    #[test]
+    fn a_wrong_size_alone_is_reported_with_both_sizes() {
+        let stat = "Inode: 14   Type: regular    Mode:  0644   Flags: 0x80000\n\
+                    User:     0   Group:     0   Project:     0   Size: 3\n";
+        let stdout = format!("Allocated inode: 14\n{stat}");
+
+        assert_eq!(
+            write_problem(&stdout, "debugfs 1.47.4 (6-Mar-2025)\n", 3),
+            None
+        );
+        let problem = write_problem(&stdout, "debugfs 1.47.4 (6-Mar-2025)\n", 5).unwrap();
+
+        assert!(problem.contains("5 bytes"), "{problem}");
+        assert!(problem.contains("3 bytes"), "{problem}");
+    }
+
+    /// A broker key belongs to the broker's account. Putting it back as a
+    /// root file, or as a public one, would be a second failure.
+    #[test]
+    fn a_failed_write_keeps_the_old_mode_and_owner() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/key", b"secret", GuestMode::Private).unwrap();
+        for field in ["mode 0100400", "uid 999", "gid 998"] {
+            run_debugfs(&rootfs, &format!("set_inode_field /etc/key {field}")).unwrap();
+        }
+        fill_most_of_the_disk(&rootfs);
+
+        assert!(
+            write_into_image(&rootfs, "/etc/key", &vec![7; 2 << 20], GuestMode::Public).is_err()
+        );
+
+        assert_eq!(debugfs_cat(&rootfs, "/etc/key"), "secret");
+        let stat = stat(&rootfs, "/etc/key");
+        assert!(stat.contains("Mode:  0400"), "{stat}");
+        assert!(stat.contains("User:   999"), "{stat}");
+        assert!(stat.contains("Group:   998"), "{stat}");
+        assert!(!rootfs.with_extension("specialize.tmp").exists());
+    }
+
+    /// debugfs prints an owner id of 2^31 or more as a negative number.
+    #[test]
+    fn a_file_with_a_very_large_owner_id_is_replaced_and_put_back() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/a", b"old", GuestMode::Public).unwrap();
+        for field in ["uid 4294967294", "gid 2147483648"] {
+            run_debugfs(&rootfs, &format!("set_inode_field /etc/a {field}")).unwrap();
+        }
+        assert!(stat(&rootfs, "/etc/a").contains("Group: -2147483648"));
+
+        assert!(write_into_image(&rootfs, "/etc/a", &vec![7; 9 << 20], GuestMode::Public).is_err());
+        let Ok(OldFile::Saved(kept)) = read_guest_file(&rootfs, "/etc/a") else {
+            panic!("the old file must be put back");
+        };
+        assert_eq!(kept.content, b"old");
+        assert_eq!((kept.stat.uid, kept.stat.gid), (4294967294, 2147483648));
+
+        write_into_image(&rootfs, "/etc/a", b"new", GuestMode::Public).unwrap();
+        assert_eq!(debugfs_cat(&rootfs, "/etc/a"), "new");
+    }
+
+    #[test]
+    fn a_file_is_missing_only_when_debugfs_says_so() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for path in ["/etc/none", "/none/none"] {
+            assert!(matches!(
+                read_guest_file(&rootfs, path),
+                Ok(OldFile::Missing)
+            ));
+        }
+        fs::write(&rootfs, vec![0; 1 << 20]).unwrap();
+        assert!(read_guest_file(&rootfs, "/etc/none").is_err());
+    }
+
+    /// A generated file is worth nothing by itself, so damage to the old one
+    /// must not stop every later start. The guest's own content must stay.
+    #[test]
+    fn an_unreadable_old_file_is_replaced_only_when_firecrab_generates_it() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for path in ["/etc/generated", "/etc/fstab"] {
+            write_into_image(&rootfs, path, b"old", GuestMode::Public).unwrap();
+            run_debugfs(&rootfs, &format!("set_inode_field {path} block[0] 0x1234")).unwrap();
+            assert!(read_guest_file(&rootfs, path).is_err());
+        }
+
+        write_into_image(&rootfs, "/etc/generated", b"new", GuestMode::Public).unwrap();
+        assert_eq!(debugfs_cat(&rootfs, "/etc/generated"), "new");
+
+        let error = rewrite_in_image(&rootfs, "/etc/fstab", b"new", GuestMode::Public)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("could not read all 3 bytes"), "{error}");
+        assert!(stat(&rootfs, "/etc/fstab").contains("Size: 3"));
+        assert_ne!(debugfs_cat(&rootfs, "/etc/fstab"), "new");
+    }
+
+    #[test]
+    fn a_damaged_env_file_is_replaced_at_the_next_start() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        seed_services_d_app(&rootfs, &sample_app_service());
+        let id = Uuid::new_v4();
+        specialize_guest(&rootfs, id, &BTreeMap::new()).unwrap();
+        let path = crate::oci::service::GUEST_VM_ENV_FILE;
+        run_debugfs(&rootfs, &format!("set_inode_field {path} block[0] 0x1234")).unwrap();
+        assert!(read_guest_file(&rootfs, path).is_err());
+
+        let env = BTreeMap::from([("TOKEN".to_owned(), "new".to_owned())]);
+        specialize_guest(&rootfs, id, &env).unwrap();
+
+        assert!(debugfs_cat(&rootfs, path).contains("TOKEN"));
+        assert!(stat(&rootfs, path).contains("Mode:  0600"));
+    }
+
+    #[test]
+    fn a_symlinked_passwd_is_left_alone() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /usr").unwrap();
+        write_into_image(
+            &rootfs,
+            "/usr/passwd",
+            b"root:x:0:0::/root:/bin/sh\nme:x:1000:1000::/home/me:/bin/sh\n",
+            GuestMode::Public,
+        )
+        .unwrap();
+        run_debugfs(&rootfs, "symlink /etc/passwd ../usr/passwd").unwrap();
+
+        set_image_root_shell(&rootfs, "/bin/bash");
+
+        assert!(stat(&rootfs, "/etc/passwd").contains("Type: symlink"));
+        assert!(debugfs_cat(&rootfs, "/usr/passwd").contains("me:x:1000"));
+    }
+
+    #[test]
     fn dump_from_image_extracts_a_file_written_earlier() {
         let directory = tempdir().unwrap();
         let rootfs = directory.path().join("rootfs.ext4");
         real_rootfs_with_guest_dirs(&rootfs);
-        write_into_image(&rootfs, "/etc/payload", b"hello from the guest disk\n").unwrap();
+        write_into_image(
+            &rootfs,
+            "/etc/payload",
+            b"hello from the guest disk\n",
+            GuestMode::Public,
+        )
+        .unwrap();
 
         let dest_dir = tempdir().unwrap();
         let dest = dest_dir.path().join("payload.out");

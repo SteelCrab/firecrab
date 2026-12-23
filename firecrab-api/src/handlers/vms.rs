@@ -11,7 +11,8 @@ use axum::http::header::{
 };
 use axum::response::IntoResponse;
 use firecrab_api_types::{
-    SshHostKeyCheckResponse, SshHostKeyResponse, VmLogResponse, VmPurpose, VmResponse,
+    SshHostKeyCheckResponse, SshHostKeyResponse, VmLogResponse, VmNetworkWarning, VmPurpose,
+    VmResponse, VmShutdownVerdict, VmStopOutcome,
 };
 use firecrab_helper_protocol::network::{
     DhcpLeaseEntry, Ipv6AddressMode, MicroNetworkSpec, VmPolicySpec,
@@ -19,6 +20,7 @@ use firecrab_helper_protocol::network::{
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::boot_record::{self, DiskHistory};
 use crate::error::AppError;
 use crate::extract::ValidatedJson;
 #[cfg(test)]
@@ -33,7 +35,7 @@ use crate::network_policy::EgressPolicy;
 use crate::persistence::PersistenceError;
 use crate::rootfs;
 use crate::server::RequestId;
-use crate::state::AppState;
+use crate::state::{AppState, VmNotices};
 
 pub async fn list_vms(State(state): State<AppState>) -> Json<Vec<VmResponse>> {
     let vms = {
@@ -1273,6 +1275,11 @@ async fn claim_start(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&id);
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&id);
     Ok((id, claimed))
 }
 
@@ -1332,8 +1339,8 @@ async fn finish_start(
     request_id: RequestId,
 ) -> Result<Json<VmResponse>, AppError> {
     let started = std::time::Instant::now();
-    let process = match run_start(state, &claimed).await {
-        Ok(process) => process,
+    let StartedVm { process, readiness } = match run_start(state, &claimed).await {
+        Ok(started) => started,
         Err(reason) => {
             tracing::error!(request_id = %request_id.0, vm_id = %id, reason, "vm start failed");
             return Err(fail_start_with(state, id, request_id.0, Some(reason)).await);
@@ -1345,6 +1352,18 @@ async fn finish_start(
     firecracker::register_and_watch(state, id, process);
 
     finish_startup_timeline(state, id, StartupStepOutcome::Succeeded, None);
+
+    // Before `running`, so that nobody sees that state without the warning.
+    if readiness == NetworkReadiness::Offline {
+        tracing::warn!(vm_id = %id, "guest cannot resolve names, running without internet");
+        state
+            .vm_notices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(id)
+            .or_default()
+            .network_warning = Some(VmNetworkWarning::DnsUnreachable);
+    }
 
     match transition_if(state, id, VmState::Starting, VmState::Running) {
         Some(running) => {
@@ -1380,8 +1399,8 @@ async fn finish_start(
     }
 }
 
-/// Stops the VM synchronously: claim `stopping`, SIGTERM the process,
-/// escalate to SIGKILL after the grace period, then record `stopped`.
+/// Stops the VM synchronously: claim `stopping`, let the guest shut itself
+/// down, stop its VMM by force if it does not, then record `stopped`.
 pub async fn stop_vm(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
@@ -1400,6 +1419,19 @@ async fn stop_vm_inner(
     let id = parse_id(&id, request_id.0)?;
     let guard = state.lock_vm(id).await;
     ensure_no_active_sandbox_previews(&state, id, request_id.0)?;
+    // Before the Workspace check, which can wait for a long time: the exit
+    // monitor of a stop that is already under way needs the lock held here.
+    let current = state
+        .vms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&id)
+        .map(|vm| vm.state);
+    if let Some(current) = current
+        && !current.can_transition(VmState::Stopping)
+    {
+        return Err(AppError::invalid_state(current, request_id.0));
+    }
     let workspace_claim = crate::ai_sandbox::environment::quiesce_for_vm_stop(&state, id)
         .await
         .map_err(|reason| {
@@ -1410,33 +1442,103 @@ async fn stop_vm_inner(
                 request_id.0,
             )
         })?;
-    let (claimed, previous) = claim_transition(&state, id, VmState::Stopping, request_id.0)?;
-    if let Err(error) = persist_update(&state, &claimed, request_id.0).await {
-        set_memory_state(&state, id, previous);
-        return Err(error);
-    }
+    let (claimed, previous) = claim_stop(&state, id, request_id.0).await?;
 
     // The exit monitor takes this lock before signaling completion. Stopping
     // rejects other lifecycle requests while we wait without the lock.
     drop(workspace_claim);
     drop(guard);
+    let budget = state.runtime.guest_shutdown.budget();
+    let stopped = finish_stop(&state, claimed, previous, budget, request_id.0).await?;
+    let lease = lease_for(&state, id).await;
+    Ok(Json(vm_response(&state, &stopped, lease.as_ref())))
+}
+
+/// Moves the VM to `stopping` and saves that, returning the state it was in.
+/// The caller holds the VM's lock, and must let go of it before
+/// [`finish_stop`].
+///
+/// This comes before the guest is asked: a guest that powered off while the
+/// record still said `running` would land on `stopped` and fail this claim.
+pub(crate) async fn claim_stop(
+    state: &AppState,
+    id: Uuid,
+    request_id: Uuid,
+) -> Result<(VmRecord, VmState), AppError> {
+    let (claimed, previous) = claim_transition(state, id, VmState::Stopping, request_id)?;
+    if let Err(error) = persist_update(state, &claimed, request_id).await {
+        set_memory_state(state, id, previous);
+        return Err(error);
+    }
+    Ok((claimed, previous))
+}
+
+/// Whether a guest is worth the time to shut itself down. A pool VM's disk is
+/// deleted next, and a builder's script synced its result before it reported
+/// success.
+pub(crate) fn keeps_its_files(vm: &VmRecord) -> bool {
+    !matches!(
+        vm.purpose,
+        crate::model::VmPurpose::Builder | crate::model::VmPurpose::Pool
+    )
+}
+
+/// Ends a VM that [`claim_stop`] claimed. Call it without the VM's lock: the
+/// exit monitor needs that lock to report the end this waits for.
+pub(crate) async fn finish_stop(
+    state: &AppState,
+    claimed: VmRecord,
+    previous: VmState,
+    budget: std::time::Duration,
+    request_id: Uuid,
+) -> Result<VmRecord, AppError> {
+    let id = claimed.id;
+    let started = std::time::Instant::now();
     let entry = state
         .processes
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(&id)
         .cloned();
-    if let Some(process) = entry {
-        firecracker::stop_registered(id, process, state.runtime.stop_grace).await;
-    }
+    let last_stop = match entry {
+        None => None,
+        Some(process) => {
+            let ended = previous == VmState::Running
+                && keeps_its_files(&claimed)
+                && crate::guest_shutdown::request(state, &claimed, &process, budget).await;
+            // A Firecracker that crashed meanwhile is gone too, but the guest
+            // did not get to write its files.
+            let orderly = ended && process.ended_by_itself();
+            if !ended {
+                firecracker::stop_registered(id, process, state.runtime.stop_grace).await;
+            }
+            Some(if orderly {
+                VmStopOutcome::Orderly
+            } else {
+                VmStopOutcome::Forced
+            })
+        }
+    };
 
     let _guard = state.lock_vm(id).await;
+    let current = state
+        .vms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| AppError::not_found(request_id))?;
+    // The exit monitor already recorded `stopped`, so a start that was waiting
+    // for the lock can own the VM by now. Its network is not ours to remove.
+    if !matches!(current.state, VmState::Stopping | VmState::Stopped) {
+        return Ok(current);
+    }
 
     // Only a VM with a live runtime can reach Stopping, so
     // setup_vm_network always ran for it — tear its TAP/policy back down.
     // The underlying lease is untouched; it's freed only by a successful
     // delete, so a later start reuses the same IP/MAC.
-    teardown_vm_network(&state, id).await;
+    teardown_vm_network(state, id).await;
 
     // The exit monitor normally lands the record on stopped; cover the
     // process-less and raced cases by finishing the transition ourselves.
@@ -1447,16 +1549,32 @@ async fn stop_vm_inner(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let vm = vms
             .get_mut(&id)
-            .ok_or_else(|| AppError::not_found(request_id.0))?;
+            .ok_or_else(|| AppError::not_found(request_id))?;
         if vm.state == VmState::Stopping {
             vm.state = VmState::Stopped;
         }
         vm.clone()
     };
-    persist_update(&state, &stopped, request_id.0).await?;
-    tracing::info!(request_id = %request_id.0, vm_id = %id, "vm stopped");
-    let lease = lease_for(&state, id).await;
-    Ok(Json(vm_response(&state, &stopped, lease.as_ref())))
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            id,
+            VmNotices {
+                last_stop,
+                ..Default::default()
+            },
+        );
+    persist_update(state, &stopped, request_id).await?;
+    tracing::info!(
+        request_id = %request_id,
+        vm_id = %id,
+        outcome = ?last_stop,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "vm stopped"
+    );
+    Ok(stopped)
 }
 
 /// Hard-deletes the VM: refuse while a process could be alive, then remove
@@ -1633,6 +1751,11 @@ pub(crate) async fn delete_vm_with_disk_policy(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&id);
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&id);
     // Best-effort, same reasoning as create_vm's sync call: this VM's
     // reservation just needs to eventually disappear from dnsmasq, not
     // synchronously with this response.
@@ -1682,6 +1805,16 @@ fn claim_transition(
         .vms
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Under the lock that a host stop lists the live VMs with: a start is
+    // either on that list or refused here.
+    if to == VmState::Starting && state.host_is_stopping() {
+        return Err(AppError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_stopping",
+            "the host is shutting down; no VM can start now",
+            request_id,
+        ));
+    }
     let vm = vms
         .get_mut(&id)
         .ok_or_else(|| AppError::not_found(request_id))?;
@@ -1748,8 +1881,31 @@ pub(super) async fn persist_update(
         })
 }
 
-async fn run_start(state: &AppState, vm: &VmRecord) -> Result<FirecrackerProcess, String> {
+/// What the guest reported about its network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NetworkReadiness {
+    Online,
+    /// It has an address but cannot resolve names.
+    Offline,
+}
+
+/// A guest that has booted and may run.
+struct StartedVm {
+    process: FirecrackerProcess,
+    readiness: NetworkReadiness,
+}
+
+async fn run_start(state: &AppState, vm: &VmRecord) -> Result<StartedVm, String> {
     let guest_env = crate::service_runtime::secrets::guest_env(state, vm).await?;
+    let store = state.store.clone();
+    let record = vm.clone();
+    let user_vm = tokio::task::spawn_blocking(move || store.is_user_vm(&record))
+        .await
+        .map_err(|_| "Could not read the VM owner".to_owned())?
+        .map_err(|error| {
+            tracing::error!(vm_id = %vm.id, %error, "failed to read the VM owner");
+            "Could not read the VM owner".to_owned()
+        })?;
     let template = state
         .templates
         .resolve_version(&vm.template, &vm.template_version)
@@ -1795,7 +1951,7 @@ async fn run_start(state: &AppState, vm: &VmRecord) -> Result<FirecrackerProcess
     )
     .await?;
 
-    let result = finish_run_start(state, vm, template, &network, guest_env).await;
+    let result = finish_run_start(state, vm, template, &network, guest_env, user_vm).await;
     if result.is_err() {
         teardown_vm_network(state, vm.id).await;
     }
@@ -1808,7 +1964,8 @@ async fn finish_run_start(
     template: std::sync::Arc<crate::templates::TemplateVersion>,
     network: &VmNetwork,
     mut guest_env: BTreeMap<String, String>,
-) -> Result<FirecrackerProcess, String> {
+    user_vm: bool,
+) -> Result<StartedVm, String> {
     // Capture transport-derived values before the template Arc is moved into
     // the blocking disk/configuration task below. `runtime_boot_args` also
     // repairs legacy registrations (Ubuntu's `pci=off`, Rocky's missing
@@ -1844,15 +2001,53 @@ async fn finish_run_start(
     // reused for every later start so guest data survives stop/start.
     let generation = record.disk_generation.unwrap_or_else(Uuid::new_v4);
     let runtime_id = Uuid::new_v4();
-    let prep = tokio::task::spawn_blocking(move || -> Result<(Uuid, Uuid), String> {
+    let prep = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let _permit = permit;
         let paths = crate::artifacts::VmArtifactPaths::for_vm(&vms_dir, record.id);
         let mut source = templates
             .open_verified(&template.rootfs)
             .map_err(|error| format!("rootfs verification failed: {error}"))?;
         let target_bytes = u64::from(record.disk_gb) * 1024 * 1024 * 1024;
+        let disk = paths.rootfs(generation);
+        let record_boot = |history| {
+            boot_record::record_boot(&disk, runtime_id, history)
+                .map_err(|error| format!("rootfs preparation failed: {error}"))
+        };
+        // Before `prepare_rootfs`: growing the disk runs e2fsck, which erases
+        // the traces of an unclean shutdown. A disk that cannot be checked for
+        // is an error, because taking it for a new one would record `clean`.
+        let recorded = if disk
+            .try_exists()
+            .map_err(|error| format!("rootfs preparation failed: {error}"))?
+        {
+            Some(record_boot(DiskHistory::Existing {
+                last_run: record.last_runtime_id,
+            })?)
+        } else {
+            if record.disk_generation.is_some() {
+                paths
+                    .ensure_directories()
+                    .map_err(|error| format!("rootfs preparation failed: {error}"))?;
+                boot_record::expect_record(&disk)
+                    .map_err(|error| format!("rootfs preparation failed: {error}"))?;
+            }
+            None
+        };
         let rootfs = rootfs::prepare_rootfs(&paths, generation, &mut source, target_bytes)
             .map_err(|error| format!("rootfs preparation failed: {error}"))?;
+        let previous_shutdown = match recorded {
+            Some(verdict) => verdict,
+            None => {
+                let verdict = record_boot(DiskHistory::Fresh)?;
+                // The VM had a disk, and it is gone, for example because its
+                // storage is not mounted. How it was left is not known.
+                if record.disk_generation.is_some() {
+                    VmShutdownVerdict::Unknown
+                } else {
+                    verdict
+                }
+            }
+        };
         let storage_env = crate::pipe_storage::environment_for_vm(&store_for_shells, record.id)
             .map_err(|error| error.message.to_owned())?;
         let queue_env = crate::queues::environment_for_vm(&store_for_shells, record.id)?;
@@ -1895,7 +2090,7 @@ async fn finish_run_start(
             crate::pipe_databases::bindings::guest_inputs(&store_for_shells, record.id)
                 .map_err(|_| "Could not load private database bindings".to_owned())?;
         rootfs::apply_private_service_inputs(&rootfs, &guest_env, &private_env, &private_files)
-            .map_err(|_| "Could not install private database bindings".to_owned())?;
+            .map_err(|error| format!("Could not install private database bindings: {error}"))?;
         let volumes = store_for_shells
             .vm_block_storages(record.id)
             .map_err(|error| format!("volume attachment load failed: {error}"))?;
@@ -1918,14 +2113,21 @@ async fn finish_run_start(
         }
         crate::guest_ssh::install_on_guest(&rootfs, &paths)
             .map_err(|error| format!("guest SSH install failed: {error}"))?;
-        if let Some(ref program) = guest_fastfetch {
-            rootfs::install_guest_fastfetch(&rootfs, program.path());
-        }
         let shell_scripts = store_for_shells
             .list_vm_shell_scripts(record.id)
             .map_err(|error| format!("shell pin load failed: {error}"))?;
         crate::shells::install(&rootfs, &shell_scripts)
             .map_err(|error| format!("shell inject failed: {error}"))?;
+        // The optional files come last, the least important one at the end, so
+        // that they never take the space the required files need.
+        rootfs::install_guest_shutdown(&rootfs);
+        let offline_ok =
+            user_vm && dns_mode == firecrab_api_types::MicroNetworkDnsMode::LegacyForward;
+        let applied = rootfs::apply_offline_policy(&rootfs, offline_ok);
+        rootfs::warn_and_continue(&rootfs, rootfs::OFFLINE_OK_PATH, applied);
+        if let Some(ref program) = guest_fastfetch {
+            rootfs::install_guest_fastfetch(&rootfs, program.path());
+        }
 
         set_startup_step(
             &state_for_blocking,
@@ -1955,18 +2157,28 @@ async fn finish_run_start(
             &rootfs,
             Some(&network),
         );
+        if user_vm {
+            config.honor_root_flushes();
+        }
         for (id, path) in data_drives {
             config.add_data_drive(id, &path);
         }
         config
             .write(&runtime)
             .map_err(|error| format!("config generation failed: {error}"))?;
-        Ok((generation, runtime_id))
+        Ok((generation, runtime_id, previous_shutdown, offline_ok))
     })
     .await
     .map_err(|error| format!("start preparation task failed: {error}"))??;
 
-    let (generation, runtime_id) = prep;
+    let (generation, runtime_id, previous_shutdown, offline_ok) = prep;
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(vm.id)
+        .or_default()
+        .previous_shutdown = Some(previous_shutdown);
     // Persist generation + last runtime so log/delete resolve host paths
     // without storing absolute paths.
     if vm.last_runtime_id.is_some()
@@ -2027,17 +2239,23 @@ async fn finish_run_start(
     // The guest scripts bring their own interface up manually instead
     // (`handlers::bootstrap`'s pushed script); this only skips the host's
     // passive wait, not networking itself.
-    if !is_microboot
-        && let Err(error) =
-            wait_for_network_ready(process.console(), state.runtime.network_ready_timeout).await
-    {
-        // Not registered with register_and_watch yet: kill it and wait, so
-        // the failed start leaves no guest behind.
-        process.abort(state.runtime.stop_grace).await;
-        return Err(format!("network readiness check failed: {error}"));
-    }
-
-    Ok(process)
+    let outcome = if is_microboot {
+        Ok(NetworkReadiness::Online)
+    } else {
+        wait_for_network_ready(process.console(), state.runtime.network_ready_timeout).await
+    };
+    let error = match outcome {
+        // The guest can print this without permission. Only the host decides.
+        Ok(NetworkReadiness::Offline) if !offline_ok => {
+            "guest reported network failure: dns-unreachable".to_owned()
+        }
+        Ok(readiness) => return Ok(StartedVm { process, readiness }),
+        Err(error) => error,
+    };
+    // Not registered with register_and_watch yet: kill it and wait, so
+    // the failed start leaves no guest behind.
+    process.abort(state.runtime.stop_grace).await;
+    Err(format!("network readiness check failed: {error}"))
 }
 
 /// Bytes of console output re-scanned for the network-readiness sentinel
@@ -2051,11 +2269,12 @@ const NETWORK_SENTINEL_SCAN_CAP: usize = 4096;
 /// scope). `FIRECRAB_NETWORK_READY` succeeds; `FIRECRAB_NETWORK_FAILED`,
 /// the console closing, or the timeout all fail the start outright — a
 /// silent DNS failure at this stage must not be treated as a successful
-/// boot.
+/// boot. `FIRECRAB_NETWORK_OFFLINE` says so aloud, and the caller decides
+/// whether this VM may run that way.
 async fn wait_for_network_ready(
     console: &crate::console::ConsoleBroker,
     timeout: std::time::Duration,
-) -> Result<(), String> {
+) -> Result<NetworkReadiness, String> {
     let (backlog, mut receiver) = console.subscribe();
     let mut buffer = backlog;
     if let Some(outcome) = find_network_sentinel(&buffer) {
@@ -2110,7 +2329,9 @@ async fn wait_for_network_ready(
     }
 }
 
-fn network_timeout_result(console: &crate::console::ConsoleBroker) -> Result<(), String> {
+fn network_timeout_result(
+    console: &crate::console::ConsoleBroker,
+) -> Result<NetworkReadiness, String> {
     let (backlog, _receiver) = console.subscribe();
     find_network_sentinel(&backlog)
         .unwrap_or_else(|| Err("timed out waiting for network readiness".to_owned()))
@@ -2119,7 +2340,7 @@ fn network_timeout_result(console: &crate::console::ConsoleBroker) -> Result<(),
 /// Scans already-received console bytes for the sentinel line, re-run
 /// against the whole rolling buffer (not just the newest chunk) since the
 /// line can straddle two separate console reads.
-fn find_network_sentinel(buffer: &[u8]) -> Option<Result<(), String>> {
+fn find_network_sentinel(buffer: &[u8]) -> Option<Result<NetworkReadiness, String>> {
     let text = String::from_utf8_lossy(buffer);
     // Kernel printk can interrupt a userspace serial write in the middle of
     // the token. Remove complete timestamped kernel messages before scanning.
@@ -2142,7 +2363,10 @@ fn find_network_sentinel(buffer: &[u8]) -> Option<Result<(), String>> {
         .collect();
     for line in text.lines() {
         if line.contains("FIRECRAB_NETWORK_READY") {
-            return Some(Ok(()));
+            return Some(Ok(NetworkReadiness::Online));
+        }
+        if line.contains("FIRECRAB_NETWORK_OFFLINE") {
+            return Some(Ok(NetworkReadiness::Offline));
         }
         if let Some((_, reason)) = line.split_once("FIRECRAB_NETWORK_FAILED") {
             return Some(Err(format!("guest reported network failure:{reason}")));
@@ -2461,8 +2685,9 @@ fn dhcp_lease_entries(
 
 /// Builds the complete host-firewall policy snapshot for VMs whose network
 /// resources may currently be live. `Starting` is included because setup
-/// installs its policy before Firecracker is launched. Grouped VMs retain
-/// policy through stopping and orphaned runtimes. The helper filters out
+/// installs its policy before Firecracker is launched, and `Stopping` because
+/// a guest runs on while it shuts itself down. Grouped VMs also retain
+/// policy through orphaned runtimes. The helper filters out
 /// missing TAPs, so completed teardown cannot reinstall their policy.
 /// The helper applies this snapshot atomically with the shared tables,
 /// so a reconcile cannot temporarily strip policy from another active VM and
@@ -2474,7 +2699,7 @@ pub(crate) async fn active_vm_policy_specs(state: &AppState) -> Result<Vec<VmPol
         let vms = store.load_all().map_err(|error| error.to_string())?;
         let mut active = Vec::new();
         for vm in vms.into_values() {
-            let live = (vm.state.has_live_runtime() && vm.state != VmState::Stopping)
+            let live = vm.state.has_live_runtime()
                 || (vm.security_group_id.is_some()
                     && crate::network_policy::vm_is_active(&runtime_state, &vm)
                         .map_err(|error| error.to_string())?);
@@ -2751,6 +2976,13 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
         .store
         .list_vm_port_forwards(vm.id)
         .unwrap_or_else(|_| Vec::new());
+    let notices = state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&vm.id)
+        .copied()
+        .unwrap_or_default();
     VmResponse {
         id: vm.id,
         name: vm.name.clone(),
@@ -2767,6 +2999,9 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&vm.id)
             .cloned(),
+        last_stop: notices.last_stop,
+        previous_shutdown: notices.previous_shutdown,
+        network_warning: notices.network_warning,
         template: vm.template.clone(),
         template_version: vm.template_version.clone(),
         cpu: vm.cpu,
@@ -3259,8 +3494,31 @@ pub(crate) mod test_support {
 
     use super::{AppState, VmRecord, VmState};
     use crate::ipam::SubnetSpec;
-    use crate::state::RuntimeConfig;
+    use crate::state::{GuestShutdown, RuntimeConfig};
     use crate::templates::{TemplateRegistry, TemplateSpec};
+
+    /// `state` whose stops ask the fake guest over its console, see
+    /// [`crate::firecracker::test_support::serve_until_token`].
+    pub(crate) fn asking_guests(state: AppState, budget: Duration) -> AppState {
+        let token = crate::firecracker::test_support::STOP_TOKEN;
+        with_guest_shutdown(state, GuestShutdown::Console { token, budget })
+    }
+
+    pub(crate) fn with_guest_shutdown(state: AppState, guest_shutdown: GuestShutdown) -> AppState {
+        let runtime = RuntimeConfig {
+            guest_shutdown,
+            ..(*state.runtime).clone()
+        };
+        state.with_test_runtime(runtime)
+    }
+
+    /// What the shim of `id`'s latest run recorded about its end.
+    pub(crate) fn exit_json(state: &AppState, id: Uuid) -> String {
+        let runtime_id = state.vms.lock().unwrap()[&id].last_runtime_id.unwrap();
+        let runtime = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, id)
+            .runtime(runtime_id);
+        fs::read_to_string(runtime.exit_status).unwrap()
+    }
 
     pub(crate) fn record(name: &str, id: Uuid) -> VmRecord {
         VmRecord {
@@ -3346,6 +3604,7 @@ pub(crate) mod test_support {
                 stop_grace: Duration::from_millis(500),
                 network_ready_timeout: Duration::from_millis(300),
                 shim: crate::firecracker::ShimLauncher::InProcess,
+                guest_shutdown: GuestShutdown::Disabled,
             })
             .with_test_network(crate::network::NetworkClient::with_socket_path(socket_path));
         // As `main` does before serving, so tests that reopen state against
@@ -3396,10 +3655,13 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use super::test_support::{record, seed_vm, test_state, test_state_with_binary};
+    use super::test_support::{
+        asking_guests, exit_json, record, seed_vm, test_state, test_state_with_binary,
+    };
     use super::*;
     use crate::firecracker::test_support::{
-        SERVE_LOOP, SERVE_ONCE_THEN_EXIT, fake_firecracker, process_alive, short_tempdir,
+        SERVE_LOOP, SERVE_ONCE_THEN_EXIT, fake_firecracker, process_alive, serve_until_token,
+        short_tempdir,
     };
     use crate::templates::TemplateSpec;
     use core::assert_matches;
@@ -3670,6 +3932,11 @@ mod tests {
             .lock()
             .unwrap()
             .insert(vm.id, result.clone());
+        state
+            .vm_notices
+            .lock()
+            .unwrap()
+            .insert(vm.id, Default::default());
 
         let rejected = claim_start(
             State(state.clone()),
@@ -3693,6 +3960,7 @@ mod tests {
         .await
         .unwrap();
         assert!(!state.reconciliation.lock().unwrap().contains_key(&vm.id));
+        assert!(!state.vm_notices.lock().unwrap().contains_key(&vm.id));
         let Json(response) = get_vm(
             State(state.clone()),
             Extension(RequestId(Uuid::new_v4())),
@@ -4128,6 +4396,7 @@ while True:
                 exited,
                 console: std::sync::Arc::new(crate::console::ConsoleBroker::new()),
                 control,
+                exit: tokio::sync::watch::channel(None).1,
             },
         );
 
@@ -4203,6 +4472,520 @@ while True:
         assert_eq!(stopped.state, VmState::Stopped);
         assert_eq!(db_state(&state, vm.id), Some(VmState::Stopped));
         assert!(!process_alive(pid));
+        assert!(state.processes.lock().unwrap().is_empty());
+    }
+
+    /// A running VM whose fake guest runs `body` and is asked over its
+    /// console to stop.
+    async fn running_vm(
+        root: &std::path::Path,
+        body: &str,
+        purpose: crate::model::VmPurpose,
+        budget: Duration,
+    ) -> (AppState, Uuid) {
+        let binary = fake_firecracker(root, body);
+        let state = asking_guests(test_state_with_binary(root, binary).await, budget);
+        let mut vm = record("asked", Uuid::new_v4());
+        vm.purpose = purpose;
+        seed_vm(&state, &vm);
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.state, VmState::Running);
+        (state, vm.id)
+    }
+
+    async fn stop(state: &AppState, id: Uuid) -> Result<VmResponse, AppError> {
+        stop_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(id.to_string()),
+        )
+        .await
+        .map(|Json(stopped)| stopped)
+    }
+
+    #[tokio::test]
+    async fn a_guest_that_shuts_down_itself_is_an_orderly_stop() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.state, VmState::Stopped);
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Orderly));
+        assert_eq!(db_state(&state, id), Some(VmState::Stopped));
+        let exit_json = exit_json(&state, id);
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "the forced stop must not run: {exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_guest_that_does_not_finish_in_time_is_stopped_by_force() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            SERVE_LOOP,
+            crate::model::VmPurpose::Instance,
+            Duration::from_millis(300),
+        )
+        .await;
+
+        let asked = std::time::Instant::now();
+        let stopped = stop(&state, id).await.unwrap();
+        let elapsed = asked.elapsed();
+
+        assert_eq!(stopped.state, VmState::Stopped);
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+        assert!(
+            elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(3),
+            "{elapsed:?}"
+        );
+    }
+
+    /// `orderly` promises that the guest wrote its files.
+    #[tokio::test]
+    async fn a_vmm_that_crashes_after_the_request_is_not_an_orderly_stop() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO).replace("os._exit(0)", "os._exit(1)"),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.state, VmState::Stopped);
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+        let exit_json = exit_json(&state, id);
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "{exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_stop_during_the_wait_is_refused_at_once() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::from_secs(1)),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let first = {
+            let state = state.clone();
+            tokio::spawn(async move { stop(&state, id).await })
+        };
+        while memory_state(&state, id) != Some(VmState::Stopping) {
+            assert!(!first.is_finished(), "the first stop never waited");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let asked = std::time::Instant::now();
+        let second = stop(&state, id).await.unwrap_err();
+        let second_elapsed = asked.elapsed();
+        assert_eq!(second.into_response().status(), StatusCode::CONFLICT);
+        assert!(
+            second_elapsed < Duration::from_millis(500),
+            "{second_elapsed:?}"
+        );
+
+        let first = first.await.unwrap().unwrap();
+        assert_eq!(first.last_stop, Some(VmStopOutcome::Orderly));
+        let exit_json = exit_json(&state, id);
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "{exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pool_vm_is_stopped_without_asking() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Pool,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+    }
+
+    #[tokio::test]
+    async fn a_paused_guest_is_not_asked_to_shut_down() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+        set_memory_state(&state, id, VmState::Paused);
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+    }
+
+    #[tokio::test]
+    async fn a_new_start_forgets_the_last_stop() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+        let stopped = stop(&state, id).await.unwrap();
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Orderly));
+
+        let Json(starting) = start_vm_request(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(starting.state, VmState::Starting);
+        assert_eq!(starting.last_stop, None);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while memory_state(&state, id) != Some(VmState::Running) {
+            assert!(std::time::Instant::now() < deadline, "restart never ran");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stop(&state, id).await.unwrap();
+    }
+
+    /// The exit monitor records `stopped` before the stop gets the lock back,
+    /// so a queued start can take the VM over in between.
+    #[tokio::test]
+    async fn a_stop_leaves_a_start_that_followed_it_alone() {
+        let directory = tempdir().unwrap();
+        let state = test_state(directory.path()).await;
+        let socket = directory.path().join("recording-helper.sock");
+        let (_helper, calls) = crate::network::test_support::spawn_recording_helper(&socket, None);
+        let state =
+            state.with_test_network(crate::network::NetworkClient::with_socket_path(socket));
+        let mut vm = record("restarted", Uuid::new_v4());
+        vm.state = VmState::Running;
+        seed_vm(&state, &vm);
+        let (claimed, previous) = claim_stop(&state, vm.id, Uuid::new_v4()).await.unwrap();
+        assert_eq!(previous, VmState::Running);
+        assert_eq!(db_state(&state, vm.id), Some(VmState::Stopping));
+        set_memory_state(&state, vm.id, VmState::Starting);
+
+        let record = finish_stop(&state, claimed, previous, Duration::ZERO, Uuid::new_v4())
+            .await
+            .unwrap();
+
+        assert_eq!(record.state, VmState::Starting);
+        assert!(!state.vm_notices.lock().unwrap().contains_key(&vm.id));
+        assert!(!calls.lock().unwrap().contains(&"delete_tap"));
+    }
+
+    /// An orderly stop leaves the guest running for seconds; another VM's
+    /// start must not take its anti-spoofing rules away meanwhile.
+    #[tokio::test]
+    async fn a_stopping_guest_keeps_its_firewall_policy() {
+        let directory = tempdir().unwrap();
+        let state = test_state(directory.path()).await;
+        let mut vm = record("stopping", Uuid::new_v4());
+        vm.state = VmState::Stopping;
+        seed_vm(&state, &vm);
+
+        let policies = active_vm_policy_specs(&state).await.unwrap();
+
+        assert_eq!(policies.len(), 1);
+        assert_eq!(policies[0].vm_id, vm.id);
+    }
+
+    /// Starts `vm` and returns the root drive its Firecracker was given.
+    async fn started_root_drive(state: &AppState, vm: &VmRecord) -> serde_json::Value {
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            axum::extract::Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.state, VmState::Running);
+        let runtime_id = state.vms.lock().unwrap()[&vm.id]
+            .last_runtime_id
+            .expect("start must record its runtime");
+        let config = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id)
+            .runtime(runtime_id)
+            .config;
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+        assert_eq!(json["drives"][0]["is_root_device"], true);
+        json["drives"][0].clone()
+    }
+
+    #[tokio::test]
+    async fn a_user_vm_starts_with_a_writeback_root_drive() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("user", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let drive = started_root_drive(&state, &vm).await;
+
+        assert_eq!(drive["cache_type"], "Writeback");
+    }
+
+    #[tokio::test]
+    async fn a_service_vm_keeps_its_unbuffered_root_drive() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("replica", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        state
+            .store
+            .link_database_service_vm(vm.id, Uuid::new_v4())
+            .unwrap();
+
+        let drive = started_root_drive(&state, &vm).await;
+
+        assert!(drive.get("cache_type").is_none());
+    }
+
+    /// Gives a stopped `vm` a real disk that looks like its guest was cut off.
+    fn cut_off_disk(state: &AppState, root: &std::path::Path, vm: &mut VmRecord) -> PathBuf {
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        vm.state = VmState::Stopped;
+        let paths = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id);
+        paths.ensure_directories().unwrap();
+        let rootfs = paths.rootfs(generation);
+        fs::copy(root.join("rootfs"), &rootfs).unwrap();
+        rootfs::run_debugfs(&rootfs, "feature needs_recovery").unwrap();
+        rootfs
+    }
+
+    #[tokio::test]
+    async fn a_failed_disk_growth_does_not_lose_the_unclean_evidence() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("no-growth", Uuid::new_v4());
+        let rootfs = cut_off_disk(&state, root, &mut vm);
+        // Fails at once. A size near 500 GiB would keep resize2fs busy.
+        vm.disk_gb = u16::MAX;
+        seed_vm(&state, &vm);
+
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        let boots =
+            rootfs::run_debugfs(&rootfs, &format!("cat {}", crate::boot_record::BOOTS_PATH))
+                .unwrap();
+        let boots = String::from_utf8(boots.stdout).unwrap();
+        assert!(
+            boots.lines().last().unwrap().ends_with(" unclean"),
+            "{boots}"
+        );
+
+        // No guest has run since, so the retry must not report `clean`.
+        state.vms.lock().unwrap().get_mut(&vm.id).unwrap().disk_gb = 0;
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+    }
+
+    /// For example, its storage is not mounted. The guest then runs on a copy
+    /// of the template, and nobody knows how the real disk was left.
+    #[tokio::test]
+    async fn a_missing_disk_of_a_used_vm_is_not_reported_as_clean() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("lost-disk", Uuid::new_v4());
+        vm.disk_generation = Some(Uuid::new_v4());
+        vm.state = VmState::Stopped;
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unknown));
+    }
+
+    /// The new disk looks like a used one that was closed properly.
+    #[tokio::test]
+    async fn a_start_that_ends_while_replacing_a_lost_disk_is_not_clean_next_time() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("half-replaced", Uuid::new_v4());
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        vm.state = VmState::Stopped;
+        // Growing the copy fails, so this start ends before the record.
+        vm.disk_gb = u16::MAX;
+        seed_vm(&state, &vm);
+        let rootfs = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id)
+            .rootfs(generation);
+        let start = || {
+            start_vm(
+                State(state.clone()),
+                Extension(RequestId(Uuid::new_v4())),
+                Path(vm.id.to_string()),
+            )
+        };
+        start().await.unwrap_err();
+        assert!(!rootfs.exists());
+        assert!(rootfs.with_extension("unrecorded").exists());
+
+        // An API that ends there leaves the copy behind.
+        fs::copy(root.join("rootfs"), &rootfs).unwrap();
+        state.vms.lock().unwrap().get_mut(&vm.id).unwrap().disk_gb = 0;
+        let Json(started) = start().await.unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+    }
+
+    #[tokio::test]
+    async fn a_disk_that_cannot_be_repaired_is_named_as_the_cause() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state(root).await;
+        let mut vm = record("damaged", Uuid::new_v4());
+        let rootfs = cut_off_disk(&state, root, &mut vm);
+        fs::write(rootfs, vec![0; 1 << 20]).unwrap();
+        seed_vm(&state, &vm);
+
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        let vms = state.vms.lock().unwrap();
+        let detail = vms[&vm.id].startup_timeline.last().unwrap().detail.clone();
+        let detail = detail.unwrap();
+        assert!(
+            detail.starts_with("rootfs preparation failed: e2fsck could not"),
+            "{detail}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_start_reports_how_the_previous_run_ended() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("cut-off", Uuid::new_v4());
+        let rootfs = cut_off_disk(&state, root, &mut vm);
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+        let boots =
+            rootfs::run_debugfs(&rootfs, &format!("cat {}", crate::boot_record::BOOTS_PATH))
+                .unwrap();
+        let runtime_id = state.vms.lock().unwrap()[&vm.id].last_runtime_id.unwrap();
+        assert_eq!(
+            String::from_utf8(boots.stdout).unwrap(),
+            format!("{runtime_id} unclean\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_disk_is_reported_as_clean() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("new", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Clean));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_vm_owner_fails_the_start() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("unknown-owner", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        // No store function writes a damaged record.
+        rusqlite::Connection::open(root.join("data/firecrab.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO database_managed_rabbitmq VALUES (1,'damaged')",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(
+            run_start(&state, &vm).await.err().as_deref(),
+            Some("Could not read the VM owner")
+        );
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            axum::extract::Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(memory_state(&state, vm.id), Some(VmState::Error));
         assert!(state.processes.lock().unwrap().is_empty());
     }
 
@@ -4477,6 +5260,265 @@ while True:
             StatusCode::INTERNAL_SERVER_ERROR
         );
         assert_eq!(db_state(&state, vm.id), Some(VmState::Error));
+    }
+
+    /// A guest that boots and serves, and whose name check failed.
+    fn offline_guest() -> String {
+        SERVE_LOOP.replace(
+            "FIRECRAB_NETWORK_READY 172.30.0.5",
+            "FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable",
+        )
+    }
+
+    /// The disk `id` was last started with.
+    fn latest_disk(state: &AppState, id: Uuid) -> PathBuf {
+        let generation = state.vms.lock().unwrap()[&id].disk_generation.unwrap();
+        crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, id).rootfs(generation)
+    }
+
+    #[tokio::test]
+    async fn a_user_vm_without_dns_runs_with_a_warning() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("offline", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.state, VmState::Running);
+        assert_eq!(
+            started.network_warning,
+            Some(VmNetworkWarning::DnsUnreachable)
+        );
+        assert!(rootfs::guest_path_exists(
+            &latest_disk(&state, vm.id),
+            rootfs::OFFLINE_OK_PATH
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_user_vm_with_dns_has_no_warning() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("online", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.state, VmState::Running);
+        assert_eq!(started.network_warning, None);
+    }
+
+    /// Starts `vm`, whose guest claims a permission it does not have.
+    async fn assert_offline_is_refused(state: &AppState, vm: &VmRecord) {
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(state.processes.lock().unwrap().is_empty());
+        let detail = state.vms.lock().unwrap()[&vm.id]
+            .startup_timeline
+            .last()
+            .unwrap()
+            .detail
+            .clone()
+            .unwrap();
+        assert!(detail.contains("dns-unreachable"), "{detail}");
+        assert!(!rootfs::guest_path_exists(
+            &latest_disk(state, vm.id),
+            rootfs::OFFLINE_OK_PATH
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_service_vm_reporting_offline_fails() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("offline-replica", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        state
+            .store
+            .link_database_service_vm(vm.id, Uuid::new_v4())
+            .unwrap();
+
+        assert_offline_is_refused(&state, &vm).await;
+
+        assert_eq!(db_state(&state, vm.id), Some(VmState::Error));
+    }
+
+    #[tokio::test]
+    async fn a_private_network_vm_reporting_offline_fails() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("offline-private", Uuid::new_v4());
+        // Before `seed_vm`, which adds this network with public DNS otherwise.
+        let network: firecrab_api_types::MicroNetworkResponse =
+            serde_json::from_value(serde_json::json!({
+                "id": vm.micro_network_id, "name": "private", "subnetCidr": "172.30.0.0/24",
+                "gateway": "172.30.0.1", "internetEnabled": false, "dnsMode": "private_only"
+            }))
+            .unwrap();
+        state.store.insert_micro_network(&network).unwrap();
+        seed_vm(&state, &vm);
+
+        assert_offline_is_refused(&state, &vm).await;
+
+        assert_eq!(db_state(&state, vm.id), Some(VmState::Error));
+    }
+
+    /// A stopped VM that an earlier version started, and its disk with
+    /// `free_blocks` blocks of 1024 bytes left. `oci` gives it the toolbox and
+    /// a short `rc.boot`. The caller still has to seed the record.
+    fn vm_with_little_space(state: &AppState, oci: bool, free_blocks: u32) -> (VmRecord, PathBuf) {
+        let mut vm = record("full", Uuid::new_v4());
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        vm.state = VmState::Stopped;
+        let paths = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id);
+        paths.ensure_directories().unwrap();
+        let rootfs = paths.rootfs(generation);
+        rootfs::test_support::real_rootfs_with_guest_dirs(&rootfs);
+        let write = |path: &str, content: &str| {
+            rootfs::write_into_image(
+                &rootfs,
+                path,
+                content.as_bytes(),
+                rootfs::GuestMode::Executable,
+            )
+            .unwrap();
+        };
+        for dir in ["/etc/firecrab", "/etc/firecrab/services.d"] {
+            rootfs::run_debugfs(&rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+        write("/etc/firecrab/services.d/app", "#!/bin/sh\nexec /app\n");
+        if oci {
+            write(crate::oci::provision::GUEST_TOOLBOX, "busybox");
+            write(crate::oci::provision::INIT_SYSTEM_PATH, "busybox\n");
+        }
+        // The files a start requires are there, and the ones that the earlier
+        // version did not know are not. The shutdown scripts are removed too, in
+        // case `specialize_guest` ever installs them again.
+        rootfs::specialize_guest(&rootfs, vm.id, &vm.env).unwrap();
+        crate::guest_ssh::install_on_guest(&rootfs, &paths).unwrap();
+        for command in [
+            "rm /etc/firecrab/shutdown",
+            "rm /etc/firecrab/rc.shutdown",
+            "rm /etc/firecrab/ssh/authorized_keys",
+            "rmdir /etc/firecrab/ssh",
+        ] {
+            rootfs::run_debugfs(&rootfs, command).unwrap();
+        }
+        if oci {
+            write("/etc/firecrab/rc.boot", EARLIER_BOOT_SCRIPT);
+        }
+        for block in 0..free_blocks {
+            write(&format!("/etc/spare{block}"), "spare");
+        }
+        rootfs::test_support::fill_the_whole_disk(&rootfs);
+        for block in 0..free_blocks {
+            rootfs::remove_from_image(&rootfs, &format!("/etc/spare{block}"));
+        }
+        (vm, rootfs)
+    }
+
+    const EARLIER_BOOT_SCRIPT: &str = "#!/etc/firecrab/busybox sh\n# earlier boot script\n";
+
+    async fn assert_starts(state: &AppState, vm: &VmRecord) {
+        let started = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await;
+        let timeline = state.vms.lock().unwrap()[&vm.id].startup_timeline.clone();
+        let Json(started) = started.unwrap_or_else(|_| panic!("{timeline:?}"));
+        assert_eq!(started.state, VmState::Running);
+    }
+
+    /// Its owner has to get in to delete files.
+    #[tokio::test]
+    async fn a_user_vm_with_a_full_guest_disk_still_starts() {
+        for free_blocks in [0, 1, 2] {
+            let directory = short_tempdir();
+            let root = directory.path();
+            let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+            let (vm, rootfs) = vm_with_little_space(&state, false, free_blocks);
+            seed_vm(&state, &vm);
+
+            assert_starts(&state, &vm).await;
+
+            // Otherwise there was room for everything, and this proves nothing.
+            assert_eq!(rootfs::test_support::free_blocks(&rootfs), 0);
+        }
+    }
+
+    /// Every start rewrites `rc.boot` on such a disk, and the new one is longer.
+    #[tokio::test]
+    async fn an_oci_vm_with_a_full_guest_disk_starts_with_a_whole_boot_script() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let (vm, rootfs) = vm_with_little_space(&state, true, 0);
+        seed_vm(&state, &vm);
+
+        assert_starts(&state, &vm).await;
+
+        let boot = rootfs::test_support::debugfs_cat(&rootfs, "/etc/firecrab/rc.boot");
+        assert!(
+            boot == EARLIER_BOOT_SCRIPT || boot == crate::oci::provision::boot_script(),
+            "{boot}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_shutdown_scripts_never_take_the_space_of_a_larger_environment() {
+        for free_blocks in [4, 5] {
+            let directory = short_tempdir();
+            let root = directory.path();
+            let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+            let (mut vm, _rootfs) = vm_with_little_space(&state, false, free_blocks);
+            vm.env.insert("GROWN".to_owned(), "x".repeat(1100));
+            seed_vm(&state, &vm);
+
+            assert_starts(&state, &vm).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_installs_the_shutdown_scripts() {
+        use crate::oci::provision::{GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER};
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("scripts", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        assert_starts(&state, &vm).await;
+
+        let rootfs = latest_disk(&state, vm.id);
+        for path in [GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER] {
+            assert!(rootfs::guest_path_exists(&rootfs, path), "{path}");
+        }
     }
 
     #[tokio::test]
@@ -4790,6 +5832,11 @@ while True:
                 detail: None,
             },
         );
+        state
+            .vm_notices
+            .lock()
+            .unwrap()
+            .insert(vm.id, Default::default());
         let paths = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id);
         paths.ensure_directories().unwrap();
         let generation = Uuid::new_v4();
@@ -4807,6 +5854,7 @@ while True:
         assert!(state.vms.lock().unwrap().is_empty());
         assert!(state.store.load_all().unwrap().is_empty());
         assert!(state.reconciliation.lock().unwrap().is_empty());
+        assert!(state.vm_notices.lock().unwrap().is_empty());
         assert!(!paths.dir.exists());
 
         let error = get_vm(
@@ -5011,6 +6059,49 @@ while True:
         assert!(
             calls.contains(&"delete_tap"),
             "exit monitor must delete the TAP on an unclean exit, got {calls:?}"
+        );
+    }
+
+    /// Ends an offline guest by a signal nobody asked the API for, with its
+    /// record in `before`. Returns the notices left once the exit is saved.
+    async fn notices_after_the_vmm_dies(before: VmState) -> Option<VmNotices> {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("ended", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            started.network_warning,
+            Some(VmNetworkWarning::DnsUnreachable)
+        );
+        set_memory_state(&state, vm.id, before);
+        let process = state.processes.lock().unwrap()[&vm.id].clone();
+
+        firecracker::sigkill(process.pid);
+
+        assert!(process.ends_within(Duration::from_secs(5)).await);
+        state.vm_notices.lock().unwrap().get(&vm.id).copied()
+    }
+
+    #[tokio::test]
+    async fn a_vm_that_ends_by_itself_loses_its_notices() {
+        assert!(notices_after_the_vmm_dies(VmState::Running).await.is_none());
+    }
+
+    /// The stop writes its own notices; the exit monitor must not remove them.
+    #[tokio::test]
+    async fn the_exit_monitor_leaves_the_notices_of_a_stopping_vm() {
+        assert!(
+            notices_after_the_vmm_dies(VmState::Stopping)
+                .await
+                .is_some()
         );
     }
 
@@ -6076,7 +7167,7 @@ while True:
     fn find_network_sentinel_recognizes_ready_and_failed_lines() {
         assert_eq!(
             find_network_sentinel(b"boot log\nFIRECRAB_NETWORK_READY 172.30.0.5\nmore\n"),
-            Some(Ok(()))
+            Some(Ok(NetworkReadiness::Online))
         );
         assert_matches!(find_network_sentinel(b"FIRECRAB_NETWORK_FAILED dns unreachable\n"),
             Some(Err(reason)) if reason.contains("dns unreachable"));
@@ -6084,9 +7175,20 @@ while True:
     }
 
     #[test]
+    fn find_network_sentinel_recognizes_offline() {
+        assert_eq!(
+            find_network_sentinel(b"FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\n"),
+            Some(Ok(NetworkReadiness::Offline))
+        );
+    }
+
+    #[test]
     fn network_sentinel_survives_kernel_output_inside_the_token() {
         let interrupted = b"FIRECRAB_NETWORK[    0.783028] busybox (61) used greatest stack depth: 12992 bytes left\r\n_READY 172.28.250.2\r\n";
-        assert_eq!(find_network_sentinel(interrupted), Some(Ok(())));
+        assert_eq!(
+            find_network_sentinel(interrupted),
+            Some(Ok(NetworkReadiness::Online))
+        );
         assert_matches!(
             find_network_sentinel(b"FIRECRAB_NET[    1.000000] boot log\nWORK_FAILED dns-unreachable\n"),
             Some(Err(reason)) if reason.contains("dns-unreachable")
@@ -6106,7 +7208,10 @@ while True:
         let mut buffer = b"boot log FIRECRAB_NETWORK".to_vec();
         assert_eq!(find_network_sentinel(&buffer), None);
         buffer.extend_from_slice(b"_READY 172.30.0.5\n");
-        assert_eq!(find_network_sentinel(&buffer), Some(Ok(())));
+        assert_eq!(
+            find_network_sentinel(&buffer),
+            Some(Ok(NetworkReadiness::Online))
+        );
     }
 
     #[test]
@@ -6142,7 +7247,10 @@ while True:
         }
         console.push_output(b"FIRECRAB_NETWORK_READY 172.30.0.5\n");
 
-        assert_eq!(waiter.await.expect("waiter task panicked"), Ok(()));
+        assert_eq!(
+            waiter.await.expect("waiter task panicked"),
+            Ok(NetworkReadiness::Online)
+        );
     }
 
     #[test]
@@ -6150,7 +7258,10 @@ while True:
         let console = crate::console::ConsoleBroker::new();
         console.push_output(b"FIRECRAB_NETWORK_READY 172.30.0.5\n");
 
-        assert_eq!(network_timeout_result(&console), Ok(()));
+        assert_eq!(
+            network_timeout_result(&console),
+            Ok(NetworkReadiness::Online)
+        );
     }
 
     #[test]

@@ -48,6 +48,7 @@ mod stack_sources;
 mod workspace_setups;
 pub(crate) use stack_sources::SourceTrigger;
 mod stacks;
+mod vm_owner;
 pub use registries::RegistryLogin;
 pub(crate) use schedules::ScheduleMutation;
 

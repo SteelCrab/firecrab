@@ -20,7 +20,7 @@ def wait_for(predicate, message, console):
 
 def main():
     source = (ROOT / "firecrab-api/src/oci/provision.rs").read_text()
-    start = source.index("# The image carries")
+    start = source.index("# Preinstalled SSH must")
     worker = source[start:source.index('\n"#,', start)]
     ending = ") </dev/null >/dev/console 2>&1 &"
     assert worker.count(ending) == 1, "Identify the complete background package worker"
@@ -71,9 +71,17 @@ else
 fi
 : > "$QA_PACKAGES_DONE"
 '''
+            # Preinstalled SSH must not wait for the name check, which can take long.
+            network_verdict = '''
+if [ "$QA_PREINSTALLED_SSH" = true ]; then
+  for i in $(seq 1 1000); do [ ! -f "$QA_SSH_READY" ] || break; sleep .01; done
+  [ -f "$QA_SSH_READY" ] || { echo "SSH waited for the name check" >&2; exit 93; }
+fi
+'''
             text = worker.replace("{{", "{").replace("}}", "}")
             replacements = {
                 "{services}": str(services), "{base_packages}": packages,
+                "{network_verdict}": network_verdict,
                 "{prepare_runtime}": ":", "/usr/sbin/sshd": str(binary),
                 "/run/firecrab": str(root / "run"), "/dev/console": str(root / "console"),
                 "/usr/bin/fastfetch": str(fastfetch),
@@ -93,11 +101,14 @@ fi
                 assert process.returncode == 0, stderr
                 wait_for(lambda: (root / "worker-done").exists(),
                          "Background package worker did not finish", root / "console")
-                assert (root / "ssh-ready").exists(), (root / "console").read_text()
+                # The worker does not wait for the services that it starts.
+                wait_for(lambda: (root / "ssh-ready").exists(),
+                         "SSH did not start", root / "console")
+                time.sleep(.3)  # A wrong second start would come only now.
                 starts = (root / "ssh-starts").read_text().splitlines()
                 assert len(starts) == 1, (starts, (root / "console").read_text())
                 assert (root / "package-saw-ssh").exists() == preinstalled
-                print("PASS", "preinstalled SSH before packages, one start" if preinstalled
+                print("PASS", "preinstalled SSH before the name check and packages, one start" if preinstalled
                       else "missing SSH starts after packages", flush=True)
             finally:
                 (root / "release-ssh").touch()

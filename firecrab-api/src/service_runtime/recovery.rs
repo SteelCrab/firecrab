@@ -62,6 +62,10 @@ async fn local_services(state: &AppState) -> Result<Vec<MicroServiceDeployment>,
 }
 
 async fn reconcile(state: &AppState, now: i64) -> Result<(), String> {
+    // The replicas are down because the host stop ended them.
+    if state.host_is_stopping() {
+        return Ok(());
+    }
     for mut observed in local_services(state).await? {
         // Probes run outside the mutation lock. Admission rechecks the exact saved owner.
         let client = health_client();

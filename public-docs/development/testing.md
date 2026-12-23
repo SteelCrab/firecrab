@@ -213,11 +213,13 @@ SSH requires real authentication, including the management-VM proxy on macOS.
 - [ ] **V5 — Shell pins:** assign shell IDs and verify the guest file.
 - [ ] **V6 — Storage:** update VM storage successfully.
 - [ ] **V7 — Start:** reach running state with the network-ready log marker.
-- [ ] **V8 — SSH:** complete all four subchecks once the VM is running.
+- [ ] **V8 — SSH:** complete all six subchecks once the VM is running.
   - [ ] **V8a — Private key:** download the per-VM OpenSSH PEM.
   - [ ] **V8b — Host key:** receive fingerprint and public key.
   - [ ] **V8c — Host-key check:** poll until the key matches.
   - [ ] **V8d — Login:** key-only root login succeeds; OS name is nonempty. On macOS, use the management VM SSH proxy.
+  - [ ] **V8e — File transfer:** plain `scp` and `sftp -b -` send files that arrive unchanged.
+  - [ ] **V8f — Ordinary user:** a new user without a password logs in with the operator key, reads `/etc/passwd`, and writes to `/dev/shm`. Remove the user afterwards.
 - [ ] **V9 — Console:** WebSocket upgrade returns 101.
 - [ ] **V10 — Running VM environment:** update values while running; guest file changes and app service restarts.
 - [ ] **V11 — Stop:** reach stopped state.
@@ -237,7 +239,7 @@ On macOS, run host commands through management VM SSH.
 
 - [ ] **R1 — Shim unit:** shim is Firecracker's parent and the unit main process, owned by PID 1 and running as the API user.
   Require `shim.sock` and `console.log`.
-  `MemoryMax` is guest RAM plus max(256 MiB, RAM/8); `CPUQuota` is vCPUs plus one core.
+  `MemoryMax` is guest RAM plus max(256 MiB, RAM/8), and `MemoryHigh` is guest RAM plus half of that allowance; `CPUQuota` is vCPUs plus one core.
 - [ ] **R2 — Stop from outside the API:** `systemctl stop` of the unit records `stopped`, `exit.json` has `"stop_requested":true`, and the TAP is gone.
 - [ ] **R3 — Quick restart:** a start right after a stop reaches `running`.
 - [ ] **R4 — API restart:** shim and Firecracker PIDs are unchanged, the VM stays `running`, the journal reports `adopted=1`, the TAP stays on its bridge, and V9 and V11 still work.
@@ -248,14 +250,18 @@ On macOS, run host commands through management VM SSH.
 - [ ] **R4f — helper rename (disposable Linux CI only):** migrate a real legacy unit with a running VM; both unit names resolve to the same helper PID, the old executable path and drop-in work, VM PIDs are unchanged, and guest ping/SSH/forwarded HTTP recover.
 - [ ] **R5 — Crash while the API is down:** after `kill -9` of Firecracker, the started API records `error`, removes the TAP and nft rules, and the VM keeps its IPv4 address.
 - [ ] **R6 — Interrupted start:** restarting the API after the shim appears but before `running` records `error` and leaves no unit.
-- [ ] **R7 — Normal stop:** V11 records `stopped`, `exit.json` has `"stop_requested":true`, and no `firecrab-vm-*` unit is failed.
+- [ ] **R7 — Normal stop:** V11 records `stopped` and `lastStop` is `orderly`; `exit.json` has `"code":0` and `"stop_requested":false`, and no `firecrab-vm-*` unit is failed. After a `forced` stop it has `"stop_requested":true`.
+- [ ] **R8 — Orderly stop:** while a program that ignores `TERM` keeps writing, create a file without `sync` and stop at once. `lastStop` is `orderly` and the file is there after the next start. Repeat five times, with BusyBox, systemd, and OpenRC.
+- [ ] **R9 — Boot list:** after R8 the last line of `/var/lib/firecrab/boots` ends in `clean` and the file has mode 644. After `kill -9` of Firecracker and a start, the last line ends in `unclean`.
+- [ ] **R10 — Start without DNS:** block DNS for the VM. It reaches `running`, accepts SSH, and has `networkWarning` `dnsUnreachable`. After unblocking and a new start the warning is gone.
+- [ ] **R11 — Host stop (no other VMs):** `systemctl stop firecrab-vms-stop` records `stopped` with `lastStop` `orderly`; a start returns 503. After an API restart and a start of the unit, the VM starts.
 
 ```sh
 # R1: the shim, its parent, and its unit
 VM=VM_ID
 ps -o pid,ppid,user,args -p "$(pgrep -f "[v]m-shim --vm-id $VM")"
 systemctl list-units --all --plain --no-legend 'firecrab-vm-*'
-systemctl show -p MemoryMax -p CPUQuotaPerSecUSec "firecrab-vm-$(echo "$VM" | tr -d -).service"
+systemctl show -p MemoryHigh -p MemoryMax -p CPUQuotaPerSecUSec "firecrab-vm-$(echo "$VM" | tr -d -).service"
 
 # R2: stop the VM from outside the API
 sudo systemctl stop "firecrab-vm-$(echo "$VM" | tr -d -).service"
@@ -273,9 +279,15 @@ sudo systemctl start firecrab-api
 
 # R7, X7
 systemctl --failed --plain --no-legend | grep firecrab-vm- || echo none
+
+# R11: stop every VM as a host shutdown does, then allow starts again
+sudo systemctl stop firecrab-vms-stop
+sudo systemctl restart firecrab-api
+sudo systemctl start firecrab-vms-stop
 ```
 
-Run `scripts/ci-qa-lifetime.sh [OCI reference]` for the automated lifetime pass.
+Run `scripts/ci-qa-lifetime.sh [OCI reference]` for the automated lifetime pass (R1–R7).
+Run `scripts/ci-qa-shutdown.sh OCI_REFERENCE=INIT ...` for R8–R11; `INIT` is `busybox`, `systemd`, or `openrc`.
 
 ## nginx combined scenario
 

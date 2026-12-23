@@ -6,7 +6,10 @@ use std::path::Path;
 use crate::artifacts::VmArtifactPaths;
 
 use super::keys::ensure_vm_ssh_keys;
-use super::service::{GUEST_SSHD_DROPIN, GUEST_SSHD_SERVICE, sshd_dropin, sshd_service_script};
+use super::service::{
+    GUEST_SHARED_AUTHORIZED_KEYS, GUEST_SSHD_DROPIN, GUEST_SSHD_SERVICE, sshd_dropin,
+    sshd_service_script,
+};
 
 /// Writes authorized_keys, host keys, the sshd drop-in, and the `services.d`
 /// launcher into the guest disk. Call after [`crate::rootfs::specialize_guest`]
@@ -59,17 +62,50 @@ pub fn install_on_guest(
     // on a working `chown` inside a stripped-down image.
     let _ = crate::rootfs::run_debugfs(rootfs, "set_inode_field /root uid 0");
     let _ = crate::rootfs::run_debugfs(rootfs, "set_inode_field /root gid 0");
-    crate::rootfs::write_into_image(rootfs, "/root/.ssh/authorized_keys", &authorized)?;
-    crate::rootfs::set_guest_file_mode(rootfs, "/root/.ssh/authorized_keys", "0100600");
+    crate::rootfs::write_into_image(
+        rootfs,
+        "/root/.ssh/authorized_keys",
+        &authorized,
+        crate::rootfs::GuestMode::Private,
+    )?;
 
-    crate::rootfs::write_into_image(rootfs, "/etc/ssh/ssh_host_ed25519_key", &host_priv)?;
-    crate::rootfs::write_into_image(rootfs, "/etc/ssh/ssh_host_ed25519_key.pub", &host_pub)?;
-    crate::rootfs::set_guest_file_mode(rootfs, "/etc/ssh/ssh_host_ed25519_key", "0100600");
+    crate::rootfs::write_into_image(
+        rootfs,
+        "/etc/ssh/ssh_host_ed25519_key",
+        &host_priv,
+        crate::rootfs::GuestMode::Private,
+    )?;
+    crate::rootfs::write_into_image(
+        rootfs,
+        "/etc/ssh/ssh_host_ed25519_key.pub",
+        &host_pub,
+        crate::rootfs::GuestMode::Public,
+    )?;
 
-    crate::rootfs::write_into_image(rootfs, GUEST_SSHD_DROPIN, sshd_dropin())?;
+    crate::rootfs::write_into_image(
+        rootfs,
+        GUEST_SSHD_DROPIN,
+        sshd_dropin(),
+        crate::rootfs::GuestMode::Public,
+    )?;
 
-    crate::rootfs::write_into_image(rootfs, GUEST_SSHD_SERVICE, sshd_service_script().as_bytes())?;
-    crate::rootfs::set_guest_file_mode(rootfs, GUEST_SSHD_SERVICE, "0100755");
+    crate::rootfs::write_into_image(
+        rootfs,
+        GUEST_SSHD_SERVICE,
+        sshd_service_script().as_bytes(),
+        crate::rootfs::GuestMode::Executable,
+    )?;
+
+    // Last, so that it never takes the space the required files need.
+    let shared = crate::rootfs::ensure_guest_dir(rootfs, "/etc/firecrab/ssh").and_then(|()| {
+        crate::rootfs::write_into_image(
+            rootfs,
+            GUEST_SHARED_AUTHORIZED_KEYS,
+            &authorized,
+            crate::rootfs::GuestMode::Public,
+        )
+    });
+    crate::rootfs::warn_and_continue(rootfs, GUEST_SHARED_AUTHORIZED_KEYS, shared);
     Ok(())
 }
 
@@ -182,5 +218,87 @@ mod tests {
         assert!(script.contains("exec /usr/sbin/sshd -D"), "{script}");
         let stat = stat(&rootfs, super::super::GUEST_SSHD_SERVICE);
         assert!(stat.contains("Mode:  0755"), "{stat}");
+    }
+
+    /// sshd refuses a host key other users can read, and guest users need
+    /// the public half and the sshd settings.
+    #[test]
+    fn install_on_guest_keeps_only_the_secrets_private() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        guest_image(&rootfs);
+        let paths = artifacts(directory.path());
+
+        install_on_guest(&rootfs, &paths).unwrap();
+
+        for (path, want) in [
+            ("/root/.ssh/authorized_keys", "Mode:  0600"),
+            ("/etc/ssh/ssh_host_ed25519_key", "Mode:  0600"),
+            ("/etc/ssh/ssh_host_ed25519_key.pub", "Mode:  0644"),
+            (GUEST_SSHD_DROPIN, "Mode:  0644"),
+        ] {
+            let stat = stat(&rootfs, path);
+            assert!(stat.contains(want), "{path}: {stat}");
+        }
+    }
+
+    /// sshd opens the key file as the user who logs in.
+    #[test]
+    fn the_shared_operator_key_is_readable_but_only_root_can_change_it() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        guest_image(&rootfs);
+        let paths = artifacts(directory.path());
+
+        install_on_guest(&rootfs, &paths).unwrap();
+
+        let folder = stat(&rootfs, "/etc/firecrab/ssh");
+        assert!(
+            folder.contains("Type: directory") && folder.contains("Mode:  0755"),
+            "{folder}"
+        );
+        let key = stat(&rootfs, GUEST_SHARED_AUTHORIZED_KEYS);
+        assert!(
+            key.contains("Mode:  0644") && key.contains("User:     0"),
+            "{key}"
+        );
+        assert_eq!(
+            cat(&rootfs, GUEST_SHARED_AUTHORIZED_KEYS),
+            cat(&rootfs, "/root/.ssh/authorized_keys")
+        );
+    }
+
+    /// The disk of an earlier version has no shared key, and once it is full
+    /// there is no room for one.
+    #[test]
+    fn a_full_disk_still_gets_the_root_key() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        guest_image(&rootfs);
+        let paths = artifacts(directory.path());
+        install_on_guest(&rootfs, &paths).unwrap();
+        let operator_key = cat(&rootfs, "/root/.ssh/authorized_keys");
+        for command in [
+            format!("rm {GUEST_SHARED_AUTHORIZED_KEYS}"),
+            "rmdir /etc/firecrab/ssh".to_owned(),
+        ] {
+            crate::rootfs::run_debugfs(&rootfs, &command).unwrap();
+        }
+        crate::rootfs::write_into_image(
+            &rootfs,
+            "/root/.ssh/authorized_keys",
+            b"an earlier key\n",
+            crate::rootfs::GuestMode::Private,
+        )
+        .unwrap();
+        crate::rootfs::test_support::fill_the_whole_disk(&rootfs);
+
+        install_on_guest(&rootfs, &paths).unwrap();
+
+        assert_eq!(cat(&rootfs, "/root/.ssh/authorized_keys"), operator_key);
+        assert!(
+            !crate::rootfs::guest_path_exists(&rootfs, GUEST_SHARED_AUTHORIZED_KEYS),
+            "the disk had room for the shared key, so this proves nothing"
+        );
     }
 }

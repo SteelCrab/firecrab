@@ -146,10 +146,17 @@ async fn offline_cookie_repair_preserves_node_identity_and_existing_broker_data(
         &image,
         "/etc/passwd",
         b"rabbitmq:x:999:999:RabbitMQ:/var/lib/rabbitmq:/bin/sh\n",
+        crate::rootfs::GuestMode::Public,
     )
     .unwrap();
     let work = "/var/lib/rabbitmq/work";
-    crate::rootfs::write_into_image(&image, work, b"existing-broker-data").unwrap();
+    crate::rootfs::write_into_image(
+        &image,
+        work,
+        b"existing-broker-data",
+        crate::rootfs::GuestMode::Public,
+    )
+    .unwrap();
     prepare_engine_disk(&state.store, engine.vm_id, &image).unwrap();
     let cookie_path = "/var/lib/rabbitmq/.erlang.cookie";
     let read = |path: &str| {
@@ -167,7 +174,8 @@ async fn offline_cookie_repair_preserves_node_identity_and_existing_broker_data(
         assert!(fields.windows(2).any(|pair| pair == [key, value]), "{stat}");
     }
     // Reproduce the empty authentication file found after an early guest power-off.
-    crate::rootfs::write_into_image(&image, cookie_path, b"").unwrap();
+    crate::rootfs::write_into_image(&image, cookie_path, b"", crate::rootfs::GuestMode::Private)
+        .unwrap();
     prepare_engine_disk(&state.store, engine.vm_id, &image).unwrap();
     assert_eq!(read(cookie_path), original);
     assert_eq!(read(work), b"existing-broker-data");

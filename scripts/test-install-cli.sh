@@ -291,7 +291,7 @@ printf '<html></html>\n' >"$fake/dist/index.html"
 members=$(tar -tzf "$fake/firecrab-host-x86_64.tar.gz")
 for need in firecrab-api firecrab-helper extract-vmlinux extract-arm64-image \
             firecrab firecrab-ingress ingress/LICENSE.nginx dashboard/index.html systemd/firecrab-api.service \
-            systemd/firecrab-helper.service; do
+            systemd/firecrab-helper.service systemd/firecrab-vms-stop.service; do
     if printf '%s\n' "$members" | grep -qx -- "$need"; then
         pass "host tarball contains $need"
     else

@@ -75,6 +75,18 @@ The helper allows DHCP, DNS, and forwarding on each bridge in the enforcing host
 It supports UFW, firewalld's trusted zone, iptables/ip6tables, and supported nftables host chains.
 A later host drop rule can still block traffic; inspect the active firewall when diagnosis requires it.
 
+### Start without internet
+
+A VM that a user or a stack created also starts when it cannot resolve DNS names,
+if the guest already has OpenSSH (`/usr/sbin/sshd`).
+It reaches `running`, accepts SSH, and shows the warning **No internet**.
+The check runs once per start: restore the connection, then stop and start the VM to clear the warning.
+An image without OpenSSH downloads it on its first boot and fails to start without DNS.
+VMs of databases, services, queues, pools, and other Firecrab features, and VMs on networks with private DNS,
+still fail to start without DNS.
+
+The host itself still needs a default route. A Linux or WSL host without one cannot start VMs.
+
 ### Custom host firewall policies (IPv4)
 
 An independent nftables base chain with a default-drop policy can reject

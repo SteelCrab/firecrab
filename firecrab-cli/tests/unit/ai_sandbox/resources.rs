@@ -194,6 +194,49 @@ fn environment_cli_preserves_project_scope_manifest_and_final_deletion_authoriza
     );
     server.join().unwrap();
 }
+/// The API stops the VMs of an environment one after another.
+#[test]
+fn stopping_or_deleting_an_environment_waits_past_the_normal_deadline() {
+    let project = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let base = format!("/api/ai-sandbox/projects/{project}/environments/{id}");
+    let cases = [
+        (
+            EnvironmentCommand::Stop { project, id },
+            "POST",
+            format!("{base}/stop"),
+            json!({}),
+        ),
+        (
+            EnvironmentCommand::Delete {
+                project,
+                id,
+                authorize_workspace_deletion: false,
+            },
+            "DELETE",
+            base,
+            json!({"authorizeWorkspaceDeletion":false}),
+        ),
+    ];
+    // Both at once, so that the test waits only one time.
+    std::thread::scope(|scope| {
+        for (command, method, path, body) in cases {
+            scope.spawn(move || {
+                let row = environment(project, id);
+                let delay = crate::api_client::DEFAULT_REQUEST_TIMEOUT + Duration::from_secs(1);
+                let (client, server) = reply_after(delay, method, path, body, 200, row.clone());
+                // As in `vm_stop_waits_past_the_normal_deadline`.
+                #[cfg(target_os = "macos")]
+                let client = ApiClient::new(client.base_url().replace("127.0.0.1", "0.0.0.0"));
+                assert_eq!(
+                    request(&client, Command::Environment { command }, [].as_slice()).unwrap(),
+                    row
+                );
+                server.join().unwrap();
+            });
+        }
+    });
+}
 #[test]
 fn tunnel_cli_keeps_task_runtime_fixed_and_uses_distinct_stop_delete_and_verification_actions() {
     let project = Uuid::new_v4();

@@ -73,6 +73,10 @@ The CLI accepts a volume name or UUID. API paths use UUIDs.
 - Guests must use the Firecrab OCI runtime, systemd, or OpenRC.
   Native init uses required fstab entries. The OCI runtime checks UUID-based mounts
   before network readiness and application startup. A mount failure fails startup.
+- An orderly VM stop writes the volume's files to the disk and unmounts it.
+  After a forced stop, files written just before it may be lost.
+- `previousShutdown` and the guest's boot list describe the root disk only.
+  A `clean` verdict says nothing about a volume.
 - Data disks use Firecracker's `Writeback` cache setting to honor guest flush requests.
   This does not replace application backups or guarantee survival of faulty host storage.
 - API restarts retain attachments. Interrupted disk creation/deletion is reconciled at startup.
@@ -87,5 +91,6 @@ The disk is not a shared macOS or Windows host directory.
 A MicroStorage containing volumes cannot be deleted.
 
 For a consistent offline backup, stop the workload VM before copying its volume.
+Check that the stop was `orderly`; see [stop notices](../reference/api.md#stop-and-start-notices).
 Back up the SQLite database and storage roots together.
 See [Storage](storage.md#backup-and-retention).

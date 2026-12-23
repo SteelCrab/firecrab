@@ -1,0 +1,16 @@
+[Unit]
+Description=Stop firecrab MicroVMs before the API, the helper and the network
+After=firecrab-api.service firecrab-helper.service network-online.target
+# No PartOf= or BindsTo=: every restart of the API would stop all VMs.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=FIRECRAB_BIND_ADDR=127.0.0.1:5523
+EnvironmentFile=-@CONFDIR@/api.env
+ExecStart=/bin/true
+ExecStop=-/usr/bin/curl -fsS --noproxy '*' --max-time 13 -X POST http://${FIRECRAB_BIND_ADDR}/api/host/stop-vms?timeoutSecs=10
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

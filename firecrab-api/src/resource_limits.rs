@@ -3,18 +3,26 @@
 //! A guest cannot use more than its configured RAM and vCPUs, but the
 //! processes that run it can: Firecracker's device emulation, the shim, the
 //! kernel's page tables for the guest and the host's page cache for its disk
-//! all count against the unit. The ceilings sit above what a healthy VM uses,
-//! so they only bite on a runaway VMM, and keep it from taking the host (and
-//! the API and the other VMs with it) down.
+//! all count against the unit. The ceilings keep a runaway VMM from taking the
+//! host (and the API and the other VMs with it) down.
+//!
+//! The page cache is the one part a healthy VM grows up to the memory ceiling:
+//! a guest that writes a lot fills the allowance with cache that is not on disk
+//! yet. Reclaiming only at the ceiling is very slow or ends with the kernel
+//! killing Firecracker, so `MemoryHigh` makes the kernel reclaim earlier.
 
 /// The least memory allowance on top of the guest's RAM, in MiB.
 const MEMORY_ALLOWANCE_FLOOR_MIB: u32 = 256;
 /// Beyond the floor, the allowance is this fraction of the guest's RAM (1/8).
 const MEMORY_ALLOWANCE_DIVISOR: u32 = 8;
 
-/// What the helper applies to one VM's unit (`MemoryMax`, `CPUQuota`).
+/// What the helper applies to one VM's unit (`MemoryHigh`, `MemoryMax`,
+/// `CPUQuota`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ResourceLimits {
+    /// Memory use in MiB above which the kernel reclaims the unit's cache and
+    /// slows it down, without killing anything.
+    pub(crate) memory_high_mib: u32,
     /// Memory ceiling in MiB.
     pub(crate) memory_max_mib: u32,
     /// CPU ceiling as a percentage of one core.
@@ -25,11 +33,14 @@ impl ResourceLimits {
     /// The ceilings for a VM with `ram_mib` of guest RAM and `vcpus` vCPUs.
     ///
     /// Memory is the guest's RAM plus an eighth of it, at least 256 MiB, for
-    /// Firecracker, the shim, page tables and cache. CPU is one core per vCPU
-    /// plus one for Firecracker's own device-emulation thread.
+    /// Firecracker, the shim, page tables and cache. Reclaim starts half way
+    /// into that allowance, so a guest that uses all of its RAM stays below it.
+    /// CPU is one core per vCPU plus one for Firecracker's own device-emulation
+    /// thread.
     pub(crate) fn for_vm(ram_mib: u32, vcpus: u8) -> Self {
         let allowance = (ram_mib / MEMORY_ALLOWANCE_DIVISOR).max(MEMORY_ALLOWANCE_FLOOR_MIB);
         Self {
+            memory_high_mib: ram_mib.saturating_add(allowance / 2),
             memory_max_mib: ram_mib.saturating_add(allowance),
             cpu_quota_percent: (u32::from(vcpus) + 1) * 100,
         }
@@ -49,6 +60,7 @@ mod tests {
         assert_eq!(
             ResourceLimits::for_vm(512, 1),
             ResourceLimits {
+                memory_high_mib: 640,
                 memory_max_mib: 768,
                 cpu_quota_percent: 200,
             }
@@ -61,10 +73,18 @@ mod tests {
     }
 
     #[test]
+    fn reclaim_starts_half_way_into_the_allowance() {
+        assert_eq!(ResourceLimits::for_vm(512, 1).memory_high_mib, 640);
+        assert_eq!(ResourceLimits::for_vm(128, 1).memory_high_mib, 256);
+        assert_eq!(ResourceLimits::for_vm(4096, 2).memory_high_mib, 4352);
+    }
+
+    #[test]
     fn a_large_guest_gets_an_eighth_of_its_ram_on_top() {
         assert_eq!(
             ResourceLimits::for_vm(4096, 4),
             ResourceLimits {
+                memory_high_mib: 4352,
                 memory_max_mib: 4608,
                 cpu_quota_percent: 500,
             }
@@ -84,11 +104,19 @@ mod tests {
                     "{ram} MiB: {limits:?}"
                 );
                 assert!(
+                    UNIT_MEMORY_MAX_MIB.contains(&limits.memory_high_mib),
+                    "{ram} MiB: {limits:?}"
+                );
+                assert!(
                     UNIT_CPU_QUOTA_PERCENT.contains(&limits.cpu_quota_percent),
                     "{vcpus} vCPUs: {limits:?}"
                 );
-                // The ceiling sits above what the guest itself may use.
-                assert!(limits.memory_max_mib > ram, "{ram} MiB: {limits:?}");
+                // A guest that uses all of its RAM stays below both, and
+                // reclaim starts before the ceiling.
+                assert!(
+                    ram < limits.memory_high_mib && limits.memory_high_mib < limits.memory_max_mib,
+                    "{ram} MiB: {limits:?}"
+                );
                 assert!(
                     limits.cpu_quota_percent > u32::from(vcpus) * 100,
                     "{vcpus} vCPUs: {limits:?}"

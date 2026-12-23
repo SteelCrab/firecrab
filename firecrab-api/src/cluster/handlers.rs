@@ -32,11 +32,22 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/cluster/placements/{id}/start", post(start))
         .route("/api/cluster/placements/{id}/stop", post(stop))
         .route("/api/cluster/placements/{id}/delete", post(delete))
-        .route("/api/cluster/placements/{id}/reconcile", post(reconcile))
         .route(
             "/api/cluster/worker/placements/{id}",
-            get(super::worker::get).put(super::worker::put),
+            get(super::worker::get),
         )
+}
+
+/// A worker carries out a placement before it answers, and a stop waits for
+/// the guest. A manual reconcile waits for that worker, so both routes need a
+/// longer limit than [`router`].
+pub(crate) fn placement_router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/cluster/worker/placements/{id}",
+            axum::routing::put(super::worker::put),
+        )
+        .route("/api/cluster/placements/{id}/reconcile", post(reconcile))
 }
 
 pub(crate) fn error(error: ClusterError, request: RequestId) -> AppError {

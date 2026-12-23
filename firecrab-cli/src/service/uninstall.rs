@@ -1,7 +1,7 @@
 //! install.sh `do_uninstall`: remove only what this installation created. Delete data only with `--purge`.
 
 use super::Error;
-use super::env::{LEGACY_HELPER_UNIT, ServiceEnv, UNITS};
+use super::env::{LEGACY_HELPER_UNIT, ServiceEnv, UNITS, VMS_STOP_UNIT};
 use super::host_state;
 use super::output;
 use super::payload::{BUNDLE_BINARIES, EXTRACT_HELPERS, resolve_binary};
@@ -71,6 +71,11 @@ fn vm_units_in(listing: &str) -> Vec<String> {
 /// Keep the account because it owns the data directory. Removing it would leave
 /// any remaining files without an owner account.
 pub fn uninstall(privileged: &Privileged<'_>, env: &ServiceEnv, purge: bool) -> Result<(), Error> {
+    // Stopping it lets the guests shut themselves down, which stopping the
+    // units of their VMs does not. A host without it has nothing to disable.
+    let _ = privileged.run("systemctl", &["disable", "--now", VMS_STOP_UNIT]);
+    let vms_stop = env.unit_path(VMS_STOP_UNIT).to_string_lossy().into_owned();
+    privileged.run_ok(STEP, "rm", &["-f", &vms_stop])?;
     stop_vm_units(privileged);
     // Stop the independently owned traffic path only during explicit removal.
     for unit in [crate::pipe::TUNNEL_UNIT, crate::pipe::INGRESS_UNIT]
@@ -356,7 +361,9 @@ mod tests {
             .unwrap_or_else(|| panic!("{calls:?}"));
         let first_unit_removed = calls
             .iter()
-            .position(|c| c.starts_with("sudo systemctl disable --now"))
+            .position(|c| {
+                c.starts_with("sudo systemctl disable --now") && !c.contains(VMS_STOP_UNIT)
+            })
             .unwrap();
         assert!(stop < first_unit_removed, "{calls:?}");
         assert!(
@@ -364,6 +371,38 @@ mod tests {
                 &"sudo systemctl reset-failed firecrab-vm-aaaa.service firecrab-vm-bbbb.service"
                     .to_owned()
             ),
+            "{calls:?}"
+        );
+    }
+
+    /// Stopping a VM's unit cuts its guest off; `VMS_STOP_UNIT` asks it first.
+    #[test]
+    fn uninstall_stops_guests_in_order_before_their_units() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = seeded_env(dir.path());
+        let mut fake = FakeCommandRunner::permissive();
+        fake.set(
+            "systemctl",
+            &VM_LISTING,
+            0,
+            "firecrab-vm-aaaa.service loaded active running firecrab MicroVM aaaa\n",
+            "",
+        );
+        uninstall(&Privileged::with_sudo(&fake, true), &env, false).unwrap();
+        let calls = fake.calls();
+        let at = |part: &str| {
+            calls
+                .iter()
+                .position(|c| c.contains(part))
+                .unwrap_or_else(|| panic!("no {part}: {calls:?}"))
+        };
+        assert!(
+            at("disable --now firecrab-vms-stop.service") < at("systemctl stop firecrab-vm-"),
+            "{calls:?}"
+        );
+        let unit_file = env.unit_path(VMS_STOP_UNIT).display().to_string();
+        assert!(
+            at(&format!("rm -f {unit_file}")) < at("daemon-reload"),
             "{calls:?}"
         );
     }

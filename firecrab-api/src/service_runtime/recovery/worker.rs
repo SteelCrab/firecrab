@@ -1,5 +1,7 @@
 //! One repair holds the normal Deploy permit and keeps every VM durably owned.
 
+use std::time::Instant;
+
 use super::*;
 
 pub(in crate::service_runtime) fn resume(state: AppState, record: MicroServiceDeployment) {
@@ -36,13 +38,32 @@ pub(in crate::service_runtime) fn resume(state: AppState, record: MicroServiceDe
         {
             return;
         }
-        if execute(&state, &mut current).await.is_err() {
+        let earlier_stop = state.last_host_stop();
+        if execute(&state, &mut current, earlier_stop).await.is_err() {
+            if host_stopped(&state, earlier_stop) {
+                // This attempt says nothing about the replica. Without it the
+                // next boot could be out of attempts.
+                give_back_attempt(&mut current);
+            }
             failed(&mut current, chrono::Utc::now().timestamp());
             if save(&state, &current).await.is_err() {
                 tracing::error!(service_id = %current.service_id, "Could not persist replica recovery failure");
             }
         }
     });
+}
+
+/// Whether a host stop ended replicas since `earlier_stop` was read. A health
+/// check can outlast the time in which the stop refuses starts.
+fn host_stopped(state: &AppState, earlier_stop: Option<Instant>) -> bool {
+    state.host_is_stopping() || state.last_host_stop() != earlier_stop
+}
+
+fn give_back_attempt(record: &mut MicroServiceDeployment) {
+    let health = record.recovery.as_mut().expect("health");
+    let target = health.repair.as_ref().expect("repair").vm_id;
+    let status = health.replicas.entry(target).or_default();
+    status.attempts = status.attempts.saturating_sub(1);
 }
 
 fn failed(record: &mut MicroServiceDeployment, now: i64) {
@@ -184,8 +205,16 @@ async fn refresh(state: &AppState, record: &mut MicroServiceDeployment) {
     }
 }
 
-async fn execute(state: &AppState, record: &mut MicroServiceDeployment) -> Result<(), String> {
+async fn execute(
+    state: &AppState,
+    record: &mut MicroServiceDeployment,
+    earlier_stop: Option<Instant>,
+) -> Result<(), String> {
     loop {
+        // The saved stage stays for the next boot.
+        if host_stopped(state, earlier_stop) {
+            return Err("The host is shutting down".into());
+        }
         let repair = record
             .recovery
             .as_ref()
@@ -232,7 +261,13 @@ async fn execute(state: &AppState, record: &mut MicroServiceDeployment) -> Resul
             }
             ReplicaRepairStage::Start => {
                 routes::before_stop(state, record, repair.vm_id).await?;
-                if start(state, record, repair.vm_id).await.is_ok() {
+                let started = start(state, record, repair.vm_id).await;
+                // Whatever it answered, the host stop ended this VM. Replacing
+                // it would delete its disk.
+                if host_stopped(state, earlier_stop) {
+                    return Err("The host is shutting down".into());
+                }
+                if started.is_ok() {
                     advance(state, record, ReplicaRepairStage::Publish).await?;
                 } else {
                     advance(state, record, ReplicaRepairStage::Replace).await?;

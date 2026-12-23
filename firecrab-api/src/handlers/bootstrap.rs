@@ -973,6 +973,7 @@ mod tests {
                 exited: exited_rx,
                 console: console.clone(),
                 control: crate::vm_shim::client::ShimControl::for_test().0,
+                exit: watch::channel(None).1,
             },
         );
         console
@@ -1110,7 +1111,13 @@ mod tests {
             .status()
             .unwrap();
         for (name, content) in files {
-            crate::rootfs::write_into_image(disk_path, &format!("/{name}"), content).unwrap();
+            crate::rootfs::write_into_image(
+                disk_path,
+                &format!("/{name}"),
+                content,
+                crate::rootfs::GuestMode::Public,
+            )
+            .unwrap();
         }
     }
 

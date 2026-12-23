@@ -375,7 +375,8 @@ table.vm-list {
   color: var(--red-ink);
 }
 
-.vm-failure {
+.vm-failure,
+.vm-notice {
   margin-top: 16px;
 }
 .vm-failure > div {

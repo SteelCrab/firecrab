@@ -1,11 +1,13 @@
 //! Shared application state: the in-memory VM record cache, live process
 //! table, and runtime configuration every handler operates against.
 
-use firecrab_api_types::{UpdateCheckResponse, VmReconciliation};
+use firecrab_api_types::{
+    UpdateCheckResponse, VmNetworkWarning, VmReconciliation, VmShutdownVerdict, VmStopOutcome,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 use uuid::Uuid;
 
@@ -44,6 +46,37 @@ pub struct RuntimeConfig {
     pub network_ready_timeout: Duration,
     /// How each VM's shim is started.
     pub shim: ShimLauncher,
+    /// How a guest is asked to shut itself down before its VMM is stopped.
+    pub guest_shutdown: GuestShutdown,
+}
+
+/// How `vm stop` asks a guest to shut itself down, and how long it waits.
+#[derive(Debug, Clone, Copy)]
+pub enum GuestShutdown {
+    /// Runs the guest's shutdown script over SSH.
+    Ssh { budget: Duration },
+    /// Never asks: every stop is a forced one.
+    #[cfg(test)]
+    Disabled,
+    /// Writes `token` to the console of a fake guest.
+    #[cfg(test)]
+    Console {
+        token: &'static [u8],
+        budget: Duration,
+    },
+}
+
+impl GuestShutdown {
+    /// The longest a stop waits for the guest before it uses force.
+    pub(crate) fn budget(&self) -> Duration {
+        match self {
+            Self::Ssh { budget } => *budget,
+            #[cfg(test)]
+            Self::Disabled => Duration::ZERO,
+            #[cfg(test)]
+            Self::Console { budget, .. } => *budget,
+        }
+    }
 }
 
 impl RuntimeConfig {
@@ -66,6 +99,10 @@ impl RuntimeConfig {
             // why overshooting costs nothing in the ordinary failure case.
             network_ready_timeout: Duration::from_secs(180),
             shim: default_shim_launcher(network),
+            // Real guests need 4-8 s from the request to the end of the VMM.
+            guest_shutdown: GuestShutdown::Ssh {
+                budget: Duration::from_secs(15),
+            },
         }
     }
 }
@@ -93,6 +130,19 @@ fn default_shim_launcher(_network: &NetworkClient) -> ShimLauncher {
 /// (`public-docs/guides/dashboard.md`).
 const DISK_PREP_CONCURRENCY: usize = 2;
 
+/// How long no VM starts after a host shutdown asked for every VM to stop.
+/// Ends by itself, because that shutdown can be cancelled.
+const HOST_STOP_LIMIT: Duration = Duration::from_secs(120);
+
+/// The optional [`firecrab_api_types::VmResponse`] fields that describe the
+/// latest stop and start of one VM.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct VmNotices {
+    pub(crate) last_stop: Option<VmStopOutcome>,
+    pub(crate) previous_shutdown: Option<VmShutdownVerdict>,
+    pub(crate) network_warning: Option<VmNetworkWarning>,
+}
+
 /// Shared state handed to every handler: in-memory VM cache, live process
 /// table, template registry, and runtime config.
 #[derive(Debug, Clone)]
@@ -108,6 +158,10 @@ pub struct AppState {
     pub vms: Arc<Mutex<HashMap<Uuid, VmRecord>>>,
     /// Results from startup or explicit network retry; never persisted as live health.
     pub(crate) reconciliation: Arc<Mutex<HashMap<Uuid, VmReconciliation>>>,
+    /// What the latest stop and start of each VM found out; never persisted.
+    pub(crate) vm_notices: Arc<Mutex<HashMap<Uuid, VmNotices>>>,
+    /// When the host last began to shut down.
+    pub(crate) host_stop_began: Arc<Mutex<Option<Instant>>>,
     /// Verified boot template registry.
     pub templates: Arc<TemplateRegistry>,
     /// SQLite-backed durable storage.
@@ -236,6 +290,8 @@ impl AppState {
             service_deploy_changed: Arc::new(Notify::new()),
             processes: Arc::new(Mutex::new(HashMap::new())),
             reconciliation: Arc::new(Mutex::new(HashMap::new())),
+            vm_notices: Arc::new(Mutex::new(HashMap::new())),
+            host_stop_began: Arc::new(Mutex::new(None)),
             runtime: Arc::new(runtime),
             storage: Arc::new(storage),
             disk_prep_permits: Arc::new(Semaphore::new(DISK_PREP_CONCURRENCY)),
@@ -272,6 +328,27 @@ impl AppState {
             }
         };
         lock.lock_owned().await
+    }
+
+    /// Refuses VM starts from now on, for [`HOST_STOP_LIMIT`].
+    pub(crate) fn begin_host_stop(&self) {
+        *self
+            .host_stop_began
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+    }
+
+    pub(crate) fn host_is_stopping(&self) -> bool {
+        self.last_host_stop()
+            .is_some_and(|began| began.elapsed() < HOST_STOP_LIMIT)
+    }
+
+    /// When a host stop last began, also after it ran out.
+    pub(crate) fn last_host_stop(&self) -> Option<Instant> {
+        *self
+            .host_stop_began
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// `{storage_root}/vms` for this VM. Resolves env/default roots first,
@@ -357,6 +434,7 @@ impl AppState {
             stop_grace: self.runtime.stop_grace,
             network_ready_timeout: self.runtime.network_ready_timeout,
             shim: self.runtime.shim.clone(),
+            guest_shutdown: self.runtime.guest_shutdown,
         };
         self.storage = Arc::new(storage);
         self.runtime = Arc::new(runtime);

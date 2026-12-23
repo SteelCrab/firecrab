@@ -235,6 +235,7 @@ mod tests {
             exited,
             console: Arc::new(ConsoleBroker::new()),
             control: crate::vm_shim::client::ShimControl::for_test().0,
+            exit: watch::channel(None).1,
         }
     }
 
@@ -249,6 +250,7 @@ mod tests {
             exited,
             console: Arc::clone(&console),
             control,
+            exit: watch::channel(None).1,
         };
         let frames: Vec<Result<Message, std::convert::Infallible>> = vec![
             Ok(Message::Text(
@@ -373,6 +375,7 @@ mod tests {
             exited,
             console: Arc::new(ConsoleBroker::new()),
             control: crate::vm_shim::client::ShimControl::for_test().0,
+            exit: watch::channel(None).1,
         };
         (exit_tx, process)
     }

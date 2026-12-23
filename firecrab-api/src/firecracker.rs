@@ -143,7 +143,8 @@ struct Drive {
     is_root_device: bool,
     /// Whether the drive is exposed read-only to the guest.
     is_read_only: bool,
-    /// Data disks honor guest flush requests before reporting completion.
+    /// `Writeback` makes a guest flush reach the host disk before it reports
+    /// completion. Without it Firecracker does not offer flushes to the guest.
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_type: Option<&'static str>,
 }
@@ -230,6 +231,13 @@ impl FirecrackerConfig {
             is_read_only: false,
             cache_type: Some("Writeback"),
         });
+    }
+
+    /// Lets the guest's flushes of its root disk reach the host disk.
+    pub(crate) fn honor_root_flushes(&mut self) {
+        for drive in self.drives.iter_mut().filter(|drive| drive.is_root_device) {
+            drive.cache_type = Some("Writeback");
+        }
     }
 
     /// Saves this boot configuration in the VM's private runtime directory.
@@ -506,6 +514,26 @@ pub struct VmProcess {
     pub console: Arc<ConsoleBroker>,
     /// Stop/kill requests for this VM's shim.
     pub control: ShimControl,
+    /// How the VM ended, known before `exited` turns `true`.
+    pub(crate) exit: watch::Receiver<Option<VmExit>>,
+}
+
+impl VmProcess {
+    /// Whether Firecracker ended with status 0 and nobody outside the guest
+    /// asked for it. `false` while the VM still runs.
+    pub(crate) fn ended_by_itself(&self) -> bool {
+        self.exit
+            .borrow()
+            .is_some_and(|exit| exit.clean() && !exit.requested())
+    }
+
+    /// Whether the VM ends within `limit` without being asked to.
+    pub(crate) async fn ends_within(&self, limit: Duration) -> bool {
+        let mut exited = self.exited.clone();
+        tokio::time::timeout(limit, exited.wait_for(|done| *done))
+            .await
+            .is_ok_and(|done| done.is_ok())
+    }
 }
 
 /// Sends `SIGKILL` to `pid`. The last resort when a VM's shim does not
@@ -580,6 +608,7 @@ pub fn register_and_watch(state: &AppState, id: Uuid, mut process: FirecrackerPr
                 exited: exited_rx,
                 console: Arc::clone(&process.console),
                 control: process.control.clone(),
+                exit: process.exit.clone(),
             },
         );
 
@@ -636,19 +665,28 @@ pub fn register_and_watch(state: &AppState, id: Uuid, mut process: FirecrackerPr
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             match vms.get_mut(&id) {
                 Some(vm) if still_ours && vm.state.has_live_runtime() => {
-                    vm.state = if vm.state == VmState::Stopping || clean_exit || requested {
+                    let stopping = vm.state == VmState::Stopping;
+                    vm.state = if stopping || clean_exit || requested {
                         VmState::Stopped
                     } else {
                         VmState::Error
                     };
                     vm.startup_step = None;
-                    Some(vm.clone())
+                    Some((vm.clone(), stopping))
                 }
                 _ => None,
             }
         };
 
-        if let Some(record) = updated {
+        if let Some((record, stopping)) = updated {
+            // They describe the run that just ended. A stop writes its own.
+            if !stopping {
+                state
+                    .vm_notices
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&id);
+            }
             tracing::info!(
                 vm_id = %id,
                 clean_exit,
@@ -962,6 +1000,26 @@ while True:
     conn.close()
 "#;
 
+    /// The console line that asks a [`serve_until_token`] fake to stop.
+    pub const STOP_TOKEN: &[u8] = b"firecrab-test-stop\n";
+
+    /// [`SERVE_LOOP`] of a guest that shuts itself down `delay` after the
+    /// console shows [`STOP_TOKEN`].
+    pub fn serve_until_token(delay: std::time::Duration) -> String {
+        format!(
+            r#"
+import threading
+def _stop_on_token():
+    for line in sys.stdin:
+        if line.strip() == "firecrab-test-stop":
+            time.sleep({})
+            os._exit(0)
+threading.Thread(target=_stop_on_token, daemon=True).start()
+{SERVE_LOOP}"#,
+            delay.as_secs_f64()
+        )
+    }
+
     /// Serves the readiness probe once, then exits like a guest poweroff.
     pub const SERVE_ONCE_THEN_EXIT: &str = r#"
 print("FIRECRAB_NETWORK_READY 172.30.0.5", flush=True)
@@ -1089,6 +1147,7 @@ mod tests {
             stop_grace: Duration::from_secs(5),
             network_ready_timeout: Duration::from_secs(5),
             shim: ShimLauncher::InProcess,
+            guest_shutdown: crate::state::GuestShutdown::Disabled,
         }
     }
 
@@ -1229,6 +1288,34 @@ mod tests {
             json["vsock"]["uds_path"],
             runtime.vsock_socket.to_str().unwrap()
         );
+    }
+
+    #[test]
+    fn root_flushes_reach_the_host_only_when_asked() {
+        let directory = tempdir().unwrap();
+        let vm = record(1, 512);
+        let runtime = runtime_for(&directory.path().join("vms"), vm.id);
+        let config = || {
+            FirecrackerConfig::for_vm(
+                &vm,
+                Path::new("/images/vmlinux"),
+                None,
+                "console=ttyS0",
+                Path::new("/vm/rootfs.ext4"),
+                None,
+            )
+        };
+        let written = |config: FirecrackerConfig| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(config.write(&runtime).unwrap()).unwrap()).unwrap()
+        };
+
+        let json = written(config());
+        assert!(json["drives"][0].get("cache_type").is_none());
+
+        let mut flushing = config();
+        flushing.honor_root_flushes();
+        let json = written(flushing);
+        assert_eq!(json["drives"][0]["cache_type"], "Writeback");
     }
 
     #[test]
@@ -1708,6 +1795,7 @@ mod tests {
             started.as_slice(),
             [
                 firecrab_helper_protocol::network::NetworkRequest::StartVmUnit {
+                    memory_high_mib: Some(2176),
                     memory_max_mib: Some(2304),
                     cpu_quota_percent: Some(500),
                     ..

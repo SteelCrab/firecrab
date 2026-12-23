@@ -20,13 +20,30 @@ See [OCI activation](oci-import.md#guest-activation) for detection rules.
 | `/etc/firecrab/services.d/app` | OCI Entrypoint, Cmd, Env, and WorkingDir as a service |
 | `/etc/firecrab/services.d/sshd` | Key-only root SSH service |
 | `/etc/firecrab/base-packages.ok` | Successful first-boot package-install marker |
+| `/etc/firecrab/shutdown`, `/etc/firecrab/rc.shutdown` | Orderly stop, started by the host over SSH |
+| `/etc/firecrab/offline-ok` | Present when this start may continue without DNS |
+| `/var/lib/firecrab/boots` | One line per start, with the verdict on the shutdown before it |
 | `/usr/local/sbin/firecrab-guest-agent` | CPU and memory sampling |
 | `/usr/local/sbin/firecrab-console-resize` | Host-only vsock requests to update ttyS0 dimensions |
 
 Native init owns mounts and service supervision.
 BusyBox uses `/etc/inittab` to run boot setup once and respawn the console.
-Both paths publish `FIRECRAB_NETWORK_READY` after network setup.
-The image's app runs after readiness and is never PID 1.
+Both paths publish one network result on the console:
+
+| Marker | Meaning |
+| --- | --- |
+| `FIRECRAB_NETWORK_READY` | The VM has an IPv4 address and resolves names |
+| `FIRECRAB_NETWORK_OFFLINE` | It has an address and an SSH server, but does not resolve names; the VM runs with a warning |
+| `FIRECRAB_NETWORK_FAILED` | The start fails |
+
+`OFFLINE` needs `/etc/firecrab/offline-ok`. The host writes or removes that file before each start.
+Only VMs that a user or a stack created may use it, and only on networks without private DNS.
+VMs of databases, services, queues, pools, image builds, clusters, and AI environments still fail without DNS.
+The host decides this itself; creating the file inside a guest has no effect.
+The guest must already have OpenSSH (`/usr/sbin/sshd`); its DNS check then takes only a few seconds.
+An image without OpenSSH downloads it on its first boot. That boot makes up to 15 DNS tries and fails without DNS.
+
+The image's app runs after the network result and is never PID 1.
 Before starting services on each boot, Firecrab runs `systemd-tmpfiles` when available
 to recreate directories declared by the image under `/run` and `/var/run`.
 This restores paths such as MariaDB's `/run/mysqld` after tmpfs is cleared.
@@ -41,6 +58,38 @@ cat /etc/firecrab/init-system
 ```
 
 `/sbin/init` alone does not prove which executable is running.
+
+`/dev/shm` is a shared memory filesystem that every user can write to, also in images whose init does not mount one.
+
+## Orderly stop
+
+A stop runs `/etc/firecrab/shutdown` in the guest over SSH.
+Programs get `TERM`, then up to 3 seconds (5 with systemd) to end, then `KILL`.
+The guest then writes its files to the disk, makes its filesystems read-only, and reboots, which ends Firecracker.
+The guest gets 15 seconds for this, or 10 during a [host shutdown](../guides/operations.md#host-shutdown).
+
+Firecrab ends the VM by force after that time, and also when the guest cannot answer:
+
+- The VM is paused.
+- The guest has no running SSH server.
+- Its systemd is frozen.
+
+Both files are written again at each start; changes to them are lost.
+
+## Boot list
+
+`/var/lib/firecrab/boots` holds the last 200 starts, oldest first:
+
+```text
+4f0c1c0e-6f0e-4d53-9a0e-0d6f6b1f7a52 clean
+```
+
+`clean` means that the shutdown before this start closed the root filesystem.
+After `unclean`, files written shortly before can be empty or missing.
+A program that copies files out of the guest should check every line after the last start it knows.
+If that start is not in the list, treat the files as unsafe.
+The list is replaced when it is damaged, and removed when the disk has no room for it.
+It says nothing about data volumes.
 
 ## Environment
 
@@ -87,6 +136,9 @@ See [console resize](../development/console-resize.md) for protocol and validati
 
 VM creation generates an operator ed25519 key pair under the VM's host-side `ssh/` directory.
 At start, the public key is injected into `/root/.ssh/authorized_keys` and per-VM host keys into `/etc/ssh/`.
+The same public key in `/etc/firecrab/ssh/authorized_keys` permits logins as any other guest user.
+sshd can refuse an account whose password field in `/etc/shadow` starts with `!`; use `*` for a user without a password.
+`sftp` and `scp` work without extra options.
 The dashboard downloads the private key and displays the guest host-key fingerprint.
 Check that fingerprint before connecting.
 See the [dashboard SSH procedure](../guides/dashboard.md#console-and-ssh) and [API endpoints](api.md#vm-endpoints).

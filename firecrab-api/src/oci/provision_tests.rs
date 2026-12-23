@@ -111,7 +111,8 @@ fn program_header(p_type: u32, p_offset: u64, p_filesz: u64) -> [u8; 56] {
 fn static_program() -> Vec<u8> {
     let mut applets = vec![0_u8];
     for applet in [
-        "sh", "ip", "udhcpc", "awk", "mount", "sleep", "cut", "blkid",
+        "sh", "ip", "udhcpc", "awk", "mount", "sleep", "cut", "blkid", "reboot", "umount",
+        "swapoff", "readlink", "setsid", "sync", "timeout", "nslookup", "mkdir", "touch",
     ] {
         applets.extend_from_slice(applet.as_bytes());
         applets.push(0);
@@ -619,6 +620,200 @@ fn the_boot_script_exposes_dev_fd_for_process_substitution() {
     );
 }
 
+/// Not every native init mounts it, so the mount cannot depend on the init.
+#[test]
+fn every_init_gets_shared_memory() {
+    for fallback in [true, false] {
+        let boot = provision::boot_script_for(fallback);
+        let mount = boot
+            .find("mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm")
+            .expect("shared memory is mounted");
+        let early_mounts_end = boot.find("\nfi\n").expect("early mounts");
+        let services = boot.find("for service in").expect("services start");
+        assert!(early_mounts_end < mount && mount < services, "{boot}");
+    }
+}
+
+/// What the name check of `rc.boot` did in a guest whose lookups fail.
+struct BootWithoutDns {
+    console: String,
+    lookups: usize,
+    limited: bool,
+    sleeps: usize,
+    continued: bool,
+}
+
+/// `sockets` are the guest's `/proc/net` files, by name. `tcp-later` takes the
+/// place of `tcp` at the fourth sleep, which is after the last lookup.
+fn boot_without_dns(offline_ok: bool, sockets: &[(&str, &str)]) -> BootWithoutDns {
+    boot_with_late_dns(offline_ok, true, 0, sockets)
+}
+
+/// Lookup number `answered` succeeds; 0 is none. `sshd` tells whether `rc.boot`
+/// found an SSH server to start.
+fn boot_with_late_dns(
+    offline_ok: bool,
+    sshd: bool,
+    answered: usize,
+    sockets: &[(&str, &str)],
+) -> BootWithoutDns {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    if offline_ok {
+        std::fs::write(path("offline-ok"), "1\n").unwrap();
+    }
+    for (name, lines) in sockets {
+        std::fs::write(path(name), format!("{SOCKETS_HEADER}{lines}")).unwrap();
+    }
+    std::fs::write(
+        path("bb"),
+        r#"#!/bin/sh
+case "$1" in
+  timeout) echo "$2" >> "$QA_LIMITS"; [ "$2" = 2 ] || exit 99; shift 2; exec "$@" ;;
+  nslookup) echo "$2" >> "$QA_LOOKUPS"; [ "$(wc -l < "$QA_LOOKUPS")" -eq "$QA_ANSWERED" ] ;;
+  sleep)
+    echo "$2" >> "$QA_SLEEPS"
+    [ "$(wc -l < "$QA_SLEEPS")" -ne 4 ] || [ ! -f "$QA_TCP-later" ] || cp "$QA_TCP-later" "$QA_TCP" ;;
+  cat|grep) exec "$@" ;;
+  *) exit 98 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(path("bb"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = provision::NETWORK_VERDICT
+        .replace("/etc/firecrab/offline-ok", &path("offline-ok"))
+        .replace("/etc/firecrab/dns-probe", &path("dns-probe"))
+        .replace("/proc/net/", &path(""))
+        .replace("/dev/console", &path("console"));
+    let output = std::process::Command::new("sh")
+        .args(["-c", &format!("{script}\n: > \"$QA_CONTINUED\"\n")])
+        .env("BB", path("bb"))
+        .env("ipv4", "172.30.0.5")
+        .env("prestarted_sshd_pid", if sshd { "41" } else { "" })
+        .env("QA_ANSWERED", answered.to_string())
+        .env("QA_LIMITS", path("limits"))
+        .env("QA_LOOKUPS", path("lookups"))
+        .env("QA_SLEEPS", path("sleeps"))
+        .env("QA_TCP", path("tcp"))
+        .env("QA_CONTINUED", path("continued"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let lookups = std::fs::read_to_string(path("lookups")).unwrap();
+    assert!(
+        lookups.lines().all(|name| name == "example.com"),
+        "{lookups}"
+    );
+    BootWithoutDns {
+        console: std::fs::read_to_string(path("console")).unwrap(),
+        lookups: lookups.lines().count(),
+        limited: root.join("limits").exists(),
+        sleeps: std::fs::read_to_string(path("sleeps"))
+            .unwrap()
+            .lines()
+            .count(),
+        continued: root.join("continued").exists(),
+    }
+}
+
+const SOCKETS_HEADER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+const SSH_LISTENS: &str = "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5012 1 0000000000000000 100 0 0 10 0\n";
+const SSH_LISTENS_ON_IPV6: &str = "   0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5014 1 0000000000000000 100 0 0 10 0\n";
+
+#[test]
+fn an_offline_user_vm_keeps_booting() {
+    for sockets in [
+        [("tcp", SSH_LISTENS)].as_slice(),
+        // What `ssh.socket` of a systemd image looks like.
+        &[("tcp", ""), ("tcp6", SSH_LISTENS_ON_IPV6)],
+    ] {
+        let boot = boot_without_dns(true, sockets);
+        assert_eq!(
+            boot.console, "FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\n",
+            "{sockets:?}"
+        );
+        assert_eq!(boot.lookups, 3);
+        assert_eq!(boot.sleeps, 2, "only between the lookups");
+        assert!(boot.continued);
+    }
+}
+
+/// sshd creates host keys before it listens, and a DNS server that refuses at
+/// once leaves it only two seconds.
+#[test]
+fn an_offline_boot_gives_sshd_a_moment_to_listen() {
+    let boot = boot_without_dns(true, &[("tcp", ""), ("tcp-later", SSH_LISTENS)]);
+    assert_eq!(
+        boot.console,
+        "FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\n"
+    );
+    assert_eq!(boot.lookups, 3);
+    assert_eq!(boot.sleeps, 4);
+    assert!(boot.continued);
+}
+
+/// Nobody could log in to such a VM, and `vm stop` could not ask it to stop.
+#[test]
+fn an_offline_user_vm_without_a_listener_for_ssh_stops_booting() {
+    for sockets in [
+        "",
+        // Connected, no longer listening.
+        "   0: 05001EAC:0016 01001EAC:C350 01 00000000:00000000 02:000A7214 00000000     0        0 5020 2 0000000000000000 20 4 30 10 -1\n",
+        // Port 0x0116.
+        "   0: 00000000:0116 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5021 1 0000000000000000 100 0 0 10 0\n",
+    ] {
+        let boot = boot_without_dns(true, &[("tcp", sockets)]);
+        assert_eq!(
+            boot.console, "FIRECRAB_NETWORK_FAILED dns-unreachable\n",
+            "{sockets}"
+        );
+        assert_eq!(boot.lookups, 3);
+        assert!(!boot.continued);
+    }
+}
+
+/// Its first boot has to download sshd, so a slow DNS server gets the full time.
+#[test]
+fn an_image_without_sshd_waits_for_dns_as_long_as_before() {
+    let boot = boot_with_late_dns(true, false, 5, &[]);
+    assert_eq!(boot.console, "FIRECRAB_NETWORK_READY 172.30.0.5\n");
+    assert_eq!((boot.lookups, boot.sleeps), (5, 4));
+    assert!(boot.continued && !boot.limited);
+
+    let boot = boot_with_late_dns(true, false, 0, &[]);
+    assert_eq!(boot.console, "FIRECRAB_NETWORK_FAILED dns-unreachable\n");
+    assert_eq!((boot.lookups, boot.sleeps), (15, 15), "no wait for sshd");
+    assert!(!boot.continued && !boot.limited);
+}
+
+#[test]
+fn other_vms_still_stop_booting_without_dns() {
+    let boot = boot_without_dns(false, &[("tcp", SSH_LISTENS)]);
+    assert_eq!(boot.console, "FIRECRAB_NETWORK_FAILED dns-unreachable\n");
+    assert_eq!(boot.lookups, 15);
+    assert_eq!(boot.sleeps, 15);
+    assert!(!boot.continued);
+}
+
+#[test]
+fn sshd_starts_after_the_address_and_before_the_name_check() {
+    let boot = provision::boot_script();
+    // The last match: the link check above prints the same failure.
+    let at = |text: &str| boot.rfind(text).unwrap_or_else(|| panic!("no {text:?}"));
+    assert!(
+        at("no-ipv4-address\" >/dev/console\n  exit 0\nfi\n") < at("prestarted_sshd_pid=$!")
+            && at("prestarted_sshd_pid=$!") < at("nslookup")
+    );
+    // A failing runtime preparation ends the boot, so the host must know the
+    // verdict by then.
+    assert!(at("FIRECRAB_NETWORK_OFFLINE") < boot.find("systemd-tmpfiles").unwrap());
+}
+
 #[test]
 fn image_services_start_while_optional_package_install_waits() {
     check_image_services_start(false);
@@ -667,8 +862,9 @@ sleep 1
         std::fs::set_permissions(&ssh_binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let boot = provision::boot_script();
-    let worker = &boot[boot.find("# The image carries").unwrap()..];
+    let worker = &boot[boot.find("# Preinstalled SSH must").unwrap()..];
     let script = worker
+        .replace(provision::NETWORK_VERDICT, ":")
         .replace(provision::PREPARE_RUNTIME, ":")
         .replace(
             provision::BASE_PACKAGE_INSTALL,
@@ -774,6 +970,301 @@ async fn inittab_commands_avoid_the_metacharacters_busybox_init_reroutes() {
             ]),
             "inittab command must not need a shell: {command:?}"
         );
+    }
+}
+
+#[test]
+fn the_init_runs_the_shutdown_worker_and_reboots() {
+    let text = provision::inittab(None);
+    assert!(text.contains("::shutdown:/etc/firecrab/busybox sh /etc/firecrab/rc.shutdown\n"));
+    assert!(text.contains("::ctrlaltdel:/etc/firecrab/busybox reboot\n"));
+    assert!(!text.contains("poweroff"));
+}
+
+/// A place to run the shutdown scripts without a guest. The real ones end
+/// every process they may signal and then reboot, so nothing in here may reach
+/// the machine that runs the tests.
+struct ShutdownSandbox {
+    directory: TempDir,
+}
+
+impl ShutdownSandbox {
+    /// `init` is the program of PID 1, `None` when it is the toolbox itself.
+    fn new(init: Option<&str>) -> Self {
+        let sandbox = Self {
+            directory: tempdir().expect("create shutdown sandbox"),
+        };
+        let init = init.map_or_else(|| sandbox.path("busybox"), PathBuf::from);
+        sandbox.program(
+            "busybox",
+            &format!(
+                "PATH=/usr/bin:/bin\necho \"$*\" >>'{}'\n\
+                 case $1 in readlink) echo '{}' ;; mkdir | touch | awk) exec \"$@\" ;;\n\
+                 timeout) PATH='{}'; shift 4; exec \"$@\" ;; esac\n",
+                sandbox.path("log").display(),
+                init.display(),
+                // Only the stub of `with_systemd`, never the host's systemctl.
+                sandbox.directory.path().display()
+            ),
+        );
+        sandbox
+    }
+
+    /// A guest whose systemd answers a request with exit status `status`.
+    fn with_systemd(status: i32) -> Self {
+        let sandbox = Self::new(Some("/usr/lib/systemd/systemd"));
+        sandbox.program(
+            "systemctl",
+            &format!(
+                "echo \"systemctl $*\" >>'{}'\nexit {status}\n",
+                sandbox.path("log").display()
+            ),
+        );
+        sandbox
+    }
+
+    fn program(&self, name: &str, body: &str) {
+        let path = self.path(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}")).expect("write fake program");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("make the fake program executable");
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.path("log")).unwrap_or_default()
+    }
+
+    /// Index of the first log line that is exactly `line`.
+    fn at(&self, line: &str) -> usize {
+        let log = self.log();
+        log.lines()
+            .position(|logged| logged == line)
+            .unwrap_or_else(|| panic!("{line:?} is missing: {log}"))
+    }
+
+    fn console(&self) -> String {
+        std::fs::read_to_string(self.path("console")).unwrap_or_default()
+    }
+
+    /// `script` with every guest path inside the sandbox and every signal
+    /// written to the log instead of sent.
+    fn harmless(&self, script: &str) -> String {
+        let log = self.path("log");
+        let mut script = script.to_owned();
+        for (guest, name) in [
+            (provision::GUEST_TOOLBOX, "busybox"),
+            (provision::GUEST_SHUTDOWN_WORKER, "rc.shutdown"),
+            ("/run/firecrab", "run/firecrab"),
+            ("/proc", "proc"),
+            ("/dev/console", "console"),
+        ] {
+            script = script.replace(guest, self.path(name).to_str().expect("UTF-8 path"));
+        }
+        for signal in ["TERM -1", "KILL -1", "CONT -1", "TERM 1"] {
+            script = script.replace(
+                &format!("kill -{signal}"),
+                &format!("echo {signal} >>'{}'", log.display()),
+            );
+        }
+        assert!(!script.contains("/etc/firecrab/"), "{script}");
+        assert!(!script.contains("kill -"), "{script}");
+        // By name only, so that PATH decides which one runs.
+        assert!(!script.contains("/systemctl"), "{script}");
+        script
+    }
+
+    /// Runs `script` with `input` on stdin. Without a PATH, a call that misses
+    /// the fake toolbox finds no program instead of the host's own `reboot`.
+    fn run(&self, script: &str, input: &str) -> std::process::Output {
+        use std::io::Write as _;
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", &self.harmless(script)])
+            .env("PATH", "/nonexistent")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run a shutdown script");
+        child
+            .stdin
+            .take()
+            .expect("piped stdin")
+            .write_all(input.as_bytes())
+            .expect("answer the script");
+        child.wait_with_output().expect("wait for the script")
+    }
+}
+
+fn appears_within(limit: std::time::Duration, seen: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while !seen() {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    true
+}
+
+#[test]
+fn the_shutdown_worker_ends_processes_before_it_makes_the_root_read_only() {
+    let sandbox = ShutdownSandbox::new(Some("/sbin/init"));
+    // A process that ignores every signal must not hold up the stop forever.
+    std::fs::create_dir_all(sandbox.path("proc/42")).unwrap();
+    std::fs::write(sandbox.path("proc/42/exe"), b"").unwrap();
+    std::fs::write(
+        sandbox.path("proc/mounts"),
+        "/dev/root / ext4 rw 0 0\nproc /proc proc rw 0 0\n\
+         /dev/vdb /data ext4 rw 0 0\n/dev/vdc /data/my\\040files ext4 rw 0 0\n\
+         /dev/vdd /camera exfat rw 0 0\n/dev/vde /windows ntfs3 rw 0 0\n",
+    )
+    .unwrap();
+
+    let output = sandbox.run(provision::SHUTDOWN_WORKER, "");
+
+    assert!(output.status.success(), "{output:?}");
+    let log = sandbox.log();
+    let at = |line| sandbox.at(line);
+    let console = sandbox.console();
+    assert!(
+        at("TERM -1") < at("KILL -1")
+            && at("KILL -1") < at("mount -o remount,ro /")
+            && at("mount -o remount,ro /") < at("reboot -f")
+    );
+    assert_eq!(console, "FIRECRAB_SHUTDOWN root-ro ok\n");
+    // 3 s after TERM and 1 s after KILL.
+    let waits = |from, to| {
+        let between = log.lines().take(to).skip(from);
+        between.filter(|line| *line == "sleep 0.1").count()
+    };
+    assert_eq!(waits(at("TERM -1"), at("KILL -1")), 30);
+    assert_eq!(waits(at("KILL -1"), at("reboot -f")), 10);
+    // Data volumes go first, the innermost mount before the one that holds it.
+    assert!(
+        at("KILL -1") < at("umount /data/my files")
+            && at("umount /data/my files") < at("umount /data")
+            && at("umount /data") < at("mount -o remount,ro /"),
+        "{log}"
+    );
+    for volume in ["umount /camera", "umount /windows"] {
+        assert!(at(volume) < at("mount -o remount,ro /"), "{log}");
+    }
+}
+
+#[test]
+fn the_shutdown_worker_leaves_the_stop_to_a_systemd_that_accepts_it() {
+    let sandbox = ShutdownSandbox::with_systemd(0);
+
+    let output = sandbox.run(provision::SHUTDOWN_WORKER, "");
+
+    assert!(output.status.success(), "{output:?}");
+    let log = sandbox.log();
+    let at = |line| sandbox.at(line);
+    assert!(
+        at("timeout -s KILL 3 systemctl --no-block reboot") < at("sleep 5")
+            && at("sleep 5") < at("KILL -1")
+            && at("KILL -1") < at("sync"),
+        "{log}"
+    );
+    assert!(!log.contains("TERM -1"), "{log}");
+    assert!(!log.contains("reboot -f"), "{log}");
+}
+
+/// The host cuts the power when the guest does not end by itself, so a systemd
+/// that refuses must not leave the guest's files unwritten.
+#[test]
+fn the_shutdown_worker_stops_the_guest_itself_when_systemd_refuses() {
+    let sandbox = ShutdownSandbox::with_systemd(1);
+
+    let output = sandbox.run(provision::SHUTDOWN_WORKER, "");
+
+    assert!(output.status.success(), "{output:?}");
+    let at = |line| sandbox.at(line);
+    assert!(
+        at("timeout -s KILL 3 systemctl --no-block reboot") < at("systemctl --no-block reboot")
+            && at("systemctl --no-block reboot") < at("TERM -1")
+            && at("TERM -1") < at("KILL -1")
+            && at("KILL -1") < at("sync")
+            && at("sync") < at("mount -o remount,ro /")
+            && at("mount -o remount,ro /") < at("reboot -f"),
+        "{}",
+        sandbox.log()
+    );
+    assert_eq!(sandbox.console(), "FIRECRAB_SHUTDOWN root-ro ok\n");
+}
+
+#[test]
+fn the_shutdown_entry_starts_after_the_host_says_go() {
+    let sandbox = ShutdownSandbox::new(Some("/sbin/openrc-init"));
+
+    let output = sandbox.run(provision::SHUTDOWN_ENTRY, "go\n");
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout, "firecrab_stopping_v1\n");
+    assert!(sandbox.path("run/firecrab/stopping").exists());
+    // It is started in the background, so it is logged a little later.
+    assert!(
+        appears_within(std::time::Duration::from_secs(2), || sandbox
+            .log()
+            .contains("rc.shutdown")),
+        "{}",
+        sandbox.log()
+    );
+    assert!(!sandbox.log().contains("TERM 1"), "{}", sandbox.log());
+}
+
+/// After `go` the host waits for the guest to end, whatever `/run` looks like.
+#[test]
+fn the_shutdown_entry_starts_even_when_it_cannot_leave_its_mark() {
+    let sandbox = ShutdownSandbox::new(Some("/sbin/openrc-init"));
+    std::fs::create_dir(sandbox.path("run")).unwrap();
+    std::fs::write(sandbox.path("run/firecrab"), b"in the way").unwrap();
+
+    let output = sandbox.run(provision::SHUTDOWN_ENTRY, "go\n");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        appears_within(std::time::Duration::from_secs(2), || sandbox
+            .log()
+            .contains("rc.shutdown")),
+        "{}",
+        sandbox.log()
+    );
+}
+
+/// Firecrab's own init has to stop respawning first, so it runs the worker.
+#[test]
+fn the_shutdown_entry_leaves_the_worker_to_firecrabs_own_init() {
+    let sandbox = ShutdownSandbox::new(None);
+
+    let output = sandbox.run(provision::SHUTDOWN_ENTRY, "go\n");
+
+    assert!(output.status.success(), "{output:?}");
+    let log = sandbox.log();
+    assert!(log.lines().any(|line| line == "TERM 1"), "{log}");
+    assert!(!log.contains("rc.shutdown"), "{log}");
+}
+
+#[test]
+fn the_shutdown_entry_does_nothing_without_go() {
+    // No input is what a lost connection looks like.
+    for input in ["", "no\n"] {
+        let sandbox = ShutdownSandbox::new(Some("/sbin/openrc-init"));
+
+        let status = sandbox.run(provision::SHUTDOWN_ENTRY, input).status;
+
+        let log = sandbox.log();
+        assert_eq!(status.code(), Some(1), "{input:?}");
+        assert!(
+            !sandbox.path("run/firecrab/stopping").exists() && !log.contains("rc.shutdown"),
+            "{input:?}: {log}"
+        );
+        assert_eq!(log, "", "{input:?}");
     }
 }
 

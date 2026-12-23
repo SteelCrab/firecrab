@@ -14,6 +14,17 @@ fn reply(
     status: u16,
     response: Value,
 ) -> (ApiClient, std::thread::JoinHandle<()>) {
+    reply_after(Duration::ZERO, method, path, body, status, response)
+}
+
+fn reply_after(
+    delay: Duration,
+    method: &str,
+    path: String,
+    body: Value,
+    status: u16,
+    response: Value,
+) -> (ApiClient, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = ApiClient::new(format!("http://{}", listener.local_addr().unwrap()));
     let expected = format!("{method} {path} HTTP/1.1\r\n");
@@ -47,6 +58,7 @@ fn reply(
             serde_json::from_slice(&bytes).unwrap()
         };
         assert_eq!(actual, body);
+        std::thread::sleep(delay);
         let response = response.to_string();
         write!(stream, "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
     });

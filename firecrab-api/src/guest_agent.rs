@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use crate::rootfs::{
-    RootfsError, guest_path_exists, remove_from_image, run_debugfs, set_guest_file_mode,
+    GuestMode, RootfsError, guest_path_exists, remove_from_image, run_debugfs, warn_and_continue,
     write_into_image,
 };
 
@@ -157,9 +157,17 @@ pub(crate) fn install(rootfs: &Path) -> Result<(), RootfsError> {
     if !ensure_bin_dir(rootfs)? {
         return Ok(());
     }
-    crate::guest_console::install(rootfs)?;
-    write_into_image(rootfs, BIN_PATH, AGENT_SCRIPT.as_bytes())?;
-    set_guest_file_mode(rootfs, BIN_PATH, "0100755");
+    warn_and_continue(
+        rootfs,
+        "console resize helper",
+        crate::guest_console::install(rootfs),
+    );
+    write_into_image(
+        rootfs,
+        BIN_PATH,
+        AGENT_SCRIPT.as_bytes(),
+        GuestMode::Executable,
+    )?;
 
     // OCI activation has already registered exactly one metrics service, or
     // arranged for BusyBox rc.boot to launch it. Refresh only the payload.
@@ -168,7 +176,12 @@ pub(crate) fn install(rootfs: &Path) -> Result<(), RootfsError> {
     }
 
     if guest_path_exists(rootfs, "/etc/systemd/system") {
-        write_into_image(rootfs, UNIT_PATH, SYSTEMD_UNIT.as_bytes())?;
+        write_into_image(
+            rootfs,
+            UNIT_PATH,
+            SYSTEMD_UNIT.as_bytes(),
+            GuestMode::Public,
+        )?;
         // systemd only honors *symlinks* under multi-user.target.wants
         // (a regular file is ignored with "is not a symlink").
         // debugfs syntax: `symlink <linkpath> <target>`.
@@ -180,8 +193,12 @@ pub(crate) fn install(rootfs: &Path) -> Result<(), RootfsError> {
     // Alpine (and any OpenRC image): enable a long-running service so the
     // agent is not tied to firecrab-network-ready's oneshot lifetime.
     if guest_path_exists(rootfs, "/etc/init.d") {
-        write_into_image(rootfs, OPENRC_PATH, OPENRC_SERVICE.as_bytes())?;
-        set_guest_file_mode(rootfs, OPENRC_PATH, "0100755");
+        write_into_image(
+            rootfs,
+            OPENRC_PATH,
+            OPENRC_SERVICE.as_bytes(),
+            GuestMode::Executable,
+        )?;
         if guest_path_exists(rootfs, "/etc/runlevels/default") {
             ensure_symlink(rootfs, OPENRC_RUNLEVEL_PATH, OPENRC_PATH)?;
         }
@@ -410,6 +427,7 @@ esac
             &rootfs,
             "/etc/init.d/firecrab-network-ready",
             b"#!/sbin/openrc-run\nstart() { :; }\n",
+            GuestMode::Executable,
         )
         .unwrap();
 

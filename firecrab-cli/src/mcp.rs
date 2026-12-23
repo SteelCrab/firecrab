@@ -1,6 +1,6 @@
 //! Local stdio MCP adapter. All operations use the existing REST client.
 //! Ownership is session-local; unknown resources can be inspected, never deleted.
-use crate::api_client::ApiClient;
+use crate::api_client::{ApiClient, VM_STOP_TIMEOUT};
 use firecrab_api_types::{
     AiConnection, AiModelSelection, AiResponse, AiResponseRequest, AiVerifyRequest,
     CreateMicroNetworkRequest, CreateVmRequest, EgressPolicy, ImageResponse, MicroNetworkResponse,
@@ -295,7 +295,9 @@ impl Session {
                 let path = format!("/api/vms/{}", a.id);
                 let vm: VmResponse = match name {
                     "vm_start" => api(client.post_empty(&format!("{path}/start")))?,
-                    "vm_stop" => api(client.post_empty(&format!("{path}/stop")))?,
+                    "vm_stop" => {
+                        api(client.post_empty_at_least(&format!("{path}/stop"), VM_STOP_TIMEOUT))?
+                    }
                     _ => api(client.get(&path))?,
                 };
                 encoded(vm)
