@@ -105,9 +105,44 @@ Entries land here as work merges, and move under the next version heading when t
   until you remove them in the VM:
   `rm -rf /root/.cache/trivy /root/.local/bin/trivy`. An existing
   `.github/workflows/firecrab-checks.yml` keeps its Trivy step until you edit it.
+- Stopping a VM can take up to 15 seconds, because its programs get time to end
+  and the guest writes its files to the disk first. A guest that does not answer
+  or needs longer is stopped by force. The dashboard, the CLI and the API
+  (`lastStop`, `previousShutdown`) say when a stop was forced or the previous
+  shutdown was not clean. In the guest, `/var/lib/firecrab/boots` lists the
+  starts with the same verdict. After the update each VM shows these warnings
+  once: the first stop of a VM that kept running runs `sync` and is still
+  forced, and a VM that was forced or that an older version stopped reports an
+  unclean shutdown at its next start. See
+  [Orderly stop](public-docs/reference/guest-runtime.md#orderly-stop).
+- When the host or the macOS management VM shuts down, Firecrab first asks all
+  guests to shut themselves down, through `POST /api/host/stop-vms`.
+  `firecrab update` installs the new `firecrab-vms-stop.service` on macOS. On
+  Linux run `install.sh` or `firecrab service install` once;
+  `firecrab update --apply` replaces only the binaries. VMs that run
+  during that installation are covered after their next start. Hosts that use
+  mutual TLS and Windows hosts are not covered. See
+  [Host shutdown](public-docs/guides/operations.md#host-shutdown).
+- The root disk of a VM that a user or a stack created now honors `sync` and
+  `fsync` in the guest: they wait until the host has written the data to its
+  disk. Programs that flush after many small writes become slower: on a Mac, one
+  small synced write took about 23 ms instead of about 3 ms. A VM gets this at
+  its next start.
+- A VM that a user or a stack created starts without internet. A failed DNS
+  check is now a warning (`networkWarning`) instead of a failed start. An image
+  without an SSH server still needs the internet on its first boot.
+- Guests accept `sftp` and plain `scp`, so `scp -O` is no longer needed. The
+  operator key also works for other users in the guest, and imported images get
+  `/dev/shm` when their init does not mount it.
 
 ### Fixed
 
+- Stopping a VM no longer loses files that the guest wrote shortly before.
+  Firecracker was ended without telling the guest, so everything that was not on
+  the disk yet was gone.
+- Ordinary users in a guest can read `/etc/passwd` and the other public files
+  that Firecrab writes. They were readable by root only, so user names did not
+  resolve and programs of other users failed.
 - `firecrab doctor` passes the images check when a guest rootfs is installed.
   A fresh install skips the check and points to the Images page.
 

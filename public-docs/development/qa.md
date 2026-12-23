@@ -28,9 +28,10 @@ The Firecrab API host is native Linux or managed Debian on macOS/Windows.
 | --- | --- |
 | `scripts/ci-qa-api.sh` | G4–G5, H1–H3, N1–N5, S1–S3, L1–L3, I1/I8/I9, P1–P6, V14, C3/C5, X1–X4/X6 |
 | `scripts/ci-qa-nginx.sh` | NGX1–NGX9, including real SSH, env, shell, and forwarded HTTP |
-| `scripts/ci-qa-ssh.sh` | V8a–V8d; called by nginx and guest boot |
+| `scripts/ci-qa-ssh.sh` | V8a–V8f; called by nginx and guest boot |
 | `scripts/ci-qa-guest.sh` | I5/I6, V1/V2/V6–V9/V11–V13/V15, N6, C1/C2/C2b/C4, X5 |
 | `scripts/ci-qa-lifetime.sh` | R1–R7, including R4b–R4e, plus X7 |
+| `scripts/ci-qa-shutdown.sh` | R8–R11 for each `OCI_REFERENCE=INIT`; R10 and R11 on the first image only |
 | `scripts/ci-qa-macos-e2e.sh` | Native Mac gate, shell, repair, browser, API, nginx, guest, and lifetime |
 | `scripts/ci-qa-windows-e2e.ps1` | Native Windows gate/shell, WSL API/nginx/guest/lifetime/browser, plus Windows HTTP |
 | `scripts/ci-qa-macos-e2e.sh repair` | G7/G7a runtime recovery and preservation; [detailed checks](macos-repair.md) |
@@ -60,6 +61,10 @@ Expanded shared checks run on the first reference.
 Preinstalled aliases are preserved; unperformed import rows become `WARNING`.
 Later references still run after a failure; any failure produces a nonzero aggregate exit.
 nginx is a separate pass using `nginx:1.27-alpine`.
+
+`scripts/ci-qa-shutdown.sh` expects each image to boot the init system named after `=`.
+R10 and R11 affect the whole host, so they become `WARNING` while other VMs run.
+On macOS run it with `alpine:3.21=busybox` only: the API cannot reach an image server on the Mac's loopback.
 
 R4f helper migration requires `FIRECRAB_QA_HELPER_UPGRADE=1` on a disposable Linux CI host.
 Manual cases outside Ubuntu CI include I2/I3/I4/I7/I10/U1.
@@ -157,6 +162,7 @@ macOS nginx checks HTTP inside Debian and through the Mac relay, with SSH proxie
 Windows nginx additionally checks native Windows localhost HTTP.
 Windows browser IPv4/IPv6 SSH runs inside WSL and does not establish native Windows IPv6 access.
 `FIRECRAB_QA_WAIT_FACTOR` extends nginx/SSH waits, not package-install or Playwright deadlines.
+In `scripts/ci-qa-shutdown.sh` it extends the waits for the guest, including the first-boot packages, but not the image import or the stop itself.
 
 ## Failure evidence
 

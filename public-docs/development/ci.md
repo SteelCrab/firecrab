@@ -25,7 +25,7 @@ Passing build or unit checks does not establish MicroVM boot, SSH, or host port 
 | `micromanager-windows-build` | Hosted Windows | CLI build/Clippy/tests, PowerShell 5.1 QA and Node browser-runner contracts, diagnostic JSON |
 | `micromanager-pr-report` | Ubuntu, PR only | Summarizes both platform jobs for affected PRs; fork PRs get a job summary |
 | `docs` | Ubuntu | Public links/language/length, changelog and release-note contracts, PR-report tests, rustdoc with warnings denied, 75% rustdoc coverage floor |
-| `install` | Ubuntu 24.04 | Shell checks, install/service permissions, API QA, Chromium with real boot and IPv4/IPv6 SSH, nginx, Alpine/Ubuntu/Fedora, reinstall/uninstall |
+| `install` | Ubuntu 24.04 | Shell checks, install/service permissions, API QA, Chromium with real boot and IPv4/IPv6 SSH, nginx, Alpine/Ubuntu/Fedora, VM lifetime and orderly stops, reinstall/uninstall |
 | `install-distro` | Linux containers | Dependency installation on Debian 12, Fedora, Arch, and openSUSE; no systemd or guest boot |
 | `frontend` | Ubuntu, Node.js 22 | JavaScript lint/tests, production React build, browser regression tests, Vite lifecycle |
 | `e2e-dashboard` | Ubuntu, Node.js 22 | Mocked dashboard checks; Secrets QA contracts, unit tests, lint/types/builds, and real API/vault browser E2E without guest boot |
@@ -33,6 +33,7 @@ Passing build or unit checks does not establish MicroVM boot, SSH, or host port 
 
 The Linux installer job requires working `/dev/kvm`; absence fails guest QA rather than skipping it.
 Its Chromium step has a 30-minute budget, nginx has 25 minutes, and the public-image guest step has 90 minutes.
+The orderly-stop step has 30 minutes. It builds one systemd and one OpenRC image from `scripts/fixtures/qa-init/`.
 Guest references are `alpine:3.21`, `ubuntu:24.04`, and `fedora:42`; nginx uses `nginx:1.27-alpine`.
 These checks fetch public images and first-boot packages, so retain repository/network failures in the result.
 

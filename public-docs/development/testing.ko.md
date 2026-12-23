@@ -217,11 +217,13 @@ SSH는 실제 인증을 확인한다. macOS는 관리 VM 프록시를 사용한�
 - [ ] **V5 — Shell 고정:** shell ID를 지정하고 게스트 파일을 확인한다.
 - [ ] **V6 — 스토리지:** VM 스토리지를 성공적으로 수정한다.
 - [ ] **V7 — 시작:** 실행 상태와 네트워크 준비 로그를 확인한다.
-- [ ] **V8 — SSH:** VM 실행 후 네 가지 하위 검사를 모두 수행한다.
+- [ ] **V8 — SSH:** VM 실행 후 여섯 가지 하위 검사를 모두 수행한다.
   - [ ] **V8a — 개인 키:** VM 전용 OpenSSH PEM을 내려받는다.
   - [ ] **V8b — 호스트 키:** 지문과 공개 키를 받는다.
   - [ ] **V8c — 호스트 키 검증:** 키가 일치할 때까지 폴링한다.
   - [ ] **V8d — 로그인:** 키 전용 root 로그인에 성공하고 OS 이름이 비어 있지 않다. macOS는 관리 VM SSH 프록시를 쓴다.
+  - [ ] **V8e — 파일 전송:** 기본 `scp`와 `sftp -b -`로 보낸 파일의 내용이 그대로다.
+  - [ ] **V8f — 일반 사용자:** 비밀번호가 없는 새 사용자가 운영자 키로 로그인하고 `/etc/passwd`를 읽고 `/dev/shm`에 쓴다. 끝나면 사용자를 지운다.
 - [ ] **V9 — 콘솔:** WebSocket 업그레이드가 101을 반환한다.
 - [ ] **V10 — 실행 중 환경 변수:** 실행 중 값을 수정하고 게스트 파일 변경 및 앱 서비스 재시작을 확인한다.
 - [ ] **V11 — 중지:** 중지 상태에 도달한다.
@@ -255,7 +257,11 @@ macOS 호스트 명령은 관리 VM SSH로 실행한다.
 - [ ] **R4f — helper 이름 변경 (일회용 Linux CI 전용):** VM 실행 중 기존 서비스를 전환한다. 두 서비스 이름의 helper PID가 같고 기존 실행 경로·drop-in이 동작하며, VM PID와 ping·SSH·포트포워딩 HTTP가 복구된다.
 - [ ] **R5 — API가 꺼진 동안 crash:** Firecracker를 `kill -9`한 뒤 시작한 API가 `error`를 기록하고 TAP과 nft 규칙을 제거하며, VM은 IPv4 주소를 그대로 유지한다.
 - [ ] **R6 — 중단된 시작:** shim이 뜬 뒤 `running` 전에 API를 재시작하면 `error`가 기록되고 unit이 남지 않는다.
-- [ ] **R7 — 정상 중지:** V11이 `stopped`를 기록하고 `exit.json`에 `"stop_requested":true`가 있으며 failed 상태의 `firecrab-vm-*` unit이 없다.
+- [ ] **R7 — 정상 중지:** V11이 `stopped`를 기록하고 `lastStop`이 `orderly`다. `exit.json`에 `"code":0`과 `"stop_requested":false`가 있으며 failed 상태의 `firecrab-vm-*` unit이 없다. `forced` 중지 뒤에는 `"stop_requested":true`가 있다.
+- [ ] **R8 — 순서 있는 중지:** `TERM`을 무시하는 프로그램이 계속 쓰는 동안 `sync` 없이 파일을 만들고 바로 중지한다. `lastStop`이 `orderly`이고 다시 시작하면 파일이 있다. BusyBox, systemd, OpenRC에서 다섯 번씩 반복한다.
+- [ ] **R9 — 부팅 목록:** R8 뒤 `/var/lib/firecrab/boots`의 마지막 줄이 `clean`으로 끝나고 파일 권한이 644다. Firecracker를 `kill -9`하고 시작하면 마지막 줄이 `unclean`으로 끝난다.
+- [ ] **R10 — DNS 없이 시작:** VM의 DNS를 막는다. `running`이 되고 SSH로 접속되며 `networkWarning`이 `dnsUnreachable`이다. 차단을 풀고 다시 시작하면 경고가 없다.
+- [ ] **R11 — 호스트 중지 (다른 VM이 없을 때):** `systemctl stop firecrab-vms-stop`을 하면 `stopped`가 기록되고 `lastStop`이 `orderly`다. 이때 시작은 503을 반환한다. API를 재시작하고 유닛을 켜면 VM이 시작된다.
 
 ```sh
 # R1: shim, 부모 프로세스, unit 확인
@@ -280,9 +286,15 @@ sudo systemctl start firecrab-api
 
 # R7, X7
 systemctl --failed --plain --no-legend | grep firecrab-vm- || echo none
+
+# R11: 호스트가 꺼질 때처럼 모든 VM 중지, 그 다음 시작을 다시 허용
+sudo systemctl stop firecrab-vms-stop
+sudo systemctl restart firecrab-api
+sudo systemctl start firecrab-vms-stop
 ```
 
-자동 검사는 `scripts/ci-qa-lifetime.sh [OCI reference]`로 실행한다.
+R1–R7 자동 검사는 `scripts/ci-qa-lifetime.sh [OCI reference]`로 실행한다.
+R8–R11은 `scripts/ci-qa-shutdown.sh OCI_REFERENCE=INIT ...`로 실행한다. `INIT`은 `busybox`, `systemd`, `openrc` 중 하나다.
 
 ## nginx 통합 시나리오
 

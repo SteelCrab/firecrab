@@ -47,6 +47,7 @@ See the [macOS](../getting-started/macos.md) and [Windows](../getting-started/wi
 4. The API writes `fc.json` and asks the helper to start a transient VM systemd unit.
 5. The unit runs the shim, which starts Firecracker; the API attaches to `shim.sock`.
 6. The guest boots and reports `FIRECRAB_NETWORK_READY` after DHCP and DNS checks.
+   A user's VM may report `FIRECRAB_NETWORK_OFFLINE` instead when DNS fails; it then runs with a warning.
 7. The API records `running`.
 
 A host DHCP lease alone does not establish guest readiness.
@@ -67,7 +68,11 @@ Development API instances have no installed sandbox.
 
 At each VM start, `MemoryMax` is guest RAM plus the larger of 256 MiB and one eighth of guest RAM.
 `CPUQuota` is one core per vCPU plus one core.
-An external unit stop records a requested stop in `exit.json`.
+
+An API stop asks the guest to [shut itself down](guest-runtime.md#orderly-stop) and uses force only when that fails.
+An orderly stop leaves `"code":0` and `"stop_requested":false` in `exit.json`.
+A forced stop or an external unit stop records `"stop_requested":true`.
+`firecrab-vms-stop.service` asks all guests before a [host shutdown](../guides/operations.md#host-shutdown).
 
 At API startup, records with a live runtime, including `pausing`, `paused`, and `resuming` are reconciled.
 

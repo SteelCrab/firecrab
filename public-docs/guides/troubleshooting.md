@@ -77,6 +77,38 @@ journalctl -u 'firecrab-vm-*' -b
 A start that fails with `the network helper could not start the VM's unit` names the rejected path: the API binary beside the helper and the Firecracker binary must be root-owned and not writable by group or others.
 A unit's memory and CPU ceilings are set from the VM's RAM and vCPUs each time it starts: `systemctl show -p MemoryMax -p CPUQuotaPerSecUSec firecrab-vm-<simple id>.service` prints them. A VM started before the upgrade that added them has none until its next start.
 
+## Last stop was forced
+
+The guest did not shut itself down in time, so files written just before the stop may be lost.
+Look for the reason in the API log; use `-b -1` for a stop by a host shutdown:
+
+```sh
+journalctl -u firecrab-api -b | grep -E 'shut ?down|shut itself down|host stop'
+```
+
+Common causes are a guest without a running SSH server and a frozen systemd.
+The first stop after an update from a version without orderly stops is forced too:
+the VM got no shutdown script at its last start, so Firecrab only runs `sync` in the guest and then ends it.
+A paused VM is always ended by force and leaves no such line; resume it before you stop it.
+
+`firecrab vm stop` waits for the guest and prints a warning after a forced stop.
+`firecrab vm list` prints `warning:` lines on stderr, after the table.
+
+## Previous shutdown was not clean
+
+The VM crashed, its host lost power, or the last stop was forced.
+A VM that an older Firecrab version stopped shows this once, at its first start after the update:
+older versions ended VMs without a shutdown.
+Check recently written files in the guest; they can be empty or missing.
+`/var/lib/firecrab/boots` in the guest lists the last starts; see [the boot list](../reference/guest-runtime.md#boot-list).
+
+If this happens after each host restart, check the stop unit. See [host shutdown](operations.md#host-shutdown).
+
+```sh
+systemctl is-active firecrab-vms-stop
+journalctl -u firecrab-vms-stop -n 20 --no-pager
+```
+
 ## Network helper is unavailable
 
 The API and helper must use the same socket, by default `/run/firecrab/net-helper.sock`.
@@ -121,6 +153,9 @@ OCI imports preserve supported systemd/OpenRC and otherwise use BusyBox.
 Older templates retain their import-time behavior; see [Guest runtime](../reference/guest-runtime.md#init-and-boot).
 
 ## Internet access fails
+
+The warning **No internet** means that the VM could not resolve names when it started.
+Stop and start the VM after the repair to clear it.
 
 Check both policy levels.
 

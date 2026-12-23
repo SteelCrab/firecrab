@@ -54,6 +54,7 @@ A default Linux installation uses this layout:
     vms/<vm-id>/
       vm.lock
       d/<generation>.ext4       persistent writable disk
+      d/<generation>.unrecorded evidence of an unclean shutdown
       r/<runtime-id>/           per-start configuration, sockets, console, exit
       ssh/                      per-VM SSH keys
   images/
@@ -89,6 +90,14 @@ Reflinks require XFS or Btrfs on the host and cannot cross filesystems.
 Keep source images and VM storage on one filesystem to use them.
 `firecrab doctor` checks default/environment roots for a split layout, but not API-registered pools.
 
+## Guest flushes
+
+Root disks of VMs that a user or a stack created use Firecracker's `Writeback` cache setting.
+A `sync` or `fsync` in the guest then waits until the host has written the data to its disk.
+Programs that flush after many small writes run slower than without it.
+Root disks of database, service, queue, pool, image build, cluster, and AI environment VMs do not wait.
+A VM gets the setting at its next start.
+
 ## Backup and retention
 
 For a consistent offline backup, stop workload VMs first, then stop the API.
@@ -98,6 +107,9 @@ Back up these together:
 - SQLite database and any WAL companion files.
 - Every storage root containing VM artifacts.
 - Image directory and `/etc/firecrab/api.env`.
+
+If you restore a single root disk by hand, restore the `.unrecorded` file with the same name too.
+It tells the next start that the guest was cut off.
 
 A normal upgrade and ordinary uninstall preserve data and configuration.
 `--uninstall --purge` deletes the configured data directory, including default-root disks.

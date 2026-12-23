@@ -742,6 +742,7 @@ jobs:
             scripts/ci-qa-guest.sh \
             scripts/ci-qa-lifetime.sh \
             scripts/ci-qa-nginx.sh \
+            scripts/ci-qa-shutdown.sh \
             scripts/ci-qa-ssh.sh \
             scripts/ci-qa-macos-e2e.sh \
             scripts/micromanager/dev-macos-guest.sh \
@@ -978,6 +979,37 @@ jobs:
         env:
           FIRECRAB_QA_HELPER_UPGRADE: "1"
         run: scripts/ci-qa-lifetime.sh alpine:3.21
+
+      - name: QA orderly stop, boot records and offline start
+        timeout-minutes: 30
+        # R8–R11 from public-docs/development/qa.md, once per init system.
+        # R11 stops every VM and restarts the installed API.
+        env:
+          # An attestation would be a second image in the saved archive.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+        run: |
+          work=$(mktemp -d)
+          registries=()
+          trap 'kill "${registries[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
+          for init in systemd openrc; do
+            docker build -t "firecrab-qa-$init" \
+              -f "scripts/fixtures/qa-init/$init.Dockerfile" scripts/fixtures/qa-init
+            docker save -o "$work/$init.tar" "firecrab-qa-$init"
+            python3 scripts/serve-sandbox-oci-archive.py "$work/$init.tar" \
+              --repository "firecrab/qa-$init" > "$work/$init.json" &
+            registries+=("$!")
+          done
+          reference() {
+            for _ in $(seq 1 60); do
+              [ -s "$work/$1.json" ] && break
+              sleep 1
+            done
+            python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["reference"])' "$work/$1.json"
+          }
+          SYSTEMD_REF=$(reference systemd)
+          OPENRC_REF=$(reference openrc)
+          scripts/ci-qa-shutdown.sh alpine:3.21=busybox \
+            "$SYSTEMD_REF=systemd" "$OPENRC_REF=openrc" 2>&1 | tee target/qa/shutdown.log
 
       - name: Dashboard, MicroNetwork, and create-VM API smoke
         # No guest image here, so no guest boot. Still exercise the

@@ -50,6 +50,15 @@ Results are snapshots; a new VM start clears the previous result.
 VMs without a recorded result have no **API-STATUS** section.
 See the [reconciliation contract](../reference/api.md#api-startup-reconciliation) for each outcome.
 
+The **Overview** tab warns about three conditions:
+
+- **The last stop was forced:** files written just before it may be lost.
+- **The previous shutdown was not clean:** check recently written files.
+- **No internet:** the VM could not resolve DNS names when it started.
+
+A new start clears them and checks again.
+See [stop and start notices](../reference/api.md#stop-and-start-notices).
+
 Guest CPU and memory require the Firecrab Metrics Agent.
 An image without the agent can still start; its metrics remain unavailable.
 Stop and start a VM after an API upgrade to refresh its guest agent.

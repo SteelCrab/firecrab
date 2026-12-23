@@ -23,7 +23,8 @@ Keep the unauthenticated listener on a trusted loopback path.
 
 - JSON bodies require `Content-Type: application/json` and are limited to 64 KiB.
 - Every response includes `X-Request-Id`.
-- REST requests have a ten-second deadline, except `POST /api/network/reconcile`.
+- REST requests have a ten-second deadline, except `POST /api/network/reconcile`,
+  `POST /api/vms/{id}/stop` (60 seconds) and `POST /api/host/stop-vms`.
 - Invalid paths return a JSON error.
 - Browser mutations must use an allowed origin.
 
@@ -79,6 +80,26 @@ Values are stored in plaintext in the guest.
 Updating `env` while running restarts the app service; images without one ignore runtime environment changes.
 See [Guest runtime](guest-runtime.md#environment).
 CPU, RAM, disk, and egress edits require `created`, `stopped`, or `error`.
+
+### Stop and start notices
+
+`POST /api/vms/{id}/stop` asks the guest to shut itself down and waits up to 15 seconds.
+Firecracker is ended by force when the guest does not answer or needs longer.
+Allow the request at least a minute.
+Paused VMs, pool members, and image builders are always ended by force.
+
+VM responses carry these optional fields:
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `lastStop` | `orderly`, `forced` | `orderly`: the guest wrote its files to the disk and ended by itself. `forced`: files written just before the stop may be lost |
+| `previousShutdown` | `clean`, `unclean`, `unknown` | What the latest start found on the root disk. `unclean`: check recently written files |
+| `networkWarning` | `dnsUnreachable` | The VM runs, but could not resolve names when it started |
+
+A field without a value is left out.
+Accept unknown values; a newer API can send them.
+A new start clears all three, and so does an end of the VM that nobody asked the API for, such as a crash. An API restart forgets them.
+`previousShutdown` covers the root disk only, not [data volumes](../guides/volumes.md).
 
 ### Change a VM's MicroNetwork
 
@@ -221,6 +242,19 @@ Older APIs omit `platform`.
 
 Runtime probes have two-second deadlines and cannot hide installation fields.
 CLI `firecrab info --json` retains only the original six installation fields.
+
+### Stop every VM
+
+`POST /api/host/stop-vms?timeoutSecs=10` stops all VMs at the same time, whatever owns them.
+`timeoutSecs` is 1–60 and is shared by all guests.
+The answer counts the orderly stops and lists the other VMs:
+
+```json
+{ "orderly": 3, "forced": ["VM_UUID"] }
+```
+
+For the next 120 seconds, or until the API restarts, a start returns `503 host_stopping`.
+The host's stop unit makes this call; see [host shutdown](../guides/operations.md#host-shutdown).
 
 ## Update
 

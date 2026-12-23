@@ -109,7 +109,12 @@ Older imports retain their previous behavior until re-imported.
 The toolbox is installed for every init path.
 See [Guest runtime](guest-runtime.md) for mounts, metrics, app environment, and SSH.
 
-Boot brings up the interface before DHCP and prints `FIRECRAB_NETWORK_READY` or `FIRECRAB_NETWORK_FAILED`.
+Boot brings up the interface before DHCP and prints `FIRECRAB_NETWORK_READY`, `FIRECRAB_NETWORK_OFFLINE`, or `FIRECRAB_NETWORK_FAILED`.
+See [network results](guest-runtime.md#init-and-boot) for who may run offline.
+An SSH server that the image already has starts before the DNS check.
+The check is then short if the VM may run offline.
+An image without an SSH server downloads one on its first boot, so that boot makes up to 15 DNS tries and fails without DNS.
+Boot mounts `/dev/shm` when the image's init did not. OpenRC images still get no `/dev/pts` from Firecrab.
 Missing `ping`, `wget`, `vi`, and `nc` tools become BusyBox symlinks.
 First boot installs packages through apt/dnf/apk/zypper/pacman and writes `base-packages.ok` only on success.
 APT uses IPv4, bounded retries, and 600-second network-stage deadlines.

@@ -1,6 +1,6 @@
 # Operations
 
-An installed host runs two systemd services.
+An installed host runs two systemd services and one stop unit.
 The API manages VMs and the helper manages host networking.
 
 ## Services
@@ -9,6 +9,7 @@ The API manages VMs and the helper manages host networking.
 | --- | --- |
 | `firecrab-api` | HTTP, WebSocket, SQLite, and Firecracker |
 | `firecrab-helper` | Bridge, TAP, DHCP, NAT, and firewall |
+| `firecrab-vms-stop` | Runs no process; asks the API to stop every VM before the host shuts down |
 
 The helper should start before the API.
 
@@ -29,6 +30,23 @@ Run the host doctor after a failure.
 ```sh
 firecrab doctor
 ```
+
+## Host shutdown
+
+When the host or the management VM shuts down, `firecrab-vms-stop.service` stops first.
+It asks all guests at the same time to shut themselves down and gives them 10 seconds together.
+Then systemd ends the VMs that are left.
+Your own VMs stay stopped after the next boot.
+
+- Do not stop or restart this unit by hand: that stops every VM.
+  Starts are refused with `host_stopping` for up to 120 seconds.
+  Afterwards run `sudo systemctl start firecrab-vms-stop`, or the next host shutdown does not ask the guests.
+- The unit calls the API over plain HTTP at `FIRECRAB_BIND_ADDR`.
+  A host with [mutual TLS](mtls.md) therefore ends its VMs without asking the guests.
+- `firecrab update --apply` on Linux does not install the unit.
+  Run `install.sh` or `firecrab service install` once.
+- A VM that already runs during that installation is covered after its next start.
+- Windows hosts are not covered yet. Stop the VMs first.
 
 ## API configuration
 
@@ -201,6 +219,7 @@ If verification fails, the VM stays in an active intermediate state with diagnos
 Retry Pause/Resume or use **Stop**. Never run a second VMM against its disk.
 Paused VMs prevent Sleepy from shutting down their management VM.
 
-**Stop** ends the VMM and loses its in-memory workload. A later **Start** boots
+**Stop** ends the VMM and loses its in-memory workload. A paused guest cannot
+write its files first, so resume the VM before you stop it. A later **Start** boots
 the guest again. Host reboot or VMM failure also loses memory. Disk-backed
 suspend, snapshot restore, RAM reclamation, and migration are separate features.

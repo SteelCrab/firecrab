@@ -379,17 +379,30 @@ else
     pass "R6 interrupted start recorded error and left no unit"
 fi
 
-# R7: a normal stop records stopped and leaves no failed unit.
+# R7: a normal stop records stopped and leaves no failed unit. The guest ends by
+# itself then; only a stop by force is one that Firecracker was asked for.
 if [ "$(vm_state)" != running ]; then
     start_vm
     [ "$(settled_state)" = running ] || fail R7 "VM did not reach running"
 fi
 RUNTIME=$(runtime_dir "$(shim_pid)")
-curl -fsS -o /dev/null --max-time 120 -X POST "$API/api/vms/$VM/stop"
+last_stop=$(curl -fsS --max-time 120 -X POST "$API/api/vms/$VM/stop" | json_field lastStop)
 [ "$(settled_state)" = stopped ] || fail R7 "VM is $(vm_state) after stop, expected stopped"
-host "grep -q '\"stop_requested\":true' '$RUNTIME/exit.json'" || fail R7 "exit.json does not record the requested stop"
+exit_record=$(host "cat '$RUNTIME/exit.json'") || fail R7 "exit.json is missing"
+exit_code=$(printf '%s' "$exit_record" | json_field code)
+stop_requested=$(printf '%s' "$exit_record" | json_field stop_requested)
+case "$last_stop" in
+    orderly)
+        [ "$exit_code/$stop_requested" = 0/false ] || fail R7 "the stop was orderly, but exit.json is $exit_record"
+        ;;
+    forced)
+        [ "$stop_requested" = true ] || fail R7 "the stop was forced, but exit.json is $exit_record"
+        warning R7 "the guest did not shut itself down"
+        ;;
+    *) fail R7 "lastStop is '$last_stop', expected orderly or forced" ;;
+esac
 host "! systemctl --failed --plain --no-legend | grep -q '$UNIT'" || fail R7 "$UNIT is failed"
-pass "R7 stop recorded stopped and left no failed unit"
+pass "R7 $last_stop stop recorded stopped and left no failed unit"
 
 curl -fsS -o /dev/null --max-time 30 -X DELETE "$API/api/vms/$VM"
 VM=
