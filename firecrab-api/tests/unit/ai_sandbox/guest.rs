@@ -1,5 +1,6 @@
 use super::super::files;
 use super::*;
+use std::{os::unix::fs::PermissionsExt, process::Stdio};
 
 #[path = "guest_crun.rs"]
 mod crun;

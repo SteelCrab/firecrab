@@ -529,6 +529,48 @@ fn a_worker_cannot_adopt_or_delete_a_preexisting_unmanaged_vm() {
     assert!(store.cluster_worker(id).unwrap().is_none());
 }
 
+/// A worker's stop waits for its guest, so it outlasts the client's limit.
+#[tokio::test]
+async fn an_intent_waits_longer_than_other_cluster_requests() {
+    let host = report(1);
+    let id = Uuid::new_v4();
+    let intent = WorkerIntent {
+        generation: 1,
+        action: PlacementAction::Stop,
+        target: target(&host),
+        spec: spec(&[host]),
+    };
+    let receipt = WorkerReceipt {
+        id,
+        controller_id: Uuid::new_v4(),
+        intent: intent.clone(),
+        phase: PlacementPhase::Confirmed,
+        observed: None,
+        error: None,
+    };
+    let answer = receipt.clone();
+    let worker = axum::Router::new().route(
+        "/",
+        axum::routing::put(move || async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            axum::Json(answer)
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, worker).await });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(100))
+        .build()
+        .unwrap();
+
+    let received = send_intent(&client, &url, &intent).await.unwrap();
+
+    assert_eq!(received.id, receipt.id);
+    server.abort();
+}
+
 #[tokio::test]
 async fn enrollment_rejects_plaintext_and_spoofed_http_identity() {
     use axum::{body::Body, http::Request};

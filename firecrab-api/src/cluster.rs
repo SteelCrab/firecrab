@@ -504,6 +504,11 @@ async fn read_receipt(mut response: reqwest::Response) -> Result<WorkerReceipt, 
     serde_json::from_slice(&body).map_err(Into::into)
 }
 
+/// A worker answers a stop when its guest has shut itself down, at the latest
+/// after it was stopped by force. Longer than that, shorter than the worker's
+/// own limit for this route.
+const INTENT_TIMEOUT: Duration = Duration::from_secs(45);
+
 async fn send_intent(
     client: &reqwest::Client,
     url: &str,
@@ -511,6 +516,7 @@ async fn send_intent(
 ) -> Result<WorkerReceipt, ClusterError> {
     let response = client
         .put(url)
+        .timeout(INTENT_TIMEOUT)
         .json(intent)
         .send()
         .await

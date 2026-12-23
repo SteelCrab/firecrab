@@ -12,7 +12,7 @@ use axum::http::header::{
 use axum::response::IntoResponse;
 use firecrab_api_types::{
     SshHostKeyCheckResponse, SshHostKeyResponse, VmLogResponse, VmPurpose, VmResponse,
-    VmShutdownVerdict,
+    VmShutdownVerdict, VmStopOutcome,
 };
 use firecrab_helper_protocol::network::{
     DhcpLeaseEntry, Ipv6AddressMode, MicroNetworkSpec, VmPolicySpec,
@@ -35,7 +35,7 @@ use crate::network_policy::EgressPolicy;
 use crate::persistence::PersistenceError;
 use crate::rootfs;
 use crate::server::RequestId;
-use crate::state::AppState;
+use crate::state::{AppState, VmNotices};
 
 pub async fn list_vms(State(state): State<AppState>) -> Json<Vec<VmResponse>> {
     let vms = {
@@ -1387,8 +1387,8 @@ async fn finish_start(
     }
 }
 
-/// Stops the VM synchronously: claim `stopping`, SIGTERM the process,
-/// escalate to SIGKILL after the grace period, then record `stopped`.
+/// Stops the VM synchronously: claim `stopping`, let the guest shut itself
+/// down, stop its VMM by force if it does not, then record `stopped`.
 pub async fn stop_vm(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
@@ -1407,6 +1407,19 @@ async fn stop_vm_inner(
     let id = parse_id(&id, request_id.0)?;
     let guard = state.lock_vm(id).await;
     ensure_no_active_sandbox_previews(&state, id, request_id.0)?;
+    // Before the Workspace check, which can wait for a long time: the exit
+    // monitor of a stop that is already under way needs the lock held here.
+    let current = state
+        .vms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&id)
+        .map(|vm| vm.state);
+    if let Some(current) = current
+        && !current.can_transition(VmState::Stopping)
+    {
+        return Err(AppError::invalid_state(current, request_id.0));
+    }
     let workspace_claim = crate::ai_sandbox::environment::quiesce_for_vm_stop(&state, id)
         .await
         .map_err(|reason| {
@@ -1417,33 +1430,103 @@ async fn stop_vm_inner(
                 request_id.0,
             )
         })?;
-    let (claimed, previous) = claim_transition(&state, id, VmState::Stopping, request_id.0)?;
-    if let Err(error) = persist_update(&state, &claimed, request_id.0).await {
-        set_memory_state(&state, id, previous);
-        return Err(error);
-    }
+    let (claimed, previous) = claim_stop(&state, id, request_id.0).await?;
 
     // The exit monitor takes this lock before signaling completion. Stopping
     // rejects other lifecycle requests while we wait without the lock.
     drop(workspace_claim);
     drop(guard);
+    let budget = state.runtime.guest_shutdown.budget();
+    let stopped = finish_stop(&state, claimed, previous, budget, request_id.0).await?;
+    let lease = lease_for(&state, id).await;
+    Ok(Json(vm_response(&state, &stopped, lease.as_ref())))
+}
+
+/// Moves the VM to `stopping` and saves that, returning the state it was in.
+/// The caller holds the VM's lock, and must let go of it before
+/// [`finish_stop`].
+///
+/// This comes before the guest is asked: a guest that powered off while the
+/// record still said `running` would land on `stopped` and fail this claim.
+pub(crate) async fn claim_stop(
+    state: &AppState,
+    id: Uuid,
+    request_id: Uuid,
+) -> Result<(VmRecord, VmState), AppError> {
+    let (claimed, previous) = claim_transition(state, id, VmState::Stopping, request_id)?;
+    if let Err(error) = persist_update(state, &claimed, request_id).await {
+        set_memory_state(state, id, previous);
+        return Err(error);
+    }
+    Ok((claimed, previous))
+}
+
+/// Whether a guest is worth the time to shut itself down. A pool VM's disk is
+/// deleted next, and a builder's script synced its result before it reported
+/// success.
+pub(crate) fn keeps_its_files(vm: &VmRecord) -> bool {
+    !matches!(
+        vm.purpose,
+        crate::model::VmPurpose::Builder | crate::model::VmPurpose::Pool
+    )
+}
+
+/// Ends a VM that [`claim_stop`] claimed. Call it without the VM's lock: the
+/// exit monitor needs that lock to report the end this waits for.
+pub(crate) async fn finish_stop(
+    state: &AppState,
+    claimed: VmRecord,
+    previous: VmState,
+    budget: std::time::Duration,
+    request_id: Uuid,
+) -> Result<VmRecord, AppError> {
+    let id = claimed.id;
+    let started = std::time::Instant::now();
     let entry = state
         .processes
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(&id)
         .cloned();
-    if let Some(process) = entry {
-        firecracker::stop_registered(id, process, state.runtime.stop_grace).await;
-    }
+    let last_stop = match entry {
+        None => None,
+        Some(process) => {
+            let ended = previous == VmState::Running
+                && keeps_its_files(&claimed)
+                && crate::guest_shutdown::request(state, &claimed, &process, budget).await;
+            // A Firecracker that crashed meanwhile is gone too, but the guest
+            // did not get to write its files.
+            let orderly = ended && process.ended_by_itself();
+            if !ended {
+                firecracker::stop_registered(id, process, state.runtime.stop_grace).await;
+            }
+            Some(if orderly {
+                VmStopOutcome::Orderly
+            } else {
+                VmStopOutcome::Forced
+            })
+        }
+    };
 
     let _guard = state.lock_vm(id).await;
+    let current = state
+        .vms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| AppError::not_found(request_id))?;
+    // The exit monitor already recorded `stopped`, so a start that was waiting
+    // for the lock can own the VM by now. Its network is not ours to remove.
+    if !matches!(current.state, VmState::Stopping | VmState::Stopped) {
+        return Ok(current);
+    }
 
     // Only a VM with a live runtime can reach Stopping, so
     // setup_vm_network always ran for it — tear its TAP/policy back down.
     // The underlying lease is untouched; it's freed only by a successful
     // delete, so a later start reuses the same IP/MAC.
-    teardown_vm_network(&state, id).await;
+    teardown_vm_network(state, id).await;
 
     // The exit monitor normally lands the record on stopped; cover the
     // process-less and raced cases by finishing the transition ourselves.
@@ -1454,16 +1537,32 @@ async fn stop_vm_inner(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let vm = vms
             .get_mut(&id)
-            .ok_or_else(|| AppError::not_found(request_id.0))?;
+            .ok_or_else(|| AppError::not_found(request_id))?;
         if vm.state == VmState::Stopping {
             vm.state = VmState::Stopped;
         }
         vm.clone()
     };
-    persist_update(&state, &stopped, request_id.0).await?;
-    tracing::info!(request_id = %request_id.0, vm_id = %id, "vm stopped");
-    let lease = lease_for(&state, id).await;
-    Ok(Json(vm_response(&state, &stopped, lease.as_ref())))
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            id,
+            VmNotices {
+                last_stop,
+                ..Default::default()
+            },
+        );
+    persist_update(state, &stopped, request_id).await?;
+    tracing::info!(
+        request_id = %request_id,
+        vm_id = %id,
+        outcome = ?last_stop,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "vm stopped"
+    );
+    Ok(stopped)
 }
 
 /// Hard-deletes the VM: refuse while a process could be alive, then remove
@@ -2531,8 +2630,9 @@ fn dhcp_lease_entries(
 
 /// Builds the complete host-firewall policy snapshot for VMs whose network
 /// resources may currently be live. `Starting` is included because setup
-/// installs its policy before Firecracker is launched. Grouped VMs retain
-/// policy through stopping and orphaned runtimes. The helper filters out
+/// installs its policy before Firecracker is launched, and `Stopping` because
+/// a guest runs on while it shuts itself down. Grouped VMs also retain
+/// policy through orphaned runtimes. The helper filters out
 /// missing TAPs, so completed teardown cannot reinstall their policy.
 /// The helper applies this snapshot atomically with the shared tables,
 /// so a reconcile cannot temporarily strip policy from another active VM and
@@ -2544,7 +2644,7 @@ pub(crate) async fn active_vm_policy_specs(state: &AppState) -> Result<Vec<VmPol
         let vms = store.load_all().map_err(|error| error.to_string())?;
         let mut active = Vec::new();
         for vm in vms.into_values() {
-            let live = (vm.state.has_live_runtime() && vm.state != VmState::Stopping)
+            let live = vm.state.has_live_runtime()
                 || (vm.security_group_id.is_some()
                     && crate::network_policy::vm_is_active(&runtime_state, &vm)
                         .map_err(|error| error.to_string())?);
@@ -3339,8 +3439,31 @@ pub(crate) mod test_support {
 
     use super::{AppState, VmRecord, VmState};
     use crate::ipam::SubnetSpec;
-    use crate::state::RuntimeConfig;
+    use crate::state::{GuestShutdown, RuntimeConfig};
     use crate::templates::{TemplateRegistry, TemplateSpec};
+
+    /// `state` whose stops ask the fake guest over its console, see
+    /// [`crate::firecracker::test_support::serve_until_token`].
+    pub(crate) fn asking_guests(state: AppState, budget: Duration) -> AppState {
+        let token = crate::firecracker::test_support::STOP_TOKEN;
+        with_guest_shutdown(state, GuestShutdown::Console { token, budget })
+    }
+
+    pub(crate) fn with_guest_shutdown(state: AppState, guest_shutdown: GuestShutdown) -> AppState {
+        let runtime = RuntimeConfig {
+            guest_shutdown,
+            ..(*state.runtime).clone()
+        };
+        state.with_test_runtime(runtime)
+    }
+
+    /// What the shim of `id`'s latest run recorded about its end.
+    pub(crate) fn exit_json(state: &AppState, id: Uuid) -> String {
+        let runtime_id = state.vms.lock().unwrap()[&id].last_runtime_id.unwrap();
+        let runtime = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, id)
+            .runtime(runtime_id);
+        fs::read_to_string(runtime.exit_status).unwrap()
+    }
 
     pub(crate) fn record(name: &str, id: Uuid) -> VmRecord {
         VmRecord {
@@ -3426,6 +3549,7 @@ pub(crate) mod test_support {
                 stop_grace: Duration::from_millis(500),
                 network_ready_timeout: Duration::from_millis(300),
                 shim: crate::firecracker::ShimLauncher::InProcess,
+                guest_shutdown: GuestShutdown::Disabled,
             })
             .with_test_network(crate::network::NetworkClient::with_socket_path(socket_path));
         // As `main` does before serving, so tests that reopen state against
@@ -3476,10 +3600,13 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use super::test_support::{record, seed_vm, test_state, test_state_with_binary};
+    use super::test_support::{
+        asking_guests, exit_json, record, seed_vm, test_state, test_state_with_binary,
+    };
     use super::*;
     use crate::firecracker::test_support::{
-        SERVE_LOOP, SERVE_ONCE_THEN_EXIT, fake_firecracker, process_alive, short_tempdir,
+        SERVE_LOOP, SERVE_ONCE_THEN_EXIT, fake_firecracker, process_alive, serve_until_token,
+        short_tempdir,
     };
     use crate::templates::TemplateSpec;
     use core::assert_matches;
@@ -4214,6 +4341,7 @@ while True:
                 exited,
                 console: std::sync::Arc::new(crate::console::ConsoleBroker::new()),
                 control,
+                exit: tokio::sync::watch::channel(None).1,
             },
         );
 
@@ -4290,6 +4418,253 @@ while True:
         assert_eq!(db_state(&state, vm.id), Some(VmState::Stopped));
         assert!(!process_alive(pid));
         assert!(state.processes.lock().unwrap().is_empty());
+    }
+
+    /// A running VM whose fake guest runs `body` and is asked over its
+    /// console to stop.
+    async fn running_vm(
+        root: &std::path::Path,
+        body: &str,
+        purpose: crate::model::VmPurpose,
+        budget: Duration,
+    ) -> (AppState, Uuid) {
+        let binary = fake_firecracker(root, body);
+        let state = asking_guests(test_state_with_binary(root, binary).await, budget);
+        let mut vm = record("asked", Uuid::new_v4());
+        vm.purpose = purpose;
+        seed_vm(&state, &vm);
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.state, VmState::Running);
+        (state, vm.id)
+    }
+
+    async fn stop(state: &AppState, id: Uuid) -> Result<VmResponse, AppError> {
+        stop_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(id.to_string()),
+        )
+        .await
+        .map(|Json(stopped)| stopped)
+    }
+
+    #[tokio::test]
+    async fn a_guest_that_shuts_down_itself_is_an_orderly_stop() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.state, VmState::Stopped);
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Orderly));
+        assert_eq!(db_state(&state, id), Some(VmState::Stopped));
+        let exit_json = exit_json(&state, id);
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "the forced stop must not run: {exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_guest_that_does_not_finish_in_time_is_stopped_by_force() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            SERVE_LOOP,
+            crate::model::VmPurpose::Instance,
+            Duration::from_millis(300),
+        )
+        .await;
+
+        let asked = std::time::Instant::now();
+        let stopped = stop(&state, id).await.unwrap();
+        let elapsed = asked.elapsed();
+
+        assert_eq!(stopped.state, VmState::Stopped);
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+        assert!(
+            elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(3),
+            "{elapsed:?}"
+        );
+    }
+
+    /// `orderly` promises that the guest wrote its files.
+    #[tokio::test]
+    async fn a_vmm_that_crashes_after_the_request_is_not_an_orderly_stop() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO).replace("os._exit(0)", "os._exit(1)"),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.state, VmState::Stopped);
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+        let exit_json = exit_json(&state, id);
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "{exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_stop_during_the_wait_is_refused_at_once() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::from_secs(1)),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let first = {
+            let state = state.clone();
+            tokio::spawn(async move { stop(&state, id).await })
+        };
+        while memory_state(&state, id) != Some(VmState::Stopping) {
+            assert!(!first.is_finished(), "the first stop never waited");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let asked = std::time::Instant::now();
+        let second = stop(&state, id).await.unwrap_err();
+        let second_elapsed = asked.elapsed();
+        assert_eq!(second.into_response().status(), StatusCode::CONFLICT);
+        assert!(
+            second_elapsed < Duration::from_millis(500),
+            "{second_elapsed:?}"
+        );
+
+        let first = first.await.unwrap().unwrap();
+        assert_eq!(first.last_stop, Some(VmStopOutcome::Orderly));
+        let exit_json = exit_json(&state, id);
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "{exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pool_vm_is_stopped_without_asking() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Pool,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+    }
+
+    #[tokio::test]
+    async fn a_paused_guest_is_not_asked_to_shut_down() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+        set_memory_state(&state, id, VmState::Paused);
+
+        let stopped = stop(&state, id).await.unwrap();
+
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
+    }
+
+    #[tokio::test]
+    async fn a_new_start_forgets_the_last_stop() {
+        let directory = short_tempdir();
+        let (state, id) = running_vm(
+            directory.path(),
+            &serve_until_token(Duration::ZERO),
+            crate::model::VmPurpose::Instance,
+            Duration::from_secs(5),
+        )
+        .await;
+        let stopped = stop(&state, id).await.unwrap();
+        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Orderly));
+
+        let Json(starting) = start_vm_request(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(starting.state, VmState::Starting);
+        assert_eq!(starting.last_stop, None);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while memory_state(&state, id) != Some(VmState::Running) {
+            assert!(std::time::Instant::now() < deadline, "restart never ran");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stop(&state, id).await.unwrap();
+    }
+
+    /// The exit monitor records `stopped` before the stop gets the lock back,
+    /// so a queued start can take the VM over in between.
+    #[tokio::test]
+    async fn a_stop_leaves_a_start_that_followed_it_alone() {
+        let directory = tempdir().unwrap();
+        let state = test_state(directory.path()).await;
+        let socket = directory.path().join("recording-helper.sock");
+        let (_helper, calls) = crate::network::test_support::spawn_recording_helper(&socket, None);
+        let state =
+            state.with_test_network(crate::network::NetworkClient::with_socket_path(socket));
+        let mut vm = record("restarted", Uuid::new_v4());
+        vm.state = VmState::Running;
+        seed_vm(&state, &vm);
+        let (claimed, previous) = claim_stop(&state, vm.id, Uuid::new_v4()).await.unwrap();
+        assert_eq!(previous, VmState::Running);
+        assert_eq!(db_state(&state, vm.id), Some(VmState::Stopping));
+        set_memory_state(&state, vm.id, VmState::Starting);
+
+        let record = finish_stop(&state, claimed, previous, Duration::ZERO, Uuid::new_v4())
+            .await
+            .unwrap();
+
+        assert_eq!(record.state, VmState::Starting);
+        assert!(!state.vm_notices.lock().unwrap().contains_key(&vm.id));
+        assert!(!calls.lock().unwrap().contains(&"delete_tap"));
+    }
+
+    /// An orderly stop leaves the guest running for seconds; another VM's
+    /// start must not take its anti-spoofing rules away meanwhile.
+    #[tokio::test]
+    async fn a_stopping_guest_keeps_its_firewall_policy() {
+        let directory = tempdir().unwrap();
+        let state = test_state(directory.path()).await;
+        let mut vm = record("stopping", Uuid::new_v4());
+        vm.state = VmState::Stopping;
+        seed_vm(&state, &vm);
+
+        let policies = active_vm_policy_specs(&state).await.unwrap();
+
+        assert_eq!(policies.len(), 1);
+        assert_eq!(policies[0].vm_id, vm.id);
     }
 
     /// Starts `vm` and returns the root drive its Firecracker was given.

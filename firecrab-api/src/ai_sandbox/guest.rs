@@ -10,9 +10,7 @@ use firecrab_api_types::{
 };
 use std::{
     io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 use tokio::{
@@ -118,78 +116,7 @@ pub(crate) fn code_transport(
         &state.vms_dir_for(&vm.storage_root),
         vm.id,
     ));
-    let executable = std::fs::metadata("/usr/bin/ssh")?;
-    let private = std::fs::symlink_metadata(&keys.operator_private)?;
-    if !executable.is_file()
-        || executable.permissions().mode() & 0o111 == 0
-        || !private.is_file()
-        || private.permissions().mode() & 0o077 != 0
-    {
-        return Err(io::Error::other(
-            "Sandbox requires /usr/bin/ssh and a private owner-only VM operator key",
-        ));
-    }
-    let key = std::fs::read_to_string(&keys.host_public)?;
-    let fields: Vec<_> = key.split_whitespace().take(2).collect();
-    if fields.len() != 2
-        || fields[0] != "ssh-ed25519"
-        || !fields[1]
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
-    {
-        return Err(io::Error::other("Expected VM host key is invalid"));
-    }
-    let known = attempt.join("known_hosts");
-    std::fs::write(
-        &known,
-        format!("{} {} {}\n", lease.ipv4, fields[0], fields[1]),
-    )?;
-    std::fs::set_permissions(&known, std::fs::Permissions::from_mode(0o600))?;
-    let mut cmd = Command::new("/usr/bin/ssh");
-    cmd.env_clear().env("PATH", "/usr/bin:/bin");
-    if remote.is_none() {
-        cmd.args(["-W", "127.0.0.1:17777"]);
-    }
-    cmd.args([
-        "-F",
-        "/dev/null",
-        "-T",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "ClearAllForwardings=yes",
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "GlobalKnownHostsFile=/dev/null",
-        "-o",
-        "ForwardAgent=no",
-        "-o",
-        "ConnectTimeout=5",
-        "-o",
-        "ServerAliveInterval=5",
-        "-o",
-        "ServerAliveCountMax=2",
-        "-o",
-        "LogLevel=ERROR",
-    ])
-    .arg("-o")
-    .arg(format!("UserKnownHostsFile={}", known.display()))
-    .arg("-i")
-    .arg(&keys.operator_private)
-    .arg(format!("root@{}", lease.ipv4));
-    if let Some(remote) = remote {
-        cmd.arg(remote);
-    }
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    Ok(cmd)
+    crate::guest_ssh::root_command(&keys, lease.ipv4, attempt, remote)
 }
 
 async fn read_limited(mut reader: impl AsyncRead + Unpin, limit: usize) -> io::Result<Vec<u8>> {

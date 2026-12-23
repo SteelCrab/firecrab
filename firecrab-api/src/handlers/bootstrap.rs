@@ -973,6 +973,7 @@ mod tests {
                 exited: exited_rx,
                 console: console.clone(),
                 control: crate::vm_shim::client::ShimControl::for_test().0,
+                exit: watch::channel(None).1,
             },
         );
         console

@@ -674,3 +674,38 @@ async fn guest_http_refuses_missing_channels_and_invalid_process_identity_withou
     );
     assert_eq!(state.vms.lock().unwrap().get(&record.id), Some(&record));
 }
+
+/// The first stop's exit monitor needs the VM's lock, so a second stop must
+/// not hold it while it waits for the Workspace's admission.
+#[tokio::test]
+async fn a_second_stop_of_a_workspace_does_not_wait_for_its_admission() {
+    let (_dir, state, project, environment) = fixture().await;
+    let mut spec = environment.spec;
+    spec.roles[0].execution_mode = SandboxExecutionMode::PersistentWorkspace;
+    let retained = crate::ai_sandbox::environment::reservation(
+        Uuid::new_v4(),
+        project,
+        Default::default(),
+        spec,
+    )
+    .unwrap();
+    state.store.reserve_sandbox_environment(&retained).unwrap();
+    let id = retained.roles[0].vm_id;
+    let mut vm = crate::handlers::vms::test_support::record("stopping", id);
+    vm.state = firecrab_api_types::VmState::Stopping;
+    state.vms.lock().unwrap().insert(id, vm);
+    let _admission = state.sandbox.admission.lock().await;
+
+    let refused = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::handlers::vms::stop_vm(
+            axum::extract::State(state.clone()),
+            axum::Extension(crate::server::RequestId(Uuid::new_v4())),
+            axum::extract::Path(id.to_string()),
+        ),
+    )
+    .await
+    .expect("the second stop is refused at once");
+
+    assert_eq!(refused.unwrap_err().code(), "invalid_state");
+}

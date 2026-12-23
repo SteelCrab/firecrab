@@ -14,6 +14,7 @@ mod extract;
 mod firecracker;
 mod guest_agent;
 mod guest_console;
+mod guest_shutdown;
 mod guest_ssh;
 mod handlers;
 mod host_platform;

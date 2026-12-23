@@ -46,6 +46,37 @@ pub struct RuntimeConfig {
     pub network_ready_timeout: Duration,
     /// How each VM's shim is started.
     pub shim: ShimLauncher,
+    /// How a guest is asked to shut itself down before its VMM is stopped.
+    pub guest_shutdown: GuestShutdown,
+}
+
+/// How `vm stop` asks a guest to shut itself down, and how long it waits.
+#[derive(Debug, Clone, Copy)]
+pub enum GuestShutdown {
+    /// Runs the guest's shutdown script over SSH.
+    Ssh { budget: Duration },
+    /// Never asks: every stop is a forced one.
+    #[cfg(test)]
+    Disabled,
+    /// Writes `token` to the console of a fake guest.
+    #[cfg(test)]
+    Console {
+        token: &'static [u8],
+        budget: Duration,
+    },
+}
+
+impl GuestShutdown {
+    /// The longest a stop waits for the guest before it uses force.
+    pub(crate) fn budget(&self) -> Duration {
+        match self {
+            Self::Ssh { budget } => *budget,
+            #[cfg(test)]
+            Self::Disabled => Duration::ZERO,
+            #[cfg(test)]
+            Self::Console { budget, .. } => *budget,
+        }
+    }
 }
 
 impl RuntimeConfig {
@@ -68,6 +99,10 @@ impl RuntimeConfig {
             // why overshooting costs nothing in the ordinary failure case.
             network_ready_timeout: Duration::from_secs(180),
             shim: default_shim_launcher(network),
+            // Real guests need 4-8 s from the request to the end of the VMM.
+            guest_shutdown: GuestShutdown::Ssh {
+                budget: Duration::from_secs(15),
+            },
         }
     }
 }
@@ -371,6 +406,7 @@ impl AppState {
             stop_grace: self.runtime.stop_grace,
             network_ready_timeout: self.runtime.network_ready_timeout,
             shim: self.runtime.shim.clone(),
+            guest_shutdown: self.runtime.guest_shutdown,
         };
         self.storage = Arc::new(storage);
         self.runtime = Arc::new(runtime);

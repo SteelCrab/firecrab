@@ -161,7 +161,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
     // stay open far longer than `enforce_limits`' request timeout allows,
     // and a request body limit means nothing for an upgraded connection.
     // Everything else keeps the full REST stack (CORS, body limit,
-    // timeout/concurrency), except setup, recovery and inspection below; every sub-router
+    // timeout/concurrency), except setup, recovery, VM stop and inspection below; every sub-router
     // still gets origin enforcement and request-id tagging, applied after
     // the merge below.
     //
@@ -180,7 +180,6 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
                 .delete(handlers::vms::delete_vm),
         )
         .route("/api/vms/{id}/start", post(handlers::vms::start_vm_request))
-        .route("/api/vms/{id}/stop", post(handlers::vms::stop_vm))
         .route(
             "/api/vms/{id}/pause",
             post(handlers::vm_execution::pause_vm),
@@ -761,6 +760,26 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             enforce_limits,
         ));
 
+    // A guest gets time to shut itself down, so a stop outlasts the short
+    // deadline, and so does a controller's order to stop one. Both keep every
+    // other protection of their neighbours.
+    let vm_stop = Router::new()
+        .route("/api/vms/{id}/stop", post(handlers::vms::stop_vm))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::pool::guard::reject_pool_owned,
+        ))
+        .merge(crate::cluster::handlers::placement_router())
+        .layer(cors.clone())
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
+        .layer(middleware::from_fn_with_state(
+            RequestLimits {
+                permits: Arc::clone(&limits.permits),
+                timeout: Some(Duration::from_secs(60)),
+            },
+            enforce_limits,
+        ));
+
     // Transfer previews may need multiple provider reads. Keep the normal
     // REST protections and bound all Secrets operations to one minute.
     let secrets = Router::new()
@@ -1039,6 +1058,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         .merge(cluster)
         .merge(sandbox)
         .merge(recovery)
+        .merge(vm_stop)
         .merge(inspection)
         .merge(secrets)
         .merge(console)
@@ -1356,6 +1376,106 @@ mod tests {
         assert!(body.contains("500"), "{body}");
         assert_eq!(get(&app, "/api/vms").await.0, StatusCode::OK);
         registry_task.abort();
+    }
+
+    #[tokio::test]
+    async fn the_stop_route_outlives_the_normal_request_deadline() {
+        use crate::firecracker::test_support::{SERVE_LOOP, fake_firecracker, short_tempdir};
+        use crate::handlers::vms::{self, test_support};
+        use tower::ServiceExt;
+
+        let directory = short_tempdir();
+        let binary = fake_firecracker(directory.path(), SERVE_LOOP);
+        let state = test_support::test_state_with_binary(directory.path(), binary).await;
+        let state = test_support::asking_guests(state, Duration::from_millis(500));
+        let vm = test_support::record("slow-stop", Uuid::new_v4());
+        test_support::seed_vm(&state, &vm);
+        let _started = vms::start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            axum::extract::Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        let mut config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
+        config.request_timeout = Duration::from_millis(100);
+
+        let response = build_router(state, &config)
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/vms/{}/stop", vm.id))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+    }
+
+    /// A controller's stop waits for the guest, like the stop route.
+    #[tokio::test]
+    async fn a_worker_placement_outlives_the_normal_request_deadline() {
+        use axum::http::StatusCode;
+        use tower::ServiceExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
+        config.request_timeout = Duration::from_millis(100);
+        let app = build_router(test_state(directory.path()).await, &config);
+        let path = format!("/api/cluster/worker/placements/{}", Uuid::new_v4());
+        // The handler starts after the whole body arrived.
+        let slow_body = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            Ok::<_, std::io::Error>("{}")
+        });
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::put(&path)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from_stream(slow_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // The read of the same path is still served, and refuses strangers.
+        assert_eq!(get(&app, &path).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn the_stop_route_still_refuses_pool_members() {
+        use crate::handlers::vms::test_support;
+        use tower::ServiceExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state = test_support::test_state(directory.path()).await;
+        let mut vm = test_support::record("pooled", Uuid::new_v4());
+        vm.purpose = crate::model::VmPurpose::Pool;
+        vm.state = firecrab_api_types::VmState::Running;
+        test_support::seed_vm(&state, &vm);
+        let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
+
+        let response = build_router(state, &config)
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/vms/{}/stop", vm.id))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("pool_owned"));
     }
 
     #[tokio::test]

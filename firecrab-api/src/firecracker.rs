@@ -514,6 +514,26 @@ pub struct VmProcess {
     pub console: Arc<ConsoleBroker>,
     /// Stop/kill requests for this VM's shim.
     pub control: ShimControl,
+    /// How the VM ended, known before `exited` turns `true`.
+    pub(crate) exit: watch::Receiver<Option<VmExit>>,
+}
+
+impl VmProcess {
+    /// Whether Firecracker ended with status 0 and nobody outside the guest
+    /// asked for it. `false` while the VM still runs.
+    pub(crate) fn ended_by_itself(&self) -> bool {
+        self.exit
+            .borrow()
+            .is_some_and(|exit| exit.clean() && !exit.requested())
+    }
+
+    /// Whether the VM ends within `limit` without being asked to.
+    pub(crate) async fn ends_within(&self, limit: Duration) -> bool {
+        let mut exited = self.exited.clone();
+        tokio::time::timeout(limit, exited.wait_for(|done| *done))
+            .await
+            .is_ok_and(|done| done.is_ok())
+    }
 }
 
 /// Sends `SIGKILL` to `pid`. The last resort when a VM's shim does not
@@ -588,6 +608,7 @@ pub fn register_and_watch(state: &AppState, id: Uuid, mut process: FirecrackerPr
                 exited: exited_rx,
                 console: Arc::clone(&process.console),
                 control: process.control.clone(),
+                exit: process.exit.clone(),
             },
         );
 
@@ -970,6 +991,26 @@ while True:
     conn.close()
 "#;
 
+    /// The console line that asks a [`serve_until_token`] fake to stop.
+    pub const STOP_TOKEN: &[u8] = b"firecrab-test-stop\n";
+
+    /// [`SERVE_LOOP`] of a guest that shuts itself down `delay` after the
+    /// console shows [`STOP_TOKEN`].
+    pub fn serve_until_token(delay: std::time::Duration) -> String {
+        format!(
+            r#"
+import threading
+def _stop_on_token():
+    for line in sys.stdin:
+        if line.strip() == "firecrab-test-stop":
+            time.sleep({})
+            os._exit(0)
+threading.Thread(target=_stop_on_token, daemon=True).start()
+{SERVE_LOOP}"#,
+            delay.as_secs_f64()
+        )
+    }
+
     /// Serves the readiness probe once, then exits like a guest poweroff.
     pub const SERVE_ONCE_THEN_EXIT: &str = r#"
 print("FIRECRAB_NETWORK_READY 172.30.0.5", flush=True)
@@ -1097,6 +1138,7 @@ mod tests {
             stop_grace: Duration::from_secs(5),
             network_ready_timeout: Duration::from_secs(5),
             shim: ShimLauncher::InProcess,
+            guest_shutdown: crate::state::GuestShutdown::Disabled,
         }
     }
 

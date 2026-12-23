@@ -4,7 +4,8 @@
 //! | Record     | Evidence                          | Outcome                         |
 //! |------------|-----------------------------------|---------------------------------|
 //! | `running`  | shim answers                      | re-adopted                      |
-//! | `stopping` | shim answers                      | re-adopted, stop finished       |
+//! | `stopping` | shim answers                      | re-adopted, guest asked again,  |
+//! |            |                                   | stop finished                   |
 //! | `starting` | shim answers                      | killed, `error`                 |
 //! | any        | shim it cannot attach to          | unit stopped, `stopped`         |
 //! |            | ... and the unit stop fails       | `error`, network kept           |
@@ -19,13 +20,13 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use firecrab_api_types::{VmReconciliation, VmReconciliationOutcome};
 use uuid::Uuid;
 
 use crate::artifacts::{HostRuntimePaths, VmArtifactPaths};
-use crate::firecracker::{self, FirecrackerProcess};
+use crate::firecracker::{self, FirecrackerProcess, VmProcess};
 use crate::model::{VmRecord, VmState};
 use crate::state::AppState;
 use crate::vm_shim::client::{self, SessionEvent, ShimConnectError, ShimSession};
@@ -221,9 +222,9 @@ pub(crate) async fn reconcile(state: &AppState) -> ReconcileReport {
     }
     for (vm, process) in adopted {
         firecracker::register_and_watch(state, vm.id, process);
-        // The stop the previous run accepted is finished now, escalating like
-        // the stop API; the exit monitor records `stopped` for an exit while
-        // `stopping`.
+        // The stop the previous run accepted is finished now, like the stop
+        // API does it but without holding up the API's start; the exit monitor
+        // records `stopped` for an exit while `stopping`.
         if vm.state == VmState::Stopping {
             let registered = state
                 .processes
@@ -232,8 +233,7 @@ pub(crate) async fn reconcile(state: &AppState) -> ReconcileReport {
                 .get(&vm.id)
                 .cloned();
             if let Some(process) = registered {
-                let grace = state.runtime.stop_grace;
-                tokio::spawn(firecracker::stop_registered(vm.id, process, grace));
+                tokio::spawn(finish_adopted_stop(state.clone(), vm, process));
             }
         }
     }
@@ -263,6 +263,26 @@ pub(crate) async fn reconcile(state: &AppState) -> ReconcileReport {
         "startup reconciliation finished"
     );
     report
+}
+
+/// Finishes a stop that the previous run accepted. Nobody knows how far it
+/// got, so the guest is asked (again): it may not have heard of the stop yet,
+/// and being asked twice does it no harm.
+async fn finish_adopted_stop(state: AppState, vm: VmRecord, process: VmProcess) {
+    if crate::handlers::vms::keeps_its_files(&vm) {
+        let budget = state.runtime.guest_shutdown.budget();
+        let started = Instant::now();
+        // A guest that is already shutting down refuses the connection, and
+        // still gets the rest of the time.
+        if crate::guest_shutdown::request(&state, &vm, &process, budget).await
+            || process
+                .ends_within(budget.saturating_sub(started.elapsed()))
+                .await
+        {
+            return;
+        }
+    }
+    firecracker::stop_registered(vm.id, process, state.runtime.stop_grace).await;
 }
 
 #[derive(Default)]
@@ -503,10 +523,14 @@ mod tests {
 
     use super::*;
     use crate::artifacts::{HostRuntimePaths, VmArtifactPaths};
-    use crate::firecracker::test_support::{SERVE_LOOP, fake_firecracker, short_tempdir};
-    use crate::handlers::vms::test_support::{record, seed_vm, test_state_with_binary};
+    use crate::firecracker::test_support::{
+        SERVE_LOOP, fake_firecracker, serve_until_token, short_tempdir,
+    };
+    use crate::handlers::vms::test_support::{
+        asking_guests, record, seed_vm, test_state_with_binary, with_guest_shutdown,
+    };
     use crate::model::VmState;
-    use crate::state::AppState;
+    use crate::state::{AppState, GuestShutdown};
     use crate::vm_shim::server::{ShimConfig, serve};
 
     const HONOR_SIGTERM: &str = "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n";
@@ -829,6 +853,89 @@ mod tests {
         reconcile(&host.state).await;
 
         wait_for(&host, id, VmState::Stopped).await;
+    }
+
+    #[tokio::test]
+    async fn a_guest_that_is_already_shutting_down_is_left_to_finish() {
+        // Ignores SIGTERM and powers off 0.5 s after the test says so.
+        let mut host = host_running(
+            &format!(
+                r#"
+import threading
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+def _power_off():
+    while not os.path.exists(sock_path + ".off"):
+        time.sleep(0.01)
+    time.sleep(0.5)
+    os._exit(0)
+threading.Thread(target=_power_off, daemon=True).start()
+{SERVE_LOOP}"#
+            ),
+            None,
+        )
+        .await;
+        // This VM has no SSH key, so the request fails at once: a guest that
+        // is shutting down no longer takes a connection either.
+        host.state = with_guest_shutdown(
+            host.state,
+            GuestShutdown::Ssh {
+                budget: Duration::from_secs(4),
+            },
+        );
+        let (id, runtime) = seed_active(&host, "powering-off", VmState::Stopping);
+        surviving_shim(&host, id, &runtime).await;
+
+        let started = std::time::Instant::now();
+        let report = reconcile(&host.state).await;
+        let reconcile_elapsed = started.elapsed();
+
+        assert_eq!(report.adopted, vec![id]);
+        assert!(
+            reconcile_elapsed < Duration::from_millis(1500),
+            "the wait must not hold up the API's start: {reconcile_elapsed:?}"
+        );
+        fs::write(format!("{}.off", runtime.api_socket.display()), "").unwrap();
+        wait_for(&host, id, VmState::Stopped).await;
+        let exit_json = fs::read_to_string(&runtime.exit_status).unwrap();
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "{exit_json}"
+        );
+    }
+
+    /// The previous API may have ended before it asked the guest.
+    #[tokio::test]
+    async fn a_guest_whose_stop_was_cut_short_is_asked_again() {
+        let mut host = host_running(&serve_until_token(Duration::ZERO), None).await;
+        host.state = asking_guests(host.state, Duration::from_secs(4));
+        let (id, runtime) = seed_active(&host, "not-asked-yet", VmState::Stopping);
+        surviving_shim(&host, id, &runtime).await;
+
+        reconcile(&host.state).await;
+
+        wait_for(&host, id, VmState::Stopped).await;
+        let exit_json = fs::read_to_string(&runtime.exit_status).unwrap();
+        assert!(
+            exit_json.contains("\"stop_requested\":false"),
+            "{exit_json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pool_vm_whose_stop_was_cut_short_is_stopped_at_once() {
+        let mut host = host_running(SERVE_LOOP, None).await;
+        host.state = asking_guests(host.state, Duration::from_secs(8));
+        let (id, runtime) = seed_active(&host, "pooled", VmState::Stopping);
+        host.state.vms.lock().unwrap().get_mut(&id).unwrap().purpose =
+            crate::model::VmPurpose::Pool;
+        surviving_shim(&host, id, &runtime).await;
+
+        let started = std::time::Instant::now();
+        reconcile(&host.state).await;
+        wait_for(&host, id, VmState::Stopped).await;
+
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
     }
 
     #[tokio::test]
