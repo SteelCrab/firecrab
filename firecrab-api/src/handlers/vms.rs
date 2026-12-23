@@ -11,8 +11,8 @@ use axum::http::header::{
 };
 use axum::response::IntoResponse;
 use firecrab_api_types::{
-    SshHostKeyCheckResponse, SshHostKeyResponse, VmLogResponse, VmPurpose, VmResponse,
-    VmShutdownVerdict, VmStopOutcome,
+    SshHostKeyCheckResponse, SshHostKeyResponse, VmLogResponse, VmNetworkWarning, VmPurpose,
+    VmResponse, VmShutdownVerdict, VmStopOutcome,
 };
 use firecrab_helper_protocol::network::{
     DhcpLeaseEntry, Ipv6AddressMode, MicroNetworkSpec, VmPolicySpec,
@@ -1339,8 +1339,8 @@ async fn finish_start(
     request_id: RequestId,
 ) -> Result<Json<VmResponse>, AppError> {
     let started = std::time::Instant::now();
-    let process = match run_start(state, &claimed).await {
-        Ok(process) => process,
+    let StartedVm { process, readiness } = match run_start(state, &claimed).await {
+        Ok(started) => started,
         Err(reason) => {
             tracing::error!(request_id = %request_id.0, vm_id = %id, reason, "vm start failed");
             return Err(fail_start_with(state, id, request_id.0, Some(reason)).await);
@@ -1352,6 +1352,18 @@ async fn finish_start(
     firecracker::register_and_watch(state, id, process);
 
     finish_startup_timeline(state, id, StartupStepOutcome::Succeeded, None);
+
+    // Before `running`, so that nobody sees that state without the warning.
+    if readiness == NetworkReadiness::Offline {
+        tracing::warn!(vm_id = %id, "guest cannot resolve names, running without internet");
+        state
+            .vm_notices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(id)
+            .or_default()
+            .network_warning = Some(VmNetworkWarning::DnsUnreachable);
+    }
 
     match transition_if(state, id, VmState::Starting, VmState::Running) {
         Some(running) => {
@@ -1859,7 +1871,21 @@ pub(super) async fn persist_update(
         })
 }
 
-async fn run_start(state: &AppState, vm: &VmRecord) -> Result<FirecrackerProcess, String> {
+/// What the guest reported about its network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NetworkReadiness {
+    Online,
+    /// It has an address but cannot resolve names.
+    Offline,
+}
+
+/// A guest that has booted and may run.
+struct StartedVm {
+    process: FirecrackerProcess,
+    readiness: NetworkReadiness,
+}
+
+async fn run_start(state: &AppState, vm: &VmRecord) -> Result<StartedVm, String> {
     let guest_env = crate::service_runtime::secrets::guest_env(state, vm).await?;
     let store = state.store.clone();
     let record = vm.clone();
@@ -1929,7 +1955,7 @@ async fn finish_run_start(
     network: &VmNetwork,
     mut guest_env: BTreeMap<String, String>,
     user_vm: bool,
-) -> Result<FirecrackerProcess, String> {
+) -> Result<StartedVm, String> {
     // Capture transport-derived values before the template Arc is moved into
     // the blocking disk/configuration task below. `runtime_boot_args` also
     // repairs legacy registrations (Ubuntu's `pci=off`, Rocky's missing
@@ -2077,14 +2103,21 @@ async fn finish_run_start(
         }
         crate::guest_ssh::install_on_guest(&rootfs, &paths)
             .map_err(|error| format!("guest SSH install failed: {error}"))?;
-        if let Some(ref program) = guest_fastfetch {
-            rootfs::install_guest_fastfetch(&rootfs, program.path());
-        }
         let shell_scripts = store_for_shells
             .list_vm_shell_scripts(record.id)
             .map_err(|error| format!("shell pin load failed: {error}"))?;
         crate::shells::install(&rootfs, &shell_scripts)
             .map_err(|error| format!("shell inject failed: {error}"))?;
+        // The optional files come last, the least important one at the end, so
+        // that they never take the space the required files need.
+        rootfs::install_guest_shutdown(&rootfs);
+        let offline_ok =
+            user_vm && dns_mode == firecrab_api_types::MicroNetworkDnsMode::LegacyForward;
+        let applied = rootfs::apply_offline_policy(&rootfs, offline_ok);
+        rootfs::warn_and_continue(&rootfs, rootfs::OFFLINE_OK_PATH, applied);
+        if let Some(ref program) = guest_fastfetch {
+            rootfs::install_guest_fastfetch(&rootfs, program.path());
+        }
 
         set_startup_step(
             &state_for_blocking,
@@ -2123,12 +2156,12 @@ async fn finish_run_start(
         config
             .write(&runtime)
             .map_err(|error| format!("config generation failed: {error}"))?;
-        Ok((generation, runtime_id, previous_shutdown))
+        Ok((generation, runtime_id, previous_shutdown, offline_ok))
     })
     .await
     .map_err(|error| format!("start preparation task failed: {error}"))??;
 
-    let (generation, runtime_id, previous_shutdown) = prep;
+    let (generation, runtime_id, previous_shutdown, offline_ok) = prep;
     state
         .vm_notices
         .lock()
@@ -2196,17 +2229,23 @@ async fn finish_run_start(
     // The guest scripts bring their own interface up manually instead
     // (`handlers::bootstrap`'s pushed script); this only skips the host's
     // passive wait, not networking itself.
-    if !is_microboot
-        && let Err(error) =
-            wait_for_network_ready(process.console(), state.runtime.network_ready_timeout).await
-    {
-        // Not registered with register_and_watch yet: kill it and wait, so
-        // the failed start leaves no guest behind.
-        process.abort(state.runtime.stop_grace).await;
-        return Err(format!("network readiness check failed: {error}"));
-    }
-
-    Ok(process)
+    let outcome = if is_microboot {
+        Ok(NetworkReadiness::Online)
+    } else {
+        wait_for_network_ready(process.console(), state.runtime.network_ready_timeout).await
+    };
+    let error = match outcome {
+        // The guest can print this without permission. Only the host decides.
+        Ok(NetworkReadiness::Offline) if !offline_ok => {
+            "guest reported network failure: dns-unreachable".to_owned()
+        }
+        Ok(readiness) => return Ok(StartedVm { process, readiness }),
+        Err(error) => error,
+    };
+    // Not registered with register_and_watch yet: kill it and wait, so
+    // the failed start leaves no guest behind.
+    process.abort(state.runtime.stop_grace).await;
+    Err(format!("network readiness check failed: {error}"))
 }
 
 /// Bytes of console output re-scanned for the network-readiness sentinel
@@ -2220,11 +2259,12 @@ const NETWORK_SENTINEL_SCAN_CAP: usize = 4096;
 /// scope). `FIRECRAB_NETWORK_READY` succeeds; `FIRECRAB_NETWORK_FAILED`,
 /// the console closing, or the timeout all fail the start outright — a
 /// silent DNS failure at this stage must not be treated as a successful
-/// boot.
+/// boot. `FIRECRAB_NETWORK_OFFLINE` says so aloud, and the caller decides
+/// whether this VM may run that way.
 async fn wait_for_network_ready(
     console: &crate::console::ConsoleBroker,
     timeout: std::time::Duration,
-) -> Result<(), String> {
+) -> Result<NetworkReadiness, String> {
     let (backlog, mut receiver) = console.subscribe();
     let mut buffer = backlog;
     if let Some(outcome) = find_network_sentinel(&buffer) {
@@ -2279,7 +2319,9 @@ async fn wait_for_network_ready(
     }
 }
 
-fn network_timeout_result(console: &crate::console::ConsoleBroker) -> Result<(), String> {
+fn network_timeout_result(
+    console: &crate::console::ConsoleBroker,
+) -> Result<NetworkReadiness, String> {
     let (backlog, _receiver) = console.subscribe();
     find_network_sentinel(&backlog)
         .unwrap_or_else(|| Err("timed out waiting for network readiness".to_owned()))
@@ -2288,7 +2330,7 @@ fn network_timeout_result(console: &crate::console::ConsoleBroker) -> Result<(),
 /// Scans already-received console bytes for the sentinel line, re-run
 /// against the whole rolling buffer (not just the newest chunk) since the
 /// line can straddle two separate console reads.
-fn find_network_sentinel(buffer: &[u8]) -> Option<Result<(), String>> {
+fn find_network_sentinel(buffer: &[u8]) -> Option<Result<NetworkReadiness, String>> {
     let text = String::from_utf8_lossy(buffer);
     // Kernel printk can interrupt a userspace serial write in the middle of
     // the token. Remove complete timestamped kernel messages before scanning.
@@ -2311,7 +2353,10 @@ fn find_network_sentinel(buffer: &[u8]) -> Option<Result<(), String>> {
         .collect();
     for line in text.lines() {
         if line.contains("FIRECRAB_NETWORK_READY") {
-            return Some(Ok(()));
+            return Some(Ok(NetworkReadiness::Online));
+        }
+        if line.contains("FIRECRAB_NETWORK_OFFLINE") {
+            return Some(Ok(NetworkReadiness::Offline));
         }
         if let Some((_, reason)) = line.split_once("FIRECRAB_NETWORK_FAILED") {
             return Some(Err(format!("guest reported network failure:{reason}")));
@@ -5207,6 +5252,265 @@ while True:
         assert_eq!(db_state(&state, vm.id), Some(VmState::Error));
     }
 
+    /// A guest that boots and serves, and whose name check failed.
+    fn offline_guest() -> String {
+        SERVE_LOOP.replace(
+            "FIRECRAB_NETWORK_READY 172.30.0.5",
+            "FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable",
+        )
+    }
+
+    /// The disk `id` was last started with.
+    fn latest_disk(state: &AppState, id: Uuid) -> PathBuf {
+        let generation = state.vms.lock().unwrap()[&id].disk_generation.unwrap();
+        crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, id).rootfs(generation)
+    }
+
+    #[tokio::test]
+    async fn a_user_vm_without_dns_runs_with_a_warning() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("offline", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.state, VmState::Running);
+        assert_eq!(
+            started.network_warning,
+            Some(VmNetworkWarning::DnsUnreachable)
+        );
+        assert!(rootfs::guest_path_exists(
+            &latest_disk(&state, vm.id),
+            rootfs::OFFLINE_OK_PATH
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_user_vm_with_dns_has_no_warning() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("online", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.state, VmState::Running);
+        assert_eq!(started.network_warning, None);
+    }
+
+    /// Starts `vm`, whose guest claims a permission it does not have.
+    async fn assert_offline_is_refused(state: &AppState, vm: &VmRecord) {
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(state.processes.lock().unwrap().is_empty());
+        let detail = state.vms.lock().unwrap()[&vm.id]
+            .startup_timeline
+            .last()
+            .unwrap()
+            .detail
+            .clone()
+            .unwrap();
+        assert!(detail.contains("dns-unreachable"), "{detail}");
+        assert!(!rootfs::guest_path_exists(
+            &latest_disk(state, vm.id),
+            rootfs::OFFLINE_OK_PATH
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_service_vm_reporting_offline_fails() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("offline-replica", Uuid::new_v4());
+        seed_vm(&state, &vm);
+        state
+            .store
+            .link_database_service_vm(vm.id, Uuid::new_v4())
+            .unwrap();
+
+        assert_offline_is_refused(&state, &vm).await;
+
+        assert_eq!(db_state(&state, vm.id), Some(VmState::Error));
+    }
+
+    #[tokio::test]
+    async fn a_private_network_vm_reporting_offline_fails() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, &offline_guest())).await;
+        let vm = record("offline-private", Uuid::new_v4());
+        // Before `seed_vm`, which adds this network with public DNS otherwise.
+        let network: firecrab_api_types::MicroNetworkResponse =
+            serde_json::from_value(serde_json::json!({
+                "id": vm.micro_network_id, "name": "private", "subnetCidr": "172.30.0.0/24",
+                "gateway": "172.30.0.1", "internetEnabled": false, "dnsMode": "private_only"
+            }))
+            .unwrap();
+        state.store.insert_micro_network(&network).unwrap();
+        seed_vm(&state, &vm);
+
+        assert_offline_is_refused(&state, &vm).await;
+
+        assert_eq!(db_state(&state, vm.id), Some(VmState::Error));
+    }
+
+    /// A stopped VM that an earlier version started, and its disk with
+    /// `free_blocks` blocks of 1024 bytes left. `oci` gives it the toolbox and
+    /// a short `rc.boot`. The caller still has to seed the record.
+    fn vm_with_little_space(state: &AppState, oci: bool, free_blocks: u32) -> (VmRecord, PathBuf) {
+        let mut vm = record("full", Uuid::new_v4());
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        vm.state = VmState::Stopped;
+        let paths = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id);
+        paths.ensure_directories().unwrap();
+        let rootfs = paths.rootfs(generation);
+        rootfs::test_support::real_rootfs_with_guest_dirs(&rootfs);
+        let write = |path: &str, content: &str| {
+            rootfs::write_into_image(
+                &rootfs,
+                path,
+                content.as_bytes(),
+                rootfs::GuestMode::Executable,
+            )
+            .unwrap();
+        };
+        for dir in ["/etc/firecrab", "/etc/firecrab/services.d"] {
+            rootfs::run_debugfs(&rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+        write("/etc/firecrab/services.d/app", "#!/bin/sh\nexec /app\n");
+        if oci {
+            write(crate::oci::provision::GUEST_TOOLBOX, "busybox");
+            write(crate::oci::provision::INIT_SYSTEM_PATH, "busybox\n");
+        }
+        // The files a start requires are there, and the ones that the earlier
+        // version did not know are not. The shutdown scripts are removed too, in
+        // case `specialize_guest` ever installs them again.
+        rootfs::specialize_guest(&rootfs, vm.id, &vm.env).unwrap();
+        crate::guest_ssh::install_on_guest(&rootfs, &paths).unwrap();
+        for command in [
+            "rm /etc/firecrab/shutdown",
+            "rm /etc/firecrab/rc.shutdown",
+            "rm /etc/firecrab/ssh/authorized_keys",
+            "rmdir /etc/firecrab/ssh",
+        ] {
+            rootfs::run_debugfs(&rootfs, command).unwrap();
+        }
+        if oci {
+            write("/etc/firecrab/rc.boot", EARLIER_BOOT_SCRIPT);
+        }
+        for block in 0..free_blocks {
+            write(&format!("/etc/spare{block}"), "spare");
+        }
+        rootfs::test_support::fill_the_whole_disk(&rootfs);
+        for block in 0..free_blocks {
+            rootfs::remove_from_image(&rootfs, &format!("/etc/spare{block}"));
+        }
+        (vm, rootfs)
+    }
+
+    const EARLIER_BOOT_SCRIPT: &str = "#!/etc/firecrab/busybox sh\n# earlier boot script\n";
+
+    async fn assert_starts(state: &AppState, vm: &VmRecord) {
+        let started = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await;
+        let timeline = state.vms.lock().unwrap()[&vm.id].startup_timeline.clone();
+        let Json(started) = started.unwrap_or_else(|_| panic!("{timeline:?}"));
+        assert_eq!(started.state, VmState::Running);
+    }
+
+    /// Its owner has to get in to delete files.
+    #[tokio::test]
+    async fn a_user_vm_with_a_full_guest_disk_still_starts() {
+        for free_blocks in [0, 1, 2] {
+            let directory = short_tempdir();
+            let root = directory.path();
+            let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+            let (vm, rootfs) = vm_with_little_space(&state, false, free_blocks);
+            seed_vm(&state, &vm);
+
+            assert_starts(&state, &vm).await;
+
+            // Otherwise there was room for everything, and this proves nothing.
+            assert_eq!(rootfs::test_support::free_blocks(&rootfs), 0);
+        }
+    }
+
+    /// Every start rewrites `rc.boot` on such a disk, and the new one is longer.
+    #[tokio::test]
+    async fn an_oci_vm_with_a_full_guest_disk_starts_with_a_whole_boot_script() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let (vm, rootfs) = vm_with_little_space(&state, true, 0);
+        seed_vm(&state, &vm);
+
+        assert_starts(&state, &vm).await;
+
+        let boot = rootfs::test_support::debugfs_cat(&rootfs, "/etc/firecrab/rc.boot");
+        assert!(
+            boot == EARLIER_BOOT_SCRIPT || boot == crate::oci::provision::boot_script(),
+            "{boot}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_shutdown_scripts_never_take_the_space_of_a_larger_environment() {
+        for free_blocks in [4, 5] {
+            let directory = short_tempdir();
+            let root = directory.path();
+            let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+            let (mut vm, _rootfs) = vm_with_little_space(&state, false, free_blocks);
+            vm.env.insert("GROWN".to_owned(), "x".repeat(1100));
+            seed_vm(&state, &vm);
+
+            assert_starts(&state, &vm).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_installs_the_shutdown_scripts() {
+        use crate::oci::provision::{GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER};
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("scripts", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        assert_starts(&state, &vm).await;
+
+        let rootfs = latest_disk(&state, vm.id);
+        for path in [GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER] {
+            assert!(rootfs::guest_path_exists(&rootfs, path), "{path}");
+        }
+    }
+
     #[tokio::test]
     async fn apply_vm_policy_failure_still_removes_policy_and_tap() {
         let directory = short_tempdir();
@@ -6810,7 +7114,7 @@ while True:
     fn find_network_sentinel_recognizes_ready_and_failed_lines() {
         assert_eq!(
             find_network_sentinel(b"boot log\nFIRECRAB_NETWORK_READY 172.30.0.5\nmore\n"),
-            Some(Ok(()))
+            Some(Ok(NetworkReadiness::Online))
         );
         assert_matches!(find_network_sentinel(b"FIRECRAB_NETWORK_FAILED dns unreachable\n"),
             Some(Err(reason)) if reason.contains("dns unreachable"));
@@ -6818,9 +7122,20 @@ while True:
     }
 
     #[test]
+    fn find_network_sentinel_recognizes_offline() {
+        assert_eq!(
+            find_network_sentinel(b"FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\n"),
+            Some(Ok(NetworkReadiness::Offline))
+        );
+    }
+
+    #[test]
     fn network_sentinel_survives_kernel_output_inside_the_token() {
         let interrupted = b"FIRECRAB_NETWORK[    0.783028] busybox (61) used greatest stack depth: 12992 bytes left\r\n_READY 172.28.250.2\r\n";
-        assert_eq!(find_network_sentinel(interrupted), Some(Ok(())));
+        assert_eq!(
+            find_network_sentinel(interrupted),
+            Some(Ok(NetworkReadiness::Online))
+        );
         assert_matches!(
             find_network_sentinel(b"FIRECRAB_NET[    1.000000] boot log\nWORK_FAILED dns-unreachable\n"),
             Some(Err(reason)) if reason.contains("dns-unreachable")
@@ -6840,7 +7155,10 @@ while True:
         let mut buffer = b"boot log FIRECRAB_NETWORK".to_vec();
         assert_eq!(find_network_sentinel(&buffer), None);
         buffer.extend_from_slice(b"_READY 172.30.0.5\n");
-        assert_eq!(find_network_sentinel(&buffer), Some(Ok(())));
+        assert_eq!(
+            find_network_sentinel(&buffer),
+            Some(Ok(NetworkReadiness::Online))
+        );
     }
 
     #[test]
@@ -6876,7 +7194,10 @@ while True:
         }
         console.push_output(b"FIRECRAB_NETWORK_READY 172.30.0.5\n");
 
-        assert_eq!(waiter.await.expect("waiter task panicked"), Ok(()));
+        assert_eq!(
+            waiter.await.expect("waiter task panicked"),
+            Ok(NetworkReadiness::Online)
+        );
     }
 
     #[test]
@@ -6884,7 +7205,10 @@ while True:
         let console = crate::console::ConsoleBroker::new();
         console.push_output(b"FIRECRAB_NETWORK_READY 172.30.0.5\n");
 
-        assert_eq!(network_timeout_result(&console), Ok(()));
+        assert_eq!(
+            network_timeout_result(&console),
+            Ok(NetworkReadiness::Online)
+        );
     }
 
     #[test]

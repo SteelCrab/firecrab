@@ -360,7 +360,6 @@ pub fn specialize_guest(
     // Catalog templates bake a bare autologin getty into the image; hook the
     // session-ended marker (#303) in on every start instead of a repackage.
     patch_template_console(rootfs);
-    install_guest_shutdown(rootfs);
     patch_oci_dhcp_hook(rootfs);
     install_ipv6_sysctl(rootfs);
     install_guest_toolbox_commands(rootfs);
@@ -417,6 +416,21 @@ pub fn apply_dns_posture(
         GuestMode::Public,
     )?;
     Ok(())
+}
+
+/// While this file exists, the guest's readiness check reports missing DNS as
+/// `FIRECRAB_NETWORK_OFFLINE` and lets the boot go on.
+pub(crate) const OFFLINE_OK_PATH: &str = "/etc/firecrab/offline-ok";
+
+/// Allows or forbids this start to go on without working DNS. A permission from
+/// an earlier start never stays. An error leaves the strict rule in place.
+pub fn apply_offline_policy(rootfs: &Path, offline_ok: bool) -> Result<(), RootfsError> {
+    remove_from_image(rootfs, OFFLINE_OK_PATH);
+    if !offline_ok {
+        return Ok(());
+    }
+    ensure_guest_dir(rootfs, "/etc/firecrab")?;
+    write_into_image(rootfs, OFFLINE_OK_PATH, b"1\n", GuestMode::Public)
 }
 
 /// Guest path of the sysctl drop-in [`ipv6_sysctl_conf`] is written to.
@@ -676,7 +690,10 @@ fn refresh_native_serial_console(rootfs: &Path) {
 /// The worker goes first, and the entry never stays without it: the host would
 /// wait for a stop that cannot begin. A guest without the entry gets a `sync`
 /// before it is stopped.
-fn install_guest_shutdown(rootfs: &Path) {
+///
+/// Call it after every write that a start requires: on a nearly full disk the
+/// scripts would take the last blocks.
+pub(crate) fn install_guest_shutdown(rootfs: &Path) {
     use crate::oci::provision::{
         GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER, SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
     };
@@ -933,6 +950,13 @@ if [ -r /etc/firecrab/dns-probe ]; then
   private_dns=1
 fi
 
+attempts=15
+limit=""
+if [ -f /etc/firecrab/offline-ok ]; then
+  attempts=3
+  limit="timeout 2"
+fi
+
 dns_ok() {
   if [ "$private_dns" -eq 1 ]; then
     [ -n "$gw" ] || return 1
@@ -940,23 +964,28 @@ dns_ok() {
       nslookup "$dns_probe" "$gw" >/dev/null 2>&1 && return 0
     fi
   else
-    getent hosts "$dns_probe" >/dev/null 2>&1 && return 0
+    $limit getent hosts "$dns_probe" >/dev/null 2>&1 && return 0
   fi
-  if [ -n "$gw" ] && command -v dig >/dev/null 2>&1; then
+  # An offline start has to be short, and dig asks the same resolver again.
+  if [ -z "$limit" ] && [ -n "$gw" ] && command -v dig >/dev/null 2>&1; then
     ans=$(dig +short +time=2 +tries=1 @"$gw" "$dns_probe" A 2>/dev/null || true)
     [ -n "$ans" ] && return 0
   fi
   return 1
 }
 
-for _ in $(seq 1 15); do
+for attempt in $(seq 1 "$attempts"); do
   if dns_ok; then
     echo "FIRECRAB_NETWORK_READY $ipv4"
     exit 0
   fi
-  sleep 1
+  [ -n "$limit" ] && [ "$attempt" -eq "$attempts" ] || sleep 1
 done
-echo "FIRECRAB_NETWORK_FAILED dns-unreachable"
+if [ -n "$limit" ]; then
+  echo "FIRECRAB_NETWORK_OFFLINE $ipv4 dns-unreachable"
+else
+  echo "FIRECRAB_NETWORK_FAILED dns-unreachable"
+fi
 "#;
 
 /// Alpine OpenRC network-ready probe body (kick injected separately).
@@ -971,10 +1000,27 @@ const NETWORK_READY_OPENRC_PROBE: &str = r#"
 	if [ -r /etc/firecrab/dns-probe ]; then
 		dns_probe=$(cat /etc/firecrab/dns-probe)
 	fi
+	attempts=1
+	limit=""
+	if [ -f /etc/firecrab/offline-ok ]; then
+		attempts=3
+		limit="timeout 2"
+	fi
+	dns_ok=0
+	while [ -n "$ipv4" ] && [ "$attempts" -gt 0 ]; do
+		if { [ -r /etc/firecrab/dns-probe ] && nslookup "$dns_probe" >/dev/null 2>&1; } || { [ ! -r /etc/firecrab/dns-probe ] && $limit getent hosts "$dns_probe" >/dev/null 2>&1; }; then
+			dns_ok=1
+			break
+		fi
+		attempts=$((attempts - 1))
+		[ "$attempts" -eq 0 ] || sleep 1
+	done
 	if [ -z "$ipv4" ]; then
 		echo "FIRECRAB_NETWORK_FAILED no-ipv4-address" >/dev/console
-	elif { [ -r /etc/firecrab/dns-probe ] && nslookup "$dns_probe" >/dev/null 2>&1; } || { [ ! -r /etc/firecrab/dns-probe ] && getent hosts "$dns_probe" >/dev/null 2>&1; }; then
+	elif [ "$dns_ok" -eq 1 ]; then
 		echo "FIRECRAB_NETWORK_READY $ipv4" >/dev/console
+	elif [ -n "$limit" ]; then
+		echo "FIRECRAB_NETWORK_OFFLINE $ipv4 dns-unreachable" >/dev/console
 	else
 		echo "FIRECRAB_NETWORK_FAILED dns-unreachable" >/dev/console
 	fi
@@ -1911,19 +1957,21 @@ pub(crate) mod test_support {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
+    pub(crate) fn free_blocks(rootfs: &Path) -> u64 {
+        let stats = run_debugfs(rootfs, "show_super_stats -h").unwrap();
+        String::from_utf8_lossy(&stats.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("Free blocks:"))
+            .and_then(|count| count.trim().parse().ok())
+            .expect("debugfs prints the free blocks")
+    }
+
     /// A partly written filler keeps every block debugfs could still get.
     pub(crate) fn fill_the_whole_disk(rootfs: &Path) {
         let filler = rootfs.with_extension("filler");
         fs::write(&filler, vec![1; 16 << 20]).unwrap();
         run_debugfs(rootfs, &format!("write {} /fill", filler.display())).unwrap();
-        let stats = run_debugfs(rootfs, "show_super_stats -h").unwrap();
-        let stats = String::from_utf8_lossy(&stats.stdout).into_owned();
-        assert!(
-            stats
-                .lines()
-                .any(|line| line.split_whitespace().eq(["Free", "blocks:", "0"])),
-            "{stats}"
-        );
+        assert_eq!(free_blocks(rootfs), 0);
     }
 }
 
@@ -2299,6 +2347,109 @@ mod tests {
         assert!(!guest_path_exists(&rootfs, PRIVATE_DNS_PROBE_PATH));
         assert!(network_ready_script().contains("nslookup \"$dns_probe\" \"$gw\""));
         assert!(network_ready_openrc().contains("nslookup \"$dns_probe\""));
+    }
+
+    #[test]
+    fn the_offline_marker_is_removed_unless_this_start_allows_it() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+
+        apply_offline_policy(&rootfs, true).unwrap();
+        assert_eq!(debugfs_cat(&rootfs, OFFLINE_OK_PATH), "1\n");
+        assert!(stat(&rootfs, OFFLINE_OK_PATH).contains("Mode:  0644"));
+
+        apply_offline_policy(&rootfs, false).unwrap();
+        assert!(!guest_path_exists(&rootfs, OFFLINE_OK_PATH));
+    }
+
+    #[test]
+    fn an_offline_marker_that_does_not_fit_leaves_the_strict_rule() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        fill_the_whole_disk(&rootfs);
+
+        assert!(apply_offline_policy(&rootfs, true).is_err());
+
+        assert!(!guest_path_exists(&rootfs, OFFLINE_OK_PATH));
+    }
+
+    /// Runs a readiness probe in a guest that has an address and whose every
+    /// lookup fails. Returns the console and how often it ran `getent`, `dig`
+    /// and `sleep`.
+    fn probe_without_dns(probe: &str, offline_ok: bool) -> (String, [usize; 3]) {
+        let directory = tempdir().unwrap();
+        let root = directory.path();
+        let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        for (name, body) in [
+            (
+                "ip",
+                r#"case "$*" in *route*) echo "default via 172.30.0.1 dev eth0" ;; *) echo "2: eth0 inet 172.30.0.5/24 scope global eth0" ;; esac"#,
+            ),
+            ("getent", r#"echo getent >> "$QA_CALLS"; exit 2"#),
+            ("dig", r#"echo dig >> "$QA_CALLS""#),
+            ("nslookup", "exit 1"),
+            ("timeout", r#"[ "$1" = 2 ] || exit 99; shift; exec "$@""#),
+            ("sleep", r#"echo sleep >> "$QA_CALLS""#),
+        ] {
+            let program = bin.join(name);
+            fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        if offline_ok {
+            fs::write(path("offline-ok"), "1\n").unwrap();
+        }
+        let script = probe
+            .replace(OFFLINE_OK_PATH, &path("offline-ok"))
+            .replace(PRIVATE_DNS_PROBE_PATH, &path("dns-probe"))
+            .replace("/etc/resolv.conf", &path("resolv.conf"))
+            .replace("/dev/console", "/dev/stdout");
+        let output = Command::new("sh")
+            .args(["-c", &format!("set -eu\n{script}\necho continued\n")])
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("QA_CALLS", path("calls"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let calls = fs::read_to_string(path("calls")).unwrap();
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            ["getent", "dig", "sleep"]
+                .map(|name| calls.lines().filter(|call| *call == name).count()),
+        )
+    }
+
+    #[test]
+    fn catalog_probes_report_offline_only_with_the_marker() {
+        for (probe, strict_calls) in [
+            (NETWORK_READY_PROBE, [15, 15, 15]),
+            (NETWORK_READY_OPENRC_PROBE, [1, 0, 0]),
+        ] {
+            assert_eq!(
+                probe_without_dns(probe, true),
+                (
+                    "FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\ncontinued\n".to_owned(),
+                    [3, 0, 2]
+                )
+            );
+            assert_eq!(
+                probe_without_dns(probe, false),
+                (
+                    "FIRECRAB_NETWORK_FAILED dns-unreachable\ncontinued\n".to_owned(),
+                    strict_calls
+                )
+            );
+        }
     }
 
     #[test]
@@ -2684,7 +2835,7 @@ mod tests {
                 None => "#!/bin/sh\n",
             };
 
-            specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+            install_guest_shutdown(&rootfs);
 
             for (path, script) in [
                 (GUEST_SHUTDOWN_ENTRY, SHUTDOWN_ENTRY),

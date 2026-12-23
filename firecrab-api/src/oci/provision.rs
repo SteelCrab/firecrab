@@ -969,44 +969,29 @@ if [ -z "$ipv4" ]; then
   exit 0
 fi
 
-dns_probe=example.com
-if [ -r /etc/firecrab/dns-probe ]; then
-  dns_probe=$($BB cat /etc/firecrab/dns-probe)
-fi
-dns_ok=0
-tries=0
-while [ "$tries" -lt 15 ]; do
-  if $BB nslookup "$dns_probe" >/dev/null 2>&1; then
-    dns_ok=1
-    break
-  fi
-  tries=$((tries + 1))
-  $BB sleep 1
-done
-
-if [ "$dns_ok" -ne 1 ]; then
-  echo "FIRECRAB_NETWORK_FAILED dns-unreachable" >/dev/console
-  exit 0
-fi
-
-echo "FIRECRAB_NETWORK_READY $ipv4" >/dev/console
-
-{prepare_runtime}
-
-# The image carries its application dependencies. Preinstalled SSH must also
-# work on an isolated network, before optional package downloads complete.
+# Preinstalled SSH must work without a name server, so it does not wait for the
+# name check below or for the optional package downloads.
 $BB mkdir -p /run/firecrab
 prestarted_sshd_pid=""
+if [ -x {services}/sshd ] && [ -x /usr/sbin/sshd ]; then
+  $BB setsid {services}/sshd >/dev/console 2>&1 &
+  prestarted_sshd_pid=$!
+  echo "$prestarted_sshd_pid" > /run/firecrab/sshd.pid
+fi
+
+{network_verdict}
+{prepare_runtime}
+
+# The image carries its application dependencies, so the application does not
+# wait for the optional package downloads.
 for service in {services}/*; do
   [ -x "$service" ] || continue
   name=${{service##*/}}
   case "$name" in
     app) ;;
-    sshd) [ -x /usr/sbin/sshd ] || continue ;;
     *) continue ;;
   esac
   $BB setsid "$service" >/dev/console 2>&1 &
-  [ "$name" != sshd ] || prestarted_sshd_pid=$!
   echo $! > /run/firecrab/$name.pid
   [ "$name" = app ] && echo $! > /run/firecrab-app.pid
 done
@@ -1050,9 +1035,14 @@ exit 0
         dhcp = GUEST_DHCP_SCRIPT,
         services = GUEST_SERVICES,
         base_packages = BASE_PACKAGE_INSTALL,
+        network_verdict = NETWORK_VERDICT,
         prepare_runtime = PREPARE_RUNTIME,
     )
 }
+
+/// Checks that names resolve and tells the host the result over the console.
+/// Ends the boot when they do not and this VM must not run without internet.
+pub(in crate::oci) const NETWORK_VERDICT: &str = include_str!("guest/network-verdict.sh");
 
 pub(in crate::oci) const PREPARE_RUNTIME: &str = include_str!("guest/prepare-runtime.sh");
 
