@@ -88,7 +88,8 @@ fn program_header(p_type: u32, p_offset: u64, p_filesz: u64) -> [u8; 56] {
 fn static_program() -> Vec<u8> {
     let mut applets = vec![0_u8];
     for applet in [
-        "sh", "ip", "udhcpc", "awk", "mount", "sleep", "cut", "blkid",
+        "sh", "ip", "udhcpc", "awk", "mount", "sleep", "cut", "blkid", "reboot", "umount",
+        "swapoff", "readlink", "setsid", "sync", "timeout", "nslookup", "mkdir", "touch",
     ] {
         applets.extend_from_slice(applet.as_bytes());
         applets.push(0);

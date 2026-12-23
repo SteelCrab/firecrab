@@ -449,6 +449,8 @@ mod tests {
             OPENRC_AGENT.into(),
             OPENRC_BOOT.into(),
             OPENRC_CONSOLE.into(),
+            SHUTDOWN_ENTRY.into(),
+            SHUTDOWN_WORKER.into(),
         ] {
             let mut child = std::process::Command::new("sh")
                 .arg("-n")

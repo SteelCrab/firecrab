@@ -360,6 +360,7 @@ pub fn specialize_guest(
     // Catalog templates bake a bare autologin getty into the image; hook the
     // session-ended marker (#303) in on every start instead of a repackage.
     patch_template_console(rootfs);
+    install_guest_shutdown(rootfs);
     patch_oci_dhcp_hook(rootfs);
     install_ipv6_sysctl(rootfs);
     install_guest_toolbox_commands(rootfs);
@@ -667,6 +668,34 @@ fn refresh_native_serial_console(rootfs: &Path) {
     }
     let script = crate::oci::provision::serial_console_script();
     let _ = write_into_image(rootfs, path, script.as_bytes(), GuestMode::Executable);
+}
+
+/// Installs the scripts for an orderly stop. A disk without the toolbox runs
+/// them with its own shell and tools.
+///
+/// The worker goes first, and the entry never stays without it: the host would
+/// wait for a stop that cannot begin. A guest without the entry gets a `sync`
+/// before it is stopped.
+fn install_guest_shutdown(rootfs: &Path) {
+    use crate::oci::provision::{
+        GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER, SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
+    };
+    let toolbox = is_oci_disk(rootfs);
+    let install = |path: &str, script: &str| {
+        let script = if toolbox {
+            script.to_owned()
+        } else {
+            script.replacen("#!/etc/firecrab/busybox sh\n", "#!/bin/sh\n", 1)
+        };
+        write_into_image(rootfs, path, script.as_bytes(), GuestMode::Executable)
+    };
+    let installed = ensure_guest_dir(rootfs, "/etc/firecrab")
+        .and_then(|()| install(GUEST_SHUTDOWN_WORKER, SHUTDOWN_WORKER))
+        .and_then(|()| install(GUEST_SHUTDOWN_ENTRY, SHUTDOWN_ENTRY));
+    if installed.is_err() && !guest_path_exists(rootfs, GUEST_SHUTDOWN_WORKER) {
+        remove_from_image(rootfs, GUEST_SHUTDOWN_ENTRY);
+    }
+    warn_and_continue(rootfs, "shutdown scripts", installed);
 }
 
 /// Refresh the managed DHCP hook on existing OCI disks too, including those
@@ -1909,6 +1938,10 @@ mod tests {
         debugfs_cat, fill_the_whole_disk, real_rootfs_with_guest_dirs, stat,
     };
     use super::*;
+    use crate::oci::provision::{
+        GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER, GUEST_TOOLBOX, INIT_SYSTEM_PATH,
+        SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
+    };
     use core::assert_matches;
 
     #[test]
@@ -2626,6 +2659,99 @@ mod tests {
                     "native init must not receive a BusyBox inittab"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_start_installs_the_shutdown_scripts() {
+        for init in [Some("busybox"), Some("systemd"), Some("openrc"), None] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            real_rootfs_with_guest_dirs(&rootfs);
+            if let Some(init) = init {
+                run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+                for (path, content, mode) in [
+                    (INIT_SYSTEM_PATH, format!("{init}\n"), GuestMode::Public),
+                    (GUEST_TOOLBOX, "busybox".to_owned(), GuestMode::Executable),
+                    // What an older Firecrab left behind is replaced.
+                    (GUEST_SHUTDOWN_WORKER, "old\n".to_owned(), GuestMode::Public),
+                ] {
+                    write_into_image(&rootfs, path, content.as_bytes(), mode).unwrap();
+                }
+            }
+            let shebang = match init {
+                Some(_) => "#!/etc/firecrab/busybox sh\n",
+                None => "#!/bin/sh\n",
+            };
+
+            specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+            for (path, script) in [
+                (GUEST_SHUTDOWN_ENTRY, SHUTDOWN_ENTRY),
+                (GUEST_SHUTDOWN_WORKER, SHUTDOWN_WORKER),
+            ] {
+                assert!(
+                    stat(&rootfs, path).contains("Mode:  0755"),
+                    "{init:?} {path}"
+                );
+                let installed = debugfs_cat(&rootfs, path);
+                assert!(installed.starts_with(shebang), "{init:?} {path}");
+                assert_eq!(
+                    installed.split_once('\n').unwrap().1,
+                    script.split_once('\n').unwrap().1,
+                    "{init:?} {path}: only the first line depends on the disk"
+                );
+            }
+        }
+    }
+
+    /// The host sends `go` to any guest that has the entry script and then
+    /// waits. Without the worker nothing would happen in that time.
+    #[test]
+    fn a_full_disk_never_keeps_the_shutdown_entry_without_its_worker() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        write_into_image(
+            &rootfs,
+            GUEST_SHUTDOWN_ENTRY,
+            SHUTDOWN_ENTRY.as_bytes(),
+            GuestMode::Executable,
+        )
+        .unwrap();
+        fill_the_whole_disk(&rootfs);
+
+        install_guest_shutdown(&rootfs);
+
+        assert!(!guest_path_exists(&rootfs, GUEST_SHUTDOWN_WORKER));
+        assert!(!guest_path_exists(&rootfs, GUEST_SHUTDOWN_ENTRY));
+    }
+
+    #[test]
+    fn a_full_disk_keeps_the_shutdown_scripts_of_an_earlier_start() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        // One block each. The current worker needs two, and removing the old
+        // one frees only one.
+        assert!(SHUTDOWN_WORKER.len() > 1024);
+        let earlier = [
+            (GUEST_SHUTDOWN_WORKER, "#!/bin/sh\n# earlier worker\n"),
+            (GUEST_SHUTDOWN_ENTRY, "#!/bin/sh\n# earlier entry\n"),
+        ];
+        for (path, script) in earlier {
+            write_into_image(&rootfs, path, script.as_bytes(), GuestMode::Executable).unwrap();
+        }
+        fill_the_whole_disk(&rootfs);
+
+        install_guest_shutdown(&rootfs);
+
+        // The earlier text also proves that the new worker was not written.
+        for (path, script) in earlier {
+            assert_eq!(debugfs_cat(&rootfs, path), script, "{path}");
+            assert!(stat(&rootfs, path).contains("Mode:  0755"), "{path}");
         }
     }
 

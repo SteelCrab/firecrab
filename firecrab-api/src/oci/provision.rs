@@ -769,6 +769,10 @@ fn guest_path_unusable(guest_path: &str, reason: GuestPathViolation) -> ResolveE
 /// does not have. When the image ships util-linux `agetty`, the serial
 /// console is `ttyS0 → agetty → login → bash`. Otherwise the injected
 /// wrapper still prints MOTD and drops into ash.
+///
+/// `reboot` without `-f` asks init, which runs the `shutdown` line first. The
+/// disk may lack that script when it was full at start. init ignores the
+/// failed command and still ends every process and syncs before it reboots.
 pub(crate) fn inittab(agetty: Option<&str>) -> String {
     let console = match agetty {
         // Wrapped so `exit` prints a session-boundary banner (issue #223)
@@ -781,8 +785,8 @@ pub(crate) fn inittab(agetty: Option<&str>) -> String {
         "# Firecrab guest runtime for an imported OCI image (public-docs/guides/oci.md).\n\
          ::sysinit:{GUEST_TOOLBOX} sh {GUEST_BOOT_SCRIPT}\n\
          {console}\n\
-         ::ctrlaltdel:{GUEST_TOOLBOX} poweroff -f\n\
-         ::shutdown:{GUEST_TOOLBOX} sync\n\
+         ::ctrlaltdel:{GUEST_TOOLBOX} reboot\n\
+         ::shutdown:{GUEST_TOOLBOX} sh {GUEST_SHUTDOWN_WORKER}\n\
          ::restart:{GUEST_INIT}\n"
     )
 }
@@ -1048,6 +1052,17 @@ exit 0
 pub(in crate::oci) const PREPARE_RUNTIME: &str = include_str!("guest/prepare-runtime.sh");
 
 pub(in crate::oci) const BASE_PACKAGE_INSTALL: &str = include_str!("guest/install-packages.sh");
+
+/// Script the host calls to begin an orderly stop. It prints
+/// `firecrab_stopping_v1` and does nothing until it reads `go`, so host and
+/// guest agree on whether the stop has begun.
+pub(crate) const GUEST_SHUTDOWN_ENTRY: &str = "/etc/firecrab/shutdown";
+/// Script that ends every process, makes the disks read-only and reboots.
+pub(crate) const GUEST_SHUTDOWN_WORKER: &str = "/etc/firecrab/rc.shutdown";
+/// Content of [`GUEST_SHUTDOWN_ENTRY`] on a disk that has the toolbox.
+pub(crate) const SHUTDOWN_ENTRY: &str = include_str!("guest/shutdown-entry.sh");
+/// Content of [`GUEST_SHUTDOWN_WORKER`] on a disk that has the toolbox.
+pub(crate) const SHUTDOWN_WORKER: &str = include_str!("guest/shutdown-worker.sh");
 
 /// Guest path of the agetty respawn wrapper (issue #223).
 pub(crate) const GUEST_AGETTY_WRAPPER: &str = "/etc/firecrab/rc.agetty";
