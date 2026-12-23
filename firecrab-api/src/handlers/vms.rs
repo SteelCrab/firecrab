@@ -12,6 +12,7 @@ use axum::http::header::{
 use axum::response::IntoResponse;
 use firecrab_api_types::{
     SshHostKeyCheckResponse, SshHostKeyResponse, VmLogResponse, VmPurpose, VmResponse,
+    VmShutdownVerdict,
 };
 use firecrab_helper_protocol::network::{
     DhcpLeaseEntry, Ipv6AddressMode, MicroNetworkSpec, VmPolicySpec,
@@ -19,6 +20,7 @@ use firecrab_helper_protocol::network::{
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::boot_record::{self, DiskHistory};
 use crate::error::AppError;
 use crate::extract::ValidatedJson;
 #[cfg(test)]
@@ -1273,6 +1275,11 @@ async fn claim_start(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&id);
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&id);
     Ok((id, claimed))
 }
 
@@ -1633,6 +1640,11 @@ pub(crate) async fn delete_vm_with_disk_policy(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&id);
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&id);
     // Best-effort, same reasoning as create_vm's sync call: this VM's
     // reservation just needs to eventually disappear from dnsmasq, not
     // synchronously with this response.
@@ -1854,15 +1866,53 @@ async fn finish_run_start(
     // reused for every later start so guest data survives stop/start.
     let generation = record.disk_generation.unwrap_or_else(Uuid::new_v4);
     let runtime_id = Uuid::new_v4();
-    let prep = tokio::task::spawn_blocking(move || -> Result<(Uuid, Uuid), String> {
+    let prep = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let _permit = permit;
         let paths = crate::artifacts::VmArtifactPaths::for_vm(&vms_dir, record.id);
         let mut source = templates
             .open_verified(&template.rootfs)
             .map_err(|error| format!("rootfs verification failed: {error}"))?;
         let target_bytes = u64::from(record.disk_gb) * 1024 * 1024 * 1024;
+        let disk = paths.rootfs(generation);
+        let record_boot = |history| {
+            boot_record::record_boot(&disk, runtime_id, history)
+                .map_err(|error| format!("rootfs preparation failed: {error}"))
+        };
+        // Before `prepare_rootfs`: growing the disk runs e2fsck, which erases
+        // the traces of an unclean shutdown. A disk that cannot be checked for
+        // is an error, because taking it for a new one would record `clean`.
+        let recorded = if disk
+            .try_exists()
+            .map_err(|error| format!("rootfs preparation failed: {error}"))?
+        {
+            Some(record_boot(DiskHistory::Existing {
+                last_run: record.last_runtime_id,
+            })?)
+        } else {
+            if record.disk_generation.is_some() {
+                paths
+                    .ensure_directories()
+                    .map_err(|error| format!("rootfs preparation failed: {error}"))?;
+                boot_record::expect_record(&disk)
+                    .map_err(|error| format!("rootfs preparation failed: {error}"))?;
+            }
+            None
+        };
         let rootfs = rootfs::prepare_rootfs(&paths, generation, &mut source, target_bytes)
             .map_err(|error| format!("rootfs preparation failed: {error}"))?;
+        let previous_shutdown = match recorded {
+            Some(verdict) => verdict,
+            None => {
+                let verdict = record_boot(DiskHistory::Fresh)?;
+                // The VM had a disk, and it is gone, for example because its
+                // storage is not mounted. How it was left is not known.
+                if record.disk_generation.is_some() {
+                    VmShutdownVerdict::Unknown
+                } else {
+                    verdict
+                }
+            }
+        };
         let storage_env = crate::pipe_storage::environment_for_vm(&store_for_shells, record.id)
             .map_err(|error| error.message.to_owned())?;
         let queue_env = crate::queues::environment_for_vm(&store_for_shells, record.id)?;
@@ -1974,12 +2024,19 @@ async fn finish_run_start(
         config
             .write(&runtime)
             .map_err(|error| format!("config generation failed: {error}"))?;
-        Ok((generation, runtime_id))
+        Ok((generation, runtime_id, previous_shutdown))
     })
     .await
     .map_err(|error| format!("start preparation task failed: {error}"))??;
 
-    let (generation, runtime_id) = prep;
+    let (generation, runtime_id, previous_shutdown) = prep;
+    state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(vm.id)
+        .or_default()
+        .previous_shutdown = Some(previous_shutdown);
     // Persist generation + last runtime so log/delete resolve host paths
     // without storing absolute paths.
     if vm.last_runtime_id.is_some()
@@ -2764,6 +2821,13 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
         .store
         .list_vm_port_forwards(vm.id)
         .unwrap_or_else(|_| Vec::new());
+    let notices = state
+        .vm_notices
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&vm.id)
+        .copied()
+        .unwrap_or_default();
     VmResponse {
         id: vm.id,
         name: vm.name.clone(),
@@ -2780,6 +2844,9 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&vm.id)
             .cloned(),
+        last_stop: notices.last_stop,
+        previous_shutdown: notices.previous_shutdown,
+        network_warning: notices.network_warning,
         template: vm.template.clone(),
         template_version: vm.template_version.clone(),
         cpu: vm.cpu,
@@ -3683,6 +3750,11 @@ mod tests {
             .lock()
             .unwrap()
             .insert(vm.id, result.clone());
+        state
+            .vm_notices
+            .lock()
+            .unwrap()
+            .insert(vm.id, Default::default());
 
         let rejected = claim_start(
             State(state.clone()),
@@ -3706,6 +3778,7 @@ mod tests {
         .await
         .unwrap();
         assert!(!state.reconciliation.lock().unwrap().contains_key(&vm.id));
+        assert!(!state.vm_notices.lock().unwrap().contains_key(&vm.id));
         let Json(response) = get_vm(
             State(state.clone()),
             Extension(RequestId(Uuid::new_v4())),
@@ -4268,6 +4341,190 @@ while True:
         let drive = started_root_drive(&state, &vm).await;
 
         assert!(drive.get("cache_type").is_none());
+    }
+
+    /// Gives a stopped `vm` a real disk that looks like its guest was cut off.
+    fn cut_off_disk(state: &AppState, root: &std::path::Path, vm: &mut VmRecord) -> PathBuf {
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        vm.state = VmState::Stopped;
+        let paths = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id);
+        paths.ensure_directories().unwrap();
+        let rootfs = paths.rootfs(generation);
+        fs::copy(root.join("rootfs"), &rootfs).unwrap();
+        rootfs::run_debugfs(&rootfs, "feature needs_recovery").unwrap();
+        rootfs
+    }
+
+    #[tokio::test]
+    async fn a_failed_disk_growth_does_not_lose_the_unclean_evidence() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("no-growth", Uuid::new_v4());
+        let rootfs = cut_off_disk(&state, root, &mut vm);
+        // Fails at once. A size near 500 GiB would keep resize2fs busy.
+        vm.disk_gb = u16::MAX;
+        seed_vm(&state, &vm);
+
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        let boots =
+            rootfs::run_debugfs(&rootfs, &format!("cat {}", crate::boot_record::BOOTS_PATH))
+                .unwrap();
+        let boots = String::from_utf8(boots.stdout).unwrap();
+        assert!(
+            boots.lines().last().unwrap().ends_with(" unclean"),
+            "{boots}"
+        );
+
+        // No guest has run since, so the retry must not report `clean`.
+        state.vms.lock().unwrap().get_mut(&vm.id).unwrap().disk_gb = 0;
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+    }
+
+    /// For example, its storage is not mounted. The guest then runs on a copy
+    /// of the template, and nobody knows how the real disk was left.
+    #[tokio::test]
+    async fn a_missing_disk_of_a_used_vm_is_not_reported_as_clean() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("lost-disk", Uuid::new_v4());
+        vm.disk_generation = Some(Uuid::new_v4());
+        vm.state = VmState::Stopped;
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unknown));
+    }
+
+    /// The new disk looks like a used one that was closed properly.
+    #[tokio::test]
+    async fn a_start_that_ends_while_replacing_a_lost_disk_is_not_clean_next_time() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("half-replaced", Uuid::new_v4());
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        vm.state = VmState::Stopped;
+        // Growing the copy fails, so this start ends before the record.
+        vm.disk_gb = u16::MAX;
+        seed_vm(&state, &vm);
+        let rootfs = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id)
+            .rootfs(generation);
+        let start = || {
+            start_vm(
+                State(state.clone()),
+                Extension(RequestId(Uuid::new_v4())),
+                Path(vm.id.to_string()),
+            )
+        };
+        start().await.unwrap_err();
+        assert!(!rootfs.exists());
+        assert!(rootfs.with_extension("unrecorded").exists());
+
+        // An API that ends there leaves the copy behind.
+        fs::copy(root.join("rootfs"), &rootfs).unwrap();
+        state.vms.lock().unwrap().get_mut(&vm.id).unwrap().disk_gb = 0;
+        let Json(started) = start().await.unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+    }
+
+    #[tokio::test]
+    async fn a_disk_that_cannot_be_repaired_is_named_as_the_cause() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state(root).await;
+        let mut vm = record("damaged", Uuid::new_v4());
+        let rootfs = cut_off_disk(&state, root, &mut vm);
+        fs::write(rootfs, vec![0; 1 << 20]).unwrap();
+        seed_vm(&state, &vm);
+
+        start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err();
+
+        let vms = state.vms.lock().unwrap();
+        let detail = vms[&vm.id].startup_timeline.last().unwrap().detail.clone();
+        let detail = detail.unwrap();
+        assert!(
+            detail.starts_with("rootfs preparation failed: e2fsck could not"),
+            "{detail}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_start_reports_how_the_previous_run_ended() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let mut vm = record("cut-off", Uuid::new_v4());
+        let rootfs = cut_off_disk(&state, root, &mut vm);
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+        let boots =
+            rootfs::run_debugfs(&rootfs, &format!("cat {}", crate::boot_record::BOOTS_PATH))
+                .unwrap();
+        let runtime_id = state.vms.lock().unwrap()[&vm.id].last_runtime_id.unwrap();
+        assert_eq!(
+            String::from_utf8(boots.stdout).unwrap(),
+            format!("{runtime_id} unclean\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_disk_is_reported_as_clean() {
+        let directory = short_tempdir();
+        let root = directory.path();
+        let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+        let vm = record("new", Uuid::new_v4());
+        seed_vm(&state, &vm);
+
+        let Json(started) = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Clean));
     }
 
     #[tokio::test]
@@ -4886,6 +5143,11 @@ while True:
                 detail: None,
             },
         );
+        state
+            .vm_notices
+            .lock()
+            .unwrap()
+            .insert(vm.id, Default::default());
         let paths = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id);
         paths.ensure_directories().unwrap();
         let generation = Uuid::new_v4();
@@ -4903,6 +5165,7 @@ while True:
         assert!(state.vms.lock().unwrap().is_empty());
         assert!(state.store.load_all().unwrap().is_empty());
         assert!(state.reconciliation.lock().unwrap().is_empty());
+        assert!(state.vm_notices.lock().unwrap().is_empty());
         assert!(!paths.dir.exists());
 
         let error = get_vm(

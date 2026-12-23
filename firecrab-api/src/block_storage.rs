@@ -332,7 +332,7 @@ pub(crate) fn install_guest(
     let previous = rootfs::run_debugfs(rootfs, "cat /etc/fstab")?;
     let previous = std::str::from_utf8(&previous.stdout)
         .map_err(|_| guest_error(rootfs, "guest fstab must be UTF-8"))?;
-    rootfs::write_into_image(
+    rootfs::rewrite_in_image(
         rootfs,
         "/etc/fstab",
         fstab_contents(previous, if oci { &[] } else { volumes }).as_bytes(),
@@ -445,6 +445,27 @@ mod tests {
         };
         assert!(install_guest(&rootfs, &[invalid]).is_err());
         assert!(state.store.block_storages().unwrap().is_empty());
+    }
+
+    /// The user's own mounts may still be rescued from a damaged file.
+    #[test]
+    fn block_storage_leaves_a_damaged_fstab_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        rootfs::test_support::real_rootfs_with_guest_dirs(&rootfs);
+        // Something to clean up, so that the file is rewritten at all.
+        let manifest = format!("{} /data\n", uuid::Uuid::new_v4());
+        rootfs::run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+        for (path, content) in [("/etc/fstab", "# mine\n"), (MANIFEST, manifest.as_str())] {
+            rootfs::write_into_image(&rootfs, path, content.as_bytes(), rootfs::GuestMode::Public)
+                .unwrap();
+        }
+        rootfs::run_debugfs(&rootfs, "set_inode_field /etc/fstab block[0] 0x1234").unwrap();
+
+        let error = install_guest(&rootfs, &[]).unwrap_err().to_string();
+
+        assert!(error.contains("/etc/fstab"), "{error}");
+        assert!(rootfs::test_support::stat(&rootfs, "/etc/fstab").contains("Size: 7"));
     }
 
     /// init runs `rc.boot` directly, so a volume change must not leave it

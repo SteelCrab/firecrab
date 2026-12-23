@@ -521,6 +521,43 @@ pub struct VmReconciliation {
     pub detail: Option<String>,
 }
 
+/// How the latest `vm stop` ended the guest.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VmStopOutcome {
+    /// The guest shut down by itself and wrote its files to the disk.
+    Orderly,
+    /// Firecracker was ended without waiting for the guest.
+    Forced,
+    /// A value from a newer API.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the latest start found out about the shutdown before it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VmShutdownVerdict {
+    /// The guest had closed its filesystem, or the disk is new.
+    Clean,
+    /// The guest was cut off, so files it wrote last may be empty or missing.
+    Unclean,
+    /// Not recorded, or a value from a newer API.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A network problem that did not stop the start.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VmNetworkWarning {
+    /// The guest could not resolve names.
+    DnsUnreachable,
+    /// A value from a newer API.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A VM record as returned by the list/detail/create/update endpoints.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +574,16 @@ pub struct VmResponse {
     /// Latest API startup/network retry check; cleared when a new start is accepted.
     #[serde(default)]
     pub reconciliation: Option<VmReconciliation>,
+    /// How the latest stop ended. Like the next two fields it is forgotten when
+    /// the API restarts and cleared when a new start is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_stop: Option<VmStopOutcome>,
+    /// Whether the shutdown before the latest start was clean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_shutdown: Option<VmShutdownVerdict>,
+    /// Set when the VM runs although its network check failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_warning: Option<VmNetworkWarning>,
     /// Template alias this VM was created from.
     pub template: String,
     /// Pinned template version the alias resolved to at creation time.
@@ -2068,23 +2115,9 @@ mod tests {
         assert!(!Stopping.can_edit_env());
     }
 
-    #[test]
-    fn vm_purpose_serializes_snake_case_and_defaults_when_absent() {
-        for (purpose, wire) in [
-            (VmPurpose::Instance, "instance"),
-            (VmPurpose::Builder, "builder"),
-            (VmPurpose::Pool, "pool"),
-        ] {
-            assert_eq!(serde_json::to_value(purpose).unwrap(), wire);
-            assert_eq!(
-                serde_json::from_value::<VmPurpose>(serde_json::Value::String(wire.to_owned()))
-                    .unwrap(),
-                purpose
-            );
-        }
-        assert_eq!(VmPurpose::default(), VmPurpose::Instance);
-
-        let legacy = serde_json::json!({
+    /// A VM as an API without the newer optional fields sends it.
+    fn legacy_vm_json() -> serde_json::Value {
+        serde_json::json!({
             "id": "00000000-0000-0000-0000-000000000000",
             "name": "legacy",
             "state": "created",
@@ -2107,8 +2140,26 @@ mod tests {
             "memoryTotalMib": null,
             "memoryUsedPercent": null,
             "usageHistory": []
-        });
-        let decoded: VmResponse = serde_json::from_value(legacy).unwrap();
+        })
+    }
+
+    #[test]
+    fn vm_purpose_serializes_snake_case_and_defaults_when_absent() {
+        for (purpose, wire) in [
+            (VmPurpose::Instance, "instance"),
+            (VmPurpose::Builder, "builder"),
+            (VmPurpose::Pool, "pool"),
+        ] {
+            assert_eq!(serde_json::to_value(purpose).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_value::<VmPurpose>(serde_json::Value::String(wire.to_owned()))
+                    .unwrap(),
+                purpose
+            );
+        }
+        assert_eq!(VmPurpose::default(), VmPurpose::Instance);
+
+        let decoded: VmResponse = serde_json::from_value(legacy_vm_json()).unwrap();
         assert_eq!(decoded.purpose, VmPurpose::Instance);
     }
 
@@ -2125,6 +2176,9 @@ mod tests {
                 checked_at_ms: 1_700_000_000_000,
                 detail: Some("TAP recovery failed".to_owned()),
             }),
+            last_stop: None,
+            previous_shutdown: None,
+            network_warning: None,
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
             cpu: 1,
@@ -2174,6 +2228,43 @@ mod tests {
                 .reconciliation,
             None
         );
+    }
+
+    #[test]
+    fn vm_notices_are_absent_for_older_apis_and_unknown_values_decode() {
+        assert_eq!(
+            serde_json::from_str::<VmStopOutcome>("\"later\"").unwrap(),
+            VmStopOutcome::Unknown
+        );
+        assert_eq!(
+            serde_json::from_str::<VmShutdownVerdict>("\"later\"").unwrap(),
+            VmShutdownVerdict::Unknown
+        );
+        assert_eq!(
+            serde_json::from_str::<VmNetworkWarning>("\"later\"").unwrap(),
+            VmNetworkWarning::Unknown
+        );
+
+        let mut response: VmResponse = serde_json::from_value(legacy_vm_json()).unwrap();
+        assert_eq!(response.last_stop, None);
+        assert_eq!(response.previous_shutdown, None);
+        assert_eq!(response.network_warning, None);
+        let json = serde_json::to_value(&response).unwrap();
+        for field in ["lastStop", "previousShutdown", "networkWarning"] {
+            assert!(json.get(field).is_none(), "{field}");
+        }
+
+        response.last_stop = Some(VmStopOutcome::Forced);
+        response.previous_shutdown = Some(VmShutdownVerdict::Unclean);
+        response.network_warning = Some(VmNetworkWarning::DnsUnreachable);
+        let json = serde_json::to_string(&response).unwrap();
+        assert!(json.contains("\"lastStop\":\"forced\""), "{json}");
+        assert!(json.contains("\"previousShutdown\":\"unclean\""), "{json}");
+        assert!(
+            json.contains("\"networkWarning\":\"dnsUnreachable\""),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<VmResponse>(&json).unwrap(), response);
     }
 
     #[test]
@@ -2260,6 +2351,9 @@ mod tests {
             purpose: VmPurpose::Instance,
             state: VmState::Starting,
             reconciliation: None,
+            last_stop: None,
+            previous_shutdown: None,
+            network_warning: None,
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
             cpu: 1,

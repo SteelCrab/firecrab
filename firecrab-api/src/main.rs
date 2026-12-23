@@ -1,6 +1,7 @@
 mod ai_sandbox;
 mod artifacts;
 mod block_storage;
+mod boot_record;
 mod bootstrap;
 mod ci_deploy;
 mod cluster;

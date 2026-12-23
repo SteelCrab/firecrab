@@ -1,7 +1,9 @@
 //! Shared application state: the in-memory VM record cache, live process
 //! table, and runtime configuration every handler operates against.
 
-use firecrab_api_types::{UpdateCheckResponse, VmReconciliation};
+use firecrab_api_types::{
+    UpdateCheckResponse, VmNetworkWarning, VmReconciliation, VmShutdownVerdict, VmStopOutcome,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -93,6 +95,15 @@ fn default_shim_launcher(_network: &NetworkClient) -> ShimLauncher {
 /// (`public-docs/guides/dashboard.md`).
 const DISK_PREP_CONCURRENCY: usize = 2;
 
+/// The optional [`firecrab_api_types::VmResponse`] fields that describe the
+/// latest stop and start of one VM.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct VmNotices {
+    pub(crate) last_stop: Option<VmStopOutcome>,
+    pub(crate) previous_shutdown: Option<VmShutdownVerdict>,
+    pub(crate) network_warning: Option<VmNetworkWarning>,
+}
+
 /// Shared state handed to every handler: in-memory VM cache, live process
 /// table, template registry, and runtime config.
 #[derive(Debug, Clone)]
@@ -108,6 +119,8 @@ pub struct AppState {
     pub vms: Arc<Mutex<HashMap<Uuid, VmRecord>>>,
     /// Results from startup or explicit network retry; never persisted as live health.
     pub(crate) reconciliation: Arc<Mutex<HashMap<Uuid, VmReconciliation>>>,
+    /// What the latest stop and start of each VM found out; never persisted.
+    pub(crate) vm_notices: Arc<Mutex<HashMap<Uuid, VmNotices>>>,
     /// Verified boot template registry.
     pub templates: Arc<TemplateRegistry>,
     /// SQLite-backed durable storage.
@@ -236,6 +249,7 @@ impl AppState {
             service_deploy_changed: Arc::new(Notify::new()),
             processes: Arc::new(Mutex::new(HashMap::new())),
             reconciliation: Arc::new(Mutex::new(HashMap::new())),
+            vm_notices: Arc::new(Mutex::new(HashMap::new())),
             runtime: Arc::new(runtime),
             storage: Arc::new(storage),
             disk_prep_permits: Arc::new(Semaphore::new(DISK_PREP_CONCURRENCY)),

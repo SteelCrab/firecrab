@@ -102,6 +102,15 @@ pub enum RootfsError {
         /// Combined diagnostic output from `e2fsck`.
         detail: String,
     },
+    /// Couldn't store on the host whether the previous shutdown was clean.
+    /// Recovery would erase the traces on the disk, so it must not run.
+    #[error("failed to keep the shutdown evidence at {path}: {source}")]
+    Evidence {
+        /// The host file or directory that couldn't be written.
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     /// `debugfs` didn't confirm writing a file into the guest's rootfs.
     #[error("failed to specialize guest rootfs at {path}: {detail}")]
     Specialize {
@@ -613,7 +622,7 @@ fn patch_template_console(rootfs: &Path) {
         return;
     }
     if let Some(inittab) = wrapped_inittab {
-        let _ = write_into_image(
+        let _ = rewrite_in_image(
             rootfs,
             "/etc/inittab",
             inittab.as_bytes(),
@@ -829,7 +838,7 @@ fn apply_vm_env(rootfs: &Path, env: &BTreeMap<String, String>) -> Result<(), Roo
         Ok(crate::oci::service::rewrite_vm_env_block(&script, env))
     })();
     let _ = fs::remove_file(&staging);
-    write_into_image(
+    rewrite_in_image(
         rootfs,
         GUEST_VM_SERVICE,
         rewritten?.as_bytes(),
@@ -848,7 +857,7 @@ fn set_image_root_shell(rootfs: &Path, shell: &str) {
     let Ok(current) = String::from_utf8(passwd.content) else {
         return;
     };
-    let _ = write_into_image(
+    let _ = rewrite_in_image(
         rootfs,
         "/etc/passwd",
         crate::oci::provision::rewrite_root_shell(&current, shell).as_bytes(),
@@ -1190,7 +1199,10 @@ pub(crate) fn guest_path_exists(rootfs: &Path, guest_path: &str) -> bool {
 /// direct `debugfs -w` changes. `-p` deliberately limits e2fsck to its
 /// automatic safe repairs; unlike `-y`, it does not make a destructive or
 /// ambiguous repair decision on behalf of the VM owner.
-pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<(), RootfsError> {
+///
+/// Returns whether e2fsck had to repair something. A replayed journal alone
+/// does not count: e2fsck reports it like a clean disk.
+pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<bool, RootfsError> {
     let output = Command::new("e2fsck")
         .arg("-p")
         .arg(rootfs)
@@ -1203,12 +1215,8 @@ pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<(), RootfsE
     // e2fsck uses 1 to report that it safely corrected errors. Any other
     // non-zero status needs operator attention, so refuse to write further
     // into the image and leave its existing contents available for recovery.
-    if output
-        .status
-        .code()
-        .is_some_and(|code| code == 0 || code == 1)
-    {
-        return Ok(());
+    if let Some(code @ (0 | 1)) = output.status.code() {
+        return Ok(code == 1);
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -1257,6 +1265,11 @@ impl GuestMode {
 /// symlink at `guest_path` is replaced, not followed, and is not put back.
 /// Neither is a file above [`OLD_FILE_LIMIT`].
 ///
+/// For files Firecrab generates in full: a prior file that cannot be read is
+/// replaced, because nothing in it is worth stopping every later start.
+/// Anything built from the guest's own content goes through
+/// [`rewrite_in_image`].
+///
 /// `pub(crate)` (rather than private) so `handlers::bootstrap`'s own tests
 /// can seed a fixture disk with the exact guest-side output paths a real
 /// bootstrap script run would have left behind, the same reuse Task 3 gave
@@ -1267,9 +1280,38 @@ pub(crate) fn write_into_image(
     content: &[u8],
     mode: GuestMode,
 ) -> Result<(), RootfsError> {
-    // Reading fails before anything is removed, so an old file that cannot be
-    // saved is never put at risk.
+    let previous = read_guest_file(rootfs, guest_path).unwrap_or_else(|error| {
+        tracing::warn!(
+            path = %rootfs.display(),
+            guest_path,
+            %error,
+            "replacing a guest file that cannot be read"
+        );
+        OldFile::Unreadable
+    });
+    replace_in_image(rootfs, guest_path, content, mode, previous)
+}
+
+/// [`write_into_image`] for a file that also holds the guest's own content,
+/// such as `/etc/fstab`. Fails before anything is removed when the prior file
+/// cannot be read, so the damaged original stays for the VM owner to rescue.
+pub(crate) fn rewrite_in_image(
+    rootfs: &Path,
+    guest_path: &str,
+    content: &[u8],
+    mode: GuestMode,
+) -> Result<(), RootfsError> {
     let previous = read_guest_file(rootfs, guest_path)?;
+    replace_in_image(rootfs, guest_path, content, mode, previous)
+}
+
+fn replace_in_image(
+    rootfs: &Path,
+    guest_path: &str,
+    content: &[u8],
+    mode: GuestMode,
+    previous: OldFile,
+) -> Result<(), RootfsError> {
     if let OldFile::TooLarge { size } = previous {
         tracing::warn!(
             path = %rootfs.display(),
@@ -1385,13 +1427,9 @@ const ALLOCATED_INODE: &str = "Allocated inode";
 /// `Allocated inode` and records the full size; only stderr tells that blocks
 /// are missing. So all three have to agree.
 fn write_problem(stdout: &str, stderr: &str, length: u64) -> Option<String> {
-    let complaints: Vec<_> = stderr
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with("debugfs "))
-        .collect();
+    let complaints = debugfs_complaints(stderr);
     if !complaints.is_empty() {
-        return Some(complaints.join("; "));
+        return Some(complaints);
     }
     if !stdout.contains(ALLOCATED_INODE) {
         return Some("no inode was allocated".to_owned());
@@ -1403,6 +1441,16 @@ fn write_problem(stdout: &str, stderr: &str, length: u64) -> Option<String> {
         None => "nothing".to_owned(),
     };
     Some(format!("expected a file of {length} bytes, found {found}"))
+}
+
+/// What debugfs wrote to stderr besides its version line.
+fn debugfs_complaints(stderr: &str) -> String {
+    let lines: Vec<_> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("debugfs "))
+        .collect();
+    lines.join("; ")
 }
 
 /// Whether the image has no free block or no free inode left.
@@ -1438,11 +1486,18 @@ fn parse_guest_stat(stdout: &str) -> Option<GuestFileStat> {
             .find(|pair| pair[0] == name)
             .map(|pair| pair[1])
     };
+    // debugfs prints owner ids as signed numbers: 2^32 - 2 becomes -2.
+    let owner = |name: &str| {
+        let id = field(name)?;
+        id.parse::<u32>()
+            .or_else(|_| id.parse::<i32>().map(i32::cast_unsigned))
+            .ok()
+    };
     Some(GuestFileStat {
         is_regular: field("Type:")? == "regular",
         mode: u32::from_str_radix(field("Mode:")?, 8).ok()?,
-        uid: field("User:")?.parse().ok()?,
-        gid: field("Group:")?.parse().ok()?,
+        uid: owner("User:")?,
+        gid: owner("Group:")?,
         size: field("Size:")?.parse().ok()?,
     })
 }
@@ -1453,14 +1508,16 @@ fn parse_guest_stat(stdout: &str) -> Option<GuestFileStat> {
 const OLD_FILE_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// A complete regular file, with what it takes to put it back.
-struct GuestFile {
+pub(crate) struct GuestFile {
     stat: GuestFileStat,
-    content: Vec<u8>,
+    pub(crate) content: Vec<u8>,
 }
 
 /// What [`read_guest_file`] found. Not `Debug`, because it can hold a secret.
-enum OldFile {
+pub(crate) enum OldFile {
     Missing,
+    /// Only [`write_into_image`] uses this, for a file it may replace anyway.
+    Unreadable,
     /// A symlink, a directory or a device.
     NotRegular,
     /// Above [`OLD_FILE_LIMIT`], so its content was not read.
@@ -1471,12 +1528,14 @@ enum OldFile {
 }
 
 /// Reads what is at `guest_path` without following a symlink there. An error
-/// means that a regular file within the limit could not be read completely.
-fn read_guest_file(rootfs: &Path, guest_path: &str) -> Result<OldFile, RootfsError> {
+/// means that debugfs could not look the path up, or could not read a regular
+/// file within the limit completely.
+pub(crate) fn read_guest_file(rootfs: &Path, guest_path: &str) -> Result<OldFile, RootfsError> {
     /// Covers the `stat` fields, which come first, and little else.
     const HEAD_LIMIT: u64 = 4096;
     /// Room for the rest of `stat`, which lists every extent and attribute.
     const STAT_LIMIT: u64 = 1024 * 1024;
+    const STDERR_LIMIT: u64 = 64 * 1024;
 
     let cat = format!("cat {guest_path}");
     let commands = [format!("stat {guest_path}"), cat.clone()];
@@ -1485,8 +1544,15 @@ fn read_guest_file(rootfs: &Path, guest_path: &str) -> Result<OldFile, RootfsErr
         tool: "debugfs",
         source,
     };
-    // Nobody reads stderr while stdout is read, so a pipe there could block.
-    let mut child = spawn_debugfs(rootfs, &[], &commands, Stdio::null()).map_err(tool_error)?;
+    let mut child = spawn_debugfs(rootfs, &[], &commands).map_err(tool_error)?;
+    // Read beside stdout, because debugfs would block on a full pipe.
+    let stderr = child.stderr.take().map(|pipe| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = pipe.take(STDERR_LIMIT).read_to_end(&mut text);
+            text
+        })
+    });
     let mut stdout = child.stdout.take();
     let mut output = Vec::new();
     let mut read_up_to = |limit: u64, output: &mut Vec<u8>| match stdout.as_mut() {
@@ -1508,10 +1574,22 @@ fn read_guest_file(rootfs: &Path, guest_path: &str) -> Result<OldFile, RootfsErr
     // a file. It has usually exited by now, and then this does nothing.
     let _ = child.kill();
     let _ = child.wait();
+    let stderr = stderr
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let complaints = debugfs_complaints(&String::from_utf8_lossy(&stderr));
     read.map_err(tool_error)?;
 
     let Some(stat) = stat else {
-        return Ok(OldFile::Missing);
+        // Any other reason must not pass for a missing file: the caller would
+        // not remove the old one, and the write would fail at every start.
+        if complaints.contains("File not found") {
+            return Ok(OldFile::Missing);
+        }
+        return Err(RootfsError::Specialize {
+            path: rootfs.to_owned(),
+            detail: format!("could not look up {guest_path}: {complaints}"),
+        });
     };
     if !stat.is_regular {
         return Ok(OldFile::NotRegular);
@@ -1527,7 +1605,10 @@ fn read_guest_file(rootfs: &Path, guest_path: &str) -> Result<OldFile, RootfsErr
     if !output[..start].ends_with(echo.as_bytes()) {
         return Err(RootfsError::Specialize {
             path: rootfs.to_owned(),
-            detail: format!("could not read all {} bytes of {guest_path}", stat.size),
+            detail: format!(
+                "could not read all {} bytes of {guest_path}: {complaints}",
+                stat.size
+            ),
         });
     }
     let content = output.split_off(start);
@@ -1637,7 +1718,7 @@ fn run_debugfs_commands(
     options: &[&str],
     commands: &[String],
 ) -> Result<std::process::Output, RootfsError> {
-    spawn_debugfs(rootfs, options, commands, Stdio::piped())
+    spawn_debugfs(rootfs, options, commands)
         .and_then(Child::wait_with_output)
         .map_err(|source| RootfsError::ResizeTool {
             path: rootfs.to_owned(),
@@ -1649,12 +1730,7 @@ fn run_debugfs_commands(
 /// Starts one `debugfs` process for several commands. Each command is echoed
 /// on stdout as `debugfs: <command>` before its own output, and a failed
 /// command does not stop the ones after it.
-fn spawn_debugfs(
-    rootfs: &Path,
-    options: &[&str],
-    commands: &[String],
-    stderr: Stdio,
-) -> io::Result<Child> {
+fn spawn_debugfs(rootfs: &Path, options: &[&str], commands: &[String]) -> io::Result<Child> {
     let mut script = commands.join("\n");
     script.push('\n');
     let mut child = Command::new("debugfs")
@@ -1663,7 +1739,7 @@ fn spawn_debugfs(
         .arg(rootfs)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(stderr)
+        .stderr(Stdio::piped())
         .spawn()?;
     // The script fits the pipe, so this cannot block. debugfs may have exited
     // already, and then its own message says more than a broken pipe.
@@ -1761,12 +1837,77 @@ fn publish(template: &mut File, tmp: &Path, rootfs: &Path) -> Result<(), RootfsE
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// The block size is fixed because distributions choose different ones for
+    /// small images, and it decides what still fits on a nearly full disk.
+    pub(crate) fn make_ext4(path: &Path, size: &str) {
+        let status = Command::new("mkfs.ext4")
+            .args(["-q", "-F", "-b", "1024"])
+            .arg(path)
+            .arg(size)
+            .status()
+            .expect("mkfs.ext4 must be installed for this test");
+        assert!(status.success(), "mkfs.ext4 failed");
+    }
+
+    /// A real small ext4 image with the directories a specialization run
+    /// needs to already exist (a blank `mkfs.ext4` image has no `/etc`).
+    pub(crate) fn real_rootfs_with_guest_dirs(path: &Path) {
+        make_ext4(path, "8M");
+        for dir in ["/etc", "/etc/ssh", "/var", "/var/lib", "/var/lib/systemd"] {
+            let output = run_debugfs(path, &format!("mkdir {dir}")).unwrap();
+            assert!(
+                output.stderr.is_empty()
+                    || !String::from_utf8_lossy(&output.stderr).contains("File not found"),
+                "mkdir {dir} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    pub(crate) fn debugfs_cat(path: &Path, guest_path: &str) -> String {
+        let output = Command::new("debugfs")
+            .arg("-R")
+            .arg(format!("cat {guest_path}"))
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    pub(crate) fn stat(rootfs: &Path, guest_path: &str) -> String {
+        let output = run_debugfs(rootfs, &format!("stat {guest_path}")).unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// A partly written filler keeps every block debugfs could still get.
+    pub(crate) fn fill_the_whole_disk(rootfs: &Path) {
+        let filler = rootfs.with_extension("filler");
+        fs::write(&filler, vec![1; 16 << 20]).unwrap();
+        run_debugfs(rootfs, &format!("write {} /fill", filler.display())).unwrap();
+        let stats = run_debugfs(rootfs, "show_super_stats -h").unwrap();
+        let stats = String::from_utf8_lossy(&stats.stdout).into_owned();
+        assert!(
+            stats
+                .lines()
+                .any(|line| line.split_whitespace().eq(["Free", "blocks:", "0"])),
+            "{stats}"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs::OpenOptions;
     use std::io::Write;
 
     use tempfile::tempdir;
 
+    use super::test_support::{
+        debugfs_cat, fill_the_whole_disk, real_rootfs_with_guest_dirs, stat,
+    };
     use super::*;
     use core::assert_matches;
 
@@ -2066,42 +2207,6 @@ mod tests {
             original_len,
             "a failed resize must not leave the file permanently enlarged"
         );
-    }
-
-    /// A real small ext4 image with the directories a specialization run
-    /// needs to already exist (a blank `mkfs.ext4` image has no `/etc`).
-    fn real_rootfs_with_guest_dirs(path: &Path) {
-        let status = Command::new("mkfs.ext4")
-            .args(["-q", "-F"])
-            .arg(path)
-            .arg("8M")
-            .status()
-            .expect("mkfs.ext4 must be installed for this test");
-        assert!(status.success(), "mkfs.ext4 failed");
-        for dir in ["/etc", "/etc/ssh", "/var", "/var/lib", "/var/lib/systemd"] {
-            let output = run_debugfs(path, &format!("mkdir {dir}")).unwrap();
-            assert!(
-                output.stderr.is_empty()
-                    || !String::from_utf8_lossy(&output.stderr).contains("File not found"),
-                "mkdir {dir} failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
-
-    fn debugfs_cat(path: &Path, guest_path: &str) -> String {
-        let output = Command::new("debugfs")
-            .arg("-R")
-            .arg(format!("cat {guest_path}"))
-            .arg(path)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    }
-
-    fn stat(rootfs: &Path, guest_path: &str) -> String {
-        let output = run_debugfs(rootfs, &format!("stat {guest_path}")).unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
     fn filesystem_state(path: &Path) -> String {
@@ -3238,21 +3343,6 @@ mod tests {
         assert!(!guest_path_exists(&rootfs, "/etc/big"));
     }
 
-    /// A partly written filler keeps every block debugfs could still get.
-    fn fill_the_whole_disk(rootfs: &Path) {
-        let filler = rootfs.with_extension("filler");
-        fs::write(&filler, vec![1; 16 << 20]).unwrap();
-        run_debugfs(rootfs, &format!("write {} /fill", filler.display())).unwrap();
-        let stats = run_debugfs(rootfs, "show_super_stats -h").unwrap();
-        let stats = String::from_utf8_lossy(&stats.stdout).into_owned();
-        assert!(
-            stats
-                .lines()
-                .any(|line| line.split_whitespace().eq(["Free", "blocks:", "0"])),
-            "{stats}"
-        );
-    }
-
     /// A Firecrab update may ship larger scripts. A user whose disk is full
     /// still has to get into the VM to delete files.
     #[test]
@@ -3467,6 +3557,87 @@ mod tests {
         assert!(stat.contains("User:   999"), "{stat}");
         assert!(stat.contains("Group:   998"), "{stat}");
         assert!(!rootfs.with_extension("specialize.tmp").exists());
+    }
+
+    /// debugfs prints an owner id of 2^31 or more as a negative number.
+    #[test]
+    fn a_file_with_a_very_large_owner_id_is_replaced_and_put_back() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/a", b"old", GuestMode::Public).unwrap();
+        for field in ["uid 4294967294", "gid 2147483648"] {
+            run_debugfs(&rootfs, &format!("set_inode_field /etc/a {field}")).unwrap();
+        }
+        assert!(stat(&rootfs, "/etc/a").contains("Group: -2147483648"));
+
+        assert!(write_into_image(&rootfs, "/etc/a", &vec![7; 9 << 20], GuestMode::Public).is_err());
+        let Ok(OldFile::Saved(kept)) = read_guest_file(&rootfs, "/etc/a") else {
+            panic!("the old file must be put back");
+        };
+        assert_eq!(kept.content, b"old");
+        assert_eq!((kept.stat.uid, kept.stat.gid), (4294967294, 2147483648));
+
+        write_into_image(&rootfs, "/etc/a", b"new", GuestMode::Public).unwrap();
+        assert_eq!(debugfs_cat(&rootfs, "/etc/a"), "new");
+    }
+
+    #[test]
+    fn a_file_is_missing_only_when_debugfs_says_so() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for path in ["/etc/none", "/none/none"] {
+            assert!(matches!(
+                read_guest_file(&rootfs, path),
+                Ok(OldFile::Missing)
+            ));
+        }
+        fs::write(&rootfs, vec![0; 1 << 20]).unwrap();
+        assert!(read_guest_file(&rootfs, "/etc/none").is_err());
+    }
+
+    /// A generated file is worth nothing by itself, so damage to the old one
+    /// must not stop every later start. The guest's own content must stay.
+    #[test]
+    fn an_unreadable_old_file_is_replaced_only_when_firecrab_generates_it() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        for path in ["/etc/generated", "/etc/fstab"] {
+            write_into_image(&rootfs, path, b"old", GuestMode::Public).unwrap();
+            run_debugfs(&rootfs, &format!("set_inode_field {path} block[0] 0x1234")).unwrap();
+            assert!(read_guest_file(&rootfs, path).is_err());
+        }
+
+        write_into_image(&rootfs, "/etc/generated", b"new", GuestMode::Public).unwrap();
+        assert_eq!(debugfs_cat(&rootfs, "/etc/generated"), "new");
+
+        let error = rewrite_in_image(&rootfs, "/etc/fstab", b"new", GuestMode::Public)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("could not read all 3 bytes"), "{error}");
+        assert!(stat(&rootfs, "/etc/fstab").contains("Size: 3"));
+        assert_ne!(debugfs_cat(&rootfs, "/etc/fstab"), "new");
+    }
+
+    #[test]
+    fn a_damaged_env_file_is_replaced_at_the_next_start() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        seed_services_d_app(&rootfs, &sample_app_service());
+        let id = Uuid::new_v4();
+        specialize_guest(&rootfs, id, &BTreeMap::new()).unwrap();
+        let path = crate::oci::service::GUEST_VM_ENV_FILE;
+        run_debugfs(&rootfs, &format!("set_inode_field {path} block[0] 0x1234")).unwrap();
+        assert!(read_guest_file(&rootfs, path).is_err());
+
+        let env = BTreeMap::from([("TOKEN".to_owned(), "new".to_owned())]);
+        specialize_guest(&rootfs, id, &env).unwrap();
+
+        assert!(debugfs_cat(&rootfs, path).contains("TOKEN"));
+        assert!(stat(&rootfs, path).contains("Mode:  0600"));
     }
 
     #[test]
