@@ -32,8 +32,8 @@
     "typecheck:sandbox": "tsrs -p tsconfig.ai-sandbox.json"
   },
   "devDependencies": {
-    "@playwright/test": "^1.62.1",
-    "@types/node": "^26.4.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
     "tsrs": "0.18.0-ts7.1.0-dev.20260929"
   }
 }
