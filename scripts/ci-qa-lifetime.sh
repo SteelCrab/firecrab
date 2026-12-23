@@ -182,10 +182,12 @@ check_tap_owner R1
 RAM=${FIRECRAB_QA_RAM:-512}
 ALLOWANCE=$((RAM / 8))
 [ "$ALLOWANCE" -ge 256 ] || ALLOWANCE=256
+WANT_MEMORY_HIGH=$(((RAM + ALLOWANCE / 2) * 1024 * 1024))
 WANT_MEMORY_MAX=$(((RAM + ALLOWANCE) * 1024 * 1024))
+[ "$(host "systemctl show -p MemoryHigh --value $UNIT")" = "$WANT_MEMORY_HIGH" ] || fail R1 "$UNIT MemoryHigh is not $WANT_MEMORY_HIGH bytes"
 [ "$(host "systemctl show -p MemoryMax --value $UNIT")" = "$WANT_MEMORY_MAX" ] || fail R1 "$UNIT MemoryMax is not $WANT_MEMORY_MAX bytes"
 [ "$(host "systemctl show -p CPUQuotaPerSecUSec --value $UNIT")" = 2s ] || fail R1 "$UNIT CPUQuota is not 200%"
-pass "R1 shim $SHIM owns Firecracker $VMM in $UNIT, parent PID 1, user ${api_user:-root}, ceilings $((WANT_MEMORY_MAX / 1048576)) MiB and 200% CPU"
+pass "R1 shim $SHIM owns Firecracker $VMM in $UNIT, parent PID 1, user ${api_user:-root}, reclaim from $((WANT_MEMORY_HIGH / 1048576)) MiB, ceilings $((WANT_MEMORY_MAX / 1048576)) MiB and 200% CPU"
 
 # R2: a stop from outside the API (`systemctl stop`, as at host shutdown)
 # records stopped, whatever signal ended Firecracker.

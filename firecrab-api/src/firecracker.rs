@@ -1795,6 +1795,7 @@ mod tests {
             started.as_slice(),
             [
                 firecrab_helper_protocol::network::NetworkRequest::StartVmUnit {
+                    memory_high_mib: Some(2176),
                     memory_max_mib: Some(2304),
                     cpu_quota_percent: Some(500),
                     ..

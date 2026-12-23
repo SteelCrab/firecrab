@@ -67,6 +67,11 @@ VM units run as the API user and inherit the installed API sandbox and private `
 Development API instances have no installed sandbox.
 
 At each VM start, `MemoryMax` is guest RAM plus the larger of 256 MiB and one eighth of guest RAM.
+`MemoryHigh` is guest RAM plus half of that allowance.
+Above it the kernel writes back and frees disk cache, which slows down a guest that writes much data before it reaches `MemoryMax`.
+A VMM whose own memory grows without end is slowed above `MemoryHigh` before `MemoryMax` ends it.
+`MemoryHigh` needs cgroup v2; on cgroup v1 systemd ignores it.
+After an update that adds a limit, a VM gets it at its next start.
 `CPUQuota` is one core per vCPU plus one core.
 
 An API stop asks the guest to [shut itself down](guest-runtime.md#orderly-stop) and uses force only when that fails.

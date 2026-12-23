@@ -246,6 +246,7 @@ macOS 호스트 명령은 관리 VM SSH로 실행한다.
 - [ ] **R1 — shim 유닛:** shim은 Firecracker의 부모이며 유닛의 주 프로세스다.
   PID 1이 관리하고 API 사용자로 실행한다. `shim.sock`과 `console.log`를 확인한다.
   `MemoryMax`는 게스트 RAM에 max(256 MiB, RAM/8)을 더한 값이다.
+  `MemoryHigh`는 게스트 RAM에 그 여유분의 절반을 더한 값이다.
   `CPUQuota`는 vCPU 수에 코어 1개를 더한 값이다.
 - [ ] **R2 — API 밖에서 중지:** unit을 `systemctl stop`하면 `stopped`가 기록되고 `exit.json`에 `"stop_requested":true`가 있으며 TAP이 제거된다.
 - [ ] **R3 — 바로 재시작:** 중지 직후 시작하면 `running`이 된다.
@@ -268,7 +269,7 @@ macOS 호스트 명령은 관리 VM SSH로 실행한다.
 VM=VM_ID
 ps -o pid,ppid,user,args -p "$(pgrep -f "[v]m-shim --vm-id $VM")"
 systemctl list-units --all --plain --no-legend 'firecrab-vm-*'
-systemctl show -p MemoryMax -p CPUQuotaPerSecUSec "firecrab-vm-$(echo "$VM" | tr -d -).service"
+systemctl show -p MemoryHigh -p MemoryMax -p CPUQuotaPerSecUSec "firecrab-vm-$(echo "$VM" | tr -d -).service"
 
 # R2: API 밖에서 VM 중지
 sudo systemctl stop "firecrab-vm-$(echo "$VM" | tr -d -).service"

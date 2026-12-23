@@ -239,7 +239,7 @@ On macOS, run host commands through management VM SSH.
 
 - [ ] **R1 — Shim unit:** shim is Firecracker's parent and the unit main process, owned by PID 1 and running as the API user.
   Require `shim.sock` and `console.log`.
-  `MemoryMax` is guest RAM plus max(256 MiB, RAM/8); `CPUQuota` is vCPUs plus one core.
+  `MemoryMax` is guest RAM plus max(256 MiB, RAM/8), and `MemoryHigh` is guest RAM plus half of that allowance; `CPUQuota` is vCPUs plus one core.
 - [ ] **R2 — Stop from outside the API:** `systemctl stop` of the unit records `stopped`, `exit.json` has `"stop_requested":true`, and the TAP is gone.
 - [ ] **R3 — Quick restart:** a start right after a stop reaches `running`.
 - [ ] **R4 — API restart:** shim and Firecracker PIDs are unchanged, the VM stays `running`, the journal reports `adopted=1`, the TAP stays on its bridge, and V9 and V11 still work.
@@ -261,7 +261,7 @@ On macOS, run host commands through management VM SSH.
 VM=VM_ID
 ps -o pid,ppid,user,args -p "$(pgrep -f "[v]m-shim --vm-id $VM")"
 systemctl list-units --all --plain --no-legend 'firecrab-vm-*'
-systemctl show -p MemoryMax -p CPUQuotaPerSecUSec "firecrab-vm-$(echo "$VM" | tr -d -).service"
+systemctl show -p MemoryHigh -p MemoryMax -p CPUQuotaPerSecUSec "firecrab-vm-$(echo "$VM" | tr -d -).service"
 
 # R2: stop the VM from outside the API
 sudo systemctl stop "firecrab-vm-$(echo "$VM" | tr -d -).service"

@@ -64,6 +64,9 @@ pub struct UnitRequest {
     pub enable_pci: bool,
     /// The shim's SIGTERM-to-SIGKILL grace.
     pub stop_grace_ms: u64,
+    /// Memory use in MiB above which the kernel reclaims the unit's page cache
+    /// (`MemoryHigh`); `None` leaves it unset.
+    pub memory_high_mib: Option<u32>,
     /// Ceiling on the unit's memory in MiB (`MemoryMax`); `None` is unlimited.
     pub memory_max_mib: Option<u32>,
     /// Ceiling on the unit's CPU time as a percentage of one core
@@ -192,6 +195,15 @@ pub fn validate_request(request: &UnitRequest) -> Result<(), VmUnitError> {
             request.stop_grace_ms
         )));
     }
+    if let Some(memory) = request.memory_high_mib
+        && !UNIT_MEMORY_MAX_MIB.contains(&memory)
+    {
+        return Err(VmUnitError::Invalid(format!(
+            "memory reclaim threshold {memory} MiB is outside {}..={} MiB",
+            UNIT_MEMORY_MAX_MIB.start(),
+            UNIT_MEMORY_MAX_MIB.end()
+        )));
+    }
     if let Some(memory) = request.memory_max_mib
         && !UNIT_MEMORY_MAX_MIB.contains(&memory)
     {
@@ -299,6 +311,10 @@ pub fn start_args(
     ];
     // The API derives these from the VM's RAM and vCPUs. They only lower what
     // the unit may use, so within sane bounds the helper applies them as given.
+    // `MemoryHigh` is no cap: above it the kernel reclaims and slows the unit.
+    if let Some(memory) = request.memory_high_mib {
+        args.push(format!("--property=MemoryHigh={memory}M").into());
+    }
     if let Some(memory) = request.memory_max_mib {
         args.push(format!("--property=MemoryMax={memory}M").into());
     }
@@ -375,6 +391,7 @@ mod tests {
             firecracker: PathBuf::from("/usr/local/bin/firecracker"),
             enable_pci: false,
             stop_grace_ms: 5000,
+            memory_high_mib: None,
             memory_max_mib: None,
             cpu_quota_percent: None,
         }
@@ -643,11 +660,13 @@ mod tests {
     fn the_start_command_limits_the_unit_when_the_request_carries_limits() {
         let directory = private_dir();
         let mut unit_request = request(directory.path());
+        unit_request.memory_high_mib = Some(640);
         unit_request.memory_max_mib = Some(768);
         unit_request.cpu_quota_percent = Some(200);
 
         let options = unit_options(&unit_request);
 
+        assert!(options.contains(&"--property=MemoryHigh=640M".to_owned()));
         assert!(options.contains(&"--property=MemoryMax=768M".to_owned()));
         assert!(options.contains(&"--property=CPUQuota=200%".to_owned()));
     }
@@ -658,6 +677,10 @@ mod tests {
 
         let options = unit_options(&request(directory.path()));
 
+        assert!(
+            !options.iter().any(|option| option.contains("MemoryHigh")),
+            "{options:?}"
+        );
         assert!(
             !options
                 .iter()
@@ -673,6 +696,13 @@ mod tests {
             let mut unit_request = request(directory.path());
             unit_request.memory_max_mib = Some(memory);
             assert!(validate_request(&unit_request).is_err(), "{memory} MiB");
+
+            let mut unit_request = request(directory.path());
+            unit_request.memory_high_mib = Some(memory);
+            assert!(
+                validate_request(&unit_request).is_err(),
+                "high {memory} MiB"
+            );
         }
         for percent in [0, 99, 6_401] {
             let mut unit_request = request(directory.path());
@@ -682,6 +712,7 @@ mod tests {
 
         for (memory, percent) in [(128, 100), (768, 200), (1_048_576, 6_400)] {
             let mut unit_request = request(directory.path());
+            unit_request.memory_high_mib = Some(memory);
             unit_request.memory_max_mib = Some(memory);
             unit_request.cpu_quota_percent = Some(percent);
             validate_request(&unit_request).unwrap();

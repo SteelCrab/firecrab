@@ -140,6 +140,10 @@ Entries land here as work merges, and move under the next version heading when t
 - Stopping a VM no longer loses files that the guest wrote shortly before.
   Firecracker was ended without telling the guest, so everything that was not on
   the disk yet was gone.
+- A VM that writes much data to its disk is no longer killed by its memory limit
+  or made very slow. Its systemd unit now has `MemoryHigh` below `MemoryMax`,
+  so the kernel frees disk cache earlier. A VM gets it at its next start; hosts
+  with cgroup v1 ignore it.
 - Ordinary users in a guest can read `/etc/passwd` and the other public files
   that Firecrab writes. They were readable by root only, so user names did not
   resolve and programs of other users failed.
