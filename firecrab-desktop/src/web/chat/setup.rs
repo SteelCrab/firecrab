@@ -6,7 +6,8 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use crate::ai::{Agent, Availability, Desk, News, Provider, StepState, View, setup, view};
-use crate::host::{Action, Host, Vm, VmState};
+use crate::guest::Place;
+use crate::host::{Host, Vm, VmState};
 use crate::session::Session;
 use crate::words::Words;
 
@@ -53,6 +54,7 @@ impl Setup {
         news: News,
         words: Words,
         host: &Arc<dyn Host>,
+        place: Option<Place>,
     ) -> Option<String> {
         match news {
             News::Login {
@@ -94,8 +96,7 @@ impl Setup {
                 if !account.signing_in {
                     return None;
                 }
-                account.login = Some(json!({"command":command}));
-                account.terminal = Some(terminal(host.clone(), vm));
+                account.terminal = Some(terminal(host.clone(), place?, command, words));
             }
             News::LoggedIn { vm, provider } => {
                 self.accounts.remove(&(vm, provider));
@@ -205,13 +206,18 @@ impl Setup {
     }
 }
 
-fn terminal(host: Arc<dyn Host>, vm: String) -> Receiver<Result<(), String>> {
+fn terminal(
+    host: Arc<dyn Host>,
+    vm: Place,
+    line: String,
+    words: Words,
+) -> Receiver<Result<(), String>> {
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
         let result = if host.guests().sample_podbag().is_some() {
             Ok(())
         } else {
-            host.act(&Action::Terminal { vm, folder: None })
+            setup::open_sign_in(host.as_ref(), &vm, &line, words)
         };
         let _ = send.send(result);
     });
@@ -301,7 +307,7 @@ mod tests {
             setup.agents(desk, &dev, Words::EN)[0]["login"]["url"].is_string()
         };
         let url = "https://openai.com/";
-        setup.hear(login(url), Words::EN, &host);
+        setup.hear(login(url), Words::EN, &host, None);
         assert!(!show(&mut setup, &mut desk));
         setup.before(&Task::Login {
             vm: dev.id.clone(),
@@ -309,17 +315,17 @@ mod tests {
         });
         assert!(
             setup
-                .hear(login("https://openai.com.invalid/"), Words::EN, &host)
+                .hear(login("https://openai.com.invalid/"), Words::EN, &host, None)
                 .is_some()
         );
         assert!(!show(&mut setup, &mut desk));
-        setup.hear(login(url), Words::EN, &host);
+        setup.hear(login(url), Words::EN, &host, None);
         assert!(show(&mut setup, &mut desk));
         setup.before(&Task::Cancel {
             vm: dev.id.clone(),
             provider: Provider::Codex,
         });
-        setup.hear(login(url), Words::EN, &host);
+        setup.hear(login(url), Words::EN, &host, None);
         assert!(!show(&mut setup, &mut desk));
     }
 
@@ -339,7 +345,7 @@ mod tests {
             reason: "ai.login.timeout".into(),
         };
         assert_eq!(
-            setup.hear(failed, Words::KO, &host).as_deref(),
+            setup.hear(failed, Words::KO, &host, None).as_deref(),
             Some(Words::KO.t("ai.login.timeout"))
         );
         assert!(setup.accounts.is_empty());
@@ -349,7 +355,7 @@ mod tests {
     fn both_sample_modes_keep_terminal_sign_in_on_the_page() {
         for mock in [Mock::interactive(), Mock::sample()] {
             let host = Arc::new(mock);
-            let result = terminal(host.clone(), "1".into());
+            let result = terminal(host.clone(), Place::default(), String::new(), Words::EN);
             assert!(result.recv().unwrap().is_ok());
             assert!(host.asked().is_empty());
         }
@@ -404,7 +410,7 @@ mod tests {
                 provider,
                 step,
             };
-            setup.hear(news, Words::EN, &host);
+            setup.hear(news, Words::EN, &host, None);
         }
         let agents = setup.agents(&mut desk, &dev, Words::EN);
         let progress = agents[1]["progress"].as_array().unwrap();

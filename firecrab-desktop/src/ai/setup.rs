@@ -1,7 +1,12 @@
 use super::driver::{string, text};
 use super::wire::{Got, Wire, quote, remote_line};
 use super::*;
+use crate::guest::shell::Shell;
+use crate::guest::{Lack, Place};
+use crate::words::Words;
 use serde_json::{Value, json};
+use std::path::Path;
+use std::process::Command;
 use std::sync::{Arc, mpsc::Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -34,6 +39,33 @@ pub fn install(provider: Provider) -> Option<Install> {
         }),
         _ => None,
     }
+}
+/// Signs in as root, whose agents the app runs. Their installers use a folder that a login
+/// shell may not search.
+pub fn sign_in(shell: &dyn Shell, vm: &Place, line: &str) -> Result<Command, Lack> {
+    let line = format!("PATH=\"$HOME/.local/bin:$PATH\"; export PATH; {line}");
+    shell.command(vm, &["sh", "-lc", &line], true)
+}
+/// The same in the terminal of this computer.
+pub(crate) fn open_sign_in(
+    host: &dyn crate::host::Host,
+    vm: &Place,
+    line: &str,
+    words: Words,
+) -> Result<(), String> {
+    let access = host.guests().access().ok_or(Lack::Elsewhere);
+    let command = access
+        .and_then(|access| sign_in(access.as_ref(), vm, line))
+        .map_err(|lack| lack.message(words))?;
+    let args: Vec<_> = command.get_args().map(Into::into).collect();
+    crate::terminal::open(
+        Path::new(command.get_program()),
+        &args,
+        command.get_current_dir(),
+        &vm.name,
+        false,
+        words,
+    )
 }
 pub fn login_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
@@ -645,10 +677,33 @@ mod tests {
         assert!(!format!("{online:?}").contains('@'));
     }
 
+    /// The installer of Claude does not add its folder to the search path of a login shell.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_finds_the_program_that_the_installer_put_in_the_home_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("fc-agent");
+        std::fs::write(&program, "#!/bin/sh\necho \"$*\"\n").unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+        let shell = crate::guest::shell::Local::new(home.path());
+        let vm = Place {
+            on: true,
+            ..Place::default()
+        };
+        let output = sign_in(&shell, &vm, "fc-agent auth login")
+            .unwrap()
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, b"auth login\n", "{output:?}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_shell_can_parse_every_remote_script_without_running_it() {
-        use std::process::Command;
         for provider in [Provider::Codex, Provider::Claude] {
             assert!(
                 Command::new("/bin/sh")

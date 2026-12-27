@@ -77,26 +77,7 @@ pub(super) fn start(
                     continue;
                 }
                 Open::Login(vm, line, w) => {
-                    use crate::guest::shell::Shell;
-                    host.guests()
-                        .access()
-                        .ok_or(crate::guest::Lack::Elsewhere)
-                        .and_then(|access| access.command(&vm, &["sh", "-lc", &line], true))
-                        .map_err(|lack| lack.message(w))
-                        .and_then(|command| {
-                            let args = command
-                                .get_args()
-                                .map(|v| v.to_os_string())
-                                .collect::<Vec<_>>();
-                            crate::terminal::open(
-                                Path::new(command.get_program()),
-                                &args,
-                                command.get_current_dir(),
-                                &vm.name,
-                                false,
-                                w,
-                            )
-                        })
+                    crate::ai::setup::open_sign_in(host.as_ref(), &vm, &line, w)
                 }
                 Open::Terminal(words) => std::env::current_exe()
                     .map_err(|error| error.to_string())

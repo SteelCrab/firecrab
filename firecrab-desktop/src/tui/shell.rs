@@ -224,9 +224,7 @@ fn events(
             let response = send.clone();
             let offline = app.words.t("ai.offline");
             thread::spawn(move || {
-                use crate::guest::shell::Shell;
-                let command = access
-                    .command(&(&sandbox).into(), &["sh", "-lc", &line], true)
+                let command = crate::ai::setup::sign_in(access.as_ref(), &(&sandbox).into(), &line)
                     .map_err(|_| offline.to_owned());
                 let _ = response.send(Answer::Shell(Foreground::Sandbox(sandbox.name), command));
             });

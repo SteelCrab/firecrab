@@ -107,7 +107,12 @@ impl State {
     }
 
     pub(super) fn chat_news(&mut self, event: ai::News) {
-        if let Some(error) = self.chat.setup.hear(event, self.session.words, &self.host) {
+        let place = match &event {
+            ai::News::Terminal { vm, .. } => self.session.vm(vm).map(Into::into),
+            _ => None,
+        };
+        let words = self.session.words;
+        if let Some(error) = self.chat.setup.hear(event, words, &self.host, place) {
             self.say(error, true);
         }
     }

@@ -55,6 +55,9 @@ Entries land here as work merges, and move under the next version heading when t
 - Apps that refuse to run as the root user, such as Files, now open. They run
   as the account that `firecrab shell` uses, which Firecrab creates in the
   sandbox if it is missing.
+- Signing in to Claude works. The terminal that Firecrab opens now finds the
+  `claude` program in the sandbox and signs in the account that the agents
+  use. Before, it reported that the program was not found.
 - App icons that are SVG drawings now appear. Input methods are no longer
   listed as apps.
 - The live screen no longer stays on an empty workspace while apps are open

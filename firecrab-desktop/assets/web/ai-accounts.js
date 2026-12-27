@@ -57,17 +57,15 @@ function login(cancel) {
   const guide = element('p')
   const address = copyLine(label('sandbox.copy_address'))
   const code = copyLine(label('ai.login.copy'))
-  const command = copyLine(words.COPY)
   const status = element('p')
   attr(status, 'role', 'status')
-  const node = element('div', 'ai-login', guide, address, code, command, status, cancel)
+  const node = element('div', 'ai-login', guide, address, code, status, cancel)
   node.update = agent => {
     const data = agent.login
     visible(guide, data?.url)
     text(guide, label(data?.code ? 'ai.login.enter' : 'ai.login_browser'))
     address.update(data?.url)
     code.update(data?.code)
-    command.update(data?.command)
     text(status, agent.error || label('ai.login.wait'))
     status.classList.toggle('problem', Boolean(agent.error))
   }
