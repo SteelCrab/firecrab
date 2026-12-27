@@ -363,6 +363,8 @@ fn logs_follow_two_hundred_lines_and_processes_create_no_engine_event() {
     assert!(!calls.contains("engine top"));
 }
 
+// The file is in the stand-in guest, so its host path must also be a Linux path.
+#[cfg(unix)]
 #[test]
 fn native_compose_checks_the_whole_path_stops_containers_and_never_drops_volumes() {
     let t = Test::new();
@@ -760,6 +762,8 @@ fn tags_and_pinned_names_must_all_go_before_the_image_frees_space() {
     assert!(plan.goes.iter().any(|r| r.name == "old@sha256:ccc"));
 }
 
+// The file is in the stand-in guest, so its host path must also be a Linux path.
+#[cfg(unix)]
 #[test]
 fn down_skips_labelled_networks_that_no_project_member_uses() {
     let t = Test::new();
@@ -782,6 +786,8 @@ fn down_skips_labelled_networks_that_no_project_member_uses() {
     assert!(!plan.goes.iter().any(|r| r.name == "unused"));
 }
 
+// The file is in the stand-in guest, so its host path must also be a Linux path.
+#[cfg(unix)]
 #[test]
 fn compose_keeps_the_programs_own_explanation_without_the_prefix() {
     let t = Test::new();
@@ -1004,6 +1010,8 @@ fn a_kernel_check_reports_missing_parts_and_keeps_the_same_rows() {
     ));
 }
 
+// The stand-in shell of Windows splits its own command line at single quotes.
+#[cfg(unix)]
 #[test]
 fn words_after_the_image_reach_the_command_literally_and_keep_their_boundaries() {
     let t = Test::new();
@@ -1039,6 +1047,8 @@ fn dropping_a_row_from_a_confirmation_cannot_authorize_its_removal() {
     }
 }
 
+// The file is in the stand-in guest, so its host path must also be a Linux path.
+#[cfg(unix)]
 #[test]
 fn a_service_with_a_default_build_tag_warns_of_possible_replacement() {
     let t = Test::new();

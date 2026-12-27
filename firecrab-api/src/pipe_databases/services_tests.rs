@@ -716,7 +716,7 @@ async fn api_call(
             Request::builder()
                 .method(method)
                 .uri(path)
-                .header("host", "localhost")
+                .header("host", "localhost:8080")
                 .header("origin", "http://localhost:8080")
                 .header("content-type", "application/json")
                 .body(Body::from(input.to_string()))

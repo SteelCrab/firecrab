@@ -243,6 +243,11 @@ fn the_control_range_in_the_window_follows_folder_support_without_reopening() {
     for folder in [true, false, true] {
         snapshot.abilities.folder = folder;
         h.message(Msg::Snapshot(Ok(snapshot.clone())));
+        // With less motion, the last step ends the film. A film that was seen starts folded.
+        let open = Id::of(("film-open", "ai/ctl"));
+        if h.hitbox(open).is_some() {
+            h.click_id(open);
+        }
         h.click_id(Id::of(("film-step", "ai/ctl", 4_usize)));
         assert_eq!(h.shows("The real wall"), !folder);
         assert_eq!(h.shows("The sandbox limits access"), folder);

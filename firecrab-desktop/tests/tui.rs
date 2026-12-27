@@ -1,6 +1,7 @@
 //! The terminal, driven by keys and clicks without opening a terminal.
 
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 use firecrab_desktop::host::{Action, Host, Keep, Network, Snapshot, Trouble, VmState};
 use firecrab_desktop::mock::{Mock, vm};
@@ -31,6 +32,15 @@ fn open(mock: Mock, store: Store, korean: bool) -> (Arc<Mock>, Tui) {
         if korean { Words::KO } else { Words::EN },
     );
     (mock, app)
+}
+
+// Linux reads the motion setting in the background, so its answer has no fixed place.
+fn ordered(messages: Sender<Msg>) -> Arc<dyn Fn(Msg) + Send + Sync> {
+    Arc::new(move |msg| {
+        if !matches!(msg, Msg::ReducedMotion(_)) {
+            let _ = messages.send(msg);
+        }
+    })
 }
 
 fn sample(change: impl FnOnce(&mut Snapshot)) -> Mock {
@@ -1154,7 +1164,7 @@ fn the_busy_state_and_the_name_of_a_new_sandbox_come_from_the_session() {
     let mut app = Tui::new(
         mock.clone(),
         Jobs::Threads {
-            send: Arc::new(move |m| tx.send(m).unwrap()),
+            send: ordered(tx),
             refresh,
         },
         Store::sample(),
@@ -1232,7 +1242,7 @@ fn a_finished_action_waits_for_the_next_read_but_a_failure_can_be_retried() {
     let mut app = Tui::new(
         mock.clone(),
         Jobs::Threads {
-            send: Arc::new(move |m| tx.send(m).unwrap()),
+            send: ordered(tx),
             refresh,
         },
         Store::sample(),

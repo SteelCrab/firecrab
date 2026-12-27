@@ -10,9 +10,7 @@ use super::*;
 fn threaded(mock: Arc<Mock>, korean: bool) -> (Tui, Receiver<Msg>) {
     let (tx, rx) = channel();
     let jobs = Jobs::Threads {
-        send: Arc::new(move |msg| {
-            let _ = tx.send(msg);
-        }),
+        send: ordered(tx),
         refresh: channel().0,
     };
     let mut app = Tui::new(

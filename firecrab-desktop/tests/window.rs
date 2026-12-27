@@ -604,8 +604,11 @@ fn with_replies(mock: Mock, korean: bool) -> (Arc<Mock>, Window, std::sync::mpsc
     let mock = Arc::new(mock);
     let (send, read) = channel();
     let jobs = Jobs::Threads {
+        // Linux reads the motion setting in the background, so its answer has no fixed place.
         send: Arc::new(move |msg| {
-            let _ = send.send(msg);
+            if !matches!(msg, Msg::ReducedMotion(_)) {
+                let _ = send.send(msg);
+            }
         }),
         refresh: channel().0,
     };

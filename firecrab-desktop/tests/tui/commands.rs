@@ -324,9 +324,7 @@ fn the_saved_host_shows_above_the_list_and_form() {
 fn threaded(mock: Arc<Mock>) -> (Tui, Receiver<Msg>) {
     let (tx, messages) = channel();
     let jobs = Jobs::Threads {
-        send: Arc::new(move |msg| {
-            let _ = tx.send(msg);
-        }),
+        send: ordered(tx),
         refresh: channel().0,
     };
     let mut app = Tui::new(mock.clone(), jobs, Store::sample(), Words::EN);

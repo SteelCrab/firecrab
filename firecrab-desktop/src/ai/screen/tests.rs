@@ -474,7 +474,25 @@ fn power_snapshots_do_not_repeat_the_probe_but_a_visible_screen_does() {
 #[cfg(fc_screen)]
 #[test]
 fn a_visible_busy_screen_rechecks_the_package_manager_after_five_seconds() {
+    // The check waits, so that its result cannot come before the assertions.
+    struct Waits(Mutex<()>);
+    impl Host for Waits {
+        fn open(&self, _: &str, _: &str) -> io::Result<std::process::Child> {
+            drop(self.0.lock());
+            Err(bad())
+        }
+        fn on(&self, _: &str) -> bool {
+            true
+        }
+        fn rights(&self, _: &str) -> Rights {
+            Preset::All.rights()
+        }
+        fn save_rights(&self, _: &str, _: Rights) {}
+    }
+    let host = Arc::new(Waits(Mutex::new(())));
     let mut s = Screens::with_pending_check("d");
+    let _wait = host.0.lock().unwrap();
+    s.host = Some(host.clone());
     let old = s.sandboxes["d"].shared.clone();
     old.set(View::Missing(Need::Busy));
     old.lock().need = Some(Need::Busy);
