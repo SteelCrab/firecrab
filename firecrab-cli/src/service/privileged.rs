@@ -108,6 +108,18 @@ impl<'a> Privileged<'a> {
         }
     }
 
+    /// Whether `folder` has the file `name`, asked with [`Self::run`]'s rights:
+    /// this process may not be allowed to look into the folder.
+    pub fn has_file(&self, step: &'static str, folder: &Path, name: &str) -> Result<bool, Error> {
+        // A refused sudo and a missing file both end in 1, so ask for the
+        // folder first.
+        self.run_ok(step, "test", &["-d", &folder.to_string_lossy()])?;
+        let file = folder.join(name);
+        self.run("test", &["-f", &file.to_string_lossy()])
+            .map(|out| out.status.success())
+            .map_err(|e| Error::step(step, format!("test -f {}: {e}", file.display())))
+    }
+
     /// `[sudo] env K=V… cmd args…`.
     pub fn run_env(
         &self,

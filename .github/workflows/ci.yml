@@ -734,6 +734,7 @@ jobs:
             scripts/ci-m2-guest-boot.sh \
             scripts/verify-release-binary.sh \
             scripts/smoke-release-exec.sh scripts/test-smoke-release-exec.sh \
+            scripts/test-install-config.sh \
             scripts/build-m2images.sh scripts/package-m2images.sh \
             scripts/publish-m2images-r2.sh \
             scripts/firecracker-menual/install-alpine-rootfs.sh \
@@ -757,6 +758,7 @@ jobs:
           bash -n install.sh
           bash scripts/test-firecrab-release.sh
           bash scripts/test-install-cli.sh
+          bash scripts/test-install-config.sh
           bash scripts/test-smoke-release-exec.sh
           ./install.sh --help
           ./install.sh --check
@@ -1096,9 +1098,17 @@ jobs:
           # A stop of this unit, also as part of a restart, stops every VM.
           vms_stop_since() { systemctl show -p ActiveEnterTimestampMonotonic --value firecrab-vms-stop; }
           before=$(vms_stop_since)
-          sudo -E env "PATH=$PATH" ./install.sh \
+          # As an ordinary user, who cannot look into /etc/firecrab.
+          test ! -r /etc/firecrab/api.env
+          echo '# set by the operator' | sudo tee -a /etc/firecrab/api.env >/dev/null
+          baseline=$(sudo sha256sum /etc/firecrab/host-baseline.env)
+          ./install.sh \
             --bin-dir target/release \
             --dashboard-dir firecrab-frontend/dist
+          sudo grep -qx '# set by the operator' /etc/firecrab/api.env \
+            || { echo 'FAILED: a re-install replaced api.env'; exit 1; }
+          test "$(sudo sha256sum /etc/firecrab/host-baseline.env)" = "$baseline" \
+            || { echo 'FAILED: a re-install replaced host-baseline.env'; exit 1; }
           systemctl is-active --quiet firecrab-api
           # The MicroNetwork created above has to survive a re-install.
           curl -fsS http://127.0.0.1:5523/api/micro-networks | grep -q '"ci"'

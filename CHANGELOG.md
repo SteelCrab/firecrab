@@ -183,6 +183,13 @@ Entries land here as work merges, and move under the next version heading when t
 
 ### Fixed
 
+- Running `install.sh` or `firecrab service install` again as an ordinary user
+  keeps your settings in `/etc/firecrab/api.env`, such as storage roots,
+  authentication and allowed origins. Before, it could not look into that folder
+  and wrote a new file without them.
+- A VM whose storage root is no longer in `FIRECRAB_STORAGE_ROOTS` does not
+  start, and the message says why. Before, it started from a new empty disk on
+  the default root. Its own disk was not changed.
 - A VM from an imported image starts again after a package brought its own init,
   for example with `dbus-user-session` or `gedit`. Before, it lost its network
   and SSH at the next start. A VM that is already in this state is repaired by

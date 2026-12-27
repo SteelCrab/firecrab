@@ -664,12 +664,19 @@ ensure_directories() {
     log "directories ready under $DATADIR, $CONFDIR"
 }
 
+# Whether $CONFDIR has the file $1. Only root and the service account can look
+# into that folder, so a check without sudo never finds a file there.
+config_file_exists() {
+    $SUDO test -d "$CONFDIR" || die "cannot read $CONFDIR"
+    $SUDO test -f "$CONFDIR/$1"
+}
+
 # What this host looked like before firecrab changed it, so --uninstall can put
 # back what the installer and the helper changed and nothing else. Written once:
 # a re-install must not record values the helper has already switched on.
 record_host_baseline() {
     local file="$CONFDIR/host-baseline.env" content
-    [ -f "$file" ] && return 0
+    config_file_exists host-baseline.env && return 0
     content="# written by install.sh; --uninstall restores what is listed here"$'\n'
     if [ "$KVM_ACL_ADDED" -eq 1 ]; then
         content+="kvm_acl=added"$'\n'
@@ -823,7 +830,7 @@ label_selinux_binaries() {
 
 # Seeds api.env once so an operator's edits survive a re-run.
 install_config() {
-    if [ -f "$CONFDIR/api.env" ]; then
+    if config_file_exists api.env; then
         log "keeping existing $CONFDIR/api.env"
         return 0
     fi

@@ -367,7 +367,7 @@ pub fn install_binaries(
 /// install.sh `install_config`: create once so operator edits survive subsequent runs.
 pub fn install_config(privileged: &Privileged<'_>, env: &ServiceEnv) -> Result<(), Error> {
     let api_env = env.confdir.join("api.env");
-    if api_env.is_file() {
+    if privileged.has_file(STEP_CONFIG, &env.confdir, "api.env")? {
         output::log(&format!("keeping existing {}", api_env.display()));
         return Ok(());
     }
@@ -585,23 +585,47 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env_for(dir.path());
         std::fs::create_dir_all(&env.confdir).unwrap();
-        let fake = FakeCommandRunner::permissive();
+        let api_env = env.confdir.join("api.env");
+        let probe = api_env.to_string_lossy().into_owned();
+        let mut fake = FakeCommandRunner::permissive();
+        fake.set("sudo", &["test", "-f", &probe], 1, "", "");
         let privileged = Privileged::with_sudo(&fake, true);
         install_config(&privileged, &env).unwrap();
-        let api_env = env.confdir.join("api.env");
         assert_eq!(
             fake.stdin_of(&format!("sudo tee {}", api_env.display())),
             Some(API_ENV_TEMPLATE.as_bytes().to_vec())
         );
 
-        // The fake never actually writes, so simulate the file the tee created.
-        std::fs::write(&api_env, API_ENV_TEMPLATE).unwrap();
+        // Only root can look into the folder, so the answer comes from sudo:
+        // this process does not see the file.
+        assert!(!api_env.exists());
         let fake2 = FakeCommandRunner::permissive();
         install_config(&Privileged::with_sudo(&fake2, true), &env).unwrap();
         assert!(
             !fake2.calls().iter().any(|c| c.contains("tee")),
             "{:?}",
             fake2.calls()
+        );
+    }
+
+    #[test]
+    fn config_is_not_replaced_when_its_folder_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_for(dir.path());
+        let confdir = env.confdir.to_string_lossy().into_owned();
+        let mut fake = FakeCommandRunner::permissive();
+        fake.set(
+            "sudo",
+            &["test", "-d", &confdir],
+            1,
+            "",
+            "a password is required",
+        );
+        install_config(&Privileged::with_sudo(&fake, true), &env).unwrap_err();
+        assert!(
+            !fake.calls().iter().any(|c| c.contains("tee")),
+            "{:?}",
+            fake.calls()
         );
     }
 }
