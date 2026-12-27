@@ -662,6 +662,60 @@ fn the_boot_script_exposes_dev_fd_for_process_substitution() {
     );
 }
 
+#[test]
+fn every_init_checks_for_cgroup_v2_before_starting_services() {
+    for fallback in [true, false] {
+        let boot = provision::boot_script_for(fallback);
+        let early_mounts_end = boot.find("\nfi\n").unwrap();
+        let mount = boot
+            .find("mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup")
+            .expect("cgroup v2 mount");
+        let services = boot.find("for service in").unwrap();
+        assert!(early_mounts_end < mount && mount < services, "{boot}");
+    }
+}
+
+#[test]
+fn cgroup_v2_only_mounts_on_supported_kernels_with_an_unused_mount_point() {
+    let directory = tempdir().unwrap();
+    let script = provision::MOUNT_CGROUP.replace("/proc/", "./");
+    let toolbox = r#"
+BB=toolbox
+toolbox() {
+    case "$1" in
+        grep|awk) "$@" ;;
+        mount) echo "$*"; return 1 ;;
+        *) exit 99 ;;
+    esac
+}
+"#;
+    let supported = "nodev\tcgroup\nnodev\tcgroup2\n";
+    for (filesystems, mounts, should_mount) in [
+        (supported, "sysfs /sys sysfs rw 0 0\n", true),
+        (supported, "cgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n", false),
+        (supported, "tmpfs /sys/fs/cgroup tmpfs ro 0 0\n", false),
+        (supported, "tmpfs /sys/fs/cgroup-other tmpfs rw 0 0\n", true),
+        ("nodev\tcgroup\n", "", false),
+    ] {
+        std::fs::write(directory.path().join("filesystems"), filesystems).unwrap();
+        std::fs::write(directory.path().join("mounts"), mounts).unwrap();
+        let output = std::process::Command::new("sh")
+            .current_dir(directory.path())
+            .args(["-c", &format!("{toolbox}\n{script}")])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(
+            !output.stdout.is_empty(),
+            should_mount,
+            "{filesystems} {mounts}"
+        );
+    }
+}
+
 /// Not every native init mounts it, so the mount cannot depend on the init.
 #[test]
 fn every_init_gets_shared_memory() {

@@ -931,6 +931,7 @@ $BB mkdir -p /dev/pts
 $BB mount -t devpts -o nosuid,noexec devpts /dev/pts 2>/dev/null
 $BB mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run 2>/dev/null
 fi
+{mount_cgroup}
 # Browsers and databases need shared memory, and not every native init mounts it.
 $BB grep -q ' /dev/shm ' /proc/mounts || {{
   $BB mkdir -p /dev/shm
@@ -1079,6 +1080,7 @@ exit 0
         agent = crate::guest_agent::BIN_PATH,
         dhcp = GUEST_DHCP_SCRIPT,
         services = GUEST_SERVICES,
+        mount_cgroup = MOUNT_CGROUP,
         base_packages = BASE_PACKAGE_INSTALL,
         network_verdict = NETWORK_VERDICT,
         prepare_runtime = PREPARE_RUNTIME,
@@ -1088,6 +1090,8 @@ exit 0
 /// Checks that names resolve and tells the host the result over the console.
 /// Ends the boot when they do not and this VM must not run without internet.
 pub(in crate::oci) const NETWORK_VERDICT: &str = include_str!("guest/network-verdict.sh");
+
+pub(in crate::oci) const MOUNT_CGROUP: &str = include_str!("guest/mount-cgroup.sh");
 
 pub(in crate::oci) const PREPARE_RUNTIME: &str = include_str!("guest/prepare-runtime.sh");
 

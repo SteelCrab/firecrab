@@ -27,6 +27,7 @@ Entries land here as work merges, and move under the next version heading when t
 
 ### Added
 
+- OCI guests mount cgroup v2 for container resource limits when the kernel supports it and the init system has left the mount point free.
 - `firecrab vm run` creates a MicroVM and starts it in one step. It takes the
   options of `vm create`, waits up to `--timeout` seconds (default 120) for
   `running`, and exits 1 when the VM fails or is still starting. `--no-wait`

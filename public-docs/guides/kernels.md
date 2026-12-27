@@ -35,6 +35,23 @@ The receipt records package URL, package SHA256, upstream source SHA256, image S
 Previously verified native builds and pinned legacy kernels remain usable.
 Existing images keep their assigned kernel until explicitly changed.
 
+## Containers in OCI guests
+
+Firecrab kernel 7.3.7 revision 2 includes OverlayFS, FUSE, file-backed EROFS,
+bridges, veth pairs, IPv4 and IPv6 nftables, NAT, namespaces, seccomp filters,
+and cgroup controllers. These features work without a guest module directory.
+At each boot the OCI script mounts cgroup v2 at `/sys/fs/cgroup` if the kernel
+supports it and the mount point is free. This preserves mounts from systemd
+and OpenRC. Check `/proc/mounts` and `/sys/fs/cgroup/cgroup.controllers`
+inside the guest before setting container limits.
+
+The installed kernel cache uses the upstream version. A verified copy of
+7.3.7 revision 1 can still satisfy a request for 7.3.7. Check the package URL
+for `/7.3.7/r2/` or use a newer version with the container features.
+An image used by a VM cannot switch kernels, even when the VM is stopped.
+Create a replacement VM from a newly imported image with the desired kernel.
+Move the data and verify it before retiring the old VM.
+
 ## Registry and offline operation
 
 `FIRECRAB_KERNEL_BASE_URL` selects the kernel registry base URL.
