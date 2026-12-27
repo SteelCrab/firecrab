@@ -1,6 +1,7 @@
-import { attr, button, dialog, element, failure, icon, iconButton, request, screenStream, state, svg, text, visible, words } from './app.js'
+import { attr, button, closeMenu, dialog, element, failure, icon, iconButton, menuButton, request, rows, screenStream, state, svg, text, visible, words } from './app.js'
 import { label } from './ai.js'
 import { copy, installDetails, task } from './guest-actions.js'
+import { appIcon } from './guest-apps.js'
 
 const sizes = [['ai.screen.desktop', 1280, 800], ['guide.large', 1920, 1200], ['ai.screen.phone', 390, 844]]
 
@@ -366,8 +367,23 @@ function controls(event) {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) open.click() }
     if (e.key === 'Escape') { e.stopPropagation(); hide() }
   }
-  const node = element('div', 'screen-controls', size, address, open, status)
+  const apps = appMenu(event, () => request.busy())
+  apps.hidden = true
+  let shown = [true, {}], free = false
+  // An old helper cannot open an app, and only a free screen offers one.
+  function offer() {
+    const [empty, data] = shown
+    visible(apps, !empty && data.list != null && apps.count() > 0 && free)
+  }
+  const node = element('div', 'screen-controls', size, apps, address, open, status)
+  node.offer = (installed, can) => {
+    apps.offer(installed)
+    free = can
+    offer()
+  }
   node.show = (empty, data) => {
+    shown = [empty, data]
+    offer()
     const opening = !empty && Boolean(data.opening)
     const previous = request.busy()
     request.update(opening, data.problem)
@@ -387,6 +403,7 @@ function controls(event) {
     text(status, '')
     address.hidden = true
     address.value = ''
+    apps.hidden = true
   }
   node.update = (width, height) => {
     const value = width + ' × ' + height
@@ -454,7 +471,8 @@ function emptyScreen(event, focus) {
   const row = element('div', 'screen-address', address, open)
   const waiting = element('p', 'screen-loading')
   attr(waiting, 'role', 'status')
-  const node = element('div', 'screen-empty', title, help, row, waiting)
+  const tiles = appTiles(event)
+  const node = element('div', 'screen-empty', title, help, row, tiles, waiting)
   node.dir = document.documentElement.dir || 'ltr'
   node.inert = true
   address.onkeydown = e => {
@@ -464,7 +482,10 @@ function emptyScreen(event, focus) {
   for (const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'contextmenu']) {
     node.addEventListener(type, e => e.stopPropagation())
   }
-  let shown = false
+  // The document never hears this press, so the menu closes here.
+  node.addEventListener('pointerdown', e => { if (!tiles.contains(e.target)) closeMenu() })
+  let shown = false, apps = [], offered = false
+  function fill() { tiles.update(offered ? apps : []) }
   function update(data, picture, other) {
     const live = data.kind === 'on'
     if (live && data.windows == null) return shown
@@ -480,6 +501,8 @@ function emptyScreen(event, focus) {
       visible(title, !data.opening)
       visible(help, canOpen)
       visible(row, canOpen)
+      offered = canOpen && data.list != null
+      fill()
       visible(waiting, data.opening)
       if (data.opening) text(waiting, openingLabel(data))
       const active = document.activeElement
@@ -491,7 +514,112 @@ function emptyScreen(event, focus) {
     shown = empty
     return empty
   }
-  return { node, update, blur() { focus = false; request.reset() } }
+  return { node, update, offer(next) { apps = next; fill() }, blur() { focus = false; request.reset() } }
+}
+
+// Sway names a window by its app id, which is usually the name of the desktop file.
+function owner(apps, window) {
+  const app = window.app.toLowerCase()
+  return app ? apps.find(a => a.id.toLowerCase() === app || a.id.split('.').at(-1).toLowerCase() === app) : undefined
+}
+
+function appMenu(event, busy) {
+  const marks = new Map()
+  let apps = []
+  const node = menuButton(false, () => apps.map(app => {
+    const mark = marks.get(app.id) ?? appIcon()
+    marks.set(app.id, mark)
+    mark.update(app)
+    return { id: app.id, label: app.name, mark, disabled: busy(), run: () => event({ type: 'app', id: app.id }) }
+  }), label('ai.screen.open_app'))
+  node.offer = next => {
+    apps = next
+    for (const id of marks.keys()) if (!apps.some(app => app.id === id)) marks.delete(id)
+  }
+  node.count = () => apps.length
+  return node
+}
+
+// Up to eight apps, and all of them in the menu after the tiles.
+function appTiles(event) {
+  const grid = element('div', 'screen-tiles')
+  const more = appMenu(event, () => false)
+  const node = element('div', 'screen-apps', grid, more)
+  node.hidden = true
+  function tile() {
+    const mark = appIcon()
+    const name = element('span')
+    const item = button(mark, (_, __, clicks) => { if (clicks < 2) event({ type: 'app', id: item.key }) }, 'screen-tile')
+    item.append(name)
+    item.update = app => {
+      mark.update(app)
+      text(name, app.name)
+      item.title = app.name
+    }
+    return item
+  }
+  node.update = apps => {
+    visible(node, apps.length > 0)
+    rows(grid, apps.slice(0, 8), app => app.id, tile)
+    more.offer(apps)
+    visible(more, apps.length > 8)
+  }
+  return node
+}
+
+// One chip per window. Only a free screen can bring a window to the front or close it.
+function windowStrip(event) {
+  const node = element('div', 'screen-windows')
+  attr(node, 'role', 'group')
+  attr(node, 'aria-label', label('ai.screen.windows'))
+  node.hidden = true
+  let free = false, front
+  // Windows past an edge fade out there.
+  function edges() {
+    const at = Math.abs(node.scrollLeft), most = node.scrollWidth - node.clientWidth
+    node.classList.toggle('before', at > 1)
+    node.classList.toggle('after', most - at > 1)
+  }
+  node.addEventListener('scroll', edges, { passive: true })
+  function chip(id) {
+    const mark = appIcon()
+    const name = element('span')
+    const show = button(mark, (_, __, clicks) => { if (free && clicks < 2) event({ type: 'window', id, close: false }) })
+    show.append(name)
+    const close = iconButton('close', '', (_, __, clicks) => { if (free && clicks < 2) event({ type: 'window', id, close: true }) })
+    const row = element('div', 'screen-window', show, close)
+    row.update = ({ window, app }) => {
+      const title = window.title || app?.name || window.app
+      text(name, title)
+      show.title = title
+      mark.update(app ?? { name: window.app })
+      row.classList.toggle('focused', window.focused)
+      row.classList.toggle('free', free)
+      attr(show, 'aria-current', window.focused)
+      attr(show, 'aria-disabled', !free)
+      const tip = label('ai.screen.close_window', { name: title })
+      attr(close, 'aria-label', tip)
+      close.title = tip
+      visible(close, free)
+    }
+    return row
+  }
+  node.update = (list, apps, can) => {
+    free = can
+    visible(node, list?.length > 0)
+    rows(node, (list ?? []).map(window => ({ window, app: owner(apps, window) })), item => item.window.id, chip)
+    // The window that comes to the front also comes into view.
+    const focused = list?.find(window => window.focused)?.id
+    const row = Array.from(node.children).find(row => row.key === focused)
+    if (focused !== front && row) {
+      front = focused
+      const box = node.getBoundingClientRect(), at = row.getBoundingClientRect()
+      if (at.left < box.left) node.scrollLeft -= box.left - at.left
+      else if (at.right > box.right) node.scrollLeft += at.right - box.right
+    }
+    edges()
+  }
+  return node
 }
 
 function status(info, data, event, context, vm, reconnect) {
@@ -576,7 +704,17 @@ export function screenView(context, focus) {
   function notice(live) {
     visible(trust, live && !dismissed && allows(vm, 'Command'))
   }
-  const node = element('div', 'screen-view', frame, info, holder, trust, cancel)
+  const strip = windowStrip(event)
+  frame.classList.add('menu-room')
+  const node = element('div', 'screen-view', element('div', 'screen-stage', strip, frame), info, holder, trust, cancel)
+  let installed = []
+  function offer() {
+    const live = current?.kind === 'on'
+    const free = live && !current.elsewhere && current.holder !== 'Agent' && !head?.following
+    strip.update(live ? current.list : null, installed, free)
+    menu.offer(installed, free)
+    sheet.offer(installed)
+  }
   const paint = picture(canvas)
   node.hidden = menu.hidden = canvas.hidden = true
   function position(e) {
@@ -625,6 +763,7 @@ export function screenView(context, focus) {
     const other = (data.owned || data.holder === 'Person') && !data.mine
     const wasMine = before?.controlling
     current.controlling = mine
+    current.elsewhere = other
     frame.dataset.holder = live ? data.holder : 'Nobody'
     frame.classList.toggle('dim', !live)
     input.disabled = !mine
@@ -665,6 +804,7 @@ export function screenView(context, focus) {
       else start()
     })
     mouse.draw(live && data.holder === 'Agent' && data.pointer?.who === 'Agent' && data.pointer, data.agent, canvas.width, canvas.height)
+    offer()
   }
 
   function stop() {
@@ -679,6 +819,7 @@ export function screenView(context, focus) {
     send = null
     current = null
     info.pending = false
+    strip.hidden = true
     menu.hidden = true
     menu.reset()
     clearTimeout(timer)
@@ -726,6 +867,10 @@ export function screenView(context, focus) {
     vm = id
     head = chat
     enabled = on
+    // The installed apps come with the state while this tab looks at the work page.
+    const apps = state.inside?.vms?.[id]?.apps?.rows
+    installed = Array.isArray(apps) ? apps.filter(app => typeof app.id === 'string' && app.id && app.name) : []
+    offer()
     visible(node, on)
     if (!on) return
     if (current) notice(current.kind === 'on')

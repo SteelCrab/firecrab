@@ -56,13 +56,13 @@ pub fn list() -> Value {
     );
     add(
         "open",
-        "Open a program or an HTTP or HTTPS address.",
+        "Open an app by its id (the desktop file name, such as org.gnome.Nautilus), a program, or an HTTP or HTTPS address. This is the way to open apps on the screen: it needs no swaymsg, runuser or sudo.",
         json!({"what":{"type":"string","maxLength":4096}}),
         &["what"],
     );
     add(
         "windows",
-        "List windows, or show or close one by its id.",
+        "List the windows with their id, app, title and whether they are seen, or show or close one by its id. This is the way to switch between apps: it needs no swaymsg.",
         json!({"show":{"type":"integer","minimum":1},"close":{"type":"integer","minimum":1}}),
         &[],
     );
@@ -251,7 +251,7 @@ pub fn parse(name: &str, a: &Value, size: Point) -> Result<Vec<Step>, &'static s
         "open" => {
             let what = string("what")?;
             if !program(what) {
-                return Err("Use a program name or an http:// or https:// address.");
+                return Err("Use an app id, a program name or an http:// or https:// address.");
             }
             steps.push(Input(Open(what.into())));
             &["what"]

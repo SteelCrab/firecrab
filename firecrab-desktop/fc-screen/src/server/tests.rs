@@ -13,6 +13,8 @@ struct Fake {
     failed_open: bool,
     position: Point,
     entered: String,
+    list: Option<Value>,
+    shown: Vec<(u64, bool)>,
 }
 
 impl Screen for Fake {
@@ -43,7 +45,10 @@ impl Screen for Fake {
         if self.empty {
             return Ok(json!([]));
         }
-        Ok(json!([{"title":"Browser","focused":true}]))
+        Ok(self
+            .list
+            .clone()
+            .unwrap_or_else(|| json!([{"title":"Browser","focused":true}])))
     }
     fn opened(&mut self) -> io::Result<bool> {
         if self.failed_open {
@@ -57,6 +62,9 @@ impl Screen for Fake {
         }
         if let Input::Button(_, down) | Input::Key(_, down) = input {
             self.pressed = *down;
+        }
+        if let Input::Window(id, close) = input {
+            self.shown.push((*id, *close));
         }
         Ok(())
     }
@@ -523,4 +531,129 @@ fn each_viewer_learns_who_has_control_even_when_it_moves_between_people() {
         .unwrap();
     s.tick(t).unwrap();
     check(Holder::Agent(1));
+}
+
+fn states(rx: &Receiver<Packet>) -> Vec<Value> {
+    rx.try_iter()
+        .filter(|p| p.0 == STATE)
+        .map(|p| serde_json::from_slice(&p.1).unwrap())
+        .collect()
+}
+
+fn two_windows(visible: bool) -> Value {
+    json!([
+        {"id":4,"app":"org.gnome.Nautilus","title":"Home","focused":true,"visible":visible},
+        {"id":7,"app":"firefox","title":"Page","focused":false,"visible":false}
+    ])
+}
+
+#[test]
+fn a_change_in_the_window_list_sends_a_new_state() {
+    let t = Instant::now();
+    let mut s = Server::new(
+        Fake {
+            list: Some(two_windows(true)),
+            ..Fake::default()
+        },
+        t,
+    );
+    let rx = stream(&mut s, t);
+    s.tick(t).unwrap();
+    let first = states(&rx).pop().unwrap();
+    assert_eq!(
+        first["list"],
+        json!([
+            {"id":4,"app":"org.gnome.Nautilus","title":"Home","focused":true},
+            {"id":7,"app":"firefox","title":"Page","focused":false}
+        ])
+    );
+    s.tick(t + Duration::from_millis(300)).unwrap();
+    assert!(states(&rx).is_empty());
+    s.screen.list = Some(json!([
+        {"id":4,"app":"org.gnome.Nautilus","title":"Home","focused":false,"visible":false},
+        {"id":7,"app":"firefox","title":"Page","focused":true,"visible":true}
+    ]));
+    s.tick(t + Duration::from_millis(600)).unwrap();
+    let next = states(&rx).pop().expect("a state for the new focus");
+    assert_eq!(next["list"][1]["focused"], true);
+    assert_eq!(next["title"], "Page");
+}
+
+#[test]
+fn only_a_viewer_with_the_right_can_show_or_close_a_listed_window() {
+    let t = Instant::now();
+    for holder in [
+        Holder::Nobody,
+        Holder::Person(2),
+        Holder::Person(3),
+        Holder::Agent(1),
+    ] {
+        let mut s = Server::new(
+            Fake {
+                list: Some(two_windows(true)),
+                ..Fake::default()
+            },
+            t,
+        );
+        let rx = stream(&mut s, t);
+        s.hold.who = holder;
+        rx.try_iter().for_each(drop);
+        for (id, close) in [(7, false), (4, true), (99, false)] {
+            s.receive(2, Packet::json(WINDOW, json!({"id":id,"close":close})), t)
+                .unwrap();
+        }
+        s.receive(2, Packet::json(WINDOW, json!({"id":"7"})), t)
+            .unwrap();
+        let problems: Vec<_> = rx
+            .try_iter()
+            .filter(|p| p.0 == PROBLEM)
+            .map(|p| String::from_utf8(p.1).unwrap())
+            .collect();
+        if matches!(holder, Holder::Nobody | Holder::Person(2)) {
+            assert_eq!(s.screen.shown, [(7, false), (4, true)]);
+            assert_eq!(problems, [r#"{"key":"screen.input_invalid"}"#; 2]);
+        } else {
+            assert!(s.screen.shown.is_empty());
+            assert_eq!(problems, [r#"{"key":"screen.busy"}"#; 4]);
+        }
+    }
+}
+
+#[test]
+fn an_empty_workspace_shows_the_last_window_again_after_a_second() {
+    let t = Instant::now();
+    let mut s = Server::new(
+        Fake {
+            list: Some(two_windows(true)),
+            ..Fake::default()
+        },
+        t,
+    );
+    let _viewer = stream(&mut s, t);
+    s.tick(t + Duration::from_millis(250)).unwrap();
+    s.screen.list = Some(two_windows(false));
+    for ms in [500, 750, 1000, 1250] {
+        s.tick(t + Duration::from_millis(ms)).unwrap();
+    }
+    assert!(s.screen.shown.is_empty());
+    s.tick(t + Duration::from_millis(1500)).unwrap();
+    assert_eq!(s.screen.shown, [(4, false)]);
+}
+
+#[test]
+fn an_agent_alone_on_an_empty_workspace_also_gets_a_window_back() {
+    let t = Instant::now();
+    let mut s = Server::new(
+        Fake {
+            list: Some(two_windows(false)),
+            ..Fake::default()
+        },
+        t,
+    );
+    let _agent = peer(&mut s, 1);
+    s.receive(1, tool("wait", json!({"seconds":3})), t).unwrap();
+    for ms in (0..=1500).step_by(250) {
+        s.tick(t + Duration::from_millis(ms)).unwrap();
+    }
+    assert_eq!(s.screen.shown, [(7, false)]);
 }

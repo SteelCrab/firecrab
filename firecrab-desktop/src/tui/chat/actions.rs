@@ -109,10 +109,17 @@ impl Tui {
                 ));
                 entries.push((w.t("ai.stop").into(), Act::Stop));
             }
+            let queue = ai::Draft::Queue(head.chat.clone());
+            let held = self.session.ai.as_ref().is_some_and(|d| {
+                d.blocked_in(vm)
+                    .iter()
+                    .any(|(draft, hold)| *draft == queue && hold.words().1.is_some())
+            });
             for (i, t) in shown.waiting.iter().enumerate() {
                 let text = view::name(t, w);
                 if shown.unsent && i == 0 {
-                    entries.push((w.t("ai.send").into(), Act::Resume));
+                    let key = if held { "ai.hold.send" } else { "ai.send" };
+                    entries.push((w.t(key).into(), Act::Resume));
                 }
                 if head.provider == Provider::Codex && !shown.unsent {
                     entries.push((format!("{}  {text}", w.t("ai.send_now")), Act::Now(i)));
@@ -434,6 +441,14 @@ impl Tui {
         let Some(d) = &mut self.session.ai else {
             return;
         };
+        let place = place(vm, c.id.as_ref());
+        if matches!(
+            d.blocked(&place, &draft.edit.text),
+            Some(ai::Hold::Mine | ai::Hold::Failed)
+        ) {
+            let news = d.give_back(&place, &draft.edit.text);
+            return self.ai_news(news);
+        }
         let news = if let Some(id) = &c.id {
             if d.shown(id).is_none_or(|s| s.following.is_some()) {
                 return;
@@ -477,6 +492,29 @@ impl Tui {
             c.history.end();
         }
         self.ai_news(news);
+    }
+
+    /// Sends a refused task of the open column again once its screen came back.
+    pub(super) fn hand_over(&mut self) {
+        let Some(vm) = self.chat_vm().map(str::to_owned) else {
+            return;
+        };
+        if !self.chat_open() {
+            return;
+        }
+        let (Some(c), Some(d)) = (self.chat.columns.get(&vm), &mut self.session.ai) else {
+            return;
+        };
+        let draft = place(&vm, c.id.as_ref());
+        if d.blocked(&draft, &c.draft.edit.text) == Some(ai::Hold::Ready) {
+            return self.send_chat(&vm);
+        }
+        if let Some(id) = c.id.clone()
+            && unsent(d, &id).is_some_and(|(_, hold)| hold == ai::Hold::Ready)
+        {
+            let news = d.send_waiting(&id);
+            self.ai_news(news);
+        }
     }
 
     fn start_chat(&mut self, vm: &str) {
@@ -643,7 +681,7 @@ impl Tui {
                     Act::Give => d.give(&id),
                     Act::Now(i) => d.add(&id, i),
                     Act::Remove(i) => d.remove_waiting(&id, i),
-                    _ => d.send_waiting(&id),
+                    _ => resume(d, &id),
                 };
                 self.ai_news(news);
             }
@@ -819,9 +857,34 @@ impl Tui {
         Some(Effect::Redraw)
     }
 }
+/// The field of a column: a new chat in the sandbox, or the open chat.
+pub(super) fn place(vm: &str, chat: Option<&ChatId>) -> ai::Draft {
+    chat.map_or_else(
+        || ai::Draft::New(vm.into()),
+        |id| ai::Draft::Say(id.clone()),
+    )
+}
+
+/// The unsent messages of a chat, and how they wait for the screen.
+pub(super) fn unsent(d: &mut Desk, id: &ChatId) -> Option<(String, ai::Hold)> {
+    let first = d.shown(id)?.waiting.first()?.clone();
+    let hold = d.blocked(&ai::Draft::Queue(id.clone()), &first)?;
+    Some((first, hold))
+}
+
+/// Sends the unsent messages, or gives the screen back for them once they were refused.
+fn resume(d: &mut Desk, id: &ChatId) -> Vec<News> {
+    match unsent(d, id) {
+        Some((first, ai::Hold::Mine | ai::Hold::Failed)) => {
+            d.give_back(&ai::Draft::Queue(id.clone()), &first)
+        }
+        _ => d.send_waiting(id),
+    }
+}
+
 fn failed(news: &News) -> bool {
     matches!(
         news,
-        News::Problem(_) | News::Program(_) | News::AiNeedsOn { .. }
+        News::Problem(_) | News::Program(_) | News::AiNeedsOn { .. } | News::Held
     )
 }

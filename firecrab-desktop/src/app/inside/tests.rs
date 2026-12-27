@@ -271,3 +271,109 @@ fn a_shelf_search_uses_the_card_key_for_the_meter_and_the_package_for_open() {
             .is_some()
     );
 }
+
+const SENTENCE: &str = "The task did not finish.";
+
+fn printed() -> apps::Problem {
+    apps::Problem::Program(
+        (1..=20)
+            .map(|n| format!("Gtk-WARNING {n}: theme"))
+            .collect(),
+    )
+}
+
+fn said(h: &Harness<UiView<Desktop>>, text: &str) -> usize {
+    h.texts().iter().filter(|t| t.contains(text)).count()
+}
+
+fn sandbox_apps(mock: Mock) -> Harness<UiView<Desktop>> {
+    let desktop = Desktop::new(Arc::new(mock), Jobs::Inline, Words::EN);
+    let mut h = Harness::new(UiView::new(desktop), 1000., 660.);
+    h.click_id(Id::of(("section", Section::Apps)));
+    h
+}
+
+#[test]
+fn a_long_failure_is_one_sentence_in_its_row_with_the_lines_on_request() {
+    let mut h = sandbox_apps(Mock::sample());
+    let app = "org.gnome.Calculator";
+    let key = h
+        .view_mut()
+        .app
+        .session
+        .inside
+        .fail_launch("1", app, printed());
+    h.repaint();
+    h.repaint();
+    assert_eq!(said(&h, SENTENCE), 1);
+    assert_eq!(said(&h, "Gtk-WARNING"), 0);
+    h.click_id(Id::of(("details", &key)));
+    assert_eq!(said(&h, "Gtk-WARNING 20: theme"), 1);
+    assert_eq!(said(&h, "What the program reported"), 1);
+    assert_eq!(said(&h, SENTENCE), 1);
+    h.click_id(Id::of(("details", &key)).with("copy"));
+    assert!(
+        h.clipboard()
+            .read()
+            .is_some_and(|text| text.lines().count() == 20)
+    );
+}
+
+#[test]
+fn a_failure_elsewhere_gives_one_short_notice_that_leaves_with_its_row() {
+    let mut h = window();
+    let app = "org.gnome.Calculator";
+    for close in [true, false] {
+        let pages = &mut h.view_mut().app.session.inside;
+        let key = pages.fail_launch("1", app, printed());
+        h.repaint();
+        assert_eq!(said(&h, SENTENCE), 1);
+        assert_eq!(said(&h, "Gtk-WARNING"), 0);
+        let pages = &mut h.view_mut().app.session.inside;
+        if close {
+            pages.dismiss(&key);
+        } else {
+            pages.act("1", apps::Act::Launch(app.into()));
+        }
+        h.repaint();
+        assert_eq!(said(&h, SENTENCE), 0);
+    }
+}
+
+#[test]
+fn a_long_notice_ends_on_its_third_line() {
+    let desktop = Desktop::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let mut h = Harness::with_fonts(UiView::new(desktop), 1000., 660., podbag_ui::load_fonts());
+    let long = "A sentence that goes on. ".repeat(40);
+    h.view_mut().app.messages.push(long.clone(), true);
+    h.repaint();
+    let shown = h
+        .texts()
+        .into_iter()
+        .find(|t| t.starts_with("A sentence"))
+        .unwrap();
+    assert!(shown.ends_with('…') && shown.len() < long.len() / 2);
+}
+
+#[test]
+fn the_sandbox_tab_offers_no_install_and_sends_an_empty_one_to_add() {
+    let mut h = sandbox_apps(Mock::sample());
+    h.repaint();
+    assert!(said(&h, "Calculator") > 0);
+    assert_eq!(said(&h, Words::EN.t("guest.install")), 0);
+    assert!(matches!(
+        h.view().app.session.inside.shelf("1"),
+        View::Reading
+    ));
+    let empty = Mock::sample();
+    if let Ok(snapshot) = &mut *empty.state.lock().unwrap() {
+        snapshot.vms[0].name = "empty".into();
+    }
+    let mut h = sandbox_apps(empty);
+    h.repaint();
+    assert_eq!(said(&h, Words::EN.t("apps.empty")), 1);
+    h.click_id(Id::of(("add-apps", "1")));
+    let app = &h.view().app;
+    assert_eq!(app.nav.page(), &Page::Apps(Shelf::Add));
+    assert_eq!(app.nav.filter(), Some("1"));
+}

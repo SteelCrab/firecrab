@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ai::{
-    ChatId, Choice, Desk, Holder, NewChat, News, Preset, Provider, Reach, Rule, Shown, View,
+    ChatId, Choice, Desk, Draft, Holder, NewChat, News, Preset, Provider, Reach, Rule, Shown, View,
 };
 use crate::session::Session;
 
@@ -40,6 +40,14 @@ pub(in crate::web) enum Task {
     },
     Give {
         chat: ChatId,
+    },
+    /// Gives the screen back for a task that was refused while a person held it.
+    GiveBack {
+        vm: String,
+        chat: Option<ChatId>,
+        #[serde(default)]
+        queue: bool,
+        text: String,
     },
     Stop {
         chat: ChatId,
@@ -122,7 +130,7 @@ impl Task {
                 }
                 vm
             }
-            Open { vm, .. } | Scope { vm } | Rights { vm, .. } => vm,
+            Open { vm, .. } | Scope { vm } | Rights { vm, .. } | GiveBack { vm, .. } => vm,
             Rename { chat, .. } | Forget { chat } => {
                 let desk = session.ai.as_ref().ok_or(503_u16)?;
                 if session.snapshot().is_some_and(|snapshot| {
@@ -359,6 +367,23 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
         Give { chat } if local(desk, &chat)?.holder == Holder::Person => desk.give(&chat),
         Stop { chat } if local(desk, &chat)?.phase.running() => desk.stop(&chat),
         Take { .. } | Give { .. } | Stop { .. } => return Err(409),
+        GiveBack {
+            vm,
+            chat,
+            queue,
+            text,
+        } => {
+            let draft = match chat {
+                None if !queue => Draft::New(vm),
+                None => return Err(400),
+                Some(chat) if !desk.chats(&vm).iter().any(|head| head.chat == chat) => {
+                    return Err(409);
+                }
+                Some(chat) if queue => Draft::Queue(chat),
+                Some(chat) => Draft::Say(chat),
+            };
+            desk.give_back(&draft, &text)
+        }
         StopAll { chats } => stop_all(desk, chats)?,
         Add {
             chat,
@@ -430,6 +455,7 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
         match notice {
             News::AiNeedsOn { .. } => result = json!({"needsOn":true}),
             News::Problem(key) => result = json!({"error":session.words.t(key)}),
+            News::Held => result = json!({"held":true}),
             News::Program(text) => result = json!({"error":text}),
             _ => {}
         }

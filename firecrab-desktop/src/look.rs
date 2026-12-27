@@ -5,7 +5,9 @@
 //! Everything else is ink on paper, so those two stand out.
 
 use podbag_ui::ui::{Theme, Ui};
-use podbag_ui::{Color, CursorIcon, FocusKind, Id, NamedKey, Rect, TextStyle, layer, rgb, rgba};
+use podbag_ui::{
+    Color, CursorIcon, FocusKind, Id, Image, NamedKey, Rect, TextStyle, layer, rgb, rgba,
+};
 
 use crate::icons::Icon;
 
@@ -328,6 +330,14 @@ pub struct Entry<'a> {
     pub enabled: bool,
     pub checked: Option<bool>,
     pub line_above: bool,
+    pub mark: Option<Mark>,
+}
+
+/// A small picture before the label, such as an app's own icon.
+#[derive(Clone, Copy)]
+pub enum Mark {
+    Icon(Icon),
+    Image(Image),
 }
 
 impl<'a> Entry<'a> {
@@ -338,6 +348,7 @@ impl<'a> Entry<'a> {
             enabled,
             checked: None,
             line_above: false,
+            mark: None,
         }
     }
 }
@@ -348,6 +359,7 @@ impl<'a> Entry<'a> {
 pub struct MenuState {
     pointed: Option<usize>,
     lit: Option<usize>,
+    scroll: f32,
 }
 
 /// An icon button with a menu. Returns the id of the entry that was chosen.
@@ -362,7 +374,6 @@ pub fn menu(
     appearance: Option<bool>,
     state: &mut MenuState,
 ) -> Option<Id> {
-    const ROW: f32 = 30.;
     let open = ui.popup_open(id);
     if icon_button(ui, id, at, icon, tip, open, true) {
         *state = MenuState::default();
@@ -370,7 +381,20 @@ pub fn menu(
         ui.open_popup((!open).then_some(id));
         return None;
     }
-    if !open {
+    popup(ui, id, at, entries, appearance, state)
+}
+
+/// The open menu of the button `id` at `at`. A long menu scrolls.
+pub fn popup(
+    ui: &mut Ui,
+    id: Id,
+    at: Rect,
+    entries: &[Entry],
+    appearance: Option<bool>,
+    state: &mut MenuState,
+) -> Option<Id> {
+    const ROW: f32 = 30.;
+    if !ui.popup_open(id) {
         return None;
     }
     // Its button was scrolled out of sight.
@@ -405,45 +429,77 @@ pub fn menu(
     let style = ui.style().with_size(12.5);
     let width = entries.iter().fold(168_f32, |width, entry| {
         let check = if entry.checked.is_some() { 38. } else { 0. };
-        width.max(ui.text(entry.label, style).width.ceil() + 28. + check)
+        let mark = if entry.mark.is_some() { 24. } else { 0. };
+        width.max(ui.text(entry.label, style).width.ceil() + 28. + check + mark)
     });
     let lines = entries.iter().filter(|e| e.line_above).count();
-    let height = ROW * entries.len() as f32 + 8. + lines as f32 * 9.;
-    let mut y = at.bottom() + 4.;
-    if y + height > ui.bounds().bottom() - 8. {
-        y = at.y - 4. - height;
-    }
-    let width = width.min(ui.bounds().w - 16.);
+    let content = ROW * entries.len() as f32 + 8. + lines as f32 * 9.;
+    let bounds = ui.bounds();
+    let below = bounds.bottom() - 8. - (at.bottom() + 4.);
+    let above = at.y - 4. - (bounds.y + 8.);
+    let (y, height) = if content <= below || below >= above {
+        (at.bottom() + 4., content.min(below.max(ROW + 8.)))
+    } else {
+        let height = content.min(above);
+        (at.y - 4. - height, height)
+    };
+    let width = width.min(bounds.w - 16.);
     let x = (at.right() - width).max(8.);
     let paper = Rect::new(x, y.max(8.), width, height);
+    // Keep the lit entry in sight when the arrow keys move past the edge.
+    let most = (content - height).max(0.);
+    state.scroll -= ui.take_scroll(id.with("menu"), ROW);
+    if let Some(i) = state.lit.filter(|_| most > 0.) {
+        let lines = entries[..=i].iter().filter(|e| e.line_above).count() as f32;
+        let top = i as f32 * ROW + lines * 9.;
+        state.scroll = state.scroll.min(top).max(top + ROW + 8. - height);
+    }
+    state.scroll = state.scroll.clamp(0., most);
     ui.on_layer(layer::POPUP, |ui| {
         ui.p.shadow(paper, 9., 14., t.shadow);
         ui.p.bordered(paper, 9., t.surface, 1., t.line);
         ui.p.hitbox(paper, id.with("menu"), CursorIcon::Default);
+        ui.p.scroll_region(paper, id.with("menu"));
         ui.popup_hitbox(id.with("menu"));
         let mut list = paper.pad(4., 4.);
-        for (i, entry) in entries.iter().enumerate() {
-            if entry.line_above {
-                ui.p.fill(list.cut_top(9.).pad(10., 4.), t.line);
-            }
-            let row = list.cut_top(ROW);
-            let ink = if entry.enabled { t.ink } else { t.muted };
-            if state.lit == Some(i) {
-                ui.p.rounded(row, 6., t.hover);
-            }
-            let mut inner = row.pad(10., 0.);
-            if entry.checked == Some(true) {
-                ui.p.icon(Icon::Check.id(), inner.cut_right(14.).center_v(14.), ink);
-            }
-            ui.p.label(inner, &isolate(entry.label), style, ink);
-            if entry.enabled {
-                ui.p.hitbox(row, entry.id, CursorIcon::Pointer);
-                ui.popup_hitbox(entry.id);
-                if ui.clicked(entry.id) {
-                    chosen = Some(entry.id);
+        list.y -= state.scroll;
+        list.h = content;
+        ui.clip(paper.pad(0., 4.), |ui| {
+            for (i, entry) in entries.iter().enumerate() {
+                if entry.line_above {
+                    ui.p.fill(list.cut_top(9.).pad(10., 4.), t.line);
+                }
+                let row = list.cut_top(ROW);
+                let ink = if entry.enabled { t.ink } else { t.muted };
+                if state.lit == Some(i) {
+                    ui.p.rounded(row, 6., t.hover);
+                }
+                let mut inner = row.pad(10., 0.);
+                if entry.checked == Some(true) {
+                    ui.p.icon(Icon::Check.id(), inner.cut_right(14.).center_v(14.), ink);
+                }
+                match entry.mark {
+                    Some(Mark::Image(image)) => {
+                        ui.p.image(image, inner.cut_left(16.).center_v(16.))
+                    }
+                    Some(Mark::Icon(icon)) => {
+                        ui.p.icon(icon.id(), inner.cut_left(16.).center_v(16.), t.ink2);
+                    }
+                    None => {}
+                }
+                if entry.mark.is_some() {
+                    inner.cut_left(8.);
+                }
+                ui.p.label(inner, &isolate(entry.label), style, ink);
+                if entry.enabled {
+                    ui.p.hitbox(row, entry.id, CursorIcon::Pointer);
+                    ui.popup_hitbox(entry.id);
+                    if ui.clicked(entry.id) {
+                        chosen = Some(entry.id);
+                    }
                 }
             }
-        }
+        });
     });
     if chosen.is_some() {
         ui.open_popup(None);

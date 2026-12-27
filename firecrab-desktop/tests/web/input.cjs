@@ -118,7 +118,7 @@ test('the selected size survives frames and only the last key resizes the screen
   const size = { append() {}, selectedIndex: 1 }
   const timers = new Map(), events = []
   const scope = {
-    document: { activeElement: size }, button() {}, attr() {}, label: s => s,
+    document: { activeElement: size }, button() {}, attr() {}, label: s => s, menuButton: () => ({ offer() {}, count: () => 0 }),
     element: tag => tag === 'select' ? size : {},
     sizes: [['small', 1280, 800], ['large', 1920, 1200], ['phone', 390, 844]],
     clearTimeout: id => timers.delete(id),
@@ -164,6 +164,42 @@ test('the composer uses the default when a model or its effort disappears', () =
   assert.equal(agent.title, 'Claude · Default')
 })
 
+test('unsent messages refused by a held screen give it back once and go after the confirmation', async () => {
+  const chat = require('node:fs').readFileSync('assets/web/chat.js', 'utf8')
+  const code = chat.slice(chat.indexOf('function holdLine('), chat.indexOf('export function composer(')) +
+    chat.slice(chat.indexOf('function waiting()'), chat.indexOf('function running('))
+  const element = (tag, cls, ...children) => ({ cls, children, hidden: false, classList: { toggle() {} } })
+  const button = (label, run) => ({ ...element('button', '', label), run, addEventListener() {} })
+  const sent = []
+  const state = { ai: { vms: { 1: { holds: [] } } } }
+  const queue = vm.runInNewContext(code + '\nwaiting', {
+    state, element, button, label: key => key, rows() {}, iconButton() {}, sign() {}, queueMicrotask,
+    visible: (node, on) => { node.hidden = !on }, text: (node, value) => { node.text = value },
+    action: async task => { sent.push(task); return {} },
+  })()
+  const head = { id: 'c', vm: '1', unsent: true, waiting: ['first'] }
+  const hold = queue.children[1]
+  const [send, give] = [queue.children[0].children[1], hold.children[1]]
+  const show = value => {
+    state.ai.vms[1].holds = value ? [{ draft: 'queue', chat: 'c', state: value, line: 'blocked', button: 'give' }] : []
+    queue.update(head)
+  }
+  show('Mine')
+  assert.equal(hold.hidden, false)
+  assert.equal(send.hidden, true)
+  assert.equal(give.disabled, false)
+  await give.run(false, give, 1)
+  assert.deepEqual(sent.map(t => [t.op, t.queue, t.text]), [['giveBack', true, 'first']])
+  show('Giving')
+  assert.equal(give.disabled, true)
+  show('Ready')
+  show('Ready')
+  assert.equal(JSON.stringify(sent.slice(1)), JSON.stringify([{ op: 'sendWaiting', chat: 'c', expected: 'first' }]))
+  assert.equal(hold.hidden, true)
+  show(null)
+  assert.equal(send.hidden, false)
+})
+
 test('Work is available while a sandbox is on or has a chat', () => {
   const side = require('node:fs').readFileSync('assets/web/sidebar.js', 'utf8')
   const code = side.slice(side.indexOf('function hasWork('), side.indexOf('function sections('))
@@ -192,6 +228,7 @@ function screenSheet() {
     attr() {}, label: (key, fields) => fields?.host || key, element: create,
     text(el, value) { el.text = value }, visible(el, value) { el.hidden = !value },
     button() { return {} }, document: { documentElement: {} },
+    menuButton: () => ({ offer() {}, count: () => 0 }), rows() {}, closeMenu() {},
   }
   const make = vm.runInNewContext(code + '\nemptyScreen', context)
   return { sheet: make(() => {}, true), elements, doc: context.document }
@@ -238,6 +275,218 @@ test('the sheet keeps its last contents as the first window fades in', () => {
     sheet.update(empty, true, false)
     assert.equal(elements.input.value, '')
   }
+})
+
+// A small document: enough for the strip, the tiles and the menus.
+function page() {
+  class Node {
+    constructor(tag, cls = '') {
+      Object.assign(this, { tag, className: cls, children: [], attrs: {}, style: {}, dataset: {}, hidden: false, scrollLeft: 0 })
+      const classes = new Set(cls.split(' ').filter(Boolean))
+      this.classes = classes
+      this.classList = {
+        toggle: (name, on = !classes.has(name)) => on ? classes.add(name) : classes.delete(name),
+        add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name),
+      }
+    }
+    append(...nodes) { for (const n of nodes) this.insertBefore(n, null) }
+    prepend(n) { this.insertBefore(n, this.children[0] ?? null) }
+    insertBefore(n, before) {
+      n.remove()
+      n.parentNode = this
+      const at = before ? this.children.indexOf(before) : -1
+      if (at < 0) this.children.push(n)
+      else this.children.splice(at, 0, n)
+    }
+    remove() {
+      if (!this.parentNode) return
+      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1)
+      this.parentNode = null
+    }
+    get firstChild() { return this.children[0] ?? null }
+    addEventListener() {}
+    focus() {}
+    contains(n) { return n === this || this.children.some(c => c.contains(n)) }
+    getBoundingClientRect() { return { left: 0, right: 100, top: 0, bottom: 28 } }
+    setAttribute(name, value) { this.attrs[name] = String(value) }
+    getAttribute(name) { return this.attrs[name] ?? null }
+    querySelector(selector) {
+      assert.equal(selector, ':scope > svg')
+      return this.children.find(c => c.localName === 'svg') ?? null
+    }
+  }
+  const element = (tag, cls, ...children) => {
+    const n = new Node(tag, cls)
+    if (children.length === 1 && typeof children[0] === 'string') n.text = children[0]
+    else n.append(...children)
+    return n
+  }
+  const context = {
+    element, sizes: [], setTimeout, clearTimeout,
+    document: { activeElement: null, documentElement: {} },
+    attr(n, name, value) { n.attrs[name] = String(value) },
+    label: (key, fields) => fields?.name ? key + ' ' + fields.name : key,
+    text(n, value) { n.text = value }, visible(n, on) { n.hidden = !on },
+    button(content, run, cls) {
+      const n = element('button', cls, content)
+      n.click = () => { if (n.attrs['aria-disabled'] !== 'true') run(false, n, 1) }
+      return n
+    },
+    iconButton: (name, label, run) => context.button(name, run, 'icon'),
+    appIcon() { const n = element('span', 'guest-icon'); n.update = item => { n.item = item }; return n },
+    menuButton(app, entries, name) { const n = element('div', 'menu-at', name); n.entries = entries; return n },
+    closeMenu() {},
+  }
+  const app = require('node:fs').readFileSync('assets/web/app.js', 'utf8')
+  vm.runInNewContext(app.slice(app.indexOf('function rows('), app.indexOf('// ----- Connection')), context)
+  const parts = source.slice(source.indexOf('function controls('), source.indexOf('function status('))
+  vm.runInNewContext(parts, context)
+  return context
+}
+
+function find(node, cls) {
+  if (node.classes?.has(cls)) return node
+  for (const child of node.children ?? []) {
+    const found = find(child, cls)
+    if (found) return found
+  }
+}
+
+const editor = { id: 'org.gnome.TextEditor', name: 'Text Editor', icon: '/icon/aaaaaaaaaaaaaaaaaaaaaa' }
+const installed = n => Array.from({ length: n }, (_, i) => ({ id: 'org.app.A' + i, name: 'App ' + i }))
+
+test('the strip names each window and only a free screen shows or closes it', () => {
+  const events = []
+  const strip = page().windowStrip(e => events.push({ ...e }))
+  const list = [{ id: 4, app: 'org.gnome.TextEditor', title: '', focused: true },
+    { id: 5, app: 'firefox', title: 'News', focused: false }]
+  strip.update(null, [editor], true)
+  assert(strip.hidden)
+  strip.update([], [editor], true)
+  assert(strip.hidden)
+  strip.update(list, [editor], true)
+  assert(!strip.hidden)
+  assert.equal(strip.attrs['aria-label'], 'ai.screen.windows')
+  const [first, second] = strip.children
+  const [show, close] = first.children
+  assert.equal(show.title, 'Text Editor')
+  assert.equal(show.children[0].item, editor)
+  assert(first.classes.has('focused'))
+  assert.equal(second.children[0].title, 'News')
+  assert.equal(second.children[0].children[0].item.name, 'firefox')
+  assert(!second.classes.has('focused'))
+  assert.equal(close.attrs['aria-label'], 'ai.screen.close_window Text Editor')
+  second.children[0].click()
+  close.click()
+  assert.deepEqual(events, [{ type: 'window', id: 5, close: false }, { type: 'window', id: 4, close: true }])
+  // An agent, another place or a followed chat keeps the windows out of reach.
+  strip.update(list, [editor], false)
+  assert(!strip.hidden)
+  assert(close.hidden)
+  assert.equal(show.attrs['aria-disabled'], 'true')
+  second.children[0].click()
+  assert.equal(events.length, 2)
+  strip.update([list[1]], [editor], true)
+  assert.deepEqual(strip.children, [second])
+})
+
+test('the empty sheet offers eight apps as tiles and all of them in a menu', () => {
+  const events = []
+  const sheet = page().emptyScreen(e => events.push({ ...e }), false)
+  const empty = { kind: 'on', windows: 0, holder: 'Nobody', list: [] }
+  sheet.offer(installed(10))
+  sheet.update(empty, true, false)
+  const tiles = find(sheet.node, 'screen-apps')
+  const grid = find(tiles, 'screen-tiles')
+  const more = find(tiles, 'menu-at')
+  assert(!tiles.hidden)
+  assert.equal(grid.children.length, 8)
+  assert.equal(grid.children[2].title, 'App 2')
+  grid.children[2].click()
+  assert(!more.hidden)
+  assert.equal(more.text, 'ai.screen.open_app')
+  const entries = more.entries()
+  assert.equal(entries.length, 10)
+  assert.equal(entries[9].label, 'App 9')
+  assert.equal(entries[9].mark.item.id, 'org.app.A9')
+  entries[9].run()
+  assert.deepEqual(events, [{ type: 'app', id: 'org.app.A2' }, { type: 'app', id: 'org.app.A9' }])
+  sheet.offer(installed(3))
+  assert.equal(grid.children.length, 3)
+  assert(more.hidden)
+  for (const data of [{ ...empty, list: null }, { ...empty, holder: 'Agent' }, { ...empty, opening: true }]) {
+    sheet.update(data, true, false)
+    assert(tiles.hidden, JSON.stringify(data))
+  }
+  sheet.update(empty, true, true)
+  assert(tiles.hidden)
+  sheet.update(empty, true, false)
+  assert(!tiles.hidden)
+  sheet.offer([])
+  assert(tiles.hidden)
+})
+
+test('the open app button needs windows, a window list, apps and a free screen', () => {
+  const events = []
+  const menu = page().controls(e => events.push({ ...e }))
+  const button = find(menu, 'menu-at')
+  const shown = { list: [], opening: false }
+  menu.offer([editor], true)
+  menu.show(false, shown)
+  assert(!button.hidden)
+  assert.equal(menu.children.indexOf(button) + 2, menu.children.findIndex(n => n.text === 'ai.screen.address'))
+  const [entry] = button.entries()
+  assert.equal(entry.label, 'Text Editor')
+  assert.equal(entry.disabled, false)
+  entry.run()
+  assert.deepEqual(events, [{ type: 'app', id: 'org.gnome.TextEditor' }])
+  menu.show(false, { ...shown, opening: true })
+  assert.equal(button.entries()[0].disabled, true)
+  for (const [empty, data, apps, free] of [[true, shown, [editor], true], [false, { list: null }, [editor], true],
+    [false, shown, [], true], [false, shown, [editor], false]]) {
+    menu.offer(apps, free)
+    menu.show(empty, data)
+    assert(button.hidden)
+  }
+})
+
+test('a menu keeps its marks and a long menu scrolls in the room of the screen', () => {
+  const dom = page()
+  const app = require('node:fs').readFileSync('assets/web/app.js', 'utf8')
+  const update = app.slice(app.indexOf('function updateMenu('), app.indexOf("document.addEventListener('pointerdown'"))
+  const place = app.slice(app.indexOf('function positionMenu('), app.indexOf('function menuButton('))
+  const menu = dom.element('div', 'menu')
+  const room = { bottom: 300, top: 0 }
+  const opener = Object.assign(dom.element('button'), {
+    isConnected: true, closest: cls => cls === '.menu-room' ? { getBoundingClientRect: () => room } : null,
+    getBoundingClientRect: () => ({ top: 100, bottom: 130 }),
+  })
+  menu.scrollHeight = 400
+  const check = () => { const n = dom.element('svg'); n.localName = 'svg'; return n }
+  const mark = dom.element('span', 'guest-icon', check())
+  let entries = [{ id: 'a', label: 'Text Editor', mark, run() {} }]
+  const context = {
+    popup: { menu, opener, entries: () => entries }, innerHeight: 900, tip: null, bar: { offsetHeight: 40 },
+    button: dom.button, attr: dom.attr, text(n, value) { n.children = n.children.filter(c => c === mark); n.text = value },
+    icon: check, closeMenu() {},
+  }
+  vm.runInNewContext(app.slice(app.indexOf('function rows('), app.indexOf('// ----- Connection')), context)
+  const run = vm.runInNewContext(update + place + '\nupdateMenu', context)
+  for (let i = 0; i < 2; i++) {
+    run()
+    const [item] = menu.children
+    assert.equal(item.children[0], mark)
+    assert(item.classes.has('marked'))
+    assert(mark.children.length === 1)
+  }
+  // 170 px below, 60 px above inside the screen: the menu goes down and scrolls.
+  assert(!menu.classes.has('up'))
+  assert.equal(menu.style.maxHeight, '162px')
+  entries = [{ id: 'a', label: 'Text Editor', run() {}, checked: true }]
+  menu.scrollHeight = 40
+  run()
+  assert.equal(menu.style.maxHeight, '')
+  assert.equal(menu.children[0].children.length, 1)
 })
 
 test('the screen removal row is disabled until completion and shows a failed removal', () => {
@@ -342,6 +591,7 @@ function addressActions() {
     attr(el, name, value) { el[name] = String(value) },
     text(el, value) { el.text = value }, visible(el, value) { el.hidden = !value },
     setTimeout(fn) { timers.add(fn); return fn }, clearTimeout(fn) { timers.delete(fn) },
+    menuButton: () => ({ offer() {}, count: () => 0 }), rows() {}, closeMenu() {},
   }
   const { controls, emptyScreen } = vm.runInNewContext(code + '\n({ controls, emptyScreen })', context)
   const send = e => events.push(e)
@@ -356,7 +606,7 @@ test('both address fields ignore held Enter and wait for acknowledgement before 
     const state = { kind: 'on', windows: empty ? 0 : 1, holder: 'Nobody' }
     const show = data => empty ? sheet.update(data, false, false) : menu.show(false, data)
     show(state)
-    const [field, open] = empty ? sheet.node.children[2].children : menu.children.slice(1)
+    const [field, open] = empty ? sheet.node.children[2].children : menu.children.slice(2)
     if (!empty) open.click()
     field.value = 'example.com'
     const enter = repeat => field.onkeydown({ key: 'Enter', repeat, preventDefault() {} })
@@ -381,7 +631,7 @@ test('both address fields ignore held Enter and wait for acknowledgement before 
 
 test('the top address button keeps focus and announces opening, completion and refusal', () => {
   const { menu, doc } = addressActions()
-  const [, field, open, status] = menu.children
+  const [, , field, open, status] = menu.children
   const state = { kind: 'on', windows: 1 }
   menu.show(false, state)
   open.click()
@@ -413,6 +663,7 @@ test('a sandbox with an old kernel opens the new sandbox form', () => {
     words: { NEW: 'New sandbox' }, busy() {}, t: key => key,
     element() { return { append(item) { this.last = item } } },
     button(label, click) { return { label, click } },
+    details: () => [],
     newSandbox(...args) { clicks.push(args) },
   })
   const line = unavailable({ id: '1' }, { action: 'new', text: 'kernel' })

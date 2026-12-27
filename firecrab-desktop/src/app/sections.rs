@@ -45,6 +45,8 @@ impl Desktop {
             Page::Sandbox if working && self.work_containers() => {
                 Some(What::Podbag(Tab::Containers))
             }
+            // The screen offers the installed apps.
+            Page::Sandbox if working => Some(What::Apps(Shelf::Installed)),
             Page::Sandbox if !working => match section {
                 Section::Overview => None,
                 Section::Containers => Some(What::Podbag(Tab::Containers)),
@@ -78,19 +80,10 @@ impl Desktop {
         let looks: Vec<_> = vms
             .iter()
             .filter_map(|vm| {
-                let mut what = what?;
-                if what == What::Apps(Shelf::Installed)
-                    && (self.nav.page() == &Page::Sandbox
-                        || self
-                            .session
-                            .inside
-                            .apps(&vm.id)
-                            .known()
-                            .is_some_and(|apps| apps.is_empty()))
-                {
-                    what = What::Apps(Shelf::Add);
-                }
-                Some(Look { vm: &vm.id, what })
+                Some(Look {
+                    vm: &vm.id,
+                    what: what?,
+                })
             })
             .collect();
         if self.hidden || self.quitting || self.dialog.is_some() {

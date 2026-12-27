@@ -4,6 +4,7 @@ mod keys;
 mod pointer;
 mod sheet;
 mod status;
+mod strip;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,7 @@ use crate::ai::{
 };
 use device::Device;
 use std::time::{Duration, Instant};
+pub(super) use strip::App;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 const IDLE: Duration = Duration::from_secs(3600);
@@ -65,6 +67,9 @@ pub(super) struct Screen {
     details: bool,
     diagnostic: ScrollState,
     still: bool,
+    strip_at: f32,
+    strip_seen: Option<u64>,
+    menu: MenuState,
     #[cfg(test)]
     sample: Option<(screen::Windows, Holder)>,
     pub focus_vm: Option<String>,
@@ -143,7 +148,7 @@ impl Screen {
         &mut self,
         ui: &mut Ui,
         desk: &mut Desk,
-        target: (&str, Option<&Head>),
+        (target, apps): ((&str, Option<&Head>), &[App]),
         mut bar: Rect,
         r: &mut Rect,
         style: (Words, bool),
@@ -221,14 +226,21 @@ impl Screen {
         let agent = holder == Holder::Agent;
         let other = holder == Holder::Person && !screens.mine(vm);
         let mine = holder == Holder::Person && !other && !follows;
-        if !agent && !other && !follows {
+        let free = !agent && !other && !follows;
+        if free {
             if bar.w < 240. || self.address.is_some() {
                 bar = r.cut_top(34.);
                 r.cut_top(6.);
             }
-            self.controls(ui, screens, bar, (picture.w, picture.h), &windows, w);
+            let size = (picture.w, picture.h);
+            self.controls(ui, screens, bar, (size, &windows, apps), style);
         } else {
             self.address = None;
+        }
+        if let Some(list) = windows.list.as_deref().filter(|list| !list.is_empty()) {
+            let row = r.cut_top(28.);
+            r.cut_top(6.);
+            self.strip(ui, screens, (row, list), apps, free, w);
         }
         let trust = rights[Reach::Command] != Rule::Block;
         let height = (r.h - if trust { 145. } else { 110. })
@@ -274,7 +286,7 @@ impl Screen {
             if (first && focus || take) && !agent && !follows && !other && !windows.opening {
                 ui.focus(Some(id.with("empty-url")));
             }
-            self.empty(ui, screens, area, &windows, &control, w);
+            self.empty(ui, screens, area, (&windows, apps), &control, style);
         } else {
             self.picture(ui, screens, area, &picture, &control, w);
             self.sheet.uncover(ui, area);
@@ -472,9 +484,8 @@ impl Screen {
         ui: &mut Ui,
         screens: &mut Screens,
         mut bar: Rect,
-        size: (u16, u16),
-        windows: &screen::Windows,
-        w: Words,
+        (size, windows, apps): ((u16, u16), &screen::Windows, &[App]),
+        (w, dark): (Words, bool),
     ) {
         let id = frame_id(&self.vm);
         let enter = enter(ui, id.with("url"));
@@ -514,6 +525,13 @@ impl Screen {
             self.address = Some(inside::input(id.with("url"), w.t("ai.screen.address")));
             ui.focus(Some(id.with("url")));
             ui.repaint();
+        }
+        if windows.count > 0 && windows.list.is_some() && !apps.is_empty() {
+            let width = look::button_width(ui, w.t("ai.screen.open_app"));
+            let at = bar.cut_right(width).center_v(28.);
+            bar.cut_right(5.);
+            let target = (id.with("apps"), at);
+            self.apps_button(ui, screens, target, (apps, !windows.opening), (w, dark));
         }
         let sizes = [
             ("ai.screen.desktop", 1280, 800),

@@ -10,6 +10,7 @@ use crate::hold::{BUSY, Hold, Holder};
 use crate::mcp::error;
 use crate::picture::{self, Feed, Picture, Point, scaled};
 use crate::tools::{self, Input, Step};
+use crate::windows::{self, Keeper};
 use crate::wire::*;
 
 pub trait Screen {
@@ -82,6 +83,8 @@ pub struct Server<S> {
     last_state: Instant,
     title: String,
     windows: usize,
+    list: Vec<Value>,
+    keeper: Keeper,
     last_check: Instant,
     pub retire: bool,
     pub policies: bool,
@@ -99,6 +102,8 @@ impl<S: Screen> Server<S> {
             last_state: now,
             title: String::new(),
             windows: 0,
+            list: vec![],
+            keeper: Keeper::default(),
             last_check: now,
             retire: false,
             policies: false,
@@ -163,6 +168,7 @@ impl<S: Screen> Server<S> {
                         "title": self.title,
                         "windows": self.windows,
                         "opening": opening,
+                        "list": self.list,
                     }),
                 ));
             }
@@ -172,6 +178,7 @@ impl<S: Screen> Server<S> {
     fn refresh_title(&mut self) -> io::Result<Value> {
         let windows = self.screen.windows()?;
         self.windows = windows.as_array().map_or(0, Vec::len);
+        self.list = windows::rows(windows.as_array().map_or(&[], Vec::as_slice));
         self.title = windows
             .as_array()
             .and_then(|all| all.iter().find(|w| w["focused"] == true))
@@ -261,9 +268,11 @@ impl<S: Screen> Server<S> {
                 }
             }
             _ if self.hold.who == Holder::Person(id)
-                || (matches!(kind, OPEN | SIZE) && self.hold.who == Holder::Nobody) =>
+                || (matches!(kind, OPEN | SIZE | WINDOW) && self.hold.who == Holder::Nobody) =>
             {
-                let Some(input) = control(kind, &v, self.screen.size()) else {
+                let Some(input) = control(kind, &v, self.screen.size()).filter(|input| {
+                    !matches!(input, Input::Window(n, _) if !self.list.iter().any(|w| w["id"] == *n))
+                }) else {
                     self.send(id, PROBLEM, json!({"key":"screen.input_invalid"}));
                     return Ok(());
                 };
@@ -271,6 +280,9 @@ impl<S: Screen> Server<S> {
                     self.send(id, PROBLEM, json!({"key":"screen.input_failed"}));
                 } else if kind == OPEN {
                     self.opening = Some(id);
+                    self.state(now);
+                } else if kind == WINDOW {
+                    let _ = self.refresh_title();
                     self.state(now);
                 }
                 if kind == SIZE {
@@ -455,12 +467,18 @@ impl<S: Screen> Server<S> {
             || now.duration_since(self.last_state) >= Duration::from_secs(5);
         if due
             || (now.duration_since(self.last_check) >= Duration::from_millis(250)
-                && self.peers.values().any(|p| p.stream))
+                && (self.action.is_some() || self.peers.values().any(|p| p.stream)))
         {
             self.last_check = now;
-            let count = self.windows;
-            let _ = self.refresh_title();
-            if due || count != self.windows {
+            let (count, list) = (self.windows, self.list.clone());
+            if let Ok(all) = self.refresh_title()
+                && let Some(id) = self
+                    .keeper
+                    .check(all.as_array().map_or(&[], Vec::as_slice), now)
+            {
+                let _ = self.screen.act(&Input::Window(id, false));
+            }
+            if due || count != self.windows || list != self.list {
                 self.state(now);
             }
         }
@@ -549,6 +567,10 @@ fn control(kind: u8, v: &Value, size: Point) -> Option<Input> {
             let size = (word("w")?, word("h")?);
             picture::size(size).then_some(Input::Size(size))
         }
+        WINDOW => Some(Input::Window(
+            v["id"].as_u64().filter(|n| *n > 0)?,
+            v["close"].as_bool()?,
+        )),
         _ => None,
     }
 }

@@ -123,6 +123,7 @@ esac"#,
                 .replace("@usr-init@", &format!("{path}/usr/sbin/init"));
         }
         code.replace("/proc/$1/stat", "/proc/1/stat")
+            .replace("/proc/self/stat", "/proc/1/stat")
             .replace("$(date +%s) - stamp", "200000 - stamp")
             .replace("date +%s > lists", "echo 200000 > lists")
             .replace("/var/lib/firecrab", &format!("{path}/store"))
@@ -453,6 +454,7 @@ echo '[13.1]  -> wl_surface@5.commit()' >&2"#,
         .unwrap();
     assert_eq!(out.code, 0);
     assert!(vm.dir.path().join("pid").exists());
+    assert_eq!(vm.get("code"), "0\n");
     assert!(!vm.dir.path().join("mapped").exists());
     assert!(
         String::from_utf8(out.err)
@@ -501,6 +503,47 @@ fn only_marked_programs_get_signals_and_a_native_close_is_tried_first() {
     let before = calls.split_once("signal -TERM").unwrap().0;
     assert_eq!(before.matches("sleep 1").count(), 5);
     assert_eq!(calls.matches("sleep 1").count(), 10);
+}
+
+#[test]
+fn a_native_close_is_sent_by_the_account_that_made_the_bus_link() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let vm = Sandbox::apt();
+    vm.program("timeout", r#"shift; exec "$@""#);
+    vm.program(
+        "gapplication",
+        r#"echo "$DBUS_SESSION_BUS_ADDRESS $*" >> asked"#,
+    );
+    vm.program(
+        "setpriv",
+        r#"echo "$*" >> became; while [ "${1#--}" != "$1" ]; do shift; done; exec "$@""#,
+    );
+    let apps_dir = vm.dir.path().join("runtime/apps");
+    for app in ["fcone", "fctwo"] {
+        fs::create_dir_all(apps_dir.join(app)).unwrap();
+    }
+    let _bus = std::os::unix::net::UnixListener::bind(vm.dir.path().join("bus")).unwrap();
+    let one = apps_dir.join("fcone");
+    fs::write(one.join("id"), "draw\n").unwrap();
+    symlink(vm.dir.path().join("bus"), one.join("bus")).unwrap();
+    // A link in place of the id file is not read.
+    let two = apps_dir.join("fctwo");
+    symlink(one.join("id"), two.join("id")).unwrap();
+    symlink(vm.dir.path().join("bus"), two.join("bus")).unwrap();
+    vm.apps().close("draw", &mut |_| false).unwrap();
+    assert_eq!(
+        vm.get("asked"),
+        format!("unix:path={}/bus action draw quit\n", one.display())
+    );
+    let link = fs::symlink_metadata(one.join("bus")).unwrap();
+    assert_eq!(
+        vm.get("became"),
+        format!(
+            "--reuid={} --regid={} --init-groups gapplication action draw quit\n",
+            link.uid(),
+            link.gid()
+        )
+    );
 }
 
 #[test]
@@ -766,6 +809,46 @@ fn a_korean_document_can_be_staged_and_discarded_with_editor_lock_files() {
     apps.discard(&doc).unwrap();
     apps.discard(&doc).unwrap();
     assert!(!stage.exists());
+}
+
+#[test]
+fn a_document_of_an_app_that_ran_as_the_account_is_read_as_that_account() {
+    let vm = Sandbox::apt();
+    fs::create_dir(vm.dir.path().join("files")).unwrap();
+    vm.put(
+        "files/draw.desktop",
+        "[Desktop Entry]\nType=Application\nName=Paint\nExec=draw %f\n",
+    );
+    let apps = vm.apps();
+    let doc = apps.stage("draw", "report.odt", b"contents").unwrap();
+    vm.program(
+        "ls",
+        r#"[ "$1" = -nd ] && echo "drwx------ 2 1000 1001 64 Jan 1 00:00 $2""#,
+    );
+    vm.program(
+        "setpriv",
+        r#"echo "$*" >> became; while [ "${1#--}" != "$1" ]; do shift; done; exec "$@""#,
+    );
+    assert_eq!(apps.copy_back(&doc, true).unwrap(), b"contents");
+    let became = vm.get("became");
+    assert!(
+        became.starts_with("--reuid=1000 --regid=1001 --clear-groups cat ")
+            && became.ends_with("/report.odt\n"),
+        "{became}"
+    );
+    // A link that the account put in place of the file is refused before anything reads it.
+    let stage = fs::read_dir(vm.dir.path().join("runtime/files"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::rename(stage.join("report.odt"), vm.dir.path().join("secret")).unwrap();
+    std::os::unix::fs::symlink(vm.dir.path().join("secret"), stage.join("report.odt")).unwrap();
+    assert_eq!(apps.copy_back(&doc, true), Err(Problem::Missing));
+    assert_eq!(vm.get("became").lines().count(), 1);
+    apps.discard(&doc).unwrap();
+    assert!(vm.dir.path().join("secret").exists());
 }
 
 #[test]

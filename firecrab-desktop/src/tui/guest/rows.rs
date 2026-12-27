@@ -176,13 +176,17 @@ impl Tui {
                         progress(self.words, step)
                     };
                 row.busy = true;
-            } else if let Some((key, message)) = self.session.inside.error(&row.vm, &name) {
-                row.detail = format!("! {message}");
+            } else if let Some((key, fault)) = self.session.inside.error(&row.vm, &name) {
+                row.detail = format!("! {}", fault.text);
                 if self.guest.kernel.as_ref() == Some(key) {
                     row.actions.insert(0, (label::NEW, Do::NewSandbox));
                     if row.name == "@engine" {
                         std::mem::swap(&mut row.title, &mut row.detail);
                     }
+                }
+                if !fault.details.is_empty() {
+                    row.lines.clone_from(&fault.details);
+                    row.action("word.details", Do::Details);
                 }
                 row.action(label::CLOSE, Do::Dismiss);
                 row.action(label::TERMINAL, Do::Shell);
@@ -236,9 +240,13 @@ impl Tui {
                     _ => r.action(label::TRY_AGAIN, Do::Retry),
                 }
             }
-            View::Failed(error) => {
+            View::Failed(error, details) => {
                 r.title = error.to_owned();
                 r.action(label::TRY_AGAIN, Do::Retry);
+                if !details.is_empty() {
+                    r.lines = details.to_vec();
+                    r.action("word.details", Do::Details);
+                }
                 if error == w.t("apps_repair") {
                     r.action("guest.repair", Do::Repair);
                 }
@@ -559,9 +567,13 @@ impl Tui {
                 Shelf::Running => "apps.none_running",
                 _ => "apps.empty",
             };
-            rows.push(Row::new(vm, "@empty", w.t(key)));
+            let mut r = Row::new(vm, "@empty", w.t(key));
+            if shelf == Shelf::Installed {
+                r.action("apps.add", Do::AddApps);
+            }
+            rows.push(r);
         }
-        if shelf == Shelf::Add || self.nav.page() == &Page::Sandbox {
+        if shelf == Shelf::Add {
             let installed = |row: &mut Row, pkg: &str| {
                 if !self.session.inside.added(vm).iter().any(|p| p == pkg) {
                     return false;
@@ -573,8 +585,7 @@ impl Tui {
                 }
                 true
             };
-            if shelf == Shelf::Add
-                && let Some(search) = &self.guest.search
+            if let Some(search) = &self.guest.search
                 && search.key.vm == vm
             {
                 let mut heading = Row::new(vm, "@search", &search.text);
@@ -604,9 +615,6 @@ impl Tui {
                 }
                 return;
             }
-            let mut heading = Row::new(vm, "@more", w.t("apps.install_more"));
-            heading.heading = true;
-            rows.push(heading);
             let choices = match self.session.inside.shelf(vm) {
                 View::Known { what, .. } => what,
                 other => {

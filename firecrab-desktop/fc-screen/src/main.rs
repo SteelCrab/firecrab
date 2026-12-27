@@ -2,9 +2,9 @@
 mod browser;
 #[cfg(any(target_os = "linux", test))]
 mod profile;
-use fc_screen::{mcp, picture, wire};
 #[cfg(target_os = "linux")]
-use fc_screen::{server, tools};
+use fc_screen::{launch, server, tools, windows};
+use fc_screen::{mcp, picture, wire};
 
 #[cfg(target_os = "linux")]
 mod daemon;
@@ -218,7 +218,7 @@ fn relay(mut peer: UnixStream) -> io::Result<()> {
     thread::spawn(move || {
         let mut stdin = io::stdin().lock();
         while let Ok(p) = Packet::read(&mut stdin, mcp::REQUEST) {
-            if !(p.0 == HELLO || (ACK..=SIZE).contains(&p.0)) || p.write(&mut input).is_err() {
+            if !forwarded(p.0) || p.write(&mut input).is_err() {
                 break;
             }
         }
@@ -229,6 +229,22 @@ fn relay(mut peer: UnixStream) -> io::Result<()> {
         packet.write(&mut stdout)?;
     }
     Ok(())
+}
+
+/// A viewer may only send what a viewer sends. Tools and checks stay with root.
+fn forwarded(kind: u8) -> bool {
+    kind == HELLO || (ACK..=WINDOW).contains(&kind)
+}
+
+#[cfg(test)]
+#[test]
+fn a_viewer_can_send_window_requests_but_not_tools() {
+    assert!([HELLO, ACK, OPEN, SIZE, WINDOW].into_iter().all(forwarded));
+    assert!(
+        ![FRAME, STATE, PROBLEM, 18, TOOL, CHECK, RETIRE]
+            .into_iter()
+            .any(forwarded)
+    );
 }
 
 fn shared_memory() -> io::Result<()> {

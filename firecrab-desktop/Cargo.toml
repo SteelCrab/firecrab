@@ -73,6 +73,8 @@ tiny_http = { version = "0.12", default-features = false }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 url = "2"
+# App icons that come only as SVG, drawn into PNG: no text, files, images or network.
+resvg = { version = "0.51", default-features = false }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 tray-icon = { version = "0.25", default-features = false }

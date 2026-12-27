@@ -264,6 +264,10 @@ input[type=checkbox]:checked::before { content: ""; width: 9px; height: 5px; mar
 .menu button[aria-disabled=true] { cursor: default; color: var(--muted); }
 .menu button:focus-visible { outline: 0; background: var(--hover); }
 .menu button svg { margin-inline-start: auto; }
+.menu.long { overflow-y: auto; overscroll-behavior: contain; }
+.menu button.marked { gap: 8px; }
+.menu button.marked .guest-icon { width: 16px; height: 16px; border-radius: 4px; }
+.menu button.marked .guest-icon svg { margin: 0; }
 .menu hr { height: 1px; margin: 4px 10px; border: 0; background: var(--line); }
 @media (hover: hover) { .menu button:hover:not([aria-disabled=true]) { background: var(--hover); } }
 

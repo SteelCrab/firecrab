@@ -443,8 +443,15 @@ pub enum News {
     Failed {
         key: Key,
         text: String,
+        details: Vec<String>,
         lack: Option<Lack>,
     },
+}
+
+/// A failed task as a person sees it: one sentence, and the program's lines on request.
+pub struct Fault {
+    pub text: String,
+    pub details: Vec<String>,
 }
 
 impl News {
@@ -520,7 +527,7 @@ impl Tunnel {
 pub(super) struct Actions {
     work: Vec<Work>,
     pending: Vec<Pending>,
-    errors: HashMap<Key, String>,
+    errors: HashMap<Key, Fault>,
     added: HashMap<String, Vec<String>>,
     processes: HashMap<String, (String, super::Read<Vec<String>>)>,
     forwards: HashMap<(String, u16), Arc<Tunnel>>,
@@ -667,13 +674,12 @@ impl Pages {
         self.actions.pending.iter().filter(move |p| p.key.vm == vm)
     }
 
-    pub fn error(&self, vm: &str, name: &str) -> Option<(&Key, &str)> {
+    pub fn error(&self, vm: &str, name: &str) -> Option<(&Key, &Fault)> {
         self.actions
             .errors
             .iter()
             .filter(|(k, _)| k.vm == vm && k.name == name)
             .max_by_key(|(k, _)| k.serial)
-            .map(|(k, e)| (k, e.as_str()))
     }
 
     pub fn dismiss(&mut self, key: &Key) {
@@ -750,7 +756,8 @@ impl Pages {
             .get(vm)
             .filter(|(n, _)| n == name)
             .map(|(_, r)| r);
-        super::view(read, self.busy(vm, &format!("processes:{name}")).is_some())
+        let reading = self.busy(vm, &format!("processes:{name}")).is_some();
+        super::view(read, reading, self.words)
     }
 
     pub fn address(&mut self, vm: &str, name: &str, port: u16, browser: bool) -> Option<Key> {
@@ -955,7 +962,7 @@ impl Pages {
                     let _claim = link.guests.claim(&key.vm, &key.name)?;
                     request.run(link, words, &stop, existing, activity, &mut tell)
                 })
-                .map_err(|_| Failure::Failed(words.t("guest.failed").into()))
+                .map_err(|_| Failure::said(words.t("guest.failed")))
                 .and_then(|a| a);
                 ResultOfAct { key, output }
             };
@@ -979,19 +986,29 @@ impl Pages {
             row.needs_update = true;
         }
         let text = error.message(self.words);
+        let details = error.details().to_vec();
         if let Some(p) = self.actions.pending.iter_mut().find(|p| p.key == key) {
             p.error = Some(text.clone());
         }
         if key.queue == Queue::Processes {
             self.remember_processes(&key, Err(error.clone()));
         } else {
-            self.actions.errors.insert(key.clone(), text.clone());
+            let fault = Fault {
+                text: text.clone(),
+                details: details.clone(),
+            };
+            self.actions.errors.insert(key.clone(), fault);
         }
         let lack = match error {
             Failure::Lack(lack) => Some(lack),
             _ => None,
         };
-        self.news.push(News::Failed { key, text, lack });
+        self.news.push(News::Failed {
+            key,
+            text,
+            details,
+            lack,
+        });
     }
 
     fn watch_window(&mut self, key: Key, mut window: apps::Window) {

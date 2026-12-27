@@ -56,10 +56,10 @@ impl Visit {
             ("containers", "networks") => What::Podbag(Tab::Networks),
             ("containers", "projects") => What::Podbag(Tab::Projects),
             ("containers", "engine") => What::Podbag(Tab::Engine),
-            ("apps", "installed") => What::Apps(Shelf::Installed),
+            ("apps", "installed") | ("sandbox", "apps") => What::Apps(Shelf::Installed),
             ("apps", "running") => What::Apps(Shelf::Running),
             ("apps", "updates") => What::Apps(Shelf::Updates),
-            ("sandbox", "apps") | ("apps", "add") => What::Apps(Shelf::Add),
+            ("apps", "add") => What::Apps(Shelf::Add),
             _ => return Err(400),
         };
         let log = if let Some(name) = self.container {

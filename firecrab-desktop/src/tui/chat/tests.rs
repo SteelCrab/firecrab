@@ -73,6 +73,41 @@ fn each_interruption_explains_what_happened_and_offers_the_right_next_step() {
 }
 
 #[test]
+fn a_task_refused_by_a_held_screen_turns_enter_into_give_back_and_goes_once() {
+    let w = Words::EN;
+    let (mut app, id, now) = chatting(vec![ai::Event::End(ai::EndOf::Done)]);
+    let said = |app: &Tui| {
+        let shown = app.session.ai.as_ref().unwrap().shown(&id).unwrap();
+        shown
+            .items
+            .iter()
+            .filter(|i| matches!(i, Item::Person(_)))
+            .count()
+    };
+    let before = said(&app);
+    app.session.ai.as_mut().unwrap().screens.take("1");
+    app.chat_tick(now + Duration::from_millis(100));
+    app.chat.columns.get_mut("1").unwrap().draft.edit = Edit::new("Again".into());
+    app.chat_action(Act::Send);
+    let frame = screen(&mut app, now, 110, 27);
+    assert!(frame.contains(w.t("ai.hold.blocked")), "{frame}");
+    assert!(
+        frame.contains(&format!("Enter {}", w.t("ai.hold.send"))),
+        "{frame}"
+    );
+    assert_eq!(app.chat.columns["1"].draft.edit.text, "Again");
+    assert_eq!(said(&app), before);
+    app.chat_action(Act::Send);
+    for i in 2..6 {
+        app.chat_tick(now + Duration::from_millis(i * 100));
+    }
+    assert_eq!(said(&app), before + 1);
+    assert!(app.chat.columns["1"].draft.edit.text.is_empty());
+    let frame = screen(&mut app, now, 110, 27);
+    assert!(!frame.contains(w.t("ai.hold.blocked")), "{frame}");
+}
+
+#[test]
 fn a_question_keeps_all_spaces_and_line_breaks_without_interpreting_markup() {
     let command = format!("first{}\nlast \u{1b}[1m<script>", " ".repeat(200));
     let ask = ai::Ask {

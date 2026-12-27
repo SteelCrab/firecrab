@@ -79,6 +79,8 @@ pub(super) enum Do {
     UpgradeAll,
     Shell,
     Repair,
+    Details,
+    AddApps,
 }
 
 struct Row {
@@ -92,6 +94,8 @@ struct Row {
     actions: Vec<(Text, Do)>,
     heading: bool,
     busy: bool,
+    /// What a program printed for the failure in this row.
+    lines: Vec<String>,
 }
 
 impl Row {
@@ -107,6 +111,7 @@ impl Row {
             actions: Vec::new(),
             heading: false,
             busy: false,
+            lines: Vec::new(),
         }
     }
     fn action(&mut self, key: Text, action: Do) {
@@ -143,9 +148,16 @@ pub(super) struct State {
     last: Option<String>,
     expanded: bool,
     plans: std::collections::VecDeque<(Key, Plan)>,
+    /// The lines of a failure on the whole page, and the first one shown.
+    report: Option<(Vec<String>, usize)>,
 }
 
 impl State {
+    /// The lines of a failure fill the page and take its keys.
+    pub(super) fn reading(&self) -> bool {
+        self.report.is_some()
+    }
+
     pub(super) fn forget(&mut self, id: &str) {
         self.plans.retain(|(key, _)| key.vm != id);
         if self.secret.as_ref().is_some_and(|s| s.vm == id) {
@@ -205,6 +217,12 @@ pub(super) enum Popup {
 }
 
 impl Row {
+    /// `o` shows the lines of a failure, unless it shows the facts of a container.
+    fn details_key(&self) -> bool {
+        let has = |action| self.actions.iter().any(|(_, a)| *a == action);
+        has(Do::Details) && !has(Do::Info)
+    }
+
     fn busy_name(&self, what: Option<What>) -> std::borrow::Cow<'_, str> {
         if matches!(what, Some(What::Apps(_))) && self.name != "@find" {
             format!("app:{}", self.name).into()
@@ -266,6 +284,7 @@ impl Tui {
             self.guest.offset = 0;
             self.guest.rows.clear();
             self.guest.detail = None;
+            self.guest.report = None;
             self.guest.first = Some(now);
         }
         let ids: Vec<_> = self
@@ -277,16 +296,7 @@ impl Tui {
             .map(|v| v.id.clone())
             .collect();
         let looks: Vec<_> = ids.iter().map(|vm| Look { vm, what }).collect();
-        if self.nav.page() == &Page::Sandbox && what == What::Apps(Shelf::Installed) {
-            let mut all = looks;
-            all.extend(ids.iter().map(|vm| Look {
-                vm,
-                what: What::Apps(Shelf::Add),
-            }));
-            self.session.inside.frame(now, &all);
-        } else {
-            self.session.inside.frame(now, &looks);
-        }
+        self.session.inside.frame(now, &looks);
         let waiting = self
             .guest
             .first
@@ -415,6 +425,17 @@ impl Tui {
     pub(super) fn guest_key(&mut self, key: KeyCode) -> Option<Effect> {
         let what = self.guest_page()?;
         let manage = self.nav.page() != &Page::Sandbox;
+        if let Some((lines, top)) = &mut self.guest.report {
+            match key {
+                Esc => self.guest.report = None,
+                Char('c') => return Some(Effect::Copy(lines.join("\n"))),
+                Up | PageUp => *top = top.saturating_sub(if key == Up { 1 } else { 10 }),
+                Down | PageDown => *top += if key == Down { 1 } else { 10 },
+                Home => *top = 0,
+                _ => return None,
+            }
+            return Some(Effect::Redraw);
+        }
         let rows = &self.guest.rows;
         match key {
             Char('1'..='6') if manage => {
@@ -490,6 +511,7 @@ impl Tui {
                     Char('r') => Do::Measure,
                     Char('x') => Do::Dismiss,
                     Char('p') => Do::Processes,
+                    Char('o') if row.details_key() => Do::Details,
                     Char('o') => Do::Info,
                     Char('z') => Do::Logs,
                     _ => return None,
@@ -543,6 +565,8 @@ impl Tui {
                 }
             }
             Copy => return Some(Effect::Copy(value)),
+            Details => self.guest.report = Some((r.lines.clone(), 0)),
+            AddApps => self.add_to(&vm),
             Open | Address => {
                 inside.address(&vm, &n, r.address?, action == Open);
             }

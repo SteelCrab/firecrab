@@ -7,7 +7,7 @@ identity() {
     printf '%s %s %s\n' "$boot" "$1" "$started"
 }
 alive() {
-    [ -s "$1/pid" ] && read -r boot_id pid ticks < "$1/pid" || return 1
+    [ -s "$1/pid" ] && [ ! -L "$1/pid" ] && read -r boot_id pid ticks < "$1/pid" || return 1
     now=$(identity "$pid") && [ "$now" = "$boot_id $pid $ticks" ]
 }
 working() {

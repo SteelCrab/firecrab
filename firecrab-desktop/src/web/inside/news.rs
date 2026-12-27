@@ -231,13 +231,19 @@ impl Inside {
                     &key,
                     json!({"type":"done","notice":notice.map(|label| pages.notice(&key,label)), "installed":notice==Some("install.done")}),
                 ),
-                News::Failed { key, text, lack } => {
+                News::Failed {
+                    key,
+                    text,
+                    details,
+                    lack,
+                } => {
                     let mut value = lack
                         .as_ref()
                         .map(|l| rows::lack(l, words))
                         .unwrap_or_default();
                     value["type"] = "failed".into();
                     value["text"] = text.into();
+                    value["details"] = details.into();
                     self.answer(&key, value);
                 }
             }
@@ -317,6 +323,26 @@ mod completion {
         let event = inside.events[0].view(&pages, Words::EN);
         assert_eq!(event["text"], Words::EN.t("inside.created_after_stop"));
         assert!(event.get("secret").is_none());
+    }
+
+    #[test]
+    fn a_failure_reaches_the_browser_as_one_sentence_with_its_lines() {
+        let mut pages = sample();
+        let lines: Vec<String> = (1..=20).map(|n| format!("Gtk-WARNING {n}")).collect();
+        let problem = apps::Problem::Program(lines.clone());
+        let key = pages.fail_launch("1", "org.gnome.Calculator", problem);
+        let mut inside = Inside::default();
+        inside.events.push_back(Event {
+            owner: None,
+            id: 1,
+            key,
+            answer: Value::Null,
+        });
+        inside.hear(&mut pages, Words::EN);
+        let event = inside.events[0].view(&pages, Words::EN);
+        assert_eq!(event["type"], "failed");
+        assert_eq!(event["text"], "The task did not finish.");
+        assert_eq!(event["details"], json!(lines));
     }
 
     #[test]

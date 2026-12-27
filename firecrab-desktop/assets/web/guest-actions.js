@@ -60,10 +60,17 @@ export function named(label, value) {
   return element('label', 'field', element('span', '', t(label)), value)
 }
 
+// What a program printed stays folded under its one sentence.
+function details(lines) {
+  if (!lines?.length) return []
+  return [element('details', 'guest-details', element('summary', '', t('word.details')),
+    element('pre', '', lines.join('\n')))]
+}
+
 export function issue(vm, entry) {
   const node = element('div', 'guest-issue')
   attr(node, 'role', 'alert')
-  node.append(element('p', '', entry.text), iconButton('close', words.CLOSE, () =>
+  node.append(element('p', '', entry.text), ...details(entry.details), iconButton('close', words.CLOSE, () =>
     task(vm, { kind: 'dismiss', id: entry.id })))
   return node
 }
@@ -249,6 +256,7 @@ export function unavailable(vm, change) {
   const doing = busy(vm.id, action === 'prepareWindows' ? 'app:@packages' : '@engine')
   line.append(element('p', '', doing?.text || change.text))
   if (doing) return line
+  line.append(...details(change.details))
   if (action === 'start') {
     const start = button(words.TURN_ON, (_, control) => act('start', { vm: vm.id }, control), 'button')
     start.disabled = !vm.can.start

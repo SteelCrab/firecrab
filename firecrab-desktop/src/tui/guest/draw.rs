@@ -3,7 +3,7 @@ use crate::distro::{Distro, Logo};
 use crate::session::inside::View;
 use crate::tui::input::Hit;
 use crate::tui::pictures::Picture;
-use crate::tui::screen::{BOLD, Button, DIM, NORMAL, REVERSE, Screen, Width};
+use crate::tui::screen::{BOLD, Button, DIM, NORMAL, REVERSE, Screen, Width, wrap};
 use crate::tui::sidebar::middle;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -72,6 +72,22 @@ impl Tui {
         let w = self.words;
         let manage = self.nav.page() != &Page::Sandbox;
         let mut y = if self.bar.width > 5 || manage { 2 } else { 3 };
+        if let Some((lines, top)) = &mut self.guest.report {
+            s.put(2, y, w.t("guest.details_title"), BOLD);
+            let width = s.w.saturating_sub(4).max(1);
+            let rows: Vec<_> = lines.iter().flat_map(|line| wrap(line, width)).collect();
+            let count = s.h.saturating_sub(y + 5);
+            *top = (*top).min(rows.len().saturating_sub(count));
+            for (i, line) in rows.iter().skip(*top).take(count).enumerate() {
+                s.put(2, y + 2 + i, line, NORMAL);
+            }
+            let keys = [
+                Button::new("c", w.of(label::COPY)),
+                Button::new("Esc", w.of(label::CLOSE)),
+            ];
+            s.buttons(2, s.h - 2, s.w - 1, &keys);
+            return;
+        }
         let add = match what {
             What::Podbag(Group::Images) => "sandbox.download",
             What::Podbag(Group::Projects) => "guest.up",
@@ -235,7 +251,7 @@ impl Tui {
                 if row.name != "@engine" || !row.actions.iter().any(|(_, a)| *a == Do::NewSandbox) {
                     return Vec::new();
                 }
-                crate::tui::screen::wrap(&row.title, s.w.saturating_sub(6).max(1))
+                wrap(&row.title, s.w.saturating_sub(6).max(1))
             })
             .collect::<Vec<_>>();
         let mut offset = self
@@ -329,6 +345,9 @@ impl Tui {
             .is_some_and(|s| s.vms.iter().any(|v| self.can_add_to(v)))
         {
             keys.insert(0, Button::new("a", w.t(add)));
+        }
+        if row.is_some_and(Row::details_key) {
+            keys.insert(0, Button::new("o", w.t("word.details")));
         }
         if let Some((key, _)) = row.filter(|r| !r.busy).and_then(|r| r.actions.first()) {
             keys.insert(0, Button::enter(w.t(key)));
@@ -514,7 +533,10 @@ impl Tui {
             }
             Do::Processes => match inside.processes(&row.vm, &row.name) {
                 View::Known { what, .. } => what.clone(),
-                View::Failed(error) => vec![error.into()],
+                View::Failed(error, details) => [error.into()]
+                    .into_iter()
+                    .chain(details.iter().cloned())
+                    .collect(),
                 _ => vec![self.words.of(label::LOADING).into()],
             },
             _ => inside

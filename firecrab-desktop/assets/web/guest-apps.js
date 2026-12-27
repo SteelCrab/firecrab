@@ -40,7 +40,7 @@ function fallback(item) {
   return element('span', 'guest-sign ' + type, node)
 }
 
-function appIcon() {
+export function appIcon() {
   const box = element('span', 'guest-icon')
   let old
   box.update = item => {
@@ -113,16 +113,13 @@ function install(vm) {
   return row
 }
 
-function addApps(vm, grid) {
-  const list = element('div', grid ? 'guest-cards' : 'guest-catalog')
+function addApps(vm) {
+  const list = element('div', 'guest-cards')
   const entry = input('')
   entry.placeholder = t('apps.find')
   attr(entry, 'aria-label', entry.placeholder)
   const message = element('p', 'guest-muted')
-  const node = element('div', 'guest-add')
-  if (grid) node.append(entry, message)
-  else node.append(element('p', 'guest-muted', t('apps.install_more')))
-  node.append(list)
+  const node = element('div', 'guest-add', entry, message, list)
   let data, found, reading = false, timer
 
   async function search() {
@@ -165,7 +162,6 @@ function addApps(vm, grid) {
     visible(message, search && !items.length)
     text(message, found ? t('apps.not_found') : words.LOADING)
     rows(list, items, item => item.package, () => install(vm))
-    visible(node, grid || items.length)
   }
   node.update = snapshot => {
     data = snapshot
@@ -186,6 +182,24 @@ export function appError(vm, item) {
     node.append(button(words.TERMINAL, (_, control) => act('terminal', { vm }, control), 'button'))
   }
   return node
+}
+
+// A notice that the work finished, or a failure, below its app.
+function problems(vm, list, items) {
+  const failed = events(vm).filter(e => (e.type === 'failed' || e.notice) &&
+    items.some(item => e.busyName === 'app:' + item.id))
+  rows(list, failed, e => e.id, () => {
+    const row = element('div')
+    row.update = entry => {
+      if (row.firstChild) return
+      if (!entry.notice) return row.append(appError(vm, entry))
+      const notice = issue(vm, { ...entry, text: entry.notice })
+      attr(notice, 'role', 'status')
+      notice.classList.add('guest-muted')
+      row.append(notice)
+    }
+    return row
+  })
 }
 
 function appRow(vm, tab) {
@@ -244,19 +258,7 @@ function appRow(vm, tab) {
       visible(close, running)
       close.disabled = check.disabled = Boolean(busy(vm, 'app:' + item.id))
     }
-    const failed = events(vm).filter(e => (e.type === 'failed' || e.notice) && e.busyName === 'app:' + item.id)
-    rows(errors, failed, e => e.id, () => {
-      const row = element('div')
-      row.update = entry => {
-        if (row.firstChild) return
-        if (!entry.notice) return row.append(appError(vm, entry))
-        const notice = issue(vm, { ...entry, text: entry.notice })
-        attr(notice, 'role', 'status')
-        notice.classList.add('guest-muted')
-        row.append(notice)
-      }
-      return row
-    })
+    if (!tile) problems(vm, errors, [item])
   }
   return node
 }
@@ -287,29 +289,33 @@ export function programs(vm, tab, context) {
   const node = element('div', 'guest-programs')
   const tiles = tab === 'apps'
   const updates = tab === 'updates'
-  const add = addApps(vm, !tiles)
   const empty = element('div', 'guest-empty')
   const list = element('div', tiles ? 'guest-tiles' : '')
+  // The errors of the tiles go below them, so a long sentence does not break the grid.
+  const below = element('div')
   const all = button(t('apps.update_all'), () => task(vm, { kind: 'upgrade' }), 'button')
-  if (tab === 'add') node.append(add)
-  else {
-    const key = updates ? 'apps.no_updates' : tab === 'running' ? 'apps.none_running' : 'apps.empty'
-    empty.append(element('p', '', t(key)))
-    if (tab === 'installed') empty.append(button(t('apps.add'), () => context.switch('add'), 'button'))
-    if (tiles) node.append(element('p', 'guest-platform', where()))
-    if (updates) node.append(all)
-    node.append(empty, list)
-    if (tiles) node.append(add)
+  if (tab === 'add') {
+    const add = addApps(vm)
+    node.append(add)
+    node.update = (sandbox, data) => add.update(data)
+    return node
   }
+  const key = updates ? 'apps.no_updates' : tab === 'running' ? 'apps.none_running' : 'apps.empty'
+  empty.append(element('p', '', t(key)))
+  if (tab === 'installed' || tiles) {
+    empty.append(button(t('apps.add'), () => tiles ? context.addApps(vm) : context.switch('add'), 'button'))
+  }
+  if (tiles) node.append(element('p', 'guest-platform', where()))
+  if (updates) node.append(all)
+  node.append(empty, list, below)
   node.update = (sandbox, data) => {
-    if (tab === 'add' || tiles) add.update(data)
-    if (tab === 'add') return
     let items = updates ? data.updates.rows : data.apps.rows
     if (tab === 'running') items = items.filter(item => item.runs)
     visible(empty, !items.length)
     visible(all, items.length)
     all.disabled = Boolean(busy(vm, 'app:@packages'))
     rows(list, items, row => updates ? row.name : row.id, () => updates ? upgrade(vm) : appRow(vm, tab))
+    if (tiles) problems(vm, below, items)
   }
   return node
 }

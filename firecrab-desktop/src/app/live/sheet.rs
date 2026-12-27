@@ -76,9 +76,9 @@ impl Screen {
         ui: &mut Ui,
         screens: &mut Screens,
         area: Rect,
-        windows: &screen::Windows,
+        (windows, apps): (&screen::Windows, &[strip::App]),
         control: &Control,
-        w: Words,
+        (w, dark): (Words, bool),
     ) {
         let t = ui.theme;
         ui.p.bordered(area.expand(2.), 10., t.page, 1., t.line);
@@ -114,7 +114,13 @@ impl Screen {
         let detail = ui.p.layout_wrapped(help, style, inside.w);
         let narrow = inside.w < 320. + width + 8.;
         let height = 24. + 5. + detail.height + 16. + if narrow { 68. } else { 30. };
-        let mut body = inside.center_v(height);
+        let apps = if windows.list.is_some() { apps } else { &[] };
+        let tiles = if apps.is_empty() {
+            0.
+        } else {
+            strip::tiles_height(inside.w, apps.len()).min((inside.h - height - 32.).max(0.)) + 18.
+        };
+        let mut body = inside.center_v(height + tiles);
         centered(ui, body.cut_top(24.), label, title, t.ink);
         body.cut_top(5.);
         let at = body.cut_top(detail.height).center_h(detail.width);
@@ -128,7 +134,7 @@ impl Screen {
                 body.cut_top(30.).center_h(width),
             )
         } else {
-            let mut line = body.center_h(320. + width + 8.);
+            let mut line = body.cut_top(30.).center_h(320. + width + 8.);
             (line.cut_left(320.), line.cut_right(width))
         };
         let Some(field) = &mut self.sheet.field else {
@@ -147,10 +153,14 @@ impl Screen {
                 self.error(ui, "screen.input_invalid");
             }
         }
+        if tiles > 18. {
+            body.cut_top(18.);
+            self.tiles(ui, screens, body.with_h(tiles - 18.), apps, (w, dark));
+        }
     }
 }
 
-fn centered(ui: &mut Ui, area: Rect, text: &str, style: TextStyle, ink: Color) {
+pub(super) fn centered(ui: &mut Ui, area: Rect, text: &str, style: TextStyle, ink: Color) {
     let width = (ui.text(text, style).width.ceil() + 2.).min(area.w);
     ui.label(area.center_h(width), text, style, ink);
 }

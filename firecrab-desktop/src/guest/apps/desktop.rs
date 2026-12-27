@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use quick_xml::{Reader, events::Event};
+use quick_xml::{
+    NsReader,
+    events::Event,
+    name::{Namespace, ResolveResult},
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -29,8 +33,13 @@ pub(super) const LEDGER: &str = r#"
 if [ -f /var/lib/firecrab/apps.json ]; then head -c 1048576 /var/lib/firecrab/apps.json; fi
 "#;
 
+/// Icon themes link many names to one file. A link counts only when it ends in a system folder.
 pub(super) const ICON: &str = r#"
 for f in /usr/share/icons/hicolor/{SIZE}/apps/"$1".png /usr/share/pixmaps/"$1".png /usr/share/icons/hicolor/scalable/apps/"$1".svg /usr/share/pixmaps/"$1".svg; do
+    if [ -L "$f" ]; then
+        f=$(readlink -f "$f") || continue
+        case $f in /usr/share/*|/usr/lib/*|/opt/*) ;; *) continue;; esac
+    fi
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     [ "$(wc -c < "$f")" -le 65536 ] || continue
     head -c 65536 "$f" | base64
@@ -159,6 +168,7 @@ fn parse(path: &str, file: &str, language: &str) -> Option<Entry> {
         })
         || exec.contains("gnome-control-center ")
         || exec.contains("systemsettings ")
+        || input_method(id)
     {
         return None;
     }
@@ -187,6 +197,12 @@ fn parse(path: &str, file: &str, language: &str) -> Option<Entry> {
             ..App::default()
         },
     })
+}
+
+/// Input-method daemons start without a window, so they are no app to open.
+fn input_method(id: &str) -> bool {
+    matches!(id, "org.fcitx.Fcitx5" | "fcitx" | "fcitx5" | "ibus")
+        || id.starts_with("org.freedesktop.IBus.")
 }
 
 pub(super) fn entries(
@@ -248,14 +264,8 @@ pub(super) fn entries(
     rows
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Format {
-    Png,
-    Svg,
-}
-
+/// Always a PNG: an SVG is drawn on this computer, so no face ever gets SVG.
 pub struct Icon {
-    pub format: Format,
     pub hash: String,
     pub bytes: Vec<u8>,
 }
@@ -265,86 +275,262 @@ impl Icon {
         if bytes.len() > 65536 {
             return None;
         }
-        let format = if bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        let bytes = if bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
             for dim in bytes.get(16..24)?.as_chunks::<4>().0 {
                 if !(1..=1024).contains(&u32::from_be_bytes(*dim)) {
                     return None;
                 }
             }
-            Format::Png
-        } else if static_svg(std::str::from_utf8(&bytes).ok()?) {
-            Format::Svg
+            bytes
         } else {
-            return None;
+            let text = std::str::from_utf8(&bytes).ok()?;
+            if !static_svg(text) {
+                return None;
+            }
+            draw(text)?
         };
         Some(Self {
             hash: format!("{:x}", Sha256::digest(&bytes)),
-            format,
             bytes,
         })
     }
 }
 
+/// The side of a drawn icon in pixels.
+const SIDE: u32 = 128;
+
+/// Draws a checked SVG, centred. No fonts, files, images or network are read.
+fn draw(text: &str) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = usvg::Tree::from_str(text, &usvg::Options::default(), &resolvers).ok()?;
+    let size = tree.size();
+    let side = SIDE as f32;
+    let scale = (side / size.width()).min(side / size.height());
+    let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(
+        (side - size.width() * scale) / 2.,
+        (side - size.height() * scale) / 2.,
+    );
+    let mut pixmap = tiny_skia::Pixmap::new(SIDE, SIDE)?;
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    pixmap.encode_png().ok()
+}
+
+/// One element of a checked SVG, for the limits on the work of drawing it.
+#[derive(Default)]
+struct Node {
+    id: Option<String>,
+    /// `href="#id"` and `url(#id)`.
+    links: Vec<String>,
+    children: Vec<usize>,
+    is_use: bool,
+    /// Inside `metadata` or an element of an editor. It is never drawn, so nothing may link here.
+    note: bool,
+}
+
+const SVG: Namespace = Namespace(b"http://www.w3.org/2000/svg");
+const XLINK: Namespace = Namespace(b"http://www.w3.org/1999/xlink");
+const XML: Namespace = Namespace(b"http://www.w3.org/XML/1998/namespace");
+
+/// Shapes, gradients and the simple effects of GNOME icons. Links only point inside the file.
 fn static_svg(text: &str) -> bool {
-    let mut xml = Reader::from_str(text);
-    let mut root = false;
-    let mut depth = 0usize;
+    let mut xml = NsReader::from_str(text);
+    let mut nodes: Vec<Node> = vec![];
+    let mut open: Vec<usize> = vec![];
+    let (mut uses, mut filters) = (0, 0);
     loop {
-        match xml.read_event() {
-            Ok(ref event @ (Event::Start(ref tag) | Event::Empty(ref tag))) => {
+        let (space, event) = match xml.read_event() {
+            Ok(event) => xml.resolver().resolve_event(event),
+            Err(_) => return false,
+        };
+        match event {
+            ref event @ (Event::Start(ref tag) | Event::Empty(ref tag)) => {
                 let name = tag.local_name();
-                if depth == 0 && (root || name.as_ref() != b"svg") {
+                let name = name.as_ref();
+                if open.is_empty() && (!nodes.is_empty() || name != b"svg") {
                     return false;
                 }
-                root = true;
-                if !matches!(
-                    name.as_ref(),
-                    b"svg"
-                        | b"path"
-                        | b"g"
-                        | b"circle"
-                        | b"ellipse"
-                        | b"rect"
-                        | b"line"
-                        | b"polyline"
-                        | b"polygon"
-                        | b"defs"
-                        | b"linearGradient"
-                        | b"radialGradient"
-                        | b"stop"
-                        | b"clipPath"
-                        | b"title"
-                        | b"desc"
-                        | b"metadata"
-                ) {
+                let foreign = matches!(space, ResolveResult::Bound(space) if space != SVG);
+                let note = !open.is_empty()
+                    && (foreign
+                        || name == b"metadata"
+                        || open.last().is_some_and(|&parent| nodes[parent].note));
+                if !note
+                    && !matches!(
+                        name,
+                        b"svg"
+                            | b"path"
+                            | b"g"
+                            | b"circle"
+                            | b"ellipse"
+                            | b"rect"
+                            | b"line"
+                            | b"polyline"
+                            | b"polygon"
+                            | b"defs"
+                            | b"linearGradient"
+                            | b"radialGradient"
+                            | b"stop"
+                            | b"clipPath"
+                            | b"mask"
+                            | b"symbol"
+                            | b"use"
+                            | b"filter"
+                            | b"feColorMatrix"
+                            | b"feGaussianBlur"
+                            | b"feOffset"
+                            | b"feBlend"
+                            | b"feFlood"
+                            | b"feComposite"
+                            | b"feMerge"
+                            | b"feMergeNode"
+                            | b"title"
+                            | b"desc"
+                    )
+                {
                     return false;
                 }
+                let linked = matches!(name, b"use" | b"linearGradient" | b"radialGradient");
+                let mut node = Node {
+                    is_use: name == b"use",
+                    note,
+                    ..Node::default()
+                };
                 for attr in tag.attributes() {
                     let Ok(attr) = attr else { return false };
+                    // The names of namespaces, and what an editor wrote for itself.
+                    let (space, _) = xml.resolver().resolve_attribute(attr.key);
+                    if attr.key.as_namespace_binding().is_some()
+                        || matches!(space, ResolveResult::Bound(space) if ![SVG, XLINK, XML].contains(&space))
+                    {
+                        continue;
+                    }
                     let key =
                         String::from_utf8_lossy(attr.key.local_name().as_ref()).to_lowercase();
-                    let value = String::from_utf8_lossy(&attr.value).to_lowercase();
+                    let raw = String::from_utf8_lossy(&attr.value);
+                    let value = raw.to_lowercase();
+                    if note {
+                        if key == "id" {
+                            node.id = Some(raw.to_string());
+                        }
+                        continue;
+                    }
                     if key.starts_with("on")
-                        || key == "href"
                         || value.contains(['&', '\\', '@'])
                         || value.replace("url(#", "").contains("url")
                     {
                         return false;
                     }
+                    match key.as_str() {
+                        "href" => match raw.strip_prefix('#') {
+                            Some(id) if linked && valid_id(id) => node.links.push(id.into()),
+                            _ => return false,
+                        },
+                        "id" => node.id = Some(raw.to_string()),
+                        _ => {}
+                    }
+                    for (id, _) in raw.split("url(#").skip(1).filter_map(|s| s.split_once(')')) {
+                        node.links.push(id.into());
+                    }
                 }
+                uses += usize::from(node.is_use);
+                filters += usize::from(name == b"filter");
+                let index = nodes.len();
+                if let Some(&parent) = open.last() {
+                    nodes[parent].children.push(index);
+                }
+                nodes.push(node);
                 if matches!(event, Event::Start(_)) {
-                    depth += 1;
+                    open.push(index);
                 }
-                if depth > 64 {
+                if open.len() > 64 || uses > 64 || filters > 32 {
                     return false;
                 }
             }
-            Ok(Event::End(_)) if depth > 0 => depth -= 1,
-            Ok(Event::Eof) => return root && depth == 0,
-            Ok(Event::Decl(_) | Event::Comment(_) | Event::Text(_)) => {}
+            Event::End(_) if !open.is_empty() => {
+                open.pop();
+            }
+            Event::Eof => return !nodes.is_empty() && open.is_empty() && cheap(&nodes),
+            Event::Decl(_) | Event::Comment(_) | Event::Text(_) => {}
+            // `&amp;` in a title. A document type, which could define more, is refused.
+            Event::GeneralRef(_) if !open.is_empty() => {}
             _ => return false,
         }
     }
+}
+
+/// The most elements that drawing may visit, counting each mask, filter or `use` again
+/// wherever it is used. A mask inside a mask could otherwise grow without end.
+const WORK: usize = 4096;
+
+/// No link into a note, no `use` inside something that is used, and a bounded amount of work.
+fn cheap(nodes: &[Node]) -> bool {
+    let mut ids = BTreeMap::new();
+    for (index, node) in nodes.iter().enumerate() {
+        if let Some(id) = &node.id
+            && ids.insert(id.as_str(), index).is_some()
+        {
+            return false;
+        }
+    }
+    if nodes
+        .iter()
+        .flat_map(|node| &node.links)
+        .filter_map(|id| ids.get(id.as_str()))
+        .any(|&target| nodes[target].note)
+    {
+        return false;
+    }
+    fn has_use(nodes: &[Node], at: usize) -> bool {
+        nodes[at].is_use || nodes[at].children.iter().any(|&c| has_use(nodes, c))
+    }
+    for node in nodes.iter().filter(|node| node.is_use) {
+        if node
+            .links
+            .iter()
+            .filter_map(|id| ids.get(id.as_str()))
+            .any(|&target| has_use(nodes, target))
+        {
+            return false;
+        }
+    }
+    /// `None`: a loop, or too much work.
+    fn work(
+        nodes: &[Node],
+        ids: &BTreeMap<&str, usize>,
+        at: usize,
+        known: &mut [Option<usize>],
+        path: &mut Vec<usize>,
+    ) -> Option<usize> {
+        if let Some(done) = known[at] {
+            return Some(done);
+        }
+        if path.contains(&at) || path.len() > 256 {
+            return None;
+        }
+        path.push(at);
+        let node = &nodes[at];
+        let mut total = 1usize;
+        let linked = node
+            .links
+            .iter()
+            .filter_map(|id| ids.get(id.as_str()).copied());
+        for next in node.children.iter().copied().chain(linked) {
+            total = total.checked_add(work(nodes, ids, next, known, path)?)?;
+            if total > WORK {
+                return None;
+            }
+        }
+        path.pop();
+        known[at] = Some(total);
+        Some(total)
+    }
+    work(nodes, &ids, 0, &mut vec![None; nodes.len()], &mut vec![]).is_some()
 }
 
 #[cfg(test)]
@@ -402,5 +588,175 @@ mod tests {
         ] {
             assert!(Icon::read(data).is_none());
         }
+    }
+
+    fn pixels(icon: &Icon) -> resvg::tiny_skia::Pixmap {
+        resvg::tiny_skia::Pixmap::decode_png(&icon.bytes).unwrap()
+    }
+
+    #[test]
+    fn a_gnome_icon_is_drawn_into_a_png_with_pixels() {
+        let svg = include_bytes!("../../../tests/data/gnome-like-app.svg");
+        let icon = Icon::read(svg.to_vec()).unwrap();
+        assert!(icon.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let image = pixels(&icon);
+        assert_eq!((image.width(), image.height()), (SIDE, SIDE));
+        let seen = image.pixels().iter().filter(|p| p.alpha() > 200).count();
+        assert!(seen > 128 * 128 / 2, "{seen}");
+        // The blue body, and the white light of the mask on it.
+        let at = |x: u32, y: u32| image.pixel(x, y).unwrap().demultiply();
+        assert!(at(20, 100).blue() > 150 && at(20, 100).red() < 100);
+        assert!(at(64, 56).red() > at(20, 100).red());
+        // Words about the author do not stop the drawing.
+        let note = Icon::read(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:cc="http://creativecommons.org/ns#" viewBox="0 0 1 1"><metadata><cc:Work/></metadata><rect width="1" height="1"/></svg>"#.to_vec(),
+        )
+        .unwrap();
+        assert_eq!(pixels(&note).pixel(64, 64).unwrap().alpha(), 255);
+        // A wide icon is centred, not cut.
+        let wide = Icon::read(
+            br#"<svg viewBox="0 0 200 100"><rect width="200" height="100"/></svg>"#.to_vec(),
+        )
+        .unwrap();
+        let wide = pixels(&wide);
+        assert_eq!(wide.pixel(64, 10).unwrap().alpha(), 0);
+        assert_eq!(wide.pixel(64, 64).unwrap().alpha(), 255);
+        assert_eq!(wide.pixel(127, 64).unwrap().alpha(), 255);
+    }
+
+    #[test]
+    fn links_stay_inside_the_icon_and_the_work_of_drawing_is_limited() {
+        let fan = |levels: usize| {
+            let mut svg = String::from("<svg>");
+            for level in 0..levels {
+                svg.push_str(&format!("<mask id='m{level}'>"));
+                for _ in 0..4 {
+                    svg.push_str(&format!(
+                        "<rect width='9' height='9' mask='url(#m{})'/>",
+                        level + 1
+                    ));
+                }
+                svg.push_str("</mask>");
+            }
+            svg.push_str(&format!("<mask id='m{levels}'/><g mask='url(#m0)'/></svg>"));
+            svg
+        };
+        let many = |name: &str, count: usize| {
+            format!(
+                "<svg><path id='p' d='M0 0h1v1z'/>{}</svg>",
+                format!("<{name}/>").repeat(count)
+            )
+        };
+        for good in [
+            "<svg><path id='p' d='M0 0h1v1z'/><use href='#p' x='2'/></svg>".to_string(),
+            "<svg><linearGradient id='a'/><radialGradient id='b' xlink:href='#a'/></svg>".into(),
+            many("use href='#p'", 64),
+            many("filter", 32),
+            fan(3),
+            // The words that most GNOME and Inkscape icons carry about themselves.
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:dc="http://purl.org/dc/elements/1.1/"
+                xmlns:i="http://www.inkscape.org/namespaces/inkscape" i:export-filename="C:\a&amp;b.png">
+                <i:namedview id="v" pagecolor="@"/><title>A &amp; B</title>
+                <metadata id="m"><dc:type dc:resource="http://purl.org/dc/dcmitype/StillImage"/>
+                <dc:title>A &amp; B</dc:title></metadata><path d="M0 0"/></svg>"#
+                .into(),
+        ] {
+            assert!(static_svg(&good), "{good}");
+        }
+        for bad in [
+            // A `use` inside something that is used.
+            "<svg><g id='a'><use href='#b'/></g><path id='b' d='M0 0'/><use href='#a'/></svg>"
+                .to_string(),
+            "<svg><path id='b' d='M0 0'/><use id='a' href='#b'/><use href='#a'/></svg>".into(),
+            "<svg><g id='a'><use href='#a'/></g></svg>".into(),
+            many("use href='#p'", 65),
+            many("filter", 33),
+            fan(8),
+            "<svg><g id='a' mask='url(#b)'/><mask id='b'><g mask='url(#a)'/></mask></svg>".into(),
+            "<svg><path id='a' d='M0 0'/><path id='a' d='M0 0'/></svg>".into(),
+            "<svg><use href='other.svg#a'/></svg>".into(),
+            "<svg><use href='data:image/svg+xml;base64,PHN2Zy8+'/></svg>".into(),
+            "<svg><path href='#a' d='M0 0'/></svg>".into(),
+            "<svg><filter><feImage href='#a'/></filter></svg>".into(),
+            "<svg><filter><feTurbulence/></filter></svg>".into(),
+            "<svg><image href='#a'/></svg>".into(),
+            "<svg><text>a</text></svg>".into(),
+            "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg><title>&a;</title></svg>".into(),
+            // A link may not draw what was not checked.
+            "<svg><metadata><g id='a'><image/></g></metadata><use href='#a'/></svg>".into(),
+            "<svg xmlns:i='urn:i'><i:g><mask id='a'/></i:g><g mask='url(#a)'/></svg>".into(),
+            "<svg><style>*{fill:red}</style></svg>".into(),
+        ] {
+            assert!(!static_svg(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn input_method_daemons_are_not_apps() {
+        for id in [
+            "org.fcitx.Fcitx5",
+            "fcitx",
+            "fcitx5",
+            "ibus",
+            "org.freedesktop.IBus.Panel.Wayland.Gtk3",
+        ] {
+            let path = format!("/usr/share/applications/{id}.desktop");
+            assert!(parse(&path, FILE, "en").is_none(), "{id}");
+        }
+        assert!(
+            parse(
+                "/usr/share/applications/org.fcitx.fcitx5-config-qt.desktop",
+                FILE,
+                "en"
+            )
+            .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_icon_link_counts_only_when_it_ends_in_a_system_folder() {
+        use std::os::unix::fs::symlink;
+        use std::{fs, process::Command};
+        let root = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(root.path()).unwrap();
+        for dir in ["pixmaps", "system/icons", "elsewhere"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(root.join("system/icons/good.svg"), "inside").unwrap();
+        fs::write(root.join("elsewhere/bad.svg"), "outside").unwrap();
+        symlink(
+            root.join("system/icons/good.svg"),
+            root.join("elsewhere/hop.svg"),
+        )
+        .unwrap();
+        symlink(
+            root.join("system/icons/good.svg"),
+            root.join("pixmaps/good.svg"),
+        )
+        .unwrap();
+        symlink(root.join("elsewhere/hop.svg"), root.join("pixmaps/hop.svg")).unwrap();
+        symlink(root.join("elsewhere/bad.svg"), root.join("pixmaps/bad.svg")).unwrap();
+        symlink(
+            "../elsewhere/../elsewhere/bad.svg",
+            root.join("pixmaps/up.svg"),
+        )
+        .unwrap();
+        let path = root.to_str().unwrap();
+        let script = ICON
+            .replace("/usr/share/*", &format!("{path}/system/*"))
+            .replace("/usr/share/pixmaps", &format!("{path}/pixmaps"))
+            .replace("/usr/share/icons", &format!("{path}/icons"));
+        let icon = |name: &str| {
+            let out = Command::new("sh")
+                .args(["-c", &script, "sh", name])
+                .output()
+                .unwrap();
+            String::from_utf8(STANDARD.decode(out.stdout.trim_ascii()).unwrap()).unwrap()
+        };
+        assert_eq!(icon("good"), "inside");
+        assert_eq!(icon("hop"), "inside");
+        assert_eq!(icon("bad"), "");
+        assert_eq!(icon("up"), "");
     }
 }

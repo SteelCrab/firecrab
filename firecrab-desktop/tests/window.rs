@@ -2331,9 +2331,12 @@ fn the_log_has_shortcuts_for_the_container_that_is_selected() {
 
 #[test]
 fn a_shelf_install_names_the_program_and_expands_the_extra_packages_on_request() {
-    use firecrab_desktop::nav::Section;
+    use firecrab_desktop::nav::{Section, Shelf};
+    use firecrab_desktop::session::inside::What;
     let (_, mut h) = open(Mock::sample());
     h.click_id(Id::of(("section", Section::Apps)));
+    h.click_id(Id::of(("manage", "app")));
+    h.click_id(Id::of(("guest-tab", What::Apps(Shelf::Add))));
     h.click_id(Id::of(("install", "1", "inkscape")));
     assert!(h.shows("함께 설치되는 항목 2개"));
     assert!(!h.shows("adwaita-icon-theme"));

@@ -10,6 +10,8 @@ pub(super) mod choices;
 mod compose;
 mod history;
 pub(super) mod question;
+#[cfg(test)]
+mod tests;
 
 pub(super) use question::Questions;
 pub(super) const WIDTH: f32 = 304.;
@@ -169,7 +171,7 @@ impl Desktop {
         use ai::News::*;
         match event {
             AiNeedsOn { vm } => self.act(Action::Start(vm)),
-            AiRights { .. } => (),
+            AiRights { .. } | Held => (),
             Problem(key) => self.messages.push(self.words.t(key).into(), true),
             Program(text) => self.messages.push(text, true),
             AiAsks { vm, .. } => self.chat_notice(&vm, "ai.notice.ask"),
@@ -566,6 +568,13 @@ impl Desktop {
         ui.p.fill(bar.with_h(1.).translate(0., bar.h - 1.), t.line);
     }
 
+    /// Why the unsent messages of a chat wait, while a person holds the screen.
+    fn unsent_hold(&mut self, chat: &ChatId) -> Option<ai::Hold> {
+        let d = self.session.ai.as_mut()?;
+        let first = d.shown(chat)?.waiting.first()?.clone();
+        d.blocked(&ai::Draft::Queue(chat.clone()), &first)
+    }
+
     fn conversation(&mut self, ui: &mut Ui, mut r: Rect, h: &Head, vm: &Vm) {
         let w = self.words;
         let key = (vm.id.clone(), Some(h.chat.clone()));
@@ -597,6 +606,10 @@ impl Desktop {
             self.composer(ui, box_area, vm, &mut draft, Some(h), running);
             self.chats.drafts.insert(key, draft);
         }
+        let queue = self.unsent_hold(&h.chat);
+        if queue == Some(ai::Hold::Ready) {
+            self.tell(|d| d.send_waiting(&h.chat));
+        }
         let Some(d) = &self.session.ai else { return };
         let Some(shown) = d.shown(&h.chat) else {
             return;
@@ -604,6 +617,7 @@ impl Desktop {
         let mut display = h.clone();
         display.vm.clone_from(&vm.name);
         let hist = self.chats.history.entry(h.chat.clone()).or_default();
+        hist.queue = queue;
         let action = hist.paint(ui, r, &display, shown, &mut self.chats.questions, w);
         if let Some(action) = action {
             self.chat_action(ui, h, action);

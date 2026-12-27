@@ -198,6 +198,7 @@ impl Desktop {
             return false;
         }
         let style = (self.words, self.dark(ui));
+        self.cache_icons(&vm.id);
         let Some(desk) = self.session.ai.as_mut() else {
             if let Some(reason) = &self.chats.lack {
                 look::paragraph(
@@ -211,8 +212,18 @@ impl Desktop {
             }
             return false;
         };
+        let icons = &self.guest.icons;
+        let apps: Vec<_> = (self.session.inside.apps(&vm.id).known())
+            .unwrap_or_default()
+            .iter()
+            .map(|app| live::App {
+                id: &app.id,
+                name: &app.name,
+                icon: app.icon.as_ref().and_then(|key| *icons.get(key)?),
+            })
+            .collect();
         let live = &mut self.chats.screen;
-        live.draw(ui, desk, (&vm.id, head), bar, r, style);
+        live.draw(ui, desk, ((&vm.id, head), &apps), bar, r, style);
         if std::mem::take(&mut live.images) {
             self.nav.manage("image");
             ui.repaint();

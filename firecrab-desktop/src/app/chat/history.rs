@@ -12,6 +12,7 @@ pub(super) enum Action {
     Send(usize),
     Remove(usize),
     Retry,
+    GiveBack,
     Help(view::Help),
 }
 
@@ -26,6 +27,8 @@ pub(super) struct History {
     prose: HashMap<usize, Reply>,
     logs: HashMap<Id, LogView>,
     footer: f32,
+    /// Why the unsent messages wait while a person holds the screen.
+    pub(super) queue: Option<ai::Hold>,
 }
 
 #[derive(Default)]
@@ -345,7 +348,7 @@ impl History {
                 + self.heights.last().copied().unwrap_or_default();
             if at.y <= area.bottom() {
                 let top = at.y;
-                footer(ui, &mut at, id, h, shown, w, action);
+                footer(ui, &mut at, h, shown, self.queue, w, action);
                 self.footer = at.y - top;
             } else {
                 at.y += self.footer;
@@ -390,13 +393,14 @@ fn visible_text(text: &str) -> String {
 fn footer(
     ui: &mut Ui,
     at: &mut Rect,
-    id: Id,
     h: &Head,
     shown: &Shown,
+    queue: Option<ai::Hold>,
     w: Words,
     action: &mut Option<Action>,
 ) {
     let t = ui.theme;
+    let id = Id::of(("history", &h.chat));
     let style = ui.style().line_height(19.);
     let live = shown.following.is_none();
     if shown.unsaved {
@@ -474,7 +478,11 @@ fn footer(
                 at.y += 34.;
             }
         }
-        if shown.unsent && live {
+        if shown.unsent && live && queue.is_some() {
+            if super::compose::blocked(ui, at, id.with("queue"), queue, w) {
+                *action = Some(Action::GiveBack);
+            }
+        } else if shown.unsent && live {
             if look::button(
                 ui,
                 id.with("retry"),
@@ -498,6 +506,12 @@ impl Desktop {
             Action::Send(index) => self.tell(|d| d.add(id, index)),
             Action::Remove(index) => self.tell(|d| d.remove_waiting(id, index)),
             Action::Retry => self.tell(|d| d.send_waiting(id)),
+            Action::GiveBack => self.tell(|d| {
+                let Some(first) = d.shown(id).and_then(|s| s.waiting.first().cloned()) else {
+                    return vec![];
+                };
+                d.give_back(&ai::Draft::Queue(id.clone()), &first)
+            }),
             Action::Step(step) => {
                 self.show_work(&h.vm);
                 self.chats

@@ -58,11 +58,18 @@ const CLOSE: &str = r#"
 id=$1
 if [ "$2" = ask ] && command -v timeout >/dev/null && command -v gapplication >/dev/null; then
     timeout 2 sh -c '
+        id=$1
         for file in /run/firecrab/apps/*/id; do
-            [ -f "$file" ] && [ "$(cat "$file")" = "$1" ] || continue
+            [ -f "$file" ] && [ ! -L "$file" ] && [ "$(head -c 129 "$file")" = "$id" ] || continue
             bus=${file%/id}/bus
             [ -S "$bus" ] || continue
-            DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" gapplication action "$1" quit &
+            # The app made the link, so the account that owns the link sends the request.
+            set -f
+            set -- $(ls -nd "$bus")
+            case $3:$4 in *[!0-9:]*|:*|*:) continue;; esac
+            run=
+            [ "$3" = 0 ] || run="setpriv --reuid=$3 --regid=$4 --init-groups"
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" $run gapplication action "$id" quit &
         done
         wait
     ' sh "$id" >/dev/null 2>&1 || :

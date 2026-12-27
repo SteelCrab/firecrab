@@ -284,3 +284,80 @@ fn a_shelf_search_shows_installed_and_open_after_adding_the_program() {
             .any(|a| matches!(a, ("word.open", Do::App)))
     );
 }
+
+fn text(app: &mut Tui) -> String {
+    let mut term = Terminal::new(TestBackend::new(132, 35)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buffer = term.backend().buffer();
+    buffer
+        .content
+        .chunks(buffer.area.width as usize)
+        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
+        .collect()
+}
+
+#[test]
+fn a_long_failure_is_one_sentence_in_the_row_and_its_lines_open_in_the_pager() {
+    let mut app = open();
+    app.event(Event::Key(Char('4').into()));
+    draw(&mut app);
+    let lines = (1..=20).map(|n| format!("Gtk-WARNING {n}")).collect();
+    let id = "org.gnome.Calculator";
+    let pages = &mut app.session.inside;
+    pages.fail_launch("1", id, apps::Problem::Program(lines));
+    app.guest_news();
+    let screen = text(&mut app);
+    assert_eq!(screen.matches("The task did not finish.").count(), 1);
+    assert!(!screen.contains("Gtk-WARNING") && app.message.is_none());
+    app.guest.at = app.guest.rows.iter().position(|r| r.name == id).unwrap();
+    assert!(app.event(Event::Key(Char('o').into())).is_some());
+    let screen = text(&mut app);
+    assert!(screen.contains("What the program reported") && screen.contains("Gtk-WARNING 1\u{20}"));
+    assert_eq!(
+        app.event(Event::Key(Char('c').into())),
+        Some(Effect::Copy(
+            (1..=20)
+                .map(|n| format!("Gtk-WARNING {n}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ))
+    );
+    app.event(Event::Key(Esc.into()));
+    assert!(!text(&mut app).contains("What the program reported"));
+}
+
+#[test]
+fn the_sandbox_tab_has_no_install_rows_and_an_empty_one_goes_to_add() {
+    let mut app = open();
+    app.event(Event::Key(Char('4').into()));
+    draw(&mut app);
+    assert!(
+        app.guest
+            .rows
+            .iter()
+            .any(|r| r.name == "org.gnome.Calculator")
+    );
+    assert!(app.guest.rows.iter().all(|r| {
+        r.actions
+            .iter()
+            .all(|(_, a)| !matches!(a, Do::Install | Do::InstallCard))
+    }));
+    let empty = Mock::sample();
+    if let Ok(snapshot) = &mut *empty.state.lock().unwrap() {
+        snapshot.vms[0].name = "empty".into();
+    }
+    let mut app = Tui::new(
+        std::sync::Arc::new(empty),
+        Jobs::Inline,
+        Store::sample(),
+        Words::EN,
+    );
+    app.event(Event::Key(Char('4').into()));
+    draw(&mut app);
+    let row = &app.guest.rows[app.guest.at];
+    assert_eq!(row.name, "@empty");
+    assert!(row.actions == [("apps.add", Do::AddApps)]);
+    app.event(Event::Key(Enter.into()));
+    assert_eq!(app.nav.page(), &Page::Apps(Shelf::Add));
+    assert_eq!(app.nav.filter(), Some("1"));
+}

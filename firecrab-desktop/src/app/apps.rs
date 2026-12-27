@@ -2,11 +2,11 @@
 
 use super::inside::{input, pair, size};
 use super::*;
-use crate::guest::apps::{self, Act, App, Family, Format};
+use crate::guest::apps::{self, Act, App, Family};
 use crate::nav::Shelf;
 
 pub(super) fn decode(icon: &apps::Icon) -> Option<Image> {
-    if icon.format != Format::Png || !icon.bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+    if !icon.bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
         return None;
     }
     for bytes in icon.bytes.get(16..24)?.as_chunks::<4>().0 {
@@ -33,25 +33,25 @@ impl Desktop {
             return false;
         };
         let tracked = |key: &str| pages.installing(id, Some(&format!("app:{key}"))).is_some();
-        if manage {
-            match shelf {
-                Shelf::Add => {
-                    if let Some(found) = self.guest.results.get(id) {
-                        return found.iter().any(|row| {
-                            tracked(row.shelf.as_ref().map_or(&row.package.name, |(key, _)| key))
-                        });
-                    }
-                }
-                Shelf::Updates => {
-                    return data.updates.iter().flatten().any(|row| tracked(&row.name));
-                }
-                Shelf::Installed if data.rows.is_empty() => {}
-                Shelf::Running | Shelf::Installed => {
-                    return data.rows.iter().any(|row| {
-                        (shelf != Shelf::Running || row.runs.is_some())
-                            && row.package.as_deref().is_some_and(tracked)
+        if !manage {
+            return false;
+        }
+        match shelf {
+            Shelf::Add => {
+                if let Some(found) = self.guest.results.get(id) {
+                    return found.iter().any(|row| {
+                        tracked(row.shelf.as_ref().map_or(&row.package.name, |(key, _)| key))
                     });
                 }
+            }
+            Shelf::Updates => {
+                return data.updates.iter().flatten().any(|row| tracked(&row.name));
+            }
+            Shelf::Running | Shelf::Installed => {
+                return data.rows.iter().any(|row| {
+                    (shelf != Shelf::Running || row.runs.is_some())
+                        && row.package.as_deref().is_some_and(tracked)
+                });
             }
         }
         let Some(items) = pages.shelf(id).known() else {
@@ -120,26 +120,12 @@ impl Desktop {
     ) {
         let id = vm.id.as_str();
         let w = self.words;
+        self.cache_icons(id);
         let Some(data) = self.session.inside.programs(id, shelf).known() else {
             return;
         };
         let family = data.family;
         let count = data.rows.len();
-        for (key, icon) in &data.icons {
-            if self.guest.icons.len() >= 256 {
-                break;
-            }
-            self.guest
-                .icons
-                .entry(key.clone())
-                .or_insert_with(|| match &self.open {
-                    menu::Opener::Inline(_) => decode(icon),
-                    menu::Opener::Background(tx) => {
-                        let _ = tx.send(menu::Open::Icon(icon.clone()));
-                        None
-                    }
-                });
-        }
         if !manage {
             let key = if cfg!(target_os = "macos") {
                 "apps.system_mac"
@@ -269,14 +255,33 @@ impl Desktop {
                 }
                 Shelf::Add => {
                     self.app_search(ui, r, id);
-                    if self.guest.results.contains_key(id) {
-                        return;
+                    if !self.guest.results.contains_key(id) {
+                        self.install_list(ui, r, id, family);
                     }
                 }
             }
         }
-        if !manage || shelf == Shelf::Add || (shelf == Shelf::Installed && count == 0) {
-            self.install_list(ui, r, id, family);
+    }
+
+    /// Icons are decoded once, off the UI thread when the window has one.
+    pub(super) fn cache_icons(&mut self, id: &str) {
+        let Some(data) = self.session.inside.programs(id, Shelf::Installed).known() else {
+            return;
+        };
+        for (key, icon) in &data.icons {
+            if self.guest.icons.len() >= 256 {
+                break;
+            }
+            self.guest
+                .icons
+                .entry(key.clone())
+                .or_insert_with(|| match &self.open {
+                    menu::Opener::Inline(_) => decode(icon),
+                    menu::Opener::Background(tx) => {
+                        let _ = tx.send(menu::Open::Icon(icon.clone()));
+                        None
+                    }
+                });
         }
     }
 
@@ -307,6 +312,14 @@ impl Desktop {
         if len == 0 {
             ui.label(r.with_h(32.), w.t("apps.empty"), ui.style(), t.muted);
             r.y += 36.;
+            let text = w.t("apps.add");
+            let button = r.with_h(30.).with_w(look::button_width(ui, text));
+            if look::button(ui, Id::of(("add-apps", id)), button, text, Kind::Soft, true) {
+                self.nav.apps(Shelf::Add);
+                self.nav.narrow_to(Some(id));
+                ui.repaint();
+            }
+            r.y += 42.;
         }
         for start in (0..len).step_by(count) {
             let Some(rows) = self.session.inside.apps(id).known() else {
@@ -601,13 +614,6 @@ impl Desktop {
 
     fn install_list(&mut self, ui: &mut Ui, r: &mut Rect, id: &str, family: Family) {
         let w = self.words;
-        ui.label(
-            r.with_h(36.),
-            w.t("apps.install_more"),
-            ui.style().with_size(12.),
-            ui.theme.muted,
-        );
-        r.y += 36.;
         let Some(shelf) = self.session.inside.shelf(id).known() else {
             return;
         };

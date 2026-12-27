@@ -1,4 +1,30 @@
 .screen-view { min-width: 0; }
+.screen-stage { width: fit-content; max-width: 100%; margin: 0 auto; }
+.screen-windows {
+  display: flex; gap: 4px; width: 0; min-width: 100%; margin-bottom: 6px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+}
+.screen-windows.before { mask-image: linear-gradient(to right, transparent, #000 32px); }
+.screen-windows.after { mask-image: linear-gradient(to left, transparent, #000 32px); }
+.screen-windows.before.after { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.screen-windows.before:dir(rtl) { mask-image: linear-gradient(to left, transparent, #000 32px); }
+.screen-windows.after:dir(rtl) { mask-image: linear-gradient(to right, transparent, #000 32px); }
+.screen-windows.before.after:dir(rtl) { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.screen-window { flex: none; display: flex; align-items: center; height: 28px; border-radius: 7px; color: var(--muted); }
+.screen-window:not(.free) > button { cursor: default; }
+.screen-window > button:first-child {
+  display: flex; align-items: center; gap: 6px; height: 100%; padding-inline: 8px 10px; border-radius: inherit; font-size: 12.5px;
+}
+.screen-window > button:first-child span:last-child { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.screen-window .guest-icon { width: 16px; height: 16px; border-radius: 4px; }
+.screen-window .icon { width: 20px; height: 20px; margin-inline: -6px 4px; visibility: hidden; }
+.screen-window .icon svg { width: 13px; height: 13px; }
+.screen-window.focused { color: var(--ink); background: var(--pressed); }
+.screen-window:is(.focused, :hover, :focus-within) .icon { visibility: visible; }
+@media (hover: hover) and (pointer: fine) {
+  .screen-window.free:hover:not(.focused) { background: var(--hover); }
+  .screen-window .icon:hover { color: var(--ink); background: var(--hover); }
+}
 .screen-frame {
   border-radius: 10px; position: relative; overflow: hidden; margin: 0 auto;
   width: fit-content; max-width: 100%; touch-action: none; direction: ltr; user-select: none;
@@ -48,6 +74,7 @@
   gap: 8px; padding: 12px; text-align: center; opacity: 0; visibility: hidden;
   transition: opacity 150ms ease-out, visibility 0s linear 150ms;
 }
+.screen-empty:has(.screen-apps:not([hidden])) { justify-content: safe center; overflow-y: auto; }
 .screen-empty.shown { opacity: 1; visibility: visible; transition: none; }
 .screen-empty strong { font-size: 16px; font-weight: 600; }
 .screen-empty p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
@@ -57,6 +84,15 @@
   border-radius: 8px; border: 1px solid var(--edge); color: var(--ink); background: var(--page); user-select: text;
 }
 .screen-address .button { flex: none; height: 36px; }
+.screen-apps { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 10px; width: min(100%, 712px); }
+.screen-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.screen-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  width: 84px; height: 74px; padding: 0 5px; border-radius: 9px; font-size: 12px; text-align: center;
+}
+.screen-tile .guest-icon { width: 28px; height: 28px; }
+.screen-tile > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) { .screen-tile:hover { background: var(--hover); } }
 .screen-loading::before {
   content: ""; display: inline-block; width: 13px; height: 13px; vertical-align: middle;
   border: 1px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: screen-wait 1s linear infinite;

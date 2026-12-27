@@ -64,8 +64,12 @@ Check what your computer needs first.
 - On Windows, use WSLg and install `waypipe`.
 
 Select **Linux apps** in a running sandbox. Choose an installed app to open
-its window. To add an app, choose one from the list and review the download
-and changes. Programs that need X11 cannot open yet.
+its window. To add an app, open **Linux apps** under **Manage**, choose one
+and review the download and changes. Programs that need X11 cannot open yet.
+
+Some apps, such as Files, do not run as the root user. Firecrab then opens
+the app as the account that `firecrab shell` uses, and creates that account
+in the sandbox if it is missing.
 
 ## Containers
 

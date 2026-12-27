@@ -127,7 +127,7 @@ fn holding_a_sandbox_uses_the_same_words_in_korean() {
     assert_eq!(Words::KO.t("ai.hold.return"), "에이전트가 다시 조작합니다.");
     assert_eq!(
         Words::KO.t("ai.hold.blocked"),
-        "새 작업을 시작하려면 먼저 돌려주세요."
+        "이 샌드박스를 직접 조작하고 있어서 에이전트가 시작할 수 없습니다."
     );
     for words in [Words::KO, Words::EN] {
         assert!(

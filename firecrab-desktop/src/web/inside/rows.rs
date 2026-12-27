@@ -49,11 +49,7 @@ impl Icons {
 impl Inside {
     pub(in crate::web) fn icon(&self, path: &str) -> Option<(&'static str, &[u8])> {
         let icon = &self.icons.0.values().find(|icon| icon.path == path)?.image;
-        let kind = match icon.format {
-            apps::Format::Png => "image/png",
-            apps::Format::Svg => "image/svg+xml",
-        };
-        Some((kind, &icon.bytes))
+        Some(("image/png", &icon.bytes))
     }
 
     pub(super) fn sandbox(&mut self, pages: &Pages, vm: &str, words: Words) -> Value {
@@ -151,7 +147,9 @@ fn view<T: ?Sized>(state: View<'_, T>, words: Words, content: impl FnOnce(&T) ->
         View::Known { what, .. } => json!({"state":"known","rows":content(what)}),
         View::Reading => json!({"state":"reading"}),
         View::Lack(reason) => lack(reason, words),
-        View::Failed(text) => json!({"state":"failed","action":"retry","text":text}),
+        View::Failed(text, details) => {
+            json!({"state":"failed","action":"retry","text":text,"details":details})
+        }
     }
 }
 
@@ -281,7 +279,7 @@ mod tests {
                 .len(),
             16
         );
-        assert_eq!(inside.icon(&path).unwrap().0, "image/svg+xml");
+        assert_eq!(inside.icon(&path).unwrap().0, "image/png");
         inside.icons.prune();
         let refreshed = Arc::new(apps::Icon::read(image.bytes.clone()).unwrap());
         drop(image);

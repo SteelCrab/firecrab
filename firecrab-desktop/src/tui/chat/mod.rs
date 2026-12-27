@@ -429,6 +429,7 @@ impl Tui {
         self.hear(news);
         if changed {
             self.continue_setup();
+            self.hand_over();
             self.hits.clear();
         }
         changed || self.chat.animate.is_some_and(|t| now >= t)
@@ -616,7 +617,7 @@ impl Tui {
                 };
                 self.say(self.words.fill(key, &[("vm", name)]), false);
             }
-            News::AiAsks { .. } | News::AiEnded { .. } | News::AiRights { .. } => {}
+            News::AiAsks { .. } | News::AiEnded { .. } | News::AiRights { .. } | News::Held => {}
         }
     }
 

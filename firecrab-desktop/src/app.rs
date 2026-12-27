@@ -193,8 +193,7 @@ fn lit(vm: &Vm) -> bool {
 }
 
 /// The tabs disappear into the title bar at the left or the right end of the row.
-fn fade(ui: &mut Ui, row: Rect, left: bool) {
-    let paper = ui.theme.sunken;
+fn fade(ui: &mut Ui, row: Rect, left: bool, paper: podbag_ui::Color) {
     for i in 0..FADE as u8 {
         let i = f32::from(i);
         let x = if left {
@@ -1396,7 +1395,8 @@ impl UiApp for Desktop {
         {
             ui.focus(None);
         }
-        if self.messages.paint(ui, self.words, modal) {
+        let shown = std::mem::take(&mut self.guest.shown);
+        if self.messages.paint(ui, self.words, modal, &shown) {
             self.open_group("update");
         }
         #[cfg(target_os = "linux")]

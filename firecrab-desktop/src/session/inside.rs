@@ -19,7 +19,7 @@ use crate::nav::{Shelf, Tab};
 use crate::words::Words;
 
 use super::{Jobs, Msg, try_job};
-pub use actions::{Act, Key, News, Pending, Plan, Question, Secret};
+pub use actions::{Act, Fault, Key, News, Pending, Plan, Question, Secret};
 pub use draft::{Draft, Fields};
 pub use logs::Log;
 use programs::Activity;
@@ -38,7 +38,8 @@ pub enum View<'a, T: ?Sized> {
         again: bool,
     },
     Lack(&'a Lack),
-    Failed(&'a str),
+    /// A sentence, and the program's lines behind it.
+    Failed(&'a str, &'a [String]),
 }
 
 impl<'a, T: ?Sized> View<'a, T> {
@@ -57,7 +58,7 @@ impl<'a, T: ?Sized> View<'a, T> {
                 again,
             },
             Self::Lack(lack) => View::Lack(lack),
-            Self::Failed(text) => View::Failed(text),
+            Self::Failed(text, details) => View::Failed(text, details),
             Self::Reading => View::Reading,
         }
     }
@@ -105,44 +106,88 @@ pub struct Programs {
 #[derive(Clone)]
 enum Failure {
     Lack(Lack),
-    Failed(String),
+    /// A sentence, or `None` for `guest.failed_details`, and the program's lines behind it.
+    Failed(Option<String>, Vec<String>),
+}
+
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 impl From<Lack> for Failure {
     fn from(lack: Lack) -> Self {
         match lack {
-            Lack::NoAnswer(text) if !text.is_empty() => Self::Failed(text),
+            Lack::NoAnswer(text) if !text.trim().is_empty() => Self::program(lines(&text)),
             other => Self::Lack(other),
         }
     }
 }
 
 impl Failure {
+    fn said(text: impl Into<String>) -> Self {
+        Self::Failed(Some(text.into()), vec![])
+    }
+
+    /// A program's own words: one short line is the sentence, more stay behind one.
+    fn program(lines: Vec<String>) -> Self {
+        match lines.as_slice() {
+            [line] if line.chars().count() <= 200 => Self::said(line.clone()),
+            _ => Self::Failed(None, lines),
+        }
+    }
+
     fn apps(error: apps::Problem, words: Words) -> Self {
         use apps::Problem;
         match error {
             Problem::Access(lack) => Self::Lack(lack),
-            Problem::Protected(name) => {
-                Self::Failed(format!("{} {name}", words.t("apps_protected")))
-            }
-            Problem::RepairNeeded => Self::Failed(words.t("apps.repair_needed").into()),
+            Problem::Protected(name) => Self::said(format!("{} {name}", words.t("apps_protected"))),
+            Problem::RepairNeeded => Self::said(words.t("apps.repair_needed")),
             Problem::Off => Lack::Off.into(),
-            Problem::Program(lines) if !lines.is_empty() => Self::Failed(lines.join("\n")),
-            other => Self::Failed(words.t(other.key().unwrap_or("guest.failed")).into()),
+            Problem::Ended(_) | Problem::Root(_) => Self::Failed(
+                error.key().map(|key| words.t(key).to_owned()),
+                error.details().to_vec(),
+            ),
+            Problem::Program(lines) if !lines.is_empty() => Self::program(lines),
+            other => Self::said(words.t(other.key().unwrap_or("guest.failed"))),
         }
     }
 
     fn podbag(error: podbag::Error, words: Words) -> Self {
         match error {
             podbag::Error::Lack(lack) => lack.into(),
-            error => Self::Failed(error.message(|key, fields| words.fill(key, fields))),
+            error => {
+                let text = error.message(|key, fields| words.fill(key, fields));
+                match lines(&text) {
+                    many if many.len() > 1 => Self::Failed(None, many),
+                    _ => Self::said(text),
+                }
+            }
+        }
+    }
+
+    fn text(&self, words: Words) -> Option<&str> {
+        match self {
+            Self::Lack(_) => None,
+            Self::Failed(text, _) => {
+                Some(text.as_deref().unwrap_or(words.t("guest.failed_details")))
+            }
         }
     }
 
     fn message(&self, words: Words) -> String {
         match self {
             Self::Lack(lack) => lack.message(words),
-            Self::Failed(text) => text.clone(),
+            failed => failed.text(words).unwrap_or_default().to_owned(),
+        }
+    }
+
+    fn details(&self) -> &[String] {
+        match self {
+            Self::Lack(_) => &[],
+            Self::Failed(_, lines) => lines,
         }
     }
 }
@@ -179,7 +224,7 @@ struct Read<T> {
     answer: Result<T, Failure>,
 }
 
-fn view<T>(read: Option<&Read<T>>, again: bool) -> View<'_, T> {
+fn view<T>(read: Option<&Read<T>>, again: bool, words: Words) -> View<'_, T> {
     match read {
         Some(Read {
             at,
@@ -194,9 +239,9 @@ fn view<T>(read: Option<&Read<T>>, again: bool) -> View<'_, T> {
             ..
         }) => View::Lack(lack),
         Some(Read {
-            answer: Err(Failure::Failed(text)),
+            answer: Err(failed),
             ..
-        }) => View::Failed(text),
+        }) => View::Failed(failed.text(words).unwrap_or_default(), failed.details()),
         None => View::Reading,
     }
 }
@@ -268,22 +313,22 @@ impl Row {
             return View::Lack(lack);
         }
         let again = matches!(self.reading, Some((_, What::Podbag(_))));
-        let state = view(self.podbag.as_ref(), again);
+        let state = view(self.podbag.as_ref(), again, words);
         if state
             .known()
             .is_some_and(|s| s.missing.contains(&tab.into()))
         {
-            return View::Failed(words.t("guest.podbag_incomplete"));
+            return View::Failed(words.t("guest.podbag_incomplete"), &[]);
         }
         state
     }
 
-    fn programs(&self, shelf: Shelf) -> View<'_, Programs> {
+    fn programs(&self, shelf: Shelf, words: Words) -> View<'_, Programs> {
         if let Some(lack) = &self.blocked {
             return View::Lack(lack);
         }
         let again = matches!(self.reading, Some((_, What::Apps(_))));
-        let state = view(self.programs.as_ref(), again);
+        let state = view(self.programs.as_ref(), again, words);
         if state.known().is_some_and(|p| {
             (shelf == Shelf::Updates && p.updates.is_none())
                 || (shelf == Shelf::Add && p.shelf.is_none())
@@ -446,7 +491,7 @@ impl Pages {
     pub fn all_apps(&self, shelf: Shelf) -> Vec<(&Vm, View<'_, Vec<apps::App>>)> {
         self.rows
             .iter()
-            .map(|r| (&r.vm, r.programs(shelf).map(|p| &p.rows)))
+            .map(|r| (&r.vm, r.programs(shelf, self.words).map(|p| &p.rows)))
             .collect()
     }
 
@@ -489,7 +534,7 @@ impl Pages {
 
     pub fn programs(&self, vm: &str, shelf: Shelf) -> View<'_, Programs> {
         self.row(vm)
-            .map_or(View::Lack(&Lack::Off), |r| r.programs(shelf))
+            .map_or(View::Lack(&Lack::Off), |r| r.programs(shelf, self.words))
     }
 
     pub fn apps(&self, vm: &str) -> View<'_, [apps::App]> {
@@ -657,7 +702,7 @@ impl Pages {
                         }
                     }
                 })
-                .map_err(Failure::Failed)
+                .map_err(Failure::said)
                 .and_then(|a| a);
                 Report { id, target, answer }
             };

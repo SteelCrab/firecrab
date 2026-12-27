@@ -154,6 +154,8 @@ pub enum News {
         command: String,
     },
     Problem(&'static str),
+    /// Refused because a person holds the screen. The input field says why: see `Desk::blocked`.
+    Held,
     Program(String),
     Prepared {
         vm: String,

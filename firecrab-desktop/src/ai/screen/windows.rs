@@ -8,6 +8,16 @@ pub struct Windows {
     pub count: u32,
     pub opening: bool,
     pub host: Option<String>,
+    /// `None` from a helper that can neither list windows nor open an app by its id.
+    pub list: Option<Vec<WindowRow>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowRow {
+    pub id: u64,
+    pub app: String,
+    pub title: String,
+    pub focused: bool,
 }
 
 impl Default for Windows {
@@ -17,8 +27,31 @@ impl Default for Windows {
             count: 1,
             opening: false,
             host: None,
+            list: None,
         }
     }
+}
+
+/// The helper limits the list too; a guest may still send anything.
+fn rows(list: &Value) -> Option<Vec<WindowRow>> {
+    let rows = list.as_array()?.iter().filter_map(|row| {
+        let app = row["app"].as_str().unwrap_or_default();
+        let title: String = row["title"].as_str()?.chars().take(256).collect();
+        Some(WindowRow {
+            id: row["id"].as_u64().filter(|id| *id > 0)?,
+            app: if crate::guest::apps::valid_id(app) {
+                app.to_owned()
+            } else {
+                String::new()
+            },
+            title: crate::guest::shell::clean(&title)
+                .chars()
+                .take(60)
+                .collect(),
+            focused: row["focused"] == true,
+        })
+    });
+    Some(rows.take(24).collect())
 }
 
 fn parse(input: &str) -> Option<Url> {
@@ -82,6 +115,14 @@ pub fn opening_host(input: &str) -> Option<String> {
 }
 
 impl State {
+    pub(super) fn failed_open(&self) -> super::Text {
+        if self.opening_app {
+            "screen.app_failed"
+        } else {
+            "screen.input_failed"
+        }
+    }
+
     pub(super) fn windows_changed(&mut self, message: &Value, now: Instant) {
         self.awaiting_state = false;
         let empty = self.windows.count == 0;
@@ -96,6 +137,7 @@ impl State {
         {
             picture.all();
         }
+        self.windows.list = rows(&message["list"]);
         self.windows.opening = message["opening"].as_bool().unwrap_or(false);
         if self.windows.opening {
             self.opening_since.get_or_insert(now);
@@ -106,6 +148,7 @@ impl State {
     }
 
     pub(super) fn clear_open(&mut self) {
+        self.opening_app = false;
         self.opening_since = None;
         self.windows.host = None;
         self.windows.opening = false;
@@ -118,8 +161,8 @@ impl State {
                 .opening_since
                 .is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_secs(35))
         {
+            self.problem = Some(self.failed_open());
             self.clear_open();
-            self.problem = Some("screen.input_failed");
             self.changed = true;
         }
     }

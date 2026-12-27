@@ -208,10 +208,22 @@ pub enum Problem {
     Working(super::Job),
     X11,
     Changed(Box<Plan>),
+    /// The app stopped right after it opened. The lines are what it printed.
+    Ended(Vec<String>),
+    /// The app refuses to run as root, and the sandbox has no other account for it.
+    Root(Vec<String>),
     Program(Vec<String>),
 }
 
 impl Problem {
+    /// What the program printed. A person asks for it; it is not the message.
+    pub fn details(&self) -> &[String] {
+        match self {
+            Self::Ended(lines) | Self::Root(lines) | Self::Program(lines) => lines,
+            _ => &[],
+        }
+    }
+
     pub fn key(&self) -> Option<&'static str> {
         Some(match self {
             Self::Off => "guest.off",
@@ -227,6 +239,8 @@ impl Problem {
             Self::NoSpace => "apps_space",
             Self::WindowTimeout => "guest.window_timeout",
             Self::WindowClosed => "guest.window_closed",
+            Self::Ended(_) => "guest.window_ended",
+            Self::Root(_) => "guest.window_root",
             Self::NoFile => "apps_no_file",
             Self::AllOnly => "apps_all_only",
             Self::RepairNeeded => "apps_repair",

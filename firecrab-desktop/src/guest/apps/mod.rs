@@ -15,8 +15,8 @@ mod running;
 pub(crate) mod search;
 
 pub use act::{Job, Status};
-pub use desktop::{Format, Icon};
+pub use desktop::Icon;
 pub use display::Display;
-pub use launch::{Document, Window};
+pub use launch::{Document, Ended, Window};
 pub use model::*;
 pub use query::Apps;

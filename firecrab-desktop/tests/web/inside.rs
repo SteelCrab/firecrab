@@ -479,7 +479,7 @@ fn an_out_of_range_port_gets_the_same_message_as_an_unavailable_port() {
 }
 
 #[test]
-fn opening_sandbox_apps_loads_its_shelf_alongside_the_installed_programs() {
+fn opening_sandbox_apps_reads_only_the_installed_programs() {
     let page = dev();
     visit(
         &page,
@@ -493,11 +493,7 @@ fn opening_sandbox_apps_loads_its_shelf_alongside_the_installed_programs() {
             .as_array()
             .is_some_and(|rows| !rows.is_empty())
     );
-    assert!(
-        dev["shelf"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["package"] == "inkscape"))
-    );
+    assert_eq!(dev["shelf"], json!([]));
     assert!(dev["activity"].is_null());
 }
 

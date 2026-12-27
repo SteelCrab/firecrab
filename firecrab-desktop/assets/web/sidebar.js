@@ -497,7 +497,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     head.update(active === 'sandbox' ? vm : null, section)
     if (active.startsWith('ai/') || active === 'sandbox' && section === 'work') {
       guest.hide()
-      look({})
+      // The screen offers the installed apps of this sandbox.
+      look(active === 'sandbox' && vm ? { page: 'sandbox', vm: vm.id, tab: 'apps' } : {})
       main.className = 'agent-page'
       main.id = active === 'sandbox' ? 'sandbox' : 'ai'
       if (active === 'sandbox') attr(main, 'role', 'tabpanel')

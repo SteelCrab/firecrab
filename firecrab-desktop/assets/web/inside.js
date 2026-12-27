@@ -210,7 +210,7 @@ function management(page, config, context, draw) {
   return node
 }
 
-export function inside({ scene, look, section }) {
+export function inside({ scene, look, section, manage }) {
   const filters = {
     containers: { tab: 'containers', vm: null },
     apps: { tab: 'installed', vm: null },
@@ -233,6 +233,11 @@ export function inside({ scene, look, section }) {
       selection = { vm, id: item.id, name: item.name }
       detail = view
       draw(true)
+    },
+    // The sandbox shows only its own apps; adding more happens in the management page.
+    addApps(id) {
+      Object.assign(filters.apps, { tab: 'add', vm: id })
+      manage('apps')
     },
     switch(next) {
       closeMenu()

@@ -175,6 +175,53 @@ fn a_draft_for_a_stopped_sandbox_is_not_silently_started_elsewhere() {
 }
 
 #[test]
+fn a_task_refused_by_a_held_screen_waits_at_its_field_until_the_screen_is_given_back() {
+    let page = sample();
+    let (id, _) = asking(&page);
+    assert_eq!(chat(&page, json!({"op":"take","chat":id})).status, 200);
+    let start = || {
+        chat(
+            &page,
+            json!({"op":"start","vm":"1","provider":"Codex","folder":"/root","text":"first"}),
+        )
+    };
+    let refused = start().json();
+    assert_eq!(refused["held"], true);
+    assert!(refused["chat"].is_null() && refused["error"].is_null());
+    let view = page.wait(|s| s["ai"]["vms"]["1"]["holds"][0]["state"] == "Mine");
+    let hold = &view["state"]["ai"]["vms"]["1"]["holds"][0];
+    assert_eq!(
+        (&hold["draft"], &hold["chat"]),
+        (&json!("new"), &Value::Null)
+    );
+    assert!(hold["line"].is_string() && hold["button"].is_string());
+    let give = |task: Value| chat(&page, task).status;
+    assert_eq!(
+        give(json!({"op":"giveBack","vm":"1","queue":true,"text":"first"})),
+        400
+    );
+    assert_eq!(
+        give(json!({"op":"giveBack","vm":"missing","text":"first"})),
+        409
+    );
+    assert_eq!(
+        give(json!({"op":"giveBack","vm":"1","text":"first","extra":1})),
+        400
+    );
+    assert_eq!(
+        give(json!({"op":"giveBack","vm":"1","chat":null,"text":"first"})),
+        200
+    );
+    page.wait(|s| s["ai"]["vms"]["1"]["holds"][0]["state"] == "Ready");
+    assert!(start().json()["chat"].is_string());
+    page.wait(|s| {
+        s["ai"]["vms"]["1"]["holds"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    });
+}
+
+#[test]
 fn one_right_can_change_without_replacing_the_rest_of_the_preset() {
     let page = sample();
     assert_eq!(

@@ -297,7 +297,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     }
     const reply = await action(chat ? { op: 'say', chat: chat.id, text: draft.text }
       : { op: 'start', vm: vm.id, ...draft })
-    if (!reply || reply.needsOn) return false
+    if (!reply || reply.needsOn || reply.held) return false
     if (reply.chat) open(vm.id, reply.chat)
     return Boolean(chat || reply.chat)
   }

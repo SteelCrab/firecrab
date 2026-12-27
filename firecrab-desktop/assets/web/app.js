@@ -327,13 +327,23 @@ function positionMenu() {
   if (!popup) return
   const { menu, opener } = popup
   const box = opener.getBoundingClientRect()
-  const bottom = innerHeight - (tip?.offsetHeight ?? 0)
-  const above = opener.closest('.folder') || box.bottom + menu.offsetHeight + 4 > bottom
-  menu.classList.toggle('up', Boolean(above) && box.top > menu.offsetHeight + bar.offsetHeight + 4)
+  // A menu inside a clipped box, such as the screen, stays inside it.
+  const room = opener.closest('.menu-room')?.getBoundingClientRect()
+  const bottom = Math.min(innerHeight - (tip?.offsetHeight ?? 0), room?.bottom ?? Infinity)
+  const top = Math.max(bar.offsetHeight, room?.top ?? 0)
+  const height = menu.scrollHeight + 2
+  const above = opener.closest('.folder') || box.bottom + height + 4 > bottom
+  const up = Boolean(above) && (box.top > height + top + 4 || box.top - top > bottom - box.bottom)
+  menu.classList.toggle('up', up)
+  // A long menu scrolls in the room on its side.
+  const space = (up ? box.top - top : bottom - box.bottom) - 8
+  menu.classList.toggle('long', height > space)
+  menu.style.maxHeight = height > space ? Math.max(120, space) + 'px' : ''
 }
 
-function menuButton(app, entries) {
-  const opener = iconButton(app ? 'menu' : 'more', app ? words.MENU : words.MORE, key => toggle(key))
+function menuButton(app, entries, name) {
+  const opener = name ? button(name, key => toggle(key), 'button')
+    : iconButton(app ? 'menu' : 'more', app ? words.MENU : words.MORE, key => toggle(key))
   attr(opener, 'aria-haspopup', 'menu')
   attr(opener, 'aria-expanded', false)
   const wrap = element('div', 'menu-at', opener)
@@ -343,7 +353,7 @@ function menuButton(app, entries) {
     const menu = element('div', 'menu')
     menu.classList.toggle('by-key', byKey)
     attr(menu, 'role', 'menu')
-    attr(menu, 'aria-label', opener.title)
+    attr(menu, 'aria-label', name ?? opener.title)
     attr(opener, 'aria-expanded', true)
     popup = { menu, opener, entries }
     wrap.append(menu)
@@ -378,15 +388,19 @@ function updateMenu() {
       item.run(byKey)
     })
     item.tabIndex = -1
-    item.update = ({ label, run, disabled = false, checked, separate }) => {
+    item.update = ({ label, run, disabled = false, checked, separate, mark }) => {
       item.classList.toggle('separate', Boolean(separate))
+      item.classList.toggle('marked', Boolean(mark))
       item.run = run
       attr(item, 'aria-disabled', disabled)
       attr(item, 'role', checked === undefined ? 'menuitem' : 'menuitemcheckbox')
       if (checked !== undefined) attr(item, 'aria-checked', checked)
       text(item, label)
-      if (checked && !item.querySelector('svg')) item.append(icon('check', 14))
-      if (!checked) item.querySelector('svg')?.remove()
+      if (item.mark !== mark) item.mark?.remove()
+      item.mark = mark
+      if (mark && item.firstChild !== mark) item.prepend(mark)
+      if (checked && !item.querySelector(':scope > svg')) item.append(icon('check', 14))
+      if (!checked) item.querySelector(':scope > svg')?.remove()
     }
     return item
   })

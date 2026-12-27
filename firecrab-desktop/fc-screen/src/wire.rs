@@ -22,6 +22,7 @@ pub const KEY: u8 = 13;
 pub const TEXT: u8 = 14;
 pub const OPEN: u8 = 15;
 pub const SIZE: u8 = 16;
+pub const WINDOW: u8 = 17;
 pub const TOOL: u8 = 32;
 pub const CHECK: u8 = 33;
 pub const RETIRE: u8 = 34;

@@ -110,7 +110,7 @@ fn the_screen_holds_even_without_a_turn_and_stop_does_not_give_it_back() {
     assert!(matches!(
         desk.start("d", NewChat::new(Provider::Claude, "Check"))
             .as_slice(),
-        [News::Problem("ai.hold.blocked")]
+        [News::Held]
     ));
     desk.screens.give("d");
     desk.frame(t + Duration::from_secs(1));
@@ -122,12 +122,147 @@ fn the_screen_holds_even_without_a_turn_and_stop_does_not_give_it_back() {
         desk.frame(t + Duration::from_secs(i));
     }
     assert_eq!(desk.shown(&id).unwrap().holder, Holder::Person);
-    assert!(matches!(
-        desk.say(&id, "Again").as_slice(),
-        [News::Problem("ai.hold.blocked")]
-    ));
+    assert!(matches!(desk.say(&id, "Again").as_slice(), [News::Held]));
+    let draft = Draft::Say(id.clone());
+    assert_eq!(desk.blocked(&draft, "Again"), Some(Hold::Mine));
     desk.give(&id);
     assert_ne!(desk.shown(&id).unwrap().holder, Holder::Person);
+    desk.frame(t + Duration::from_secs(13));
+    assert_eq!(desk.blocked(&draft, "Again"), None);
+}
+
+use crate::ai::{Draft, Hold};
+
+/// A person holds the sample screen of `d`, and a new task for it was refused.
+fn refused(t: Instant) -> (Desk, Draft) {
+    let mut desk = Desk::sample(false);
+    desk.screens.take("d");
+    desk.frame(t);
+    let news = desk.start("d", NewChat::new(Provider::Claude, "Check"));
+    assert!(matches!(news.as_slice(), [News::Held]));
+    (desk, Draft::New("d".into()))
+}
+
+/// The helper of `d` stops answering. Keep the receiver: a closed channel loses the screen.
+fn deaf(desk: &mut Desk) -> mpsc::Receiver<Control> {
+    let (send, helper) = mpsc::sync_channel(8);
+    desk.screens.sandboxes.get_mut("d").unwrap().send = Some(send);
+    helper
+}
+
+#[test]
+fn a_refused_task_waits_at_its_field_and_is_handed_over_once_the_screen_is_back() {
+    let t = Instant::now();
+    let (mut desk, draft) = refused(t);
+    assert!(desk.chats("d").is_empty());
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Mine));
+    assert_eq!(
+        Hold::Mine.words(),
+        ("ai.hold.blocked", Some("ai.hold.send"))
+    );
+    desk.give_back(&draft, "Check");
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Giving));
+    assert!(desk.frame(t + Duration::from_secs(1)));
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Ready));
+    assert!(desk.blocked_in("d").contains(&(draft.clone(), Hold::Ready)));
+    desk.start("d", NewChat::new(Provider::Claude, "Check"));
+    assert_eq!(desk.chats("d").len(), 1);
+    assert_eq!(desk.blocked(&draft, "Check"), None);
+    desk.frame(t + Duration::from_secs(2));
+    assert_eq!(desk.blocked(&draft, "Check"), None);
+    assert_eq!(desk.chats("d").len(), 1);
+}
+
+#[test]
+fn a_confirmation_nobody_picks_up_is_dropped_instead_of_sent_later() {
+    let t = Instant::now();
+    let (mut desk, draft) = refused(t);
+    desk.give_back(&draft, "Check");
+    desk.frame(t + Duration::from_secs(1));
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Ready));
+    desk.frame(t + Duration::from_millis(2900));
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Ready));
+    desk.frame(t + Duration::from_secs(3));
+    assert_eq!(desk.blocked(&draft, "Check"), None);
+    assert!(desk.chats("d").is_empty());
+}
+
+#[test]
+fn a_screen_that_does_not_confirm_in_five_seconds_keeps_the_text_and_sends_nothing() {
+    let t = Instant::now();
+    let (mut desk, draft) = refused(t);
+    let helper = deaf(&mut desk);
+    desk.give_back(&draft, "Check");
+    assert!(helper.try_iter().any(|c| c.0 == stream::HOLD));
+    desk.frame(t + Duration::from_millis(4900));
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Giving));
+    desk.frame(t + Duration::from_secs(5));
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Failed));
+    assert_eq!(
+        Hold::Failed.words(),
+        ("screen.input_failed", Some("ai.hold.send"))
+    );
+    {
+        let mut s = desk.screens.sandboxes["d"].shared.lock();
+        if let View::On { holder, .. } = &mut s.view {
+            *holder = Holder::Agent;
+        }
+        s.mine = false;
+        s.reported = Some(false);
+    }
+    desk.frame(t + Duration::from_secs(6));
+    assert_eq!(desk.blocked(&draft, "Check"), None);
+    assert!(desk.chats("d").is_empty());
+}
+
+#[test]
+fn a_screen_held_in_another_place_offers_no_button() {
+    let t = Instant::now();
+    let (mut desk, draft) = refused(t);
+    desk.screens.sandboxes["d"].shared.lock().mine = false;
+    let helper = deaf(&mut desk);
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Other));
+    assert_eq!(Hold::Other.words(), ("ai.screen.other", None));
+    assert!(desk.give_back(&draft, "Check").is_empty());
+    assert_eq!(helper.try_iter().count(), 0);
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Other));
+}
+
+#[test]
+fn giving_the_screen_back_elsewhere_clears_the_line() {
+    let t = Instant::now();
+    let (mut desk, draft) = refused(t);
+    desk.screens.give("d");
+    desk.frame(t + Duration::from_secs(1));
+    assert_eq!(desk.blocked(&draft, "Check"), None);
+    assert!(desk.blocked_in("d").is_empty());
+    assert!(desk.chats("d").is_empty());
+}
+
+#[test]
+fn a_new_text_or_a_sandbox_switched_off_cancels_the_wait() {
+    let t = Instant::now();
+    let (mut desk, draft) = refused(t);
+    let _helper = deaf(&mut desk);
+    desk.give_back(&draft, "Check");
+    assert_eq!(desk.blocked(&draft, "Check it"), Some(Hold::Giving));
+    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Giving));
+    {
+        let mut s = desk.screens.sandboxes["d"].shared.lock();
+        if let View::On { holder, .. } = &mut s.view {
+            *holder = Holder::Agent;
+        }
+        s.reported = Some(false);
+    }
+    desk.frame(t + Duration::from_secs(1));
+    assert_eq!(desk.blocked(&draft, "Check"), None);
+    assert!(desk.chats("d").is_empty());
+
+    let (mut desk, draft) = refused(t);
+    let _helper = deaf(&mut desk);
+    desk.give_back(&draft, "Check");
+    desk.power("d", false);
+    assert_eq!(desk.blocked(&draft, "Check"), None);
 }
 
 #[test]
@@ -592,6 +727,10 @@ impl Screens {
         let shared = &self.sandboxes["1"].shared;
         shared.lock().removal = true;
         shared.set(view);
+    }
+
+    pub(crate) fn sample_windows(&mut self, vm: &str, windows: Windows) {
+        self.sandboxes[vm].shared.lock().windows = windows;
     }
 
     pub(crate) fn low_memory_screen(installed: bool) -> Self {

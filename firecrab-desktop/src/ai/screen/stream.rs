@@ -25,6 +25,7 @@ pub const KEY: u8 = 13;
 pub const TEXT: u8 = 14;
 pub const OPEN: u8 = 15;
 pub const SIZE: u8 = 16;
+pub const WINDOW: u8 = 17;
 
 pub struct Control(pub u8, pub Value);
 
@@ -207,13 +208,13 @@ impl Reader {
                 }
             }
             PROBLEM => {
-                lock.clear_open();
                 lock.problem = Some(match v["key"].as_str() {
                     Some("screen.busy") => "screen.busy",
-                    Some("screen.input_failed") => "screen.input_failed",
+                    Some("screen.input_failed") => lock.failed_open(),
                     Some("screen.input_invalid") => "screen.input_invalid",
                     _ => return Err(bad()),
                 });
+                lock.clear_open();
             }
             _ => return Err(bad()),
         }
@@ -471,6 +472,102 @@ mod updates {
         }
         update(&mut r, &s, STATE, json!({"holder":"nobody","title":""}));
         assert_eq!(screens.windows("d").count, 1);
+    }
+
+    fn listed(screens: &mut Screens, list: Option<Value>, holder: &str) -> (Shared, Reader) {
+        screens.prepare("d");
+        let s = screens.sandboxes["d"].shared.clone();
+        let mut r = Reader::default();
+        update(&mut r, &s, HELLO, json!({"version":1,"w":32,"h":32}));
+        let mut state = json!({"holder":holder,"title":"","windows":2});
+        if let Some(list) = list {
+            state["list"] = list;
+        }
+        update(&mut r, &s, STATE, state);
+        (s, r)
+    }
+
+    #[test]
+    fn an_old_helper_has_no_window_list_and_gets_no_window_or_app_requests() {
+        let mut screens = Screens::sample();
+        listed(&mut screens, None, "nobody");
+        assert!(screens.windows("d").list.is_none());
+        let (tx, rx) = mpsc::sync_channel(16);
+        screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
+        screens.show_window("d", 4);
+        screens.close_window("d", 4);
+        screens.open_app("d", "org.gnome.Nautilus", "Files");
+        assert!(!rx.try_iter().any(|c| matches!(c.0, OPEN | WINDOW)));
+    }
+
+    #[test]
+    fn the_window_list_is_short_and_clean_and_requests_name_only_listed_windows() {
+        let mut screens = Screens::sample();
+        let mut rows: Vec<_> = (1..=30)
+            .map(|i| json!({"id":i,"app":"org.gnome.Nautilus","title":format!("\u{202e}{}", "가".repeat(70)),"focused":i == 2}))
+            .collect();
+        rows[0] = json!({"id":0,"app":"x","title":"zero","focused":false});
+        rows[2]["app"] = json!("../evil");
+        listed(&mut screens, Some(json!(rows)), "nobody");
+        let list = screens.windows("d").list.unwrap();
+        assert_eq!(list.len(), 24);
+        assert_eq!(list[0].id, 2);
+        assert!(list[0].focused);
+        assert_eq!(list[0].title.chars().count(), 60);
+        assert!(!list[0].title.contains('\u{202e}'));
+        assert_eq!(list[1].app, "");
+        let (tx, rx) = mpsc::sync_channel(16);
+        screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
+        screens.show_window("d", 3);
+        screens.close_window("d", 2);
+        screens.show_window("d", 99);
+        screens.show_window("d", 0);
+        let sent: Vec<_> = rx.try_iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(
+            sent,
+            [
+                (WINDOW, json!({"id":3,"close":false})),
+                (WINDOW, json!({"id":2,"close":true}))
+            ]
+        );
+    }
+
+    #[test]
+    fn an_agent_or_another_place_keeps_the_windows_out_of_reach() {
+        for holder in ["agent", "person"] {
+            let mut screens = Screens::sample();
+            listed(
+                &mut screens,
+                Some(json!([{"id":3,"app":"a","title":"t","focused":true}])),
+                holder,
+            );
+            let (tx, rx) = mpsc::sync_channel(16);
+            screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
+            screens.show_window("d", 3);
+            screens.open_app("d", "org.gnome.Nautilus", "Files");
+            // The helper refuses an agent's screen with screen.busy; only a person is checked here.
+            let refused = |c: &Control| c.0 == WINDOW || (c.0 == OPEN && holder == "person");
+            assert!(!rx.try_iter().any(|c| refused(&c)), "{holder}");
+        }
+    }
+
+    #[test]
+    fn an_app_opens_by_its_id_and_a_failure_names_the_app() {
+        let mut screens = Screens::sample();
+        let (s, mut r) = listed(&mut screens, Some(json!([])), "nobody");
+        let (tx, rx) = mpsc::sync_channel(16);
+        screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
+        screens.open_app("d", "../x", "Bad");
+        screens.open_app("d", "org.gnome.Nautilus", "Files");
+        screens.open_app("d", "org.gnome.Calculator", "Calculator");
+        let opens: Vec<_> = rx.try_iter().filter(|c| c.0 == OPEN).map(|c| c.1).collect();
+        assert_eq!(opens, [json!({"what":"org.gnome.Nautilus"})]);
+        assert_eq!(screens.windows("d").host.as_deref(), Some("Files"));
+        update(&mut r, &s, PROBLEM, json!({"key":"screen.input_failed"}));
+        assert_eq!(screens.problem("d"), Some("screen.app_failed"));
+        screens.open("d", "example.com");
+        update(&mut r, &s, PROBLEM, json!({"key":"screen.input_failed"}));
+        assert_eq!(screens.problem("d"), Some("screen.input_failed"));
     }
 
     #[test]

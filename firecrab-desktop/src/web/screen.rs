@@ -216,6 +216,11 @@ impl Channel {
                 status["kind"] = "on".into();
                 let windows = screens.windows(vm);
                 status["windows"] = windows.count.into();
+                status["list"] = json!(windows.list.map(|list| {
+                    list.into_iter()
+                        .map(|w| json!({"id":w.id,"app":w.app,"title":w.title,"focused":w.focused}))
+                        .collect::<Vec<_>>()
+                }));
                 status["opening"] = windows.opening.into();
                 if windows.opening {
                     status["host"] = windows.host.into();
@@ -492,6 +497,129 @@ mod tests {
         assert!(state.screen.channels["1"].live);
         assert!(state.session.ai.as_ref().unwrap().rights("1")[Reach::Screen] == Rule::Block);
         drop(stream);
+    }
+
+    fn controlled() -> (Mutex<State>, impl Fn() -> Vec<Value>, [Stream; 2]) {
+        let mut state = State::new(
+            Arc::new(Mock::interactive()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let _ = state.session.refresh();
+        let now = Instant::now();
+        let look = crate::session::inside::Look {
+            vm: "1",
+            what: crate::session::inside::What::Apps(crate::nav::Shelf::Installed),
+        };
+        state.session.inside.frame(now, &[look]);
+        let streams = [
+            state.screen("vm=1", "one", &[]).unwrap(),
+            state.screen("vm=1", "two", &[]).unwrap(),
+        ];
+        state.screen.hold("1".into(), "one", true);
+        let screens = &mut state.session.ai.as_mut().unwrap().screens;
+        screens.view("1");
+        screens.take("1");
+        let row = |id| crate::ai::screen::WindowRow {
+            id,
+            app: "org.gnome.TextEditor".into(),
+            title: "notes".into(),
+            focused: id == 4,
+        };
+        screens.sample_windows(
+            "1",
+            crate::ai::screen::Windows {
+                count: 2,
+                opening: false,
+                host: None,
+                list: Some(vec![row(4), row(5)]),
+            },
+        );
+        let record = screens.record_input("1");
+        state.screen_frame(now);
+        // Watching is not input.
+        let sent = move || {
+            let all = record();
+            all.into_iter().filter(|v| v.get("on").is_none()).collect()
+        };
+        (Mutex::new(state), sent, streams)
+    }
+
+    fn send(state: &Mutex<State>, tab: &str, event: Value) -> Result<Value, u16> {
+        let body = serde_json::to_vec(&json!({"vm":"1","events":[event]})).unwrap();
+        request(state, tab, &body, Instant::now() + Duration::from_secs(3))
+    }
+
+    #[test]
+    fn a_browser_shows_and_closes_only_listed_windows_and_opens_only_installed_apps() {
+        let (state, sent, _streams) = controlled();
+        let status: Value =
+            serde_json::from_slice(&lock(&state).screen.channels["1"].last).unwrap();
+        assert_eq!(
+            status["list"][0],
+            json!({"id":4,"app":"org.gnome.TextEditor","title":"notes","focused":true})
+        );
+        for event in [
+            json!({"type":"window","id":5,"close":false}),
+            json!({"type":"window","id":4,"close":true}),
+            json!({"type":"app","id":"org.gnome.Calculator"}),
+        ] {
+            send(&state, "one", event).unwrap();
+        }
+        let sent = sent();
+        assert_eq!(sent[0], json!({"id":5,"close":false}));
+        assert_eq!(sent[1], json!({"id":4,"close":true}));
+        assert_eq!(sent[2], json!({"what":"org.gnome.Calculator"}));
+        let state = lock(&state);
+        assert_eq!(
+            state
+                .session
+                .ai
+                .as_ref()
+                .unwrap()
+                .screens
+                .windows("1")
+                .host
+                .as_deref(),
+            Some(Words::EN.t("apps_calculator_name"))
+        );
+    }
+
+    #[test]
+    fn a_bad_window_or_app_id_or_a_tab_without_the_right_is_refused() {
+        let (state, sent, _streams) = controlled();
+        for (tab, event, code) in [
+            ("one", json!({"type":"window","id":99,"close":false}), 409),
+            ("one", json!({"type":"window","id":0,"close":false}), 400),
+            ("one", json!({"type":"window","id":"4","close":false}), 400),
+            ("one", json!({"type":"app","id":"../x"}), 400),
+            ("one", json!({"type":"app","id":"gedit"}), 409),
+            ("two", json!({"type":"window","id":4,"close":false}), 409),
+            (
+                "two",
+                json!({"type":"app","id":"org.gnome.Calculator"}),
+                409,
+            ),
+        ] {
+            assert_eq!(send(&state, tab, event.clone()), Err(code), "{event}");
+        }
+        assert!(sent().is_empty());
+        lock(&state)
+            .session
+            .ai
+            .as_mut()
+            .unwrap()
+            .screens
+            .sample_windows("1", Default::default());
+        assert_eq!(
+            send(
+                &state,
+                "one",
+                json!({"type":"app","id":"org.gnome.Calculator"})
+            ),
+            Err(409)
+        );
     }
 
     #[test]

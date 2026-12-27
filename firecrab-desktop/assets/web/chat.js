@@ -187,8 +187,32 @@ function models(context, vm, draft, update) {
   return node
 }
 
+// Why a task waits while a person holds the screen. The button gives the screen back.
+function holdLine(giveBack) {
+  const info = element('span')
+  const give = button('', (_, node, clicks) => { if (clicks < 2) giveBack(node) }, 'button')
+  const node = element('div', 'chat-setup chat-hold', info, give)
+  node.hidden = true
+  node.update = (entry, other) => {
+    visible(node, entry)
+    if (!entry) return
+    text(info, other ? label('ai.screen.other') : entry.line)
+    info.classList.toggle('problem', entry.state === 'Failed' && !other)
+    visible(give, entry.button && !other)
+    if (entry.button) text(give, entry.button)
+    give.disabled = !['Mine', 'Failed'].includes(entry.state)
+  }
+  return node
+}
+
+function findHold(vm, place, chat) {
+  return state.ai?.vms[vm]?.holds?.find(h => h.draft === place && (h.chat ?? null) === (chat ?? null))
+}
+
 export function composer(context) {
   let vm, head, draft, key, menu, pressed, sending = false, composing = false
+  // The text given back for, and the field whose tab cannot give the screen back.
+  let giving = null, other = null
   const field = element('textarea')
   field.autocomplete = 'off'
   field.rows = 2
@@ -221,7 +245,15 @@ export function composer(context) {
   const info = element('span')
   const setup = button('', () => context.setup(vm.id, provider()), 'button')
   const alert = element('div', 'chat-setup', info, setup)
-  const node = element('div', 'chat-compose', alert, box)
+  const hold = holdLine(async control => {
+    const asked = { key, text: field.value }
+    giving = asked
+    const reply = await action({ op: 'giveBack', vm: vm.id, chat: head?.id ?? null, text: asked.text }, control)
+    if (reply?.other) other = asked.key
+    if (!reply || reply.other) giving = null
+    if (node.isConnected) refresh()
+  })
+  const node = element('div', 'chat-compose', alert, hold, box)
 
   function provider() { return head?.provider ?? context.provider() }
 
@@ -242,6 +274,7 @@ export function composer(context) {
   }
   function typed() {
     draft.text = field.value
+    if (giving && giving.text !== field.value) giving = null
     saveDraft(key, draft.text)
     resize()
     send.disabled = sending || !field.value.trim() || Boolean(head?.following)
@@ -283,6 +316,14 @@ export function composer(context) {
       text(info, data.state === 'Missing' ? label('ai.install_here', { agent: name }) : data.label)
       text(setup, label(need))
     }
+    const entry = vm.on && findHold(vm.id, head ? 'say' : 'new', head?.id)
+    if (!entry || giving?.key !== key) giving = null
+    if (!entry) other = null
+    if (entry?.state === 'Ready' && giving?.text === field.value) {
+      giving = null
+      queueMicrotask(submit)
+    }
+    hold.update(entry?.state === 'Ready' ? null : entry, other === key)
     field.readOnly = Boolean(head?.following)
     send.disabled = sending || !field.value.trim() || field.readOnly
     visible(send, !head?.running)
@@ -355,21 +396,38 @@ export function composer(context) {
 
 function waiting() {
   const title = element('span')
-  let current, pressed
+  let current, pressed, giving = null, other = null
   const send = button(label('ai.send'), (_, button, clicks) => {
     if (clicks > 1 || (clicks && pressed?.id !== current?.id || clicks && pressed?.waiting[0] !== current?.waiting[0])) return
     if (current?.unsent) action({ op: 'sendWaiting', chat: current.id, expected: current.waiting[0] }, button)
   }, 'button')
   send.addEventListener('pointerdown', () => { pressed = current })
+  const hold = holdLine(async control => {
+    const asked = { chat: current.id, text: current.waiting[0] }
+    giving = asked
+    const reply = await action({ op: 'giveBack', vm: current.vm, chat: asked.chat, queue: true, text: asked.text }, control)
+    if (reply?.other) other = asked.chat
+    if (!reply || reply.other) giving = null
+    node.update(current)
+  })
   const lines = element('div')
-  const node = element('div', 'chat-queue', element('div', 'chat-queue-head', title, send), lines)
+  const node = element('div', 'chat-queue', element('div', 'chat-queue-head', title, send), hold, lines)
   node.update = head => {
     current = head
     const items = head?.waiting ?? []
+    const entry = head?.unsent && findHold(head.vm, 'queue', head.id)
+    if (!entry || giving?.chat !== head.id) giving = null
+    if (!entry) other = null
+    if (entry?.state === 'Ready' && giving?.text === items[0]) {
+      giving = null
+      action({ op: 'sendWaiting', chat: head.id, expected: items[0] })
+    }
+    const shown = entry?.state === 'Ready' ? null : entry
+    hold.update(shown, other === head?.id)
     visible(node, items.length)
     if (!items.length) return lines.replaceChildren()
     text(title, label(head.unsent ? 'ai.unsent' : 'ai.waiting'))
-    visible(send, head.unsent && !head.following)
+    visible(send, head.unsent && !head.following && !shown)
     rows(lines, items, (value, index) => JSON.stringify([head.id, index, value]), key => {
       const [chat, index, expected] = JSON.parse(key)
       const run = op => (_, button, clicks) => {

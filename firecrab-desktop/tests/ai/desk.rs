@@ -142,8 +142,11 @@ fn taking_a_sandbox_pauses_its_other_chats_but_not_a_different_sandbox() {
     assert!(matches!(
         desk.start("dev", NewChat::new(Provider::Claude, "wait"))
             .as_slice(),
-        [News::Problem("ai.hold.blocked")]
+        [News::Held]
     ));
+    let draft = Draft::New("dev".into());
+    assert_eq!(desk.blocked(&draft, "wait"), Some(Hold::Mine));
+    assert!(desk.blocked_in("lab").is_empty());
     advance(&mut desk, now + Duration::from_secs(5), 10);
     assert_eq!(desk.chats("lab")[0].phase, Phase::Ended(EndOf::Done));
     for head in desk.chats("dev") {

@@ -446,10 +446,13 @@ fn a_missing_section_fails_alone_and_original_diagnostics_survive() {
     let now = Instant::now();
     let visible = [look(What::Podbag(Tab::Engine))];
     pages.frame(now, &visible);
-    assert!(matches!(pages.images("1"), View::Failed(_)));
+    assert!(matches!(pages.images("1"), View::Failed(_, [])));
     assert!(matches!(pages.engine("1"), View::Known { .. }));
     pages.refresh("1");
-    assert!(matches!(pages.engine("1"), View::Failed("one\ntwo")));
+    assert!(matches!(
+        pages.engine("1"),
+        View::Failed("The task did not finish.", [one, two]) if one == "one" && two == "two"
+    ));
     pages.refresh("1");
     assert!(matches!(pages.engine("1"), View::Lack(Lack::Starting)));
     pages.frame(now + Duration::from_secs(1), &visible);
@@ -610,7 +613,7 @@ fn a_failed_process_read_explains_the_problem_in_its_own_row() {
     let row = &mut pages.rows[0];
     row.link = row.link.stand_in(Arc::new(StandIn::default()));
     pages.read_processes("1", "gone");
-    assert!(matches!(pages.processes("1", "gone"), View::Failed(_)));
+    assert!(matches!(pages.processes("1", "gone"), View::Failed(..)));
     assert!(matches!(pages.processes("1", "web"), View::Reading));
 }
 

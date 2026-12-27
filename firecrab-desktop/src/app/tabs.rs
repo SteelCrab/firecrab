@@ -120,7 +120,7 @@ impl Desktop {
             for (key, icon, x, hidden, page) in ends {
                 let at = Rect::new(x, view.y + 3., arrow, 28.);
                 if hidden > 1. {
-                    fade(ui, view, page < 0.);
+                    fade(ui, view, page < 0., t.sunken);
                 }
                 if look::icon_button(ui, Id::of(key), at, icon, tip, false, hidden > 1.) {
                     self.tabs_at += page * 0.8;

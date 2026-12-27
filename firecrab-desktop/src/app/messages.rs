@@ -1,22 +1,30 @@
 //! Routine messages expire. Errors stay until the user closes them.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use podbag_ui::ui::Ui;
-use podbag_ui::{CursorIcon, FocusKind, Id, Rect, layer, rgb};
+use podbag_ui::{CursorIcon, FocusKind, Id, Rect, TextLayout, TextStyle, layer, rgb};
 
 use crate::icons::Icon;
+use crate::session::inside::Key;
 use crate::words::{Words, label};
 
 struct Message {
     vm: Option<String>,
+    /// The failed row that also shows this error.
+    key: Option<Key>,
     text: String,
     until: Option<Instant>,
 }
 
 impl Message {
     fn close(&self) -> Id {
-        Id::of(("close-error", self.text.as_str()))
+        let id = Id::of(("close-error", self.text.as_str()));
+        match &self.key {
+            Some(key) => id.with(key),
+            None => id,
+        }
     }
 }
 
@@ -28,21 +36,30 @@ pub(super) struct Messages {
 
 impl Messages {
     pub fn push(&mut self, text: String, failed: bool) {
-        self.add(None, text, failed);
+        self.add(None, None, text, failed);
     }
 
-    pub fn guest_error(&mut self, vm: String, text: String) {
-        self.add(Some(vm), text, true);
+    /// An error of `key` shows only while its row is not on the screen.
+    pub fn guest_error(&mut self, vm: String, key: Option<Key>, text: String) {
+        self.add(Some(vm), key, text, true);
     }
 
     pub fn clear_guest(&mut self, vm: &str) {
         self.items.retain(|m| m.vm.as_deref() != Some(vm));
     }
 
-    fn add(&mut self, vm: Option<String>, text: String, failed: bool) {
+    /// Drops the errors whose row was closed or replaced.
+    pub fn keep_guest(&mut self, current: impl Fn(&Key) -> bool) {
+        self.items.retain(|m| m.key.as_ref().is_none_or(&current));
+    }
+
+    fn add(&mut self, vm: Option<String>, key: Option<Key>, text: String, failed: bool) {
         if failed {
             let errors = self.items.iter().filter(|m| m.until.is_none());
-            if errors.clone().any(|m| m.text == text && m.vm == vm) {
+            if errors
+                .clone()
+                .any(|m| m.text == text && m.vm == vm && m.key == key)
+            {
                 return;
             }
             if errors.count() >= 4
@@ -53,6 +70,7 @@ impl Messages {
         }
         self.items.push(Message {
             vm,
+            key,
             text,
             until: (!failed).then(|| Instant::now() + Duration::from_secs(4)),
         });
@@ -76,9 +94,10 @@ impl Messages {
         self.focused(ui) || self.previous.is_some_and(|id| ui.has_focus(id))
     }
 
-    pub fn paint(&mut self, ui: &mut Ui, words: Words, dialog: bool) -> bool {
+    pub fn paint(&mut self, ui: &mut Ui, words: Words, dialog: bool, shown: &HashSet<Key>) -> bool {
         self.expire(ui.now());
-        if self.items.is_empty() {
+        let hidden = |m: &Message| m.key.as_ref().is_some_and(|key| shown.contains(key));
+        if self.items.iter().all(hidden) {
             if self.previous != ui.p.focused() {
                 self.previous = None;
             }
@@ -99,6 +118,9 @@ impl Messages {
         let mut update = false;
         ui.on_layer(layer::TOP, |ui| {
             for (index, item) in self.items.iter().enumerate().rev() {
+                if hidden(item) {
+                    continue;
+                }
                 let error = item.until.is_none();
                 let padding = if error { 14. + 8. + 24. + 6. } else { 28. };
                 let older = error && crate::host::older_service(&item.text);
@@ -107,8 +129,7 @@ impl Messages {
                 } else {
                     &item.text
                 };
-                let layout =
-                    ui.p.layout_wrapped(&crate::look::isolate(text), style, max - padding);
+                let layout = three_lines(ui, text, style, max - padding);
                 let action = words.t("group.update.name");
                 let width = if older {
                     (ui.text(action, style).width.ceil() + 24.).min(max - 28.)
@@ -164,6 +185,30 @@ impl Messages {
         }
         update
     }
+}
+
+/// A notice is short: a longer sentence ends in "…" on its third line.
+fn three_lines(ui: &mut Ui, text: &str, style: TextStyle, width: f32) -> TextLayout {
+    let mut layout = |text: &str| {
+        ui.p.layout_wrapped(&crate::look::isolate(text), style, width)
+    };
+    let whole = layout(text);
+    let most = layout("X").height * 3. + 1.;
+    if whole.height <= most {
+        return whole;
+    }
+    let ends: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
+    let shortened = |count: usize| format!("{}…", text[..ends[count]].trim_end());
+    let (mut fits, mut over) = (0, ends.len() - 1);
+    while over - fits > 1 {
+        let middle = (fits + over) / 2;
+        if layout(&shortened(middle)).height <= most {
+            fits = middle;
+        } else {
+            over = middle;
+        }
+    }
+    layout(&shortened(fits))
 }
 
 fn close_button(ui: &mut Ui, id: Id, card: Rect, words: Words, dialog: bool) -> bool {

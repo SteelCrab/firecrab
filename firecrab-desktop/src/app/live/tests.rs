@@ -94,6 +94,7 @@ fn no_chat(width: f32, words: Words, holder: Holder, count: u32) -> Harness<UiVi
             count,
             opening: false,
             host: None,
+            list: None,
         },
         holder,
     ));
@@ -458,4 +459,146 @@ fn an_agent_opening_a_window_without_an_address_has_a_caption() {
         assert!(h.shows(words.t("ai.screen.opening_any")));
         assert!(h.hitbox(frame_id("1").with("empty-url")).is_none());
     }
+}
+
+fn windows(count: u32, list: Option<Vec<screen::WindowRow>>) -> screen::Windows {
+    screen::Windows {
+        count,
+        opening: false,
+        host: None,
+        list,
+    }
+}
+
+fn three() -> Vec<screen::WindowRow> {
+    [
+        (4, "org.gnome.TextEditor", "notes.txt"),
+        (5, "firefox", "localhost:3000/login"),
+        (6, "", ""),
+    ]
+    .into_iter()
+    .map(|(id, app, title)| screen::WindowRow {
+        id,
+        app: app.into(),
+        title: title.into(),
+        focused: id == 5,
+    })
+    .collect()
+}
+
+fn listed(holder: Holder, list: Option<Vec<screen::WindowRow>>) -> Harness<UiView<Desktop>> {
+    let mut h = no_chat(
+        1280.,
+        Words::EN,
+        holder,
+        list.as_ref().map_or(1, |l| l.len() as u32),
+    );
+    let state = windows(list.as_ref().map_or(1, |l| l.len() as u32), list);
+    h.view_mut().app.chats.screen.sample.as_mut().unwrap().0 = state.clone();
+    h.click_id(Id::of("work"));
+    h.view_mut()
+        .app
+        .session
+        .ai
+        .as_mut()
+        .unwrap()
+        .screens
+        .sample_windows("1", state);
+    h.repaint();
+    h
+}
+
+#[test]
+fn the_strip_has_a_chip_per_window_and_only_a_free_screen_can_switch_or_close() {
+    let strip = frame_id("1").with("windows");
+    for holder in [Holder::Nobody, Holder::Agent, Holder::Person] {
+        let h = listed(holder, Some(three()));
+        for id in [4_u64, 5, 6] {
+            assert!(h.hitbox(strip.with(id)).is_some(), "{id}");
+        }
+        let free = holder == Holder::Nobody;
+        assert_eq!(h.hitbox(strip.with(5_u64).with("close")).is_some(), free);
+        assert!(h.hitbox(strip.with(4_u64).with("close")).is_none());
+        assert_eq!(h.hitbox(frame_id("1").with("apps")).is_some(), free);
+        let chip = h.hitbox(strip.with(4_u64)).unwrap();
+        assert!(chip.h == 28. && chip.bottom() < h.hitbox(frame_id("1")).unwrap().y);
+    }
+}
+
+#[test]
+fn a_chip_shows_its_window_and_its_close_button_closes_it() {
+    let mut h = listed(Holder::Person, Some(three()));
+    h.click_id(frame_id("1").with("take"));
+    let input = record(&mut h);
+    let strip = frame_id("1").with("windows");
+    h.click_id(strip.with(4_u64));
+    h.click_id(strip.with(5_u64).with("close"));
+    assert_eq!(
+        input(),
+        [
+            serde_json::json!({"id":4,"close":false}),
+            serde_json::json!({"id":5,"close":true})
+        ]
+    );
+}
+
+#[test]
+fn an_old_helper_shows_no_strip_and_offers_no_apps() {
+    for count in [0, 1] {
+        let mut h = listed(Holder::Nobody, None);
+        h.view_mut()
+            .app
+            .chats
+            .screen
+            .sample
+            .as_mut()
+            .unwrap()
+            .0
+            .count = count;
+        h.repaint();
+        let frame = frame_id("1");
+        assert!(h.hitbox(frame.with("windows").with(4_u64)).is_none());
+        assert!(h.hitbox(frame.with("apps")).is_none());
+        assert!(
+            h.hitbox(frame.with(("tile", "org.gnome.Calculator")))
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn the_empty_sheet_opens_an_installed_app_from_its_tile_or_the_menu() {
+    let mut h = listed(Holder::Nobody, Some(vec![]));
+    let frame = frame_id("1");
+    assert!(h.shows(Words::EN.t("ai.screen.empty_help")));
+    let tile = frame.with(("tile", "org.gnome.Calculator"));
+    let field = h.hitbox(frame.with("empty-url")).unwrap();
+    assert!(h.hitbox(tile).unwrap().y > field.bottom());
+    assert!(h.hitbox(frame.with("more-apps")).is_none());
+    let input = record(&mut h);
+    h.click_id(tile);
+    assert_eq!(
+        input(),
+        [
+            serde_json::json!({"on":true}),
+            serde_json::json!({"what":"org.gnome.Calculator"})
+        ]
+    );
+    let screens = &h.view().app.session.ai.as_ref().unwrap().screens;
+    assert_eq!(
+        screens.windows("1").host.as_deref(),
+        Some(Words::EN.t("apps_calculator_name"))
+    );
+}
+
+#[test]
+fn the_open_app_button_lists_the_installed_apps_with_their_names() {
+    let mut h = listed(Holder::Nobody, Some(three()));
+    let button = frame_id("1").with("apps");
+    h.click_id(button);
+    assert!(h.shows("GIMP"));
+    let input = record(&mut h);
+    h.click_id(button.with("gimp"));
+    assert!(input().contains(&serde_json::json!({"what":"gimp"})));
+    assert!(!h.shows("LibreOffice Writer"));
 }

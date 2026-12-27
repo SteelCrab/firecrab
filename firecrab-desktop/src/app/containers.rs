@@ -501,7 +501,10 @@ impl Desktop {
                 }
                 _ => match pages.processes(vm, name) {
                     View::Known { what, .. } => what.clone(),
-                    View::Failed(text) => vec![text.into()],
+                    View::Failed(text, details) => [text.into()]
+                        .into_iter()
+                        .chain(details.iter().cloned())
+                        .collect(),
                     View::Lack(lack) => vec![lack.message(w)],
                     View::Reading => vec![w.of(label::LOADING).into()],
                 },

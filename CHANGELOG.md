@@ -27,6 +27,41 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
 
+### Added
+
+- The live screen of a sandbox lists its open windows. Choose one to show it,
+  or close it there. An empty screen shows the installed apps, and
+  **Open an app** starts one on the screen.
+- **Give back and send** next to the message returns control of the sandbox
+  to the agent and then sends what you wrote.
+
+### Changed
+
+- A sandbox's **Linux apps** tab shows only the installed apps. Add apps from
+  **Linux apps** under **Manage**.
+- GitHub Actions runs the tests and the builds only. Format, lint, coverage,
+  installer, browser and document checks run by hand. See
+  [Testing](public-docs/development/testing.md).
+
+### Deprecated
+
+- None.
+
+### Fixed
+
+- Apps that refuse to run as the root user, such as Files, now open. They run
+  as the account that `firecrab shell` uses, which Firecrab creates in the
+  sandbox if it is missing.
+- App icons that are SVG drawings now appear in the window, the terminal and
+  the browser. Input methods are no longer listed as apps.
+- The live screen no longer stays on an empty workspace while apps are open
+  on another one. It returns to the last window after one second.
+
+### Improved
+
+- A problem is reported once, in one short sentence. What the program printed
+  is under **Details**.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

@@ -58,6 +58,10 @@ pub(super) fn request(
             }
             Some((vm.clone(), matches!(task, action::Task::Take { .. })))
         }
+        // Another tab holds the screen: its field names the other place.
+        action::Task::GiveBack { vm, .. } if !state.screen.owns(vm, tab, Instant::now()) => {
+            return Ok(json!({"other":true}));
+        }
         _ => None,
     };
     let running = match &task {
@@ -134,7 +138,7 @@ impl Chats {
                     summary(head, shown, &vm.name, desk.revision(head.chat.clone()), w)
                 })
                 .collect();
-            let mut data = json!({"heads":heads,"agents":agents,"rights":rights(desk.rights(&vm.id),w),"screenInstalled":desk.screens.installed(&vm.id),"screenKept":desk.screens.kept(&vm.id,w)});
+            let mut data = json!({"heads":heads,"agents":agents,"rights":rights(desk.rights(&vm.id),w),"screenInstalled":desk.screens.installed(&vm.id),"screenKept":desk.screens.kept(&vm.id,w),"holds":holds(desk,&vm.id,w)});
             if let Some(removal) = desk.screens.removal(&vm.id, w) {
                 use crate::ai::screen::Removal;
                 match removal {
@@ -158,6 +162,21 @@ impl Chats {
             "confirm":w.count("ai.all.confirm", running),
             "waitingLabel":w.count("ai.all.waiting",waiting),"activeLabel":w.count("ai.all.active",active)})
     }
+}
+
+/// The tasks refused while a person holds the screen. The browser keeps their texts.
+fn holds(desk: &ai::Desk, vm: &str, w: Words) -> Value {
+    let rows = desk.blocked_in(vm).into_iter().map(|(draft, hold)| {
+        let (place, chat) = match draft {
+            ai::Draft::New(_) => ("new", None),
+            ai::Draft::Say(chat) => ("say", Some(chat)),
+            ai::Draft::Queue(chat) => ("queue", Some(chat)),
+        };
+        let (line, button) = hold.words();
+        json!({"draft":place,"chat":chat,"state":format!("{hold:?}"),"line":w.t(line),
+            "button":button.map(|key| w.t(key))})
+    });
+    rows.collect()
 }
 
 fn rights(rights: Rights, w: Words) -> Value {

@@ -52,8 +52,7 @@ impl Applications for Apps<'_> {
         words: Words,
     ) -> Result<Option<apps::Window>, Problem> {
         let local = link.local_access()?.ok_or(Problem::Invalid)?;
-        let mut display = local.display.lock().map_err(|_| Problem::Busy)?;
-        Apps::open_registered(self, &local.access, &mut display, id, words.lang.tag()).map(Some)
+        Apps::open_registered(self, &local.access, &local.display, id, words.lang.tag()).map(Some)
     }
 
     fn direct(
@@ -65,9 +64,8 @@ impl Applications for Apps<'_> {
         match act {
             Act::Launch(id) => {
                 let local = link.local_access()?.ok_or(Problem::Invalid)?;
-                let mut display = local.display.lock().map_err(|_| Problem::Busy)?;
                 return self
-                    .launch(&local.access, &mut display, id, words.lang.tag(), None)
+                    .launch(&local.access, &local.display, id, words.lang.tag(), None)
                     .map(Some);
             }
             Act::Close(id) => self.close(id, &mut |_| false)?,

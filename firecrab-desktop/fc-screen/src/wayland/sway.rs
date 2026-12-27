@@ -3,16 +3,25 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Child;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     browser,
     browser::Opening,
+    launch,
     session::{DIR, PROFILE, User},
     tools,
+    windows::collect,
 };
+
+/// An app counts as open when a window appears, it hands over to a running copy, or time runs out.
+struct Starting {
+    child: Child,
+    windows: usize,
+    until: Instant,
+}
 
 pub struct Sway {
     pub display: PathBuf,
@@ -20,6 +29,7 @@ pub struct Sway {
     user: User,
     children: Vec<(Child, bool)>,
     opening: Option<Opening>,
+    starting: Option<Starting>,
 }
 
 impl Sway {
@@ -47,6 +57,7 @@ impl Sway {
                             user,
                             children: vec![],
                             opening: None,
+                            starting: None,
                         });
                     }
                 }
@@ -114,24 +125,46 @@ impl Sway {
 
     pub fn open(&mut self, what: &str) -> io::Result<()> {
         let address = tools::address(what);
-        let firefox = address || matches!(what.rsplit('/').next(), Some("firefox" | "firefox-esr"));
+        let named =
+            |program: &str| matches!(program.rsplit('/').next(), Some("firefox" | "firefox-esr"));
+        let app = if address || named(what) {
+            None
+        } else {
+            launch::find(what, &launch::FOLDERS).map_err(io::Error::other)?
+        };
+        let argv = app.as_ref().map_or(&[][..], |a| &a.argv[..]);
+        let firefox = address || named(argv.first().map_or(what, String::as_str));
         let program = if address {
             browser().ok_or_else(|| io::Error::other("Firefox is not installed."))?
         } else {
-            what
+            argv.first().map_or(what, String::as_str)
         };
+        if !firefox {
+            self.settle();
+        }
         let command = || {
             let mut cmd = self.user.command(program);
             cmd.env("WAYLAND_DISPLAY", &self.display)
                 .env("SWAYSOCK", &self.ipc);
             if firefox {
                 cmd.args(["--profile", PROFILE]);
+            } else {
+                cmd.args(&argv[argv.len().min(1)..])
+                    .env("SHELL", launch::shell());
+                if let Some(folder) = app.as_ref().and_then(|a| a.folder.as_ref()) {
+                    cmd.current_dir(folder);
+                }
             }
             cmd
         };
         if !firefox {
-            self.children
-                .push((command().spawn().map_err(open_error)?, false));
+            let windows = self.count()?;
+            let child = command().spawn().map_err(open_error)?;
+            self.starting = Some(Starting {
+                child,
+                windows,
+                until: Instant::now() + Duration::from_secs(15),
+            });
             return Ok(());
         }
         if self.opening.is_some() {
@@ -152,9 +185,54 @@ impl Sway {
 
     pub fn cancel_open(&mut self) {
         self.opening = None;
+        self.settle();
+    }
+
+    /// Stop waiting for an app; it keeps running as one of the children.
+    fn settle(&mut self) {
+        if let Some(app) = self.starting.take() {
+            self.children.push((app.child, false));
+        }
+    }
+
+    fn count(&self) -> io::Result<usize> {
+        let mut windows = vec![];
+        collect(&self.ipc(4, "")?, &mut windows);
+        Ok(windows.len())
+    }
+
+    fn started(&mut self) -> io::Result<bool> {
+        let Some(app) = &mut self.starting else {
+            return Ok(true);
+        };
+        match app.child.try_wait()? {
+            Some(exit) if !exit.success() => {
+                self.starting = None;
+                return Err(io::Error::other(
+                    "The app closed before it opened a window.",
+                ));
+            }
+            Some(_) => {
+                self.starting = None;
+                return Ok(true);
+            }
+            None => {}
+        }
+        let (pid, windows, until) = (app.child.id(), app.windows, app.until);
+        let tree = self.ipc(4, "")?;
+        let mut all = vec![];
+        collect(&tree, &mut all);
+        if all.len() > windows || has_window(&tree, pid) || Instant::now() >= until {
+            self.settle();
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub fn opened(&mut self) -> io::Result<bool> {
+        if !self.started()? {
+            return Ok(false);
+        }
         let Some(mut request) = self.opening.take() else {
             return Ok(true);
         };
@@ -182,6 +260,7 @@ impl Sway {
 
 impl Drop for Sway {
     fn drop(&mut self) {
+        self.settle();
         for (child, _) in &mut self.children {
             let _ = child.kill();
             let _ = child.wait();
@@ -196,19 +275,6 @@ fn open_error(e: io::Error) -> io::Error {
         )
     } else {
         e
-    }
-}
-
-fn collect(node: &Value, out: &mut Vec<Value>) {
-    if node["type"] == "con" && !node["pid"].is_null() {
-        out.push(json!({"id":node["id"],"title":node["name"].as_str().unwrap_or_default().chars().take(512).collect::<String>(),"focused":node["focused"]}));
-    }
-    for k in ["nodes", "floating_nodes"] {
-        if let Some(children) = node[k].as_array() {
-            for child in children {
-                collect(child, out);
-            }
-        }
     }
 }
 

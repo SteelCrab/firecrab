@@ -7,7 +7,7 @@ pub mod setup;
 mod stream;
 mod windows;
 
-pub use windows::{Windows, address, opening_host};
+pub use windows::{WindowRow, Windows, address, opening_host};
 
 pub use agent::{ScreenAct, ScreenAction, claude, codex, tool};
 pub use install::PROGRAM;
@@ -176,6 +176,7 @@ struct State {
     windows: Windows,
     awaiting_state: bool,
     opening_since: Option<Instant>,
+    opening_app: bool,
     found: bool,
     review: Option<setup::Review>,
     mozilla: bool,
@@ -989,28 +990,76 @@ impl Screens {
     }
     pub fn open(&mut self, vm: &str, what: &str) {
         let Some(url) = address(what) else { return };
-        self.look(vm, true);
-        if let Some(screen) = self.sandboxes.get(vm) {
-            let mut state = screen.shared.lock();
-            if state.windows.opening
-                || state
-                    .opening_since
-                    .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
-                || (!state.mine
-                    && matches!(
-                        state.view,
-                        View::On {
-                            holder: Holder::Person,
-                            ..
-                        }
-                    ))
-            {
-                return;
-            }
-            state.windows.host = opening_host(what);
-            state.opening_since = Some(Instant::now());
+        if self.opening(vm, opening_host(what), false) {
+            self.send(vm, stream::OPEN, json!({"what":url.as_str()}));
         }
-        self.send(vm, stream::OPEN, json!({"what":url.as_str()}));
+    }
+
+    /// Opens an installed app by its desktop id. `name` is shown while it opens.
+    pub fn open_app(&mut self, vm: &str, id: &str, name: &str) {
+        let name = crate::guest::shell::clean(name).chars().take(40).collect();
+        if crate::guest::apps::valid_id(id) && self.opening(vm, Some(name), true) {
+            self.send(vm, stream::OPEN, json!({"what":id}));
+        }
+    }
+
+    fn opening(&mut self, vm: &str, host: Option<String>, app: bool) -> bool {
+        self.look(vm, true);
+        let Some(screen) = self.sandboxes.get(vm) else {
+            return true;
+        };
+        let mut state = screen.shared.lock();
+        if state.windows.opening
+            || (app && state.windows.list.is_none())
+            || state
+                .opening_since
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+            || (!state.mine
+                && matches!(
+                    state.view,
+                    View::On {
+                        holder: Holder::Person,
+                        ..
+                    }
+                ))
+        {
+            return false;
+        }
+        state.windows.host = host;
+        state.opening_app = app;
+        state.opening_since = Some(Instant::now());
+        true
+    }
+
+    pub fn show_window(&mut self, vm: &str, id: u64) {
+        self.window(vm, id, false);
+    }
+
+    pub fn close_window(&mut self, vm: &str, id: u64) {
+        self.window(vm, id, true);
+    }
+
+    /// Only a window in the last list, and only while no agent or other place holds the screen.
+    fn window(&mut self, vm: &str, id: u64, close: bool) {
+        let Some(screen) = self.sandboxes.get(vm) else {
+            return;
+        };
+        let state = screen.shared.lock();
+        let listed = state
+            .windows
+            .list
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|w| w.id == id));
+        let free = match state.view {
+            View::On { holder, .. } => {
+                holder == Holder::Nobody || holder == Holder::Person && state.mine
+            }
+            _ => false,
+        };
+        drop(state);
+        if listed && free {
+            self.send(vm, stream::WINDOW, json!({"id":id,"close":close}));
+        }
     }
     pub fn size(&mut self, vm: &str, w: u16, h: u16) {
         if !(1..=1920).contains(&w) || !(1..=1200).contains(&h) {

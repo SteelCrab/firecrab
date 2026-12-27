@@ -520,6 +520,11 @@ impl Tui {
             {
                 return Some(effect);
             }
+            if self.guest.reading()
+                && let Some(effect) = self.guest_key(key)
+            {
+                return Some(effect);
+            }
             if key == Char('c') && self.nav.page() == &Route::Sandbox && !self.cmd.active {
                 self.toggle_chat();
                 return Some(Effect::Redraw);

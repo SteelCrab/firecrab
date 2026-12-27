@@ -7,7 +7,7 @@ use crate::guest::{Lack, apps, podbag};
 use crate::nav::{Shelf, Tab};
 use crate::session::inside::{Key, News, Plan, Secret, View, What};
 use podbag_ui::widgets::logs::LogView;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -35,6 +35,9 @@ pub(super) struct State {
     pub containers: Option<scene::Card>,
     pub apps: Option<scene::Card>,
     here: Option<(What, Option<String>)>,
+    /// The failed rows painted on the screen in this frame: they need no notice.
+    pub shown: HashSet<Key>,
+    report: Option<(Id, ScrollState)>,
 }
 
 pub(super) fn input(id: Id, hint: &str) -> TextInput {
@@ -75,12 +78,14 @@ pub(super) fn pair(ui: &mut Ui, mut at: Rect, name: &str, detail: &str) {
 
 impl Desktop {
     pub(super) fn inside_news(&mut self, ui: &mut Ui) {
-        self.guest.kernel.retain(|key| {
-            self.session
-                .inside
+        let pages = &self.session.inside;
+        let current = |key: &Key| {
+            pages
                 .error(&key.vm, &key.name)
                 .is_some_and(|(current, _)| current == key)
-        });
+        };
+        self.guest.kernel.retain(current);
+        self.messages.keep_guest(current);
         for news in self.session.inside.news() {
             match news {
                 News::Plan { key, plan } => {
@@ -115,7 +120,9 @@ impl Desktop {
                     self.messages.clear_guest(&key.vm);
                     self.guest.results.insert(key.vm, rows);
                 }
-                News::Failed { key, text, lack } => {
+                News::Failed {
+                    key, text, lack, ..
+                } => {
                     if self.chats.repair.as_ref() == Some(&key) {
                         self.chats.repair = None;
                     }
@@ -124,7 +131,9 @@ impl Desktop {
                     if matches!(lack, Some(Lack::Kernel(_))) {
                         self.guest.kernel.push(key);
                     } else {
-                        self.messages.guest_error(key.vm, text);
+                        let row = self.session.inside.error(&key.vm, &key.name).is_some();
+                        self.messages
+                            .guest_error(key.vm.clone(), row.then_some(key), text);
                     }
                 }
                 News::Done { key, notice, .. } => {
@@ -541,9 +550,10 @@ impl Desktop {
                 r.y += 108.;
             }
             View::Lack(lack) => self.guest_lack(ui, r, vm, lack.clone()),
-            View::Failed(error) => {
-                let error = error.to_owned();
+            View::Failed(error, details) => {
+                let (error, details) = (error.to_owned(), details.to_vec());
                 self.guest_lack(ui, r, vm, Lack::NoAnswer(error));
+                self.report(ui, r, Id::of(("read-details", id, what)), &details);
             }
             View::Known { .. } => {
                 self.guest.loading.remove(id);
@@ -663,60 +673,137 @@ impl Desktop {
     }
 
     pub(super) fn row_error(&mut self, ui: &mut Ui, at: &mut Rect, vm: &str, name: &str) {
-        if let Some((key, text)) = self.session.inside.error(vm, name) {
-            let key = key.clone();
-            let h = ui.paragraph(at.x, at.y, at.w - 36., text, ui.style(), ui.theme.red);
-            let close = Rect::new(at.right() - 28., at.y, 28., 28.);
-            if look::icon_button(
+        let Some((key, fault)) = self.session.inside.error(vm, name) else {
+            return;
+        };
+        let (key, details) = (key.clone(), fault.details.clone());
+        let top = at.y;
+        // The first line is level with the close button.
+        let h = ui.paragraph(
+            at.x,
+            at.y + 5.,
+            at.w - 36.,
+            &fault.text,
+            ui.style(),
+            ui.theme.red,
+        ) + 5.;
+        let close = Rect::new(at.right() - 28., at.y, 28., 28.);
+        if look::icon_button(
+            ui,
+            Id::of(("dismiss", &key)),
+            close,
+            Icon::Close,
+            self.words.of(label::CLOSE),
+            false,
+            true,
+        ) {
+            self.session.inside.dismiss(&key);
+        }
+        at.y += h.max(28.) + 6.;
+        let mut line = at.with_h(28.);
+        let open = Id::of(("details", &key));
+        if !details.is_empty() {
+            self.details_button(ui, &mut line, open);
+        }
+        if self.guest.kernel.contains(&key) {
+            let label = self.words.t(label::NEW);
+            let button = line.cut_left(look::button_width(ui, label));
+            if look::button(
                 ui,
-                Id::of(("dismiss", &key)),
-                close,
-                Icon::Close,
-                self.words.of(label::CLOSE),
-                false,
+                Id::of(("kernel-new", vm, name)),
+                button,
+                label,
+                Kind::Soft,
                 true,
             ) {
-                self.session.inside.dismiss(&key);
+                self.open_new(Default::default());
             }
-            at.y += h.max(28.) + 6.;
-            if self.guest.kernel.contains(&key) {
-                let label = self.words.t(label::NEW);
-                let button = at.with_h(28.).with_w(look::button_width(ui, label));
-                if look::button(
-                    ui,
-                    Id::of(("kernel-new", vm, name)),
-                    button,
-                    label,
-                    Kind::Soft,
-                    true,
-                ) {
-                    self.open_new(Default::default());
-                }
-                at.y += 34.;
-            } else if self
-                .guest
-                .here
-                .as_ref()
-                .is_some_and(|(what, _)| matches!(what, What::Apps(_)))
-            {
-                let text = self.words.of(label::TERMINAL);
-                let button = at.with_h(28.).with_w(look::button_width(ui, text));
-                if look::button(
-                    ui,
-                    Id::of(("package-terminal", key)),
-                    button,
-                    text,
-                    Kind::Soft,
-                    !self.session.opening(vm),
-                ) {
-                    self.act(Action::Terminal {
-                        vm: vm.to_owned(),
-                        folder: None,
-                    });
-                }
-                at.y += 34.;
+        } else if self
+            .guest
+            .here
+            .as_ref()
+            .is_some_and(|(what, _)| matches!(what, What::Apps(_)))
+        {
+            let text = self.words.of(label::TERMINAL);
+            let button = line.cut_left(look::button_width(ui, text));
+            if look::button(
+                ui,
+                Id::of(("package-terminal", &key)),
+                button,
+                text,
+                Kind::Soft,
+                !self.session.opening(vm),
+            ) {
+                self.act(Action::Terminal {
+                    vm: vm.to_owned(),
+                    folder: None,
+                });
             }
         }
+        if line.x > at.x {
+            at.y += 34.;
+        }
+        self.details_box(ui, at, open, &details);
+        if visible(ui, Rect::new(at.x, top, at.w, at.y - top)) {
+            self.guest.shown.insert(key);
+        }
+    }
+
+    /// The button that shows or hides what a program printed.
+    fn details_button(&mut self, ui: &mut Ui, line: &mut Rect, id: Id) {
+        let text = self.words.t("word.details");
+        let button = line.cut_left(look::button_width(ui, text));
+        line.cut_left(8.);
+        let open = self.guest.report.as_ref().is_some_and(|(at, _)| *at == id);
+        if look::button(ui, id, button, text, Kind::Soft, true) {
+            self.guest.report = (!open).then(|| (id, ScrollState::default()));
+            ui.repaint();
+        }
+    }
+
+    /// A button for the lines of a failed read, and the lines while it is open.
+    fn report(&mut self, ui: &mut Ui, at: &mut Rect, id: Id, lines: &[String]) {
+        if lines.is_empty() {
+            return;
+        }
+        let mut line = at.with_h(28.);
+        self.details_button(ui, &mut line, id);
+        at.y += 34.;
+        self.details_box(ui, at, id, lines);
+    }
+
+    /// What a program printed: selectable, in at most 200 pixels that scroll.
+    fn details_box(&mut self, ui: &mut Ui, at: &mut Rect, id: Id, lines: &[String]) {
+        let Some((_, scroll)) = self.guest.report.as_mut().filter(|(open, _)| *open == id) else {
+            return;
+        };
+        let t = ui.theme;
+        let text = lines.join("\n");
+        let mut head = at.with_h(28.);
+        let copy = self.words.of(label::COPY);
+        let button = head.cut_right(look::button_width(ui, copy));
+        if look::button(ui, id.with("copy"), button, copy, Kind::Quiet, true) {
+            ui.p.clipboard().write(text.clone());
+        }
+        let title = self.words.t("guest.details_title");
+        ui.label(head, title, ui.style().with_size(12.).weight(600), t.muted);
+        at.y += 32.;
+        let style = ui.style().mono().with_size(12.);
+        let height = ui.p.layout_wrapped(&text, style, at.w - 24.).height;
+        let area = at.with_h((height + 16.).min(200.));
+        ui.p.rounded(area, 8., t.sunken);
+        scroll_view(ui, id.with("scroll"), area.pad(12., 8.), scroll, |ui, r| {
+            selectable_text(
+                ui,
+                id.with("lines"),
+                Point::new(r.x, r.y),
+                r.w,
+                &text,
+                style,
+                t.ink,
+            )
+        });
+        at.y += area.h + 10.;
     }
 }
 
@@ -728,7 +815,7 @@ fn status<T>(view: View<'_, T>) -> View<'_, ()> {
             again,
         },
         View::Lack(lack) => View::Lack(lack),
-        View::Failed(error) => View::Failed(error),
+        View::Failed(error, details) => View::Failed(error, details),
         View::Reading => View::Reading,
     }
 }

@@ -49,6 +49,8 @@ enum Event {
     Text { text: String },
     Size { w: u16, h: u16 },
     Open { address: String },
+    Window { id: u64, close: bool },
+    App { id: String },
 }
 
 impl Event {
@@ -59,6 +61,8 @@ impl Event {
             Self::Size { w, h } => matches!((*w, *h), (1280, 800) | (1920, 1200) | (390, 844)),
             Self::Text { text } => text.chars().count() <= 2000 && !text.contains('\0'),
             Self::Open { address } => crate::ai::screen::address(address).is_some(),
+            Self::Window { id, .. } => *id > 0,
+            Self::App { id } => crate::guest::apps::valid_id(id),
             _ => true,
         }
     }
@@ -166,6 +170,37 @@ pub(in crate::web) fn request(
                     && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
             {
                 screens.open(&vm, &address)
+            }
+            // Only a window of the last list, and only an installed app with a helper that can open it.
+            Event::Window { id, close }
+                if c.live
+                    && (c.holder == Some(Holder::Nobody) || screens.mine(&vm))
+                    && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
+            {
+                let windows = screens.windows(&vm);
+                if !windows
+                    .list
+                    .is_some_and(|list| list.iter().any(|w| w.id == id))
+                {
+                    return Err(409);
+                }
+                if close {
+                    screens.close_window(&vm, id);
+                } else {
+                    screens.show_window(&vm, id);
+                }
+            }
+            Event::App { id }
+                if c.live
+                    && (c.holder == Some(Holder::Nobody) || screens.mine(&vm))
+                    && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
+            {
+                let apps = state.session.inside.apps(&vm);
+                let app = apps.known().unwrap_or_default().iter().find(|a| a.id == id);
+                let Some(app) = app.filter(|_| screens.windows(&vm).list.is_some()) else {
+                    return Err(409);
+                };
+                screens.open_app(&vm, &app.id, &app.name);
             }
             Event::Size { w, h }
                 if c.live

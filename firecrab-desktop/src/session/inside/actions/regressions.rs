@@ -363,3 +363,92 @@ fn retries_clear_both_kinds_of_container_errors_but_leave_programs_alone() {
     pages.act("1", Pod::Pull("web".into())).unwrap();
     assert!(pages.error("1", "web").is_none());
 }
+
+impl Pages {
+    /// The launch of `id` ending in `problem`, for the tests of the faces.
+    pub(crate) fn fail_launch(&mut self, vm: &str, id: &str, problem: Problem) -> Key {
+        let act = Act::Apps(App::Launch(id.into()));
+        let key = Key {
+            vm: vm.into(),
+            name: act.key_name(),
+            queue: act.queue(),
+            serial: self.number(),
+        };
+        self.failed(key.clone(), Failure::apps(problem, self.words));
+        key
+    }
+}
+
+fn printed(count: usize) -> Vec<String> {
+    (1..=count)
+        .map(|n| format!("(gnome-calculator:{n}): Gtk-WARNING **: theme parsing error"))
+        .collect()
+}
+
+#[test]
+fn a_long_failure_is_one_sentence_with_the_lines_behind_it() {
+    let mut pages = paused();
+    let key = pages.act("1", App::Launch("calc".into())).unwrap();
+    pages.finished(ResultOfAct {
+        key: key.clone(),
+        output: Err(Failure::apps(Problem::Program(printed(20)), Words::EN)),
+    });
+    let (_, fault) = pages.error("1", "app:calc").unwrap();
+    assert_eq!(fault.text, "The task did not finish.");
+    assert_eq!(fault.details, printed(20));
+    let news = pages.news();
+    let [News::Failed { text, details, .. }] = news.as_slice() else {
+        panic!()
+    };
+    assert_eq!(text, "The task did not finish.");
+    assert_eq!(details.len(), 20);
+}
+
+#[test]
+fn one_short_line_is_the_sentence_and_a_long_line_goes_behind_one() {
+    let said = |lines: Vec<String>, words| {
+        let failure = Failure::apps(Problem::Program(lines), words);
+        (failure.message(words), failure.details().to_vec())
+    };
+    let short = vec!["gedit: cannot open display".to_owned()];
+    assert_eq!(said(short.clone(), Words::EN), (short[0].clone(), vec![]));
+    let long = vec!["x".repeat(201)];
+    assert_eq!(
+        said(long.clone(), Words::KO),
+        ("작업을 마치지 못했습니다.".to_owned(), long)
+    );
+    let lack: Failure = Lack::NoAnswer("first\n\nsecond\n".into()).into();
+    assert_eq!(lack.message(Words::EN), "The task did not finish.");
+    assert_eq!(lack.details(), ["first", "second"]);
+    let lack: Failure = Lack::NoAnswer("only this\n".into()).into();
+    assert_eq!(lack.message(Words::EN), "only this");
+    assert!(lack.details().is_empty());
+}
+
+#[test]
+fn an_app_that_closed_or_refused_root_says_why_and_keeps_what_it_printed() {
+    for (problem, sentence) in [
+        (
+            Problem::Ended(printed(3)),
+            "The app closed right after it opened.",
+        ),
+        (
+            Problem::Root(printed(1)),
+            "This app does not run as the root user.",
+        ),
+    ] {
+        let failure = Failure::apps(problem.clone(), Words::EN);
+        assert_eq!(failure.message(Words::EN), sentence);
+        assert_eq!(failure.details(), problem.details());
+    }
+}
+
+#[test]
+fn a_podbag_error_of_several_lines_is_one_sentence() {
+    let lines = vec!["Error: pull".to_owned(), "manifest unknown".to_owned()];
+    let failure = Failure::podbag(podbag::Error::Program(lines), Words::EN);
+    assert_eq!(failure.message(Words::EN), "The task did not finish.");
+    assert_eq!(failure.details(), ["Error: pull", "manifest unknown"]);
+    let one = Failure::podbag(podbag::Error::Program(vec!["no space".into()]), Words::EN);
+    assert_eq!(one.message(Words::EN), "no space");
+}

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for the Firecrab tests in the style of a GNOME app icon. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128px" height="128px" viewBox="0 0 128 128">
+  <filter id="a" height="100%" width="100%" x="0%" y="0%">
+    <feColorMatrix color-interpolation-filters="sRGB" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/>
+  </filter>
+  <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="12" x2="116" y1="0" y2="0">
+    <stop offset="0" stop-color="#1a5fb4"/>
+    <stop offset="0.5" stop-color="#3584e4"/>
+    <stop offset="1" stop-color="#1a5fb4"/>
+  </linearGradient>
+  <linearGradient id="c" xlink:href="#b" y1="100" y2="116"/>
+  <mask id="d">
+    <g filter="url(#a)">
+      <rect width="128" height="128" fill-opacity="0.4"/>
+    </g>
+  </mask>
+  <filter id="e">
+    <feGaussianBlur stdDeviation="2"/>
+    <feOffset dx="0" dy="2" result="shadow"/>
+    <feFlood flood-color="#000000" flood-opacity="0.3"/>
+    <feComposite in2="shadow" operator="in"/>
+    <feMerge>
+      <feMergeNode/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+  </filter>
+  <symbol id="f" viewBox="0 0 16 16">
+    <path d="M8 1c4 3 4 11 0 14c-4-3-4-11 0-14z"/>
+  </symbol>
+  <path d="M20 16h88a8 8 0 0 1 8 8v80a8 8 0 0 1-8 8h-88a8 8 0 0 1-8-8v-80a8 8 0 0 1 8-8z" fill="url(#c)"/>
+  <path d="M20 12h88a8 8 0 0 1 8 8v76a8 8 0 0 1-8 8h-88a8 8 0 0 1-8-8v-76a8 8 0 0 1 8-8z" fill="url(#b)"/>
+  <g mask="url(#d)">
+    <circle cx="64" cy="56" r="28" fill="#ffffff"/>
+  </g>
+  <use href="#f" x="48" y="40" width="32" height="32" fill="#33d17a" filter="url(#e)"/>
+</svg>
