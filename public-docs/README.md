@@ -1,8 +1,8 @@
 # Firecrab documentation
 
-Firecrab is an open-source microVM platform for apps and AI agents on your own server.
-Create and manage Firecracker microVMs.
-Deploy application images with [MicroService](guides/microservices.md) and manage [updates and rollbacks](guides/deploy.md).
+Firecrab runs small Linux computers, called sandboxes, on macOS, Linux and Windows.
+Each sandbox is a Firecracker microVM with its own kernel.
+On a server, deploy application images with [MicroService](guides/microservices.md) and manage [updates and rollbacks](guides/deploy.md).
 Run [AI agents](guides/ai-sandbox.md) in isolated MicroVM environments.
 Linux runs the services directly; macOS and Windows use managed Debian.
 
