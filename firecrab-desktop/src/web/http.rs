@@ -21,6 +21,9 @@ const HEAD: usize = 16 * 1024;
 const BODY: usize = 64 * 1024;
 /// A paste of a megabyte, with room for its escapes.
 const TERMINAL_BODY: usize = 2 * super::terminal::PASTE + 64 * 1024;
+/// Reads of a request in one turn. With one for each turn, the turns of a large paste took
+/// longer than `TIMEOUT` on a slow computer.
+const READS: usize = 128;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -714,13 +717,19 @@ impl Client {
         if now >= self.until && matches!(self.stage, Stage::Reading(_) | Stage::Sending(..)) {
             return false;
         }
-        match self.advance(app, now) {
-            Ok(more) => more,
-            Err(e) => matches!(
-                e.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-            ),
+        for _ in 0..READS {
+            match self.advance(app, now) {
+                Ok(true) if matches!(self.stage, Stage::Reading(_)) => {}
+                Ok(more) => return more,
+                Err(e) => {
+                    return matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    );
+                }
+            }
         }
+        true
     }
 }
 
@@ -814,9 +823,35 @@ mod tests {
             until: now + HEAD_TIME,
         };
         write!(browser, "POST /api/open HTTP/1.1\r\nHost: localhost:0\r\nContent-Type: application/json\r\nContent-Length: 90\r\n\r\n{{").unwrap();
+        client.stream.peek(&mut [0]).unwrap();
+        client.stream.set_nonblocking(true).unwrap();
         assert!(client.keep(&app, now));
         assert!(client.replaceable());
         assert!(!client.keep(&app, now + HEAD_TIME));
+    }
+
+    #[test]
+    fn one_turn_takes_all_of_a_body_that_has_arrived() {
+        let (app, _) = sample();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let body = "x".repeat(40_000);
+        let head = "POST /api/open HTTP/1.1\r\nHost: localhost:0\r\nContent-Type: application/json\r\nContent-Length: 60000\r\n\r\n";
+        write!(browser, "{head}{body}").unwrap();
+        let mut seen = vec![0; head.len() + body.len()];
+        while stream.peek(&mut seen).unwrap() < seen.len() {
+            thread::yield_now();
+        }
+        stream.set_nonblocking(true).unwrap();
+        let now = Instant::now();
+        let mut client = Client {
+            stream,
+            stage: Stage::Reading(Incoming::default()),
+            until: now + HEAD_TIME,
+        };
+        assert!(client.keep(&app, now));
+        assert!(matches!(&client.stage, Stage::Reading(input) if input.bytes.len() == body.len()));
     }
 
     #[test]
