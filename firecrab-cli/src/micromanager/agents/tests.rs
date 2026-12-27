@@ -287,14 +287,16 @@ print(json.dumps({'result':result}))
     )
     .unwrap();
     fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
+    let id = Uuid::new_v4();
     let guest = guest::Guest {
-        id: Uuid::new_v4(),
+        id,
         home: root.path().to_path_buf(),
-        address: "192.0.2.10".parse().unwrap(),
-        key: root.path().join("operator key"),
-        known: root.path().join("known hosts"),
-        proxy: "unused-test-proxy".into(),
-        program: Some(ssh),
+        target: crate::micromanager::guest_ssh::Target::fixture(
+            root.path().to_path_buf(),
+            id,
+            "192.0.2.10".parse().unwrap(),
+            ssh,
+        ),
         github_missing_scopes: Vec::new(),
         available: ["herdr", "codex", "gh"]
             .into_iter()

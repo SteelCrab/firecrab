@@ -1999,8 +1999,11 @@ async fn finish_run_start(
             .try_exists()
             .map_err(|error| format!("rootfs preparation failed: {error}"))?
         {
+            let length = rootfs::disk_length(&disk)
+                .map_err(|error| format!("rootfs preparation failed: {error}"))?;
             Some(record_boot(DiskHistory::Existing {
                 last_run: record.last_runtime_id,
+                grows: target_bytes > length,
             })?)
         } else {
             if record.disk_generation.is_some() {
@@ -2107,6 +2110,9 @@ async fn finish_run_start(
         if let Some(ref program) = guest_fastfetch {
             rootfs::install_guest_fastfetch(&rootfs, program.path());
         }
+        rootfs::mark_guest_files(&rootfs);
+        boot_record::finish_writes(&rootfs)
+            .map_err(|error| format!("rootfs preparation failed: {error}"))?;
 
         set_startup_step(
             &state_for_blocking,
@@ -4793,6 +4799,8 @@ while True:
             "{boots}"
         );
 
+        assert!(rootfs.with_extension("writing").exists());
+
         // No guest has run since, so the retry must not report `clean`.
         state.vms.lock().unwrap().get_mut(&vm.id).unwrap().disk_gb = 0;
         let Json(started) = start_vm(
@@ -4803,6 +4811,57 @@ while True:
         .await
         .unwrap();
         assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Unclean));
+        assert!(!rootfs.with_extension("writing").exists());
+    }
+
+    /// Growing the disk repairs it, but only after the list of boots is written.
+    #[tokio::test]
+    async fn a_disk_that_grows_is_repaired_before_the_record() {
+        for damaged in [false, true] {
+            let directory = short_tempdir();
+            let root = directory.path();
+            let state = test_state_with_binary(root, fake_firecracker(root, SERVE_LOOP)).await;
+            let mut vm = record("grows", Uuid::new_v4());
+            let rootfs = cut_off_disk(&state, root, &mut vm);
+            let debugfs = |command: &str| {
+                let output = rootfs::run_debugfs(&rootfs, command).unwrap();
+                String::from_utf8(output.stdout).unwrap()
+            };
+            // The guest closed the disk after all.
+            debugfs("feature -needs_recovery");
+            debugfs("mkdir /me");
+            for path in ["/me/one", "/me/two"] {
+                rootfs::write_into_image(&rootfs, path, b"a person's", rootfs::GuestMode::Public)
+                    .unwrap();
+            }
+            if damaged {
+                let folder = debugfs("stat /me");
+                let folder = folder.split_whitespace().nth(1).unwrap();
+                debugfs(&format!("clri <{folder}>"));
+            }
+            vm.disk_gb = 1;
+            seed_vm(&state, &vm);
+
+            let Json(started) = start_vm(
+                State(state.clone()),
+                Extension(RequestId(Uuid::new_v4())),
+                Path(vm.id.to_string()),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(fs::metadata(&rootfs).unwrap().len(), 1 << 30);
+            let found = debugfs("ls -p /lost+found").matches("/#").count();
+            assert_eq!(found, if damaged { 2 } else { 0 });
+            let (verdict, word) = if damaged {
+                (VmShutdownVerdict::Unclean, " unclean\n")
+            } else {
+                (VmShutdownVerdict::Clean, " clean\n")
+            };
+            assert_eq!(started.previous_shutdown, Some(verdict));
+            let boots = debugfs(&format!("cat {}", crate::boot_record::BOOTS_PATH));
+            assert!(boots.ends_with(word), "{boots}");
+        }
     }
 
     /// For example, its storage is not mounted. The guest then runs on a copy
@@ -4934,6 +4993,11 @@ while True:
         .unwrap();
 
         assert_eq!(started.previous_shutdown, Some(VmShutdownVerdict::Clean));
+        let generation = state.vms.lock().unwrap()[&vm.id].disk_generation.unwrap();
+        let rootfs = crate::artifacts::VmArtifactPaths::for_vm(&state.runtime.vms_dir, vm.id)
+            .rootfs(generation);
+        assert!(rootfs.exists());
+        assert!(!rootfs.with_extension("writing").exists());
     }
 
     #[tokio::test]

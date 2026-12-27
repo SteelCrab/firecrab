@@ -150,26 +150,6 @@ fn connection_pins_controller_vm_state_and_ssh_credentials_before_use() {
 }
 
 #[test]
-fn ssh_files_are_private_and_symlinks_cannot_overwrite_other_files() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let root = tempfile::tempdir().unwrap();
-    let key = root.path().join("key");
-    private_write(&key, b"private-key").unwrap();
-    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
-    private_write(&key, b"private-key").unwrap();
-    assert_eq!(
-        fs::metadata(&key).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    private_write(&key, b"replacement-key").unwrap();
-    assert_eq!(fs::read(&key).unwrap(), b"replacement-key");
-    let alias = root.path().join("symlink-key");
-    symlink(&key, &alias).unwrap();
-    assert!(private_write(&alias, b"overwritten").is_err());
-    assert_eq!(fs::read(&key).unwrap(), b"replacement-key");
-}
-
-#[test]
 fn remote_commands_are_bounded_and_probes_are_cached_per_vm() {
     let (root, runtime, _) = workspace_fixture();
     let mut guest = runtime.guest.unwrap();

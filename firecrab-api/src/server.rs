@@ -360,6 +360,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         )
         .route("/api/network", get(handlers::network::get_network_info))
         .route("/api/host", get(handlers::network::get_host_status))
+        .route("/api/shell-access", get(handlers::shell_access::list))
         .route(
             "/api/micromanager/activity",
             get(handlers::micromanager::activity),

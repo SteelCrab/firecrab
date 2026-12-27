@@ -3,6 +3,7 @@
 //! prepare, and grows it when capacity increases. Stop/start reuses the same
 //! active generation file (`public-docs/guides/storage.md`).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -92,7 +93,7 @@ pub enum RootfsError {
         #[source]
         source: io::Error,
     },
-    /// `e2fsck -p` could not safely recover a guest filesystem. The disk is
+    /// `e2fsck` could not safely recover a guest filesystem. The disk is
     /// deliberately left untouched by specialization so the user's data can
     /// be recovered with an explicit manual repair.
     #[error("e2fsck could not safely recover rootfs at {path}: {detail}")]
@@ -178,16 +179,21 @@ pub fn prepare_rootfs(
     Ok(rootfs)
 }
 
+pub(crate) fn disk_length(rootfs: &Path) -> Result<u64, RootfsError> {
+    match fs::metadata(rootfs) {
+        Ok(metadata) => Ok(metadata.len()),
+        Err(source) => Err(RootfsError::Inspect {
+            path: rootfs.to_owned(),
+            source,
+        }),
+    }
+}
+
 /// Extends the disk file to `target_bytes` (no-op if it's already at least
 /// that size — ext4 shrink isn't supported here) and grows the filesystem
 /// to fill it, via the host's `e2fsprogs` tools.
 fn grow(rootfs: &Path, target_bytes: u64) -> Result<(), RootfsError> {
-    let current = fs::metadata(rootfs)
-        .map_err(|source| RootfsError::Inspect {
-            path: rootfs.to_owned(),
-            source,
-        })?
-        .len();
+    let current = disk_length(rootfs)?;
     if target_bytes <= current {
         return Ok(());
     }
@@ -275,12 +281,20 @@ const STRIP_PATHS: &[&str] = &[
 
 pub(crate) const FIRECRAB_MOTD: &str = include_str!("../../assets/firecrab-motd");
 /// Interactive login hook for catalog guests (systemd/OpenRC getty).
+/// `firecrab shell` sets `FIRECRAB_SANDBOX`, and a command runs in a login
+/// shell that is not interactive; the welcome would end up in its output.
 const FIRECRAB_WELCOME_PROFILE: &str = concat!(
     "# Firecrab console welcome. Printed after /etc/motd on interactive login.\n",
     "PATH=\"/usr/local/bin:/usr/local/sbin:$PATH\"\n",
     "export PATH\n",
-    "[ -x /usr/bin/fastfetch ] && /usr/bin/fastfetch\n",
-    "[ -x /usr/bin/neofetch ] && [ ! -x /usr/bin/fastfetch ] && /usr/bin/neofetch\n",
+    "case $- in\n",
+    "  *i*)\n",
+    "    if [ -z \"${FIRECRAB_SANDBOX:-}\" ]; then\n",
+    "      [ -x /usr/bin/fastfetch ] && /usr/bin/fastfetch\n",
+    "      [ -x /usr/bin/neofetch ] && [ ! -x /usr/bin/fastfetch ] && /usr/bin/neofetch\n",
+    "    fi\n",
+    "    ;;\n",
+    "esac\n",
 );
 
 /// UTF-8 so Hangul/Kana/Han typed in the serial console are not stripped.
@@ -298,9 +312,9 @@ const FIRECRAB_LOCALE_CONF: &[u8] = b"LANG=C.UTF-8\nLC_ALL=C.UTF-8\n";
 /// (see `firecrab_helper_protocol::network::guest_hostname`) into
 /// `/etc/hostname`, installs the Firecrab `/etc/motd`, then strips
 /// [`STRIP_PATHS`] — all directly on the VM's own rootfs file via `debugfs -w`
-/// (no mount, no root needed). Before those offline writes, it runs `e2fsck
-/// -p` so an abruptly stopped guest's ext4 journal is recovered using only
-/// e2fsck's automatic safe repairs.
+/// (no mount, no root needed). Before those offline writes,
+/// [`recover_before_specialization`] checks the disk and recovers the ext4
+/// journal of an abruptly stopped guest.
 ///
 /// After the OCI console rewrite, [`apply_vm_env`] rewrites a delimited
 /// export block in `/etc/firecrab/services.d/app` when that path exists.
@@ -327,8 +341,8 @@ pub fn specialize_guest(
         GuestMode::Public,
     );
     warn_and_continue(rootfs, "/etc/motd", written);
-    let _ = run_debugfs(rootfs, "mkdir /etc/profile.d");
-    let _ = run_debugfs(rootfs, "mkdir /etc/default");
+    let _ = ensure_guest_dir(rootfs, "/etc/profile.d");
+    let _ = ensure_guest_dir(rootfs, "/etc/default");
     let _ = write_into_image(
         rootfs,
         "/etc/profile.d/firecrab-welcome.sh",
@@ -405,9 +419,7 @@ pub fn apply_dns_posture(
     if mode == firecrab_api_types::MicroNetworkDnsMode::LegacyForward {
         return Ok(());
     }
-    if !guest_path_exists(rootfs, "/etc/firecrab") {
-        run_debugfs(rootfs, "mkdir /etc/firecrab")?;
-    }
+    ensure_guest_dir(rootfs, "/etc/firecrab")?;
     let hostname = firecrab_helper_protocol::network::guest_hostname(id);
     write_into_image(
         rootfs,
@@ -431,6 +443,26 @@ pub fn apply_offline_policy(rootfs: &Path, offline_ok: bool) -> Result<(), Rootf
     }
     ensure_guest_dir(rootfs, "/etc/firecrab")?;
     write_into_image(rootfs, OFFLINE_OK_PATH, b"1\n", GuestMode::Public)
+}
+
+/// Tells a client which version of the files that every start rewrites (the
+/// `/etc/hosts` line and the welcome profile) the API that last started this
+/// VM knows. It does not prove that each of those writes succeeded.
+const GUEST_FILES_PATH: &str = "/etc/firecrab/guest-files";
+const GUEST_FILES_VERSION: &str = "1";
+
+/// Written last on each start, so that it never takes the space the other
+/// files need.
+pub(crate) fn mark_guest_files(rootfs: &Path) {
+    let written = ensure_guest_dir(rootfs, "/etc/firecrab").and_then(|()| {
+        write_into_image(
+            rootfs,
+            GUEST_FILES_PATH,
+            format!("{GUEST_FILES_VERSION}\n").as_bytes(),
+            GuestMode::Public,
+        )
+    });
+    warn_and_continue(rootfs, GUEST_FILES_PATH, written);
 }
 
 /// Guest path of the sysctl drop-in [`ipv6_sysctl_conf`] is written to.
@@ -461,7 +493,7 @@ fn ipv6_sysctl_conf() -> String {
 /// `/etc/sysctl.d` simply keeps its own defaults. A failed write is
 /// logged so an image that silently kept its own IPv6 defaults is visible.
 fn install_ipv6_sysctl(rootfs: &Path) {
-    let _ = run_debugfs(rootfs, "mkdir /etc/sysctl.d");
+    let _ = ensure_guest_dir(rootfs, "/etc/sysctl.d");
     if let Err(error) = write_into_image(
         rootfs,
         IPV6_SYSCTL_PATH,
@@ -496,31 +528,40 @@ pub(crate) fn install_guest_fastfetch(rootfs: &Path, program: &Path) {
     );
 }
 
-/// A package can replace /sbin/init without installing our systemd units.
-/// Keep the import's choice, but never replace a custom init or a parent link.
-fn restore_busybox_init(rootfs: &Path) -> Result<(), &'static str> {
+/// A package can bring its own `/sbin/init`, as `systemd-sysv` does, and then
+/// nothing of Firecrab runs after the next start. Puts back the link that the
+/// import chose when the entry leads to systemd or is gone. Any other init is a
+/// person's own and stays, and so does the package's program.
+fn restore_busybox_init(rootfs: &Path) -> Result<(), RootfsError> {
     use crate::oci::provision::GUEST_TOOLBOX;
 
-    let (link, target) = resolve_init(rootfs)?;
-    match target.to_str() {
-        Some(GUEST_TOOLBOX) => return Ok(()),
-        Some("/lib/systemd/systemd" | "/usr/lib/systemd/systemd") => {}
-        _ => {
-            tracing::warn!("Leaving a custom /sbin/init unchanged on a BusyBox import");
-            return Ok(());
+    let failed = |detail: &str| RootfsError::Specialize {
+        path: rootfs.to_owned(),
+        detail: detail.to_owned(),
+    };
+    let (link, target) = resolve_init(rootfs).map_err(failed)?;
+    if let Some(target) = target {
+        match target.to_str() {
+            Some(GUEST_TOOLBOX) => return Ok(()),
+            Some("/lib/systemd/systemd" | "/usr/lib/systemd/systemd") => {}
+            _ => {
+                tracing::warn!("Leaving a custom /sbin/init unchanged on a BusyBox import");
+                return Ok(());
+            }
         }
     }
-    let link = link.to_str().ok_or("Invalid init path")?;
-    ensure_symlink(rootfs, link, GUEST_TOOLBOX).map_err(|_| "Cannot replace the systemd link")?;
-    if resolve_init(rootfs)?.1 != Path::new(GUEST_TOOLBOX) {
-        return Err("The new init link does not lead to BusyBox");
+    let link = link.to_str().ok_or_else(|| failed("Invalid init path"))?;
+    ensure_symlink(rootfs, link, GUEST_TOOLBOX)?;
+    match resolve_init(rootfs).map_err(failed)?.1 {
+        Some(target) if target == Path::new(GUEST_TOOLBOX) => Ok(()),
+        _ => Err(failed("The new init link does not lead to BusyBox")),
     }
-    Ok(())
 }
 
-/// Returns the physical path of the init entry and the file it resolves to.
+/// Returns the physical path of the init entry and the file it resolves to,
+/// `None` when its folder has no such entry.
 /// Interpret absolute and relative links in the image, never on the host.
-fn resolve_init(rootfs: &Path) -> Result<(PathBuf, PathBuf), &'static str> {
+fn resolve_init(rootfs: &Path) -> Result<(PathBuf, Option<PathBuf>), &'static str> {
     let mut pending = vec!["init".to_owned(), "sbin".to_owned()];
     let mut path = PathBuf::from("/");
     let mut entry = None;
@@ -548,9 +589,17 @@ fn resolve_init(rootfs: &Path) -> Result<(PathBuf, PathBuf), &'static str> {
         let output = run_debugfs(rootfs, &format!("stat {}", path.display()))
             .map_err(|_| "Cannot inspect the init path")?;
         let text = std::str::from_utf8(&output.stdout).map_err(|_| "Invalid init metadata")?;
-        let stat = parse_guest_stat(text).ok_or("Cannot read the init path")?;
+        let Some(stat) = parse_guest_stat(text) else {
+            // A link to a missing file is not a missing entry.
+            if entry.as_ref() == Some(&path)
+                && !guest_path_exists(rootfs, &path.display().to_string())
+            {
+                return Ok((path, None));
+            }
+            return Err("Cannot read the init path");
+        };
         if stat.is_regular && pending.is_empty() {
-            return Ok((entry.ok_or("Missing init entry")?, path));
+            return Ok((entry.ok_or("Missing init entry")?, Some(path)));
         }
         if text.contains("Type: directory") {
             continue;
@@ -611,9 +660,7 @@ fn patch_oci_console(rootfs: &Path) {
     if !is_oci_disk(rootfs) {
         return;
     }
-    if let Err(reason) = restore_busybox_init(rootfs) {
-        tracing::error!(%reason, "Could not restore the imported BusyBox init. Guest startup will continue.");
-    }
+    warn_and_continue(rootfs, "/sbin/init", restore_busybox_init(rootfs));
     let agetty = crate::oci::provision::first_present(
         crate::oci::provision::GUEST_AGETTY_CANDIDATES,
         |path| guest_path_exists(rootfs, path),
@@ -712,7 +759,7 @@ fn patch_template_console(rootfs: &Path) {
     }
 
     for dir in ["/usr", "/usr/local", "/usr/local/sbin"] {
-        let _ = run_debugfs(rootfs, &format!("mkdir {dir}"));
+        let _ = ensure_guest_dir(rootfs, dir);
     }
     if write_into_image(
         rootfs,
@@ -824,7 +871,7 @@ fn install_guest_toolbox_commands(rootfs: &Path) {
     }
     let usr_bin = guest_path_exists(rootfs, "/usr/bin");
     if !usr_bin {
-        let _ = run_debugfs(rootfs, "mkdir /bin");
+        let _ = ensure_guest_dir(rootfs, "/bin");
     }
     let exists = |path: &str| guest_path_exists(rootfs, path);
     for applet in crate::oci::provision::PATH_APPLETS {
@@ -1319,13 +1366,7 @@ fn ensure_bin_dir(rootfs: &Path) -> Result<bool, RootfsError> {
     if !guest_path_exists(rootfs, "/usr/local") {
         return Ok(false);
     }
-    let _ = run_debugfs(rootfs, "mkdir /usr/local/sbin");
-    if !guest_path_exists(rootfs, "/usr/local/sbin") {
-        return Err(RootfsError::Specialize {
-            path: rootfs.to_owned(),
-            detail: "debugfs failed to create /usr/local/sbin for network-ready fallback".into(),
-        });
-    }
+    ensure_guest_dir(rootfs, "/usr/local/sbin")?;
     Ok(true)
 }
 
@@ -1363,16 +1404,307 @@ pub(crate) fn guest_path_exists(rootfs: &Path, guest_path: &str) -> bool {
     }
 }
 
-/// Recovers an ext4 journal before [`specialize_guest`] makes any
-/// direct `debugfs -w` changes. `-p` deliberately limits e2fsck to its
-/// automatic safe repairs; unlike `-y`, it does not make a destructive or
-/// ambiguous repair decision on behalf of the VM owner.
+/// Checks a disk before a start writes to it with `debugfs -w`, and recovers
+/// its ext4 journal. `-p` deliberately limits e2fsck to its automatic safe
+/// repairs; unlike `-y`, it does not make a destructive or ambiguous repair
+/// decision on behalf of the VM owner. `-f -p`, the same repairs after a check
+/// of the whole disk, runs only when debugfs cannot read the disk or a path on
+/// it.
 ///
-/// Returns whether e2fsck had to repair something. A replayed journal alone
-/// does not count: e2fsck reports it like a clean disk.
+/// Returns whether e2fsck had to repair something. A replayed journal alone does
+/// not count: e2fsck reports it like a clean disk.
 pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<bool, RootfsError> {
+    let preen = check_file_system(rootfs, &["-p"]);
+    check_and_look(rootfs, preen, look_for_signs)?.repaired()
+}
+
+/// [`recover_before_specialization`] for the first step of a start, which also
+/// decides, once, whether an older version of Firecrab damaged the disk.
+///
+/// `writes_were_cut_off` says that an earlier start did not finish its writes
+/// and that no guest has run since. `another_version_ran` reads whether an older
+/// version started the disk since this one did.
+pub(crate) fn recover_before_start(
+    rootfs: &Path,
+    writes_were_cut_off: bool,
+    another_version_ran: impl Fn(&Lookup) -> Result<bool, RootfsError>,
+) -> Result<bool, RootfsError> {
+    let preen = if writes_were_cut_off {
+        Ok(check_whole_disk(rootfs)?)
+    } else {
+        check_file_system(rootfs, &["-p"])
+    };
+    let checked = check_and_look(rootfs, preen, |look_up| {
+        look_for_damage(look_up, &another_version_ran)
+    })?;
+    if let Some(folders) = &checked.seen {
+        let corrected = repair_damage_of_older_version(rootfs, folders)?;
+        // A disk that `-p` refused is whole now, but it needed a repair.
+        return Ok(corrected || checked.repaired().unwrap_or(true));
+    }
+    checked.repaired()
+}
+
+/// Finds the damage that `-p` does not, because it does not look into a disk
+/// that says "clean". `-y` repairs what `-f -p` refuses, so this is only for two
+/// disks: one with writes of a start that did not finish, where no guest has run
+/// since, and one that [`grow`] would repair with `-y` anyway.
+///
+/// The mark `writing` must stand before: `-f -p` marks a disk that it refuses as
+/// damaged, and `-p` then refuses it too. Should this start end here, only a
+/// check of the whole disk helps the next one.
+///
+/// Returns whether something was corrected. The damage can be older than this
+/// start and the one before: `-f -p` can then remove names of a person's files,
+/// and `-y` can move the files to `lost+found`.
+pub(crate) fn check_whole_disk(rootfs: &Path) -> Result<bool, RootfsError> {
+    match check_file_system(rootfs, &["-f", "-p"]) {
+        Err(RootfsError::RecoveryFailed { .. }) => {}
+        result => return result,
+    }
+    // `-y` keeps whichever of two names of a folder it reads first. Should an
+    // older version have run since, Firecrab's names go before. `-n`: a disk
+    // that `-f -p` refuses can have wrong checksums, which stop debugfs.
+    //
+    // A path that cannot be looked up even so does not stop the repair. One of
+    // its folders is damaged, and `-y` empties a block that it cannot read, so
+    // a name in that block does not survive to take a person's folder. A name in
+    // a block behind it can: at worst that folder ends there, with its files.
+    let shows = |path: &str, wanted: Entry| match look_up_with(rootfs, &["-n"], path) {
+        Ok(entry) => Ok(entry == wanted),
+        Err(error @ RootfsError::RecoveryFailed { .. }) => {
+            tracing::warn!(
+                path = %rootfs.display(),
+                %error,
+                "cannot look up a name of Firecrab before the repair"
+            );
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    };
+    if shows("/usr/local/sbin", Entry::Link)? {
+        let mut folders = Vec::new();
+        for path in FILES_AN_OLDER_VERSION_REMOVED {
+            if shows(path, Entry::Folder)? {
+                folders.push(path);
+            }
+        }
+        unlink_folder_names(rootfs, &["-n"], &folders)?;
+    }
+    check_file_system(rootfs, &["-f", "-y"]).map(|_| true)
+}
+
+/// What a start found on a disk before it wrote to it.
+struct Checked<T> {
+    seen: T,
+    /// The look failed until `e2fsck -f -p` had run, or that check corrected
+    /// something.
+    forced: bool,
+    preen: Result<bool, RootfsError>,
+}
+
+impl<T> Checked<T> {
+    fn repaired(self) -> Result<bool, RootfsError> {
+        if self.forced { Ok(true) } else { self.preen }
+    }
+}
+
+/// [`look_up`] on the disk that is being checked.
+pub(crate) type Lookup<'a> = dyn Fn(&str) -> Result<Entry, RootfsError> + 'a;
+
+/// `look` at a disk after its first check, `preen`. That check may have refused
+/// a disk that `look` still reads, and the caller decides what that means.
+///
+/// One `e2fsck -f -p` runs, and `look` reads again, when `look` fails or when a
+/// path it asked for is [`Entry::NoPath`]: a start that was cut off in a write
+/// can leave such damage on a disk that `-p` calls clean.
+fn check_and_look<T>(
+    rootfs: &Path,
+    preen: Result<bool, RootfsError>,
+    look: impl Fn(&Lookup) -> Result<T, RootfsError>,
+) -> Result<Checked<T>, RootfsError> {
+    let no_path = Cell::new(false);
+    let lookup = |path: &str| {
+        let entry = look_up(rootfs, path);
+        if matches!(entry, Ok(Entry::NoPath)) {
+            no_path.set(true);
+        }
+        entry
+    };
+    let first = look(&lookup);
+    let failed = first.is_err();
+    match first {
+        Ok(seen) if !no_path.get() => {
+            return Ok(Checked {
+                seen,
+                forced: false,
+                preen,
+            });
+        }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            path = %rootfs.display(),
+            %error,
+            "cannot read the guest disk, checking all of it"
+        ),
+    }
+    let corrected = check_file_system(rootfs, &["-f", "-p"])?;
+    Ok(Checked {
+        seen: look(&lookup)?,
+        // A path that the guest made stays, with nothing to repair.
+        forced: failed || corrected,
+        preen,
+    })
+}
+
+/// Whether `/usr/local/sbin` is a link, and whether the disk lacks the mark
+/// that a start of this version leaves ([`GUEST_FILES_PATH`]).
+fn look_for_signs(look_up: &Lookup) -> Result<(bool, bool), RootfsError> {
+    let linked = look_up("/usr/local/sbin")? == Entry::Link;
+    let unmarked = look_up(GUEST_FILES_PATH)? == Entry::Missing;
+    Ok((linked, unmarked))
+}
+
+/// What each start of an older version removed under `/usr/local/sbin`.
+const FILES_AN_OLDER_VERSION_REMOVED: [&str; 5] = [
+    crate::guest_agent::BIN_PATH,
+    crate::guest_console::GUEST_PATH,
+    crate::shells::RUNNER_PATH,
+    TEMPLATE_CONSOLE_SESSION_PATH,
+    NETWORK_READY_SCRIPT_PATH,
+];
+
+/// Fedora links `/usr/local/sbin` to `bin`, and the `rm` of an older version
+/// did not follow that link: it freed the file's inode and left its name. Such
+/// damage is assumed on a disk with the link that this version did not mark, or
+/// that an older version started since.
+///
+/// `None` for no damage, otherwise Firecrab's names that show a folder.
+fn look_for_damage(
+    look_up: &Lookup,
+    another_version_ran: impl Fn(&Lookup) -> Result<bool, RootfsError>,
+) -> Result<Option<Vec<&'static str>>, RootfsError> {
+    let (linked, unmarked) = look_for_signs(look_up)?;
+    if !(linked && (unmarked || another_version_ran(look_up)?)) {
+        return Ok(None);
+    }
+    names_that_show_folders(look_up).map(Some)
+}
+
+fn names_that_show_folders(look_up: &Lookup) -> Result<Vec<&'static str>, RootfsError> {
+    let mut folders = Vec::new();
+    for path in FILES_AN_OLDER_VERSION_REMOVED {
+        if look_up(path)? == Entry::Folder {
+            folders.push(path);
+        }
+    }
+    Ok(folders)
+}
+
+/// The guest may have given a freed inode to a file of its own. Without this
+/// repair, Firecrab's next `rm` of the old name would destroy that file.
+///
+/// A folder can have got the inode too, and `e2fsck` keeps whichever of its two
+/// names it reads first. So Firecrab's names in `folders` go before.
+///
+/// Returns whether `e2fsck` corrected something. That can be other damage too,
+/// and then files of a person can be in `lost+found`.
+fn repair_damage_of_older_version(rootfs: &Path, folders: &[&str]) -> Result<bool, RootfsError> {
+    tracing::info!(
+        path = %rootfs.display(),
+        "repairing a disk that an older version of Firecrab may have damaged"
+    );
+    unlink_folder_names(rootfs, &[], folders)?;
+    // `-y`: `-p` refuses the damage that the older version leaves.
+    check_file_system(rootfs, &["-f", "-y"])
+}
+
+/// Removes Firecrab's names in `folders`, which show folders, with debugfs run
+/// with `options`. `unlink` frees nothing, and `e2fsck` moves a folder that has
+/// no other name to `lost+found`.
+fn unlink_folder_names(
+    rootfs: &Path,
+    options: &[&str],
+    folders: &[&str],
+) -> Result<(), RootfsError> {
+    let writing = [options, &["-w"]].concat();
+    for path in folders {
+        let name = through_linked_parent(path);
+        let output = run_debugfs_commands(rootfs, &writing, &[format!("unlink {name}")])?;
+        // debugfs exits with 0 when a command fails.
+        let complaints = debugfs_complaints(&String::from_utf8_lossy(&output.stderr));
+        let gone = match look_up_with(rootfs, options, path) {
+            Ok(entry) => entry == Entry::Missing,
+            // Without the name, the search goes on to a damaged block behind it.
+            Err(RootfsError::RecoveryFailed { .. }) => complaints.is_empty(),
+            Err(error) => return Err(error),
+        };
+        if !gone {
+            return Err(RootfsError::RecoveryFailed {
+                path: rootfs.to_owned(),
+                detail: format!("could not remove the name {path}: {complaints}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// What a path of the guest shows. A link at its end is not followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Folder,
+    Link,
+    /// A file, a socket or a device.
+    Other,
+    Missing,
+    /// The path goes through something that is not a folder, or through links
+    /// without end. A guest can make such a path. A folder whose inode was never
+    /// written gives it too.
+    NoPath,
+}
+
+/// Looks `guest_path` up with a read-only debugfs. A lookup that fails is an
+/// error: it must never pass for one of the answers.
+pub(crate) fn look_up(rootfs: &Path, guest_path: &str) -> Result<Entry, RootfsError> {
+    look_up_with(rootfs, &[], guest_path)
+}
+
+fn look_up_with(rootfs: &Path, options: &[&str], guest_path: &str) -> Result<Entry, RootfsError> {
+    let output = run_debugfs_commands(rootfs, options, &[format!("stat {guest_path}")])?;
+    let kind = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.starts_with("Inode: "))
+        .find_map(|line| line.split_once("Type: "))
+        .map(|(_, rest)| match rest.split_whitespace().next() {
+            Some("directory") => Entry::Folder,
+            Some("symlink") => Entry::Link,
+            _ => Entry::Other,
+        });
+    if let Some(entry) = kind {
+        return Ok(entry);
+    }
+    let complaints = debugfs_complaints(&String::from_utf8_lossy(&output.stderr));
+    if complaints.contains("File not found") {
+        Ok(Entry::Missing)
+    } else if complaints.contains("Ext2 inode is not a directory")
+        || complaints.contains("Too many symbolic links")
+    {
+        Ok(Entry::NoPath)
+    } else {
+        Err(RootfsError::RecoveryFailed {
+            path: rootfs.to_owned(),
+            detail: format!("could not look up {guest_path}: {complaints}"),
+        })
+    }
+}
+
+/// How much of what `e2fsck` says about a repair goes to the log.
+const REPAIR_REPORT_LIMIT: usize = 4096;
+
+/// Runs `e2fsck` and returns whether it corrected something.
+fn check_file_system(rootfs: &Path, options: &[&str]) -> Result<bool, RootfsError> {
     let output = Command::new("e2fsck")
-        .arg("-p")
+        .args(options)
         .arg(rootfs)
         .output()
         .map_err(|source| RootfsError::RecoveryTool {
@@ -1380,10 +1712,19 @@ pub(crate) fn recover_before_specialization(rootfs: &Path) -> Result<bool, Rootf
             source,
         })?;
 
-    // e2fsck uses 1 to report that it safely corrected errors. Any other
-    // non-zero status needs operator attention, so refuse to write further
-    // into the image and leave its existing contents available for recovery.
+    // e2fsck uses 1 to report that it corrected errors. Any other non-zero
+    // status needs operator attention, so refuse to write further into the
+    // image and leave its existing contents available for recovery.
     if let Some(code @ (0 | 1)) = output.status.code() {
+        // A forced check can remove names or move files to `lost+found`.
+        if code == 1 && options.contains(&"-f") {
+            let report = String::from_utf8_lossy(&output.stdout);
+            tracing::warn!(
+                path = %rootfs.display(),
+                report = &report[..report.floor_char_boundary(REPAIR_REPORT_LIMIT)],
+                "e2fsck corrected the guest disk"
+            );
+        }
         return Ok(code == 1);
     }
 
@@ -1490,7 +1831,8 @@ fn replace_in_image(
     }
 
     let staging = stage_content(rootfs, guest_path, content, mode)?;
-    let remove = (!matches!(previous, OldFile::Missing)).then(|| format!("rm {guest_path}"));
+    let remove = (!matches!(previous, OldFile::Missing))
+        .then(|| format!("rm {}", through_linked_parent(guest_path)));
     let written = copy_staged(
         rootfs,
         guest_path,
@@ -1560,7 +1902,11 @@ fn copy_staged(
     after: &[String],
 ) -> Result<(), RootfsError> {
     let mut commands = before.to_vec();
-    commands.push(format!("write {} {guest_path}", staging.display()));
+    commands.push(format!(
+        "write {} {}",
+        staging.display(),
+        through_linked_parent(guest_path)
+    ));
     commands.extend_from_slice(after);
     commands.push(format!("stat {guest_path}"));
     let output = run_debugfs_commands(rootfs, &["-w"], &commands)?;
@@ -1810,11 +2156,15 @@ fn restore_guest_file(
 }
 
 /// Creates the directory `path` unless it exists. Its parent must exist.
+///
+/// Every `mkdir` of a start goes through here: `debugfs mkdir` of a name that
+/// exists still writes an inode and a block, without marking them as used, and
+/// the guest later gives both to another file.
 pub(crate) fn ensure_guest_dir(rootfs: &Path, path: &str) -> Result<(), RootfsError> {
     if guest_path_exists(rootfs, path) {
         return Ok(());
     }
-    let _ = run_debugfs(rootfs, &format!("mkdir {path}"));
+    let _ = run_debugfs(rootfs, &format!("mkdir {}", through_linked_parent(path)));
     if !guest_path_exists(rootfs, path) {
         return Err(RootfsError::Specialize {
             path: rootfs.to_owned(),
@@ -1854,12 +2204,23 @@ pub fn dump_from_image(rootfs: &Path, guest_path: &str, dest: &Path) -> Result<(
     }
 }
 
+/// `guest_path` as `rm`, `symlink`, `write` and `mkdir` need it. debugfs does
+/// not follow a link at the end of the folder part, and distributions link
+/// `/sbin`, `/bin` and `/usr/local/sbin`: `rm` would then damage the file
+/// system, and the others would fail. The `/.` makes it follow.
+fn through_linked_parent(guest_path: &str) -> String {
+    match guest_path.rsplit_once('/') {
+        Some((folder, name)) => format!("{folder}/./{name}"),
+        None => guest_path.to_owned(),
+    }
+}
+
 /// Best-effort removal of `guest_path` from `rootfs`'s image. Whether the
 /// path exists on this particular distro's template varies, and debugfs's
 /// exit code can't distinguish "removed" from "wasn't there" from "failed"
 /// regardless — so the outcome is deliberately never inspected.
 pub(crate) fn remove_from_image(rootfs: &Path, guest_path: &str) {
-    let _ = run_debugfs(rootfs, &format!("rm {guest_path}"));
+    let _ = run_debugfs(rootfs, &format!("rm {}", through_linked_parent(guest_path)));
 }
 
 /// Runs one `debugfs -w -R <command>` invocation against `rootfs`.
@@ -2071,7 +2432,8 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use std::fs::OpenOptions;
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
+    use std::os::unix::fs::PermissionsExt;
 
     use tempfile::tempdir;
 
@@ -2079,11 +2441,15 @@ mod tests {
         debugfs_cat, fill_the_whole_disk, real_rootfs_with_guest_dirs, stat,
     };
     use super::*;
+    use crate::boot_record::{DiskHistory, finish_writes, record_boot};
     use crate::oci::provision::{
         GUEST_SHUTDOWN_ENTRY, GUEST_SHUTDOWN_WORKER, GUEST_TOOLBOX, INIT_SYSTEM_PATH,
         SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
     };
+    use crate::shells::ShellScript;
     use core::assert_matches;
+    use firecrab_api_types::VmShutdownVerdict;
+    use firecrab_api_types::{MicroBlockStorageResponse, MicroNetworkDnsMode};
 
     #[test]
     fn a_busybox_import_keeps_its_init_after_a_systemd_install() {
@@ -2936,6 +3302,1220 @@ mod tests {
         assert!(!guest_path_exists(&rootfs, "/usr/local/bin/systemctl"));
     }
 
+    /// A name, the folders to create, then (link, target) pairs.
+    type Layout = (
+        &'static str,
+        &'static [&'static str],
+        &'static [(&'static str, &'static str)],
+    );
+
+    /// Where distributions put `/sbin`.
+    const SBIN_LAYOUTS: [Layout; 3] = [
+        ("a real /sbin", &["/sbin"], &[("/lib", "usr/lib")]),
+        ("Ubuntu", &["/usr/sbin"], &[("/sbin", "usr/sbin")]),
+        (
+            "Fedora",
+            &["/usr/bin", "/usr/local/bin"],
+            &[
+                ("/usr/sbin", "bin"),
+                ("/sbin", "usr/sbin"),
+                ("/usr/local/sbin", "bin"),
+            ],
+        ),
+    ];
+
+    const SYSTEMD_INIT: &str = "symlink /sbin/./init ../lib/systemd/systemd";
+
+    /// An imported disk with one of [`SBIN_LAYOUTS`] and a package's systemd.
+    fn imported_disk(
+        rootfs: &Path,
+        marker: Option<&str>,
+        folders: &[&str],
+        links: &[(&str, &str)],
+    ) {
+        real_rootfs_with_guest_dirs(rootfs);
+        for dir in [
+            "/etc/firecrab",
+            "/usr",
+            "/usr/local",
+            "/usr/lib",
+            "/usr/lib/systemd",
+        ] {
+            run_debugfs(rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+        for dir in folders {
+            run_debugfs(rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+        for (link, target) in links {
+            run_debugfs(rootfs, &format!("symlink {link} {target}")).unwrap();
+        }
+        write_into_image(
+            rootfs,
+            "/usr/lib/systemd/systemd",
+            b"systemd",
+            GuestMode::Executable,
+        )
+        .unwrap();
+        write_into_image(rootfs, GUEST_TOOLBOX, b"busybox", GuestMode::Executable).unwrap();
+        if let Some(marker) = marker {
+            write_into_image(
+                rootfs,
+                INIT_SYSTEM_PATH,
+                format!("{marker}\n").as_bytes(),
+                GuestMode::Public,
+            )
+            .unwrap();
+        }
+    }
+
+    fn assert_init_is_the_toolbox(rootfs: &Path, case: &str) {
+        let init = stat(rootfs, "/sbin/init");
+        assert!(
+            init.contains(&format!("Fast link dest: \"{GUEST_TOOLBOX}\"")),
+            "{case}: {init}"
+        );
+        let folder = run_debugfs(rootfs, "ls -p /sbin/.").unwrap();
+        let entries = String::from_utf8_lossy(&folder.stdout)
+            .lines()
+            .filter(|line| line.split('/').nth(5) == Some("init"))
+            .count();
+        assert_eq!(entries, 1, "{case}");
+    }
+
+    /// `e2fsck -p` skips a disk that looks clean, so only a full check sees
+    /// what a wrong debugfs command left behind.
+    fn assert_file_system_is_whole(rootfs: &Path, case: &str) {
+        let check = Command::new("e2fsck")
+            .arg("-fn")
+            .arg(rootfs)
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+    }
+
+    #[test]
+    fn every_start_puts_back_the_init_that_a_package_replaced() {
+        for (layout, folders, links) in SBIN_LAYOUTS {
+            for marker in [Some("busybox"), None] {
+                for init in ["a link to systemd", "nothing"] {
+                    let case = format!("{layout}, marker {marker:?}, {init}");
+                    let directory = tempdir().unwrap();
+                    let rootfs = directory.path().join("rootfs.ext4");
+                    imported_disk(&rootfs, marker, folders, links);
+                    if init == "a link to systemd" {
+                        run_debugfs(&rootfs, SYSTEMD_INIT).unwrap();
+                    }
+
+                    specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+                    assert_init_is_the_toolbox(&rootfs, &case);
+                    assert_eq!(
+                        debugfs_cat(&rootfs, "/usr/lib/systemd/systemd"),
+                        "systemd",
+                        "{case}: the package's program stays"
+                    );
+                    assert_file_system_is_whole(&rootfs, &case);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_disk_still_gets_the_init_back() {
+        let (layout, folders, links) = SBIN_LAYOUTS[1];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, Some("busybox"), folders, links);
+        run_debugfs(&rootfs, SYSTEMD_INIT).unwrap();
+        fill_the_whole_disk(&rootfs);
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert_init_is_the_toolbox(&rootfs, layout);
+        assert_file_system_is_whole(&rootfs, layout);
+    }
+
+    #[test]
+    fn a_folder_at_sbin_init_stays() {
+        let (layout, folders, links) = SBIN_LAYOUTS[1];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, Some("busybox"), folders, links);
+        run_debugfs(&rootfs, "mkdir /sbin/./init").unwrap();
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert!(stat(&rootfs, "/sbin/init").contains("Type: directory"));
+        assert_file_system_is_whole(&rootfs, layout);
+    }
+
+    #[test]
+    fn a_start_leaves_the_init_of_native_images_alone() {
+        let (_, folders, links) = SBIN_LAYOUTS[1];
+        for marker in [Some("systemd"), Some("openrc"), None] {
+            let case = format!("marker {marker:?}");
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            imported_disk(&rootfs, marker, folders, links);
+            if marker.is_none() {
+                // A catalog template: no import, so no toolbox either.
+                remove_from_image(&rootfs, GUEST_TOOLBOX);
+            }
+            run_debugfs(&rootfs, SYSTEMD_INIT).unwrap();
+
+            specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+            let init = stat(&rootfs, "/sbin/init");
+            assert!(
+                init.contains("Fast link dest: \"../lib/systemd/systemd\""),
+                "{case}: {init}"
+            );
+            assert_file_system_is_whole(&rootfs, &case);
+        }
+    }
+
+    #[test]
+    fn a_start_with_the_right_init_writes_nothing_there() {
+        let (layout, folders, links) = SBIN_LAYOUTS[1];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, Some("busybox"), folders, links);
+        run_debugfs(&rootfs, &format!("symlink /sbin/./init {GUEST_TOOLBOX}")).unwrap();
+        // An old time, because a new link can get the same inode within a second.
+        run_debugfs(&rootfs, "set_inode_field /sbin/init ctime 20000101000000").unwrap();
+        let identity = || {
+            stat(&rootfs, "/sbin/init")
+                .lines()
+                .filter(|line| line.starts_with("Inode:") || line.contains("ctime:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let before = identity();
+        assert!(before.contains("2000"), "{before}");
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert_eq!(identity(), before);
+        assert_file_system_is_whole(&rootfs, layout);
+    }
+
+    #[test]
+    fn specialize_guest_removes_an_old_systemctl_shim_behind_a_linked_bin() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        run_debugfs(&rootfs, "mkdir /usr").unwrap();
+        run_debugfs(&rootfs, "mkdir /usr/bin").unwrap();
+        run_debugfs(&rootfs, "symlink /bin usr/bin").unwrap();
+        write_into_image(
+            &rootfs,
+            "/usr/bin/systemctl",
+            b"#!/bin/sh\n# Firecrab systemctl. Not systemd.\n",
+            GuestMode::Executable,
+        )
+        .unwrap();
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert!(!guest_path_exists(&rootfs, "/usr/bin/systemctl"));
+        assert_file_system_is_whole(&rootfs, "/bin -> usr/bin");
+    }
+
+    /// Fedora links `/usr/local/sbin` to `bin`, and each start rewrites the
+    /// metrics agent there.
+    #[test]
+    fn a_start_rewrites_a_file_whose_folder_is_a_link() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, Some("busybox"), folders, links);
+        write_into_image(&rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert_file_system_is_whole(&rootfs, "/usr/local/sbin -> bin");
+        let written = debugfs_cat(&rootfs, AGENT);
+        assert!(written.contains("FIRECRAB_USAGE"), "{written}");
+    }
+
+    /// Where the agent is on a disk with Fedora's `/usr/local/sbin`.
+    const AGENT: &str = "/usr/local/bin/firecrab-guest-agent";
+
+    /// A disk from the image catalog: its own init and getty, no toolbox.
+    fn catalog_disk(rootfs: &Path) {
+        real_rootfs_with_guest_dirs(rootfs);
+        for dir in [
+            "/usr",
+            "/usr/bin",
+            "/usr/local",
+            "/etc/init.d",
+            "/etc/runlevels",
+            "/etc/runlevels/default",
+            "/etc/systemd",
+            "/etc/systemd/system",
+            "/etc/systemd/system/multi-user.target.wants",
+            "/etc/systemd/system/serial-getty@ttyS0.service.d",
+        ] {
+            run_debugfs(rootfs, &format!("mkdir {dir}")).unwrap();
+        }
+        write_into_image(
+            rootfs,
+            "/etc/inittab",
+            b"ttyS0::respawn:/sbin/agetty ttyS0\n",
+            GuestMode::Public,
+        )
+        .unwrap();
+    }
+
+    fn start(rootfs: &Path) {
+        start_after(rootfs, None);
+    }
+
+    /// What a start does to a disk, in the order of `handlers::vms`. Returns
+    /// the ID of the run.
+    fn start_after(rootfs: &Path, last_run: Option<Uuid>) -> Uuid {
+        let id = Uuid::new_v4();
+        let history = DiskHistory::Existing {
+            last_run,
+            grows: false,
+        };
+        record_boot(rootfs, id, history).unwrap();
+        specialize_guest(rootfs, id, &BTreeMap::new()).unwrap();
+        apply_dns_posture(rootfs, id, MicroNetworkDnsMode::PrivateOnly).unwrap();
+        let volume = MicroBlockStorageResponse {
+            id,
+            name: "data".to_owned(),
+            size_gib: 1,
+            storage_root: "default".to_owned(),
+            state: "attached".to_owned(),
+            attached_vm_id: Some(id),
+            mount_path: Some("/mnt/data".to_owned()),
+        };
+        crate::block_storage::install_guest(rootfs, &[volume]).unwrap();
+        let paths = VmArtifactPaths::for_vm(rootfs.parent().unwrap(), id);
+        paths.ensure_directories().unwrap();
+        crate::guest_ssh::install_on_guest(rootfs, &paths).unwrap();
+        let script = ShellScript {
+            revision_id: id,
+            content: "#!/bin/sh\ntrue\n".to_owned(),
+        };
+        crate::shells::install(rootfs, &[script]).unwrap();
+        install_guest_shutdown(rootfs);
+        apply_offline_policy(rootfs, true).unwrap();
+        mark_guest_files(rootfs);
+        finish_writes(rootfs).unwrap();
+        id
+    }
+
+    /// Only the part of a start that checks the disk.
+    fn check_at_a_start(
+        rootfs: &Path,
+        last_run: Option<Uuid>,
+    ) -> Result<VmShutdownVerdict, RootfsError> {
+        let history = DiskHistory::Existing {
+            last_run,
+            grows: false,
+        };
+        record_boot(rootfs, Uuid::new_v4(), history)
+    }
+
+    /// [`check_at_a_start`] of a start that then makes the disk larger.
+    fn check_before_growing(rootfs: &Path) -> Result<VmShutdownVerdict, RootfsError> {
+        let history = DiskHistory::Existing {
+            last_run: None,
+            grows: true,
+        };
+        record_boot(rootfs, Uuid::new_v4(), history)
+    }
+
+    /// What a write that was cut off can leave behind: the disk says that it is
+    /// clean, `e2fsck -p` agrees, and debugfs does not open it.
+    fn break_a_bitmap_checksum(rootfs: &Path) {
+        let commands = [
+            "set_block_group 0 block_bitmap_csum_lo 1".to_owned(),
+            "set_block_group 0 checksum calc".to_owned(),
+        ];
+        run_debugfs_commands(rootfs, &["-w"], &commands).unwrap();
+        assert!(!stat(rootfs, "/etc").contains("Type:"), "the disk opens");
+    }
+
+    fn block(rootfs: &Path, folder: &str, index: usize) -> u64 {
+        let blocks = run_debugfs(rootfs, &format!("blocks {folder}")).unwrap();
+        String::from_utf8_lossy(&blocks.stdout)
+            .split_ascii_whitespace()
+            .nth(index)
+            .and_then(|block| block.parse().ok())
+            .expect("the folder has a block")
+    }
+
+    /// Two wrong bytes in a folder's first block: at 1020 they spoil only its
+    /// checksum, at 1016 also the record that holds it, which `e2fsck -p` and
+    /// `-f -p` do not repair.
+    fn damage_folder(rootfs: &Path, folder: &str, offset: u64) {
+        let block = block(rootfs, folder, 0);
+        let mut disk = OpenOptions::new().write(true).open(rootfs).unwrap();
+        disk.seek(SeekFrom::Start(block * 1024 + offset)).unwrap();
+        disk.write_all(&[0x5a, 0x5a]).unwrap();
+    }
+
+    /// Reads a damaged disk, which debugfs otherwise refuses.
+    fn without_checksums(rootfs: &Path, command: &str) -> String {
+        let output = Command::new("debugfs")
+            .args(["-n", "-R", command])
+            .arg(rootfs)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn names_in_lost_and_found(rootfs: &Path) -> usize {
+        without_checksums(rootfs, "ls -p /lost+found")
+            .lines()
+            .filter_map(|line| line.split('/').nth(5))
+            .filter(|name| !matches!(*name, "" | "." | ".."))
+            .count()
+    }
+
+    fn last_boot(rootfs: &Path) -> String {
+        debugfs_cat(rootfs, crate::boot_record::BOOTS_PATH)
+            .lines()
+            .last()
+            .expect("the list has this start")
+            .to_owned()
+    }
+
+    #[test]
+    fn a_disk_that_debugfs_cannot_open_is_repaired() {
+        let imported = SBIN_LAYOUTS.map(Some);
+        for disk in imported.into_iter().chain([None]) {
+            for started_before in [false, true] {
+                let directory = tempdir().unwrap();
+                let rootfs = directory.path().join("rootfs.ext4");
+                let name = match disk {
+                    Some((name, folders, links)) => {
+                        imported_disk(&rootfs, Some("busybox"), folders, links);
+                        name
+                    }
+                    None => {
+                        catalog_disk(&rootfs);
+                        "a catalog template"
+                    }
+                };
+                let case = format!("{name}, started before: {started_before}");
+                if started_before {
+                    start(&rootfs);
+                }
+                break_a_bitmap_checksum(&rootfs);
+
+                start(&rootfs);
+
+                assert_file_system_is_whole(&rootfs, &case);
+                assert!(last_boot(&rootfs).ends_with(" unclean"), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn specialize_guest_alone_repairs_a_disk_that_debugfs_cannot_open() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        break_a_bitmap_checksum(&rootfs);
+
+        specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).unwrap();
+
+        assert!(debugfs_cat(&rootfs, "/etc/hostname").starts_with("fc-"));
+        assert_file_system_is_whole(&rootfs, "specialize_guest alone");
+    }
+
+    /// What has the agent's name cannot be looked up, so nothing may choose
+    /// between the two names of the person's folder.
+    #[test]
+    fn a_name_that_cannot_be_looked_up_keeps_the_persons_folder() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for unreadable in ["the whole disk", "the folder of the agent"] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            let mut all = folders.to_vec();
+            all.push("/root");
+            imported_disk(&rootfs, None, &all, links);
+            write_into_image(&rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+            let freed = inode(&rootfs, AGENT);
+            damage_as_an_older_version_did(&rootfs);
+            run_debugfs(&rootfs, "mkdir /root/.ssh").unwrap();
+            assert_eq!(inode(&rootfs, "/root/.ssh"), freed, "{unreadable}");
+            write_into_image(
+                &rootfs,
+                "/root/.ssh/known_hosts",
+                b"a person's hosts",
+                GuestMode::Private,
+            )
+            .unwrap();
+            if unreadable == "the whole disk" {
+                record_a_file_system_error(&rootfs);
+                break_a_bitmap_checksum(&rootfs);
+            } else {
+                damage_folder(&rootfs, "/usr/local/bin", 1020);
+            }
+
+            let result = check_at_a_start(&rootfs, None);
+
+            assert_matches!(
+                result,
+                Err(RootfsError::RecoveryFailed { .. }),
+                "{unreadable}"
+            );
+            let folder = without_checksums(&rootfs, "stat /root/.ssh");
+            assert!(folder.contains("Type: directory"), "{unreadable}: {folder}");
+            assert_eq!(
+                without_checksums(&rootfs, "cat /root/.ssh/known_hosts"),
+                "a person's hosts",
+                "{unreadable}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_does_not_start_the_repair() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, None, folders, links);
+        mark_guest_files(&rootfs);
+        // The repair would take this name away, so it shows whether it ran.
+        run_debugfs(&rootfs, &format!("mkdir {AGENT}")).unwrap();
+        let folder = inode(&rootfs, AGENT);
+        damage_folder(&rootfs, "/etc/firecrab", 1020);
+
+        check_at_a_start(&rootfs, None).unwrap();
+
+        assert_eq!(inode(&rootfs, AGENT), folder);
+        assert_eq!(names_in_lost_and_found(&rootfs), 0);
+        assert_file_system_is_whole(&rootfs, "the folder of the mark");
+    }
+
+    #[test]
+    fn folders_that_the_checks_refuse_stay_for_a_repair_by_hand() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, None, folders, links);
+        mark_guest_files(&rootfs);
+        run_debugfs(&rootfs, "mkdir /root").unwrap();
+        write_into_image(&rootfs, "/root/keep", b"keep", GuestMode::Public).unwrap();
+        for folder in ["/etc/firecrab", "/root"] {
+            damage_folder(&rootfs, folder, 1016);
+        }
+        record_a_file_system_error(&rootfs);
+
+        for check in [
+            |disk: &Path| check_at_a_start(disk, None),
+            check_before_growing,
+        ] {
+            let result = check(&rootfs);
+
+            assert_matches!(result, Err(RootfsError::RecoveryFailed { .. }));
+            assert_eq!(names_in_lost_and_found(&rootfs), 0);
+        }
+    }
+
+    /// An older version keeps no list of boots, so the list lacks its run.
+    #[test]
+    fn a_disk_that_an_older_version_started_again_is_repaired() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, Some("busybox"), folders, links);
+        let first = start_after(&rootfs, None);
+
+        // This version twice in a row: no check of the whole disk.
+        run_debugfs(&rootfs, "set_super_value lastcheck 20000101120000").unwrap();
+        start_after(&rootfs, Some(first));
+        let stats = run_debugfs(&rootfs, "show_super_stats -h").unwrap();
+        let stats = String::from_utf8_lossy(&stats.stdout);
+        let last_checked = stats.lines().find(|line| line.starts_with("Last checked:"));
+        assert!(last_checked.unwrap().contains("2000"), "{last_checked:?}");
+
+        let freed = inode(&rootfs, AGENT);
+        run_debugfs(&rootfs, "rm /usr/local/sbin/firecrab-guest-agent").unwrap();
+        let content = directory.path().join("content");
+        fs::write(&content, "a person's work").unwrap();
+        let notes = (0..100)
+            .map(|number| format!("/etc/notes-{number}"))
+            .find(|notes| {
+                let write = format!("write {} {notes}", content.display());
+                run_debugfs(&rootfs, &write).unwrap();
+                inode(&rootfs, notes) == freed
+            })
+            .expect("a new file takes the freed inode");
+
+        start_after(&rootfs, Some(Uuid::new_v4()));
+
+        assert_eq!(debugfs_cat(&rootfs, &notes), "a person's work");
+        assert!(stat(&rootfs, &notes).contains("Links: 1 "));
+        assert_file_system_is_whole(&rootfs, "after an older version");
+    }
+
+    /// A read-only disk file is the one way to make `unlink` fail without a
+    /// fake. Root can write to it all the same.
+    #[test]
+    fn a_name_that_cannot_be_removed_stops_before_the_repair() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, None, folders, links);
+        run_debugfs(&rootfs, &format!("mkdir {AGENT}")).unwrap();
+        fs::set_permissions(&rootfs, fs::Permissions::from_mode(0o400)).unwrap();
+        if OpenOptions::new().write(true).open(&rootfs).is_ok() {
+            return;
+        }
+        let before = fs::read(&rootfs).unwrap();
+
+        let result = check_at_a_start(&rootfs, None);
+
+        assert_matches!(result, Err(RootfsError::RecoveryFailed { detail, .. })
+            if detail.contains("could not remove the name"));
+        assert!(fs::read(&rootfs).unwrap() == before);
+    }
+
+    #[test]
+    fn a_damaged_folder_is_repaired_before_its_names_are_taken() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, None, folders, links);
+        write_into_image(&rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+        damage_as_an_older_version_did(&rootfs);
+        damage_folder(&rootfs, "/usr/local/bin", 1020);
+
+        assert_eq!(
+            check_at_a_start(&rootfs, None).unwrap(),
+            VmShutdownVerdict::Unclean
+        );
+
+        assert_file_system_is_whole(&rootfs, "a damaged folder");
+    }
+
+    #[test]
+    fn a_lookup_that_fails_is_not_an_answer() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, None, folders, links);
+        write_into_image(&rootfs, AGENT, b"agent\n", GuestMode::Executable).unwrap();
+        run_debugfs(&rootfs, "symlink /loop /loop").unwrap();
+        let through_a_file = format!("{AGENT}/name");
+
+        for (path, entry) in [
+            ("/usr/local/bin", Entry::Folder),
+            ("/usr/local/sbin", Entry::Link),
+            (AGENT, Entry::Other),
+            ("/usr/local/bin/nothing", Entry::Missing),
+            (through_a_file.as_str(), Entry::NoPath),
+            ("/loop/name", Entry::NoPath),
+        ] {
+            assert_eq!(look_up(&rootfs, path).unwrap(), entry, "{path}");
+        }
+
+        damage_folder(&rootfs, "/usr/local/bin", 1020);
+        assert_matches!(
+            look_up(&rootfs, AGENT),
+            Err(RootfsError::RecoveryFailed { detail, .. }) if detail.contains("checksum")
+        );
+    }
+
+    /// What a cut-off start can leave behind without a word to `e2fsck -p`.
+    /// `-f -p` refuses the first three.
+    const UNFINISHED: [&str; 4] = [
+        "the inode of a folder",
+        "the block of a folder",
+        "the name of a folder",
+        "the inode of a file",
+    ];
+
+    fn leave_a_write_unfinished(rootfs: &Path, what: &str) {
+        let folder = "/etc/firecrab";
+        let command = match what {
+            "the inode of a folder" => format!("clri <{}>", inode(rootfs, folder)),
+            "the name of a folder" => format!("unlink {folder}"),
+            "the inode of a file" => format!("clri <{}>", inode(rootfs, "/etc/firecrab/rc.boot")),
+            _ => return clear_block(rootfs, folder, 0),
+        };
+        run_debugfs(rootfs, &command).unwrap();
+    }
+
+    fn clear_block(rootfs: &Path, folder: &str, index: usize) {
+        let block = block(rootfs, folder, index);
+        let mut disk = OpenOptions::new().write(true).open(rootfs).unwrap();
+        disk.seek(SeekFrom::Start(block * 1024)).unwrap();
+        disk.write_all(&[0; 1024]).unwrap();
+    }
+
+    /// A disk that started once, with files of a person, and then a start that
+    /// was cut off in its writes. Returns the run of the first start.
+    fn cut_off_start(rootfs: &Path, layout: Layout, what: &str) -> Uuid {
+        let (_, folders, links) = layout;
+        let mut all = folders.to_vec();
+        all.extend(["/root", "/root/.ssh"]);
+        imported_disk(rootfs, Some("busybox"), &all, links);
+        for path in ["/root/.ssh/known_hosts", "/etc/notes"] {
+            write_into_image(rootfs, path, b"a person's", GuestMode::Private).unwrap();
+        }
+        let first = start_after(rootfs, None);
+        check_at_a_start(rootfs, Some(first)).unwrap();
+        let rc_boot = "/etc/firecrab/rc.boot";
+        write_into_image(rootfs, rc_boot, b"boot", GuestMode::Public).unwrap();
+        leave_a_write_unfinished(rootfs, what);
+        first
+    }
+
+    #[test]
+    fn a_start_after_one_that_was_cut_off_repairs_the_disk() {
+        for layout in [SBIN_LAYOUTS[1], SBIN_LAYOUTS[2]] {
+            for what in UNFINISHED {
+                let case = format!("{}, {what}", layout.0);
+                let directory = tempdir().unwrap();
+                let rootfs = directory.path().join("rootfs.ext4");
+                let first = cut_off_start(&rootfs, layout, what);
+                assert!(rootfs.with_extension("writing").exists(), "{case}");
+
+                let verdict = check_at_a_start(&rootfs, Some(first));
+
+                assert_eq!(verdict.expect(&case), VmShutdownVerdict::Unclean, "{case}");
+                specialize_guest(&rootfs, Uuid::new_v4(), &BTreeMap::new()).expect(&case);
+                assert_file_system_is_whole(&rootfs, &case);
+                for path in ["/root/.ssh/known_hosts", "/etc/notes"] {
+                    assert_eq!(debugfs_cat(&rootfs, path), "a person's", "{case}: {path}");
+                }
+            }
+        }
+    }
+
+    /// The content of a mark that applies to a disk that no guest has used.
+    const NEVER_MOUNTED: &str = "0000000000\n";
+
+    /// A disk with the folder `/home/me`, whose names are lost while its two
+    /// files are still there. Returns the inodes of the files.
+    fn disk_with_a_damaged_folder_of_a_person(rootfs: &Path) -> [String; 2] {
+        let (_, folders, links) = SBIN_LAYOUTS[1];
+        let mut all = folders.to_vec();
+        all.extend(["/home", "/home/me"]);
+        imported_disk(rootfs, Some("busybox"), &all, links);
+        let files = ["/home/me/one", "/home/me/two"].map(|path| {
+            write_into_image(rootfs, path, b"a person's", GuestMode::Private).unwrap();
+            inode(rootfs, path)
+        });
+        clear_block(rootfs, "/home/me", 0);
+        files
+    }
+
+    #[test]
+    fn damage_that_is_older_than_the_mark_is_reported_as_unclean() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        let files = disk_with_a_damaged_folder_of_a_person(&rootfs);
+        // This start does not see the damage, and it ends before its last step.
+        assert_eq!(
+            check_at_a_start(&rootfs, None).unwrap(),
+            VmShutdownVerdict::Clean
+        );
+        assert!(rootfs.with_extension("writing").exists());
+
+        let verdict = check_at_a_start(&rootfs, None).unwrap();
+
+        for file in files {
+            let found = format!("/lost+found/#{file}");
+            assert_eq!(debugfs_cat(&rootfs, &found), "a person's", "{found}");
+        }
+        assert_eq!(verdict, VmShutdownVerdict::Unclean);
+        assert!(last_boot(&rootfs).ends_with(" unclean"));
+        assert_file_system_is_whole(&rootfs, "damage that is older than the mark");
+    }
+
+    /// `-f -p` repairs this one, by removing the name of the file.
+    #[test]
+    fn a_lost_file_that_is_older_than_the_mark_is_reported_as_unclean() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+        write_into_image(&rootfs, "/etc/notes", b"a person's", GuestMode::Private).unwrap();
+        run_debugfs(&rootfs, &format!("clri <{}>", inode(&rootfs, "/etc/notes"))).unwrap();
+        let mut verdicts = Vec::new();
+        for _ in 0..2 {
+            verdicts.push(check_at_a_start(&rootfs, None).unwrap());
+        }
+
+        assert_eq!(look_up(&rootfs, "/etc/notes").unwrap(), Entry::Missing);
+        assert_eq!(
+            verdicts,
+            [VmShutdownVerdict::Clean, VmShutdownVerdict::Unclean]
+        );
+        assert!(last_boot(&rootfs).ends_with(" unclean"));
+    }
+
+    /// Writes begin only after the whole mark is on the host's disk.
+    #[test]
+    fn a_mark_that_is_not_whole_starts_no_check_of_the_whole_disk() {
+        let unfinished = ["", &NEVER_MOUNTED[..4], NEVER_MOUNTED.trim_end(), "later\n"];
+        for (content, applies) in unfinished
+            .map(|content| (content, false))
+            .into_iter()
+            .chain([(NEVER_MOUNTED, true)])
+        {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            disk_with_a_damaged_folder_of_a_person(&rootfs);
+            fs::write(rootfs.with_extension("writing"), content).unwrap();
+
+            check_at_a_start(&rootfs, None).unwrap();
+
+            let found = if applies { 2 } else { 0 };
+            assert_eq!(names_in_lost_and_found(&rootfs), found, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_disk_without_the_mark_is_not_repaired_by_force() {
+        for layout in [SBIN_LAYOUTS[1], SBIN_LAYOUTS[2]] {
+            for what in UNFINISHED {
+                // The mark of the files went with the folder's name, and then
+                // Fedora's disk counts as one that an older version damaged.
+                if layout.0 == "Fedora" && what == "the name of a folder" {
+                    continue;
+                }
+                let case = format!("{}, {what}", layout.0);
+                let directory = tempdir().unwrap();
+                let rootfs = directory.path().join("rootfs.ext4");
+                let first = cut_off_start(&rootfs, layout, what);
+                let _ = fs::remove_file(rootfs.with_extension("writing"));
+
+                let result = check_at_a_start(&rootfs, Some(first));
+
+                if what.ends_with("of a folder") && what != "the name of a folder" {
+                    assert_matches!(result, Err(RootfsError::RecoveryFailed { .. }), "{case}");
+                } else {
+                    result.expect(&case);
+                }
+                assert_eq!(names_in_lost_and_found(&rootfs), 0, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_off_start_does_not_cost_a_person_the_folder_on_a_freed_inode() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for (grows, debugfs_opens_it) in [(false, true), (false, false), (true, true)] {
+            let case = format!("grows: {grows}, debugfs opens it: {debugfs_opens_it}");
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            let mut all = folders.to_vec();
+            all.push("/root");
+            imported_disk(&rootfs, None, &all, links);
+            write_into_image(&rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+            let freed = inode(&rootfs, AGENT);
+            damage_as_an_older_version_did(&rootfs);
+            run_debugfs(&rootfs, "mkdir /root/.ssh").unwrap();
+            assert_eq!(inode(&rootfs, "/root/.ssh"), freed, "{case}");
+            let hosts = "/root/.ssh/known_hosts";
+            write_into_image(&rootfs, hosts, b"a person's", GuestMode::Private).unwrap();
+            if !debugfs_opens_it {
+                break_a_bitmap_checksum(&rootfs);
+            }
+            if grows {
+                // Nothing else shows now that an older version ran.
+                mark_guest_files(&rootfs);
+                check_before_growing(&rootfs).expect(&case);
+            } else {
+                fs::write(rootfs.with_extension("writing"), NEVER_MOUNTED).unwrap();
+                check_at_a_start(&rootfs, None).expect(&case);
+            }
+
+            assert!(
+                stat(&rootfs, "/root/.ssh").contains("Type: directory"),
+                "{case}"
+            );
+            assert_eq!(debugfs_cat(&rootfs, hosts), "a person's", "{case}");
+            assert_file_system_is_whole(&rootfs, &case);
+        }
+    }
+
+    /// debugfs does not make a name that exists, so the second one is changed
+    /// into it on the disk. Both show `/root`.
+    fn put_the_agents_name_there_twice(rootfs: &Path) {
+        const OTHER: &str = "firecrab-guest-agenT";
+        for name in [AGENT, &format!("/usr/local/bin/{OTHER}")] {
+            run_debugfs(rootfs, &format!("ln /root {name}")).unwrap();
+        }
+        let start = usize::try_from(block(rootfs, "/usr/local/bin", 0) * 1024).unwrap();
+        let mut disk = fs::read(rootfs).unwrap();
+        let at = disk[start..start + 1024]
+            .windows(OTHER.len())
+            .position(|name| name == OTHER.as_bytes())
+            .expect("the block has the other name");
+        disk[start + at + OTHER.len() - 1] = b't';
+        fs::write(rootfs, disk).unwrap();
+    }
+
+    /// The first start ends between `-f -p`, which refuses the disk and marks it
+    /// as damaged, and `-f -y`: Firecrab's name is there twice, and `unlink`
+    /// removes only one.
+    #[test]
+    fn a_growing_start_that_ends_in_the_full_check_is_followed_by_one_that_works() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for next_start in [
+            |disk: &Path| check_at_a_start(disk, None),
+            check_before_growing,
+        ] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            let mut all = folders.to_vec();
+            all.extend(["/root", "/home", "/home/me"]);
+            imported_disk(&rootfs, None, &all, links);
+            mark_guest_files(&rootfs);
+            for path in ["/home/me/one", "/home/me/two"] {
+                write_into_image(&rootfs, path, b"a person's", GuestMode::Private).unwrap();
+            }
+            clear_block(&rootfs, "/home/me", 0);
+            put_the_agents_name_there_twice(&rootfs);
+
+            assert_matches!(
+                check_before_growing(&rootfs),
+                Err(RootfsError::RecoveryFailed { detail, .. })
+                    if detail.contains("could not remove the name")
+            );
+            assert_eq!(names_in_lost_and_found(&rootfs), 0);
+
+            assert_eq!(next_start(&rootfs).unwrap(), VmShutdownVerdict::Unclean);
+            assert_eq!(names_in_lost_and_found(&rootfs), 2);
+            assert!(last_boot(&rootfs).ends_with(" unclean"));
+            assert_file_system_is_whole(&rootfs, "after the second start");
+        }
+    }
+
+    #[test]
+    fn a_damaged_folder_of_firecrabs_names_does_not_end_a_start() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for case in ["it grows", "it grows later", "the start before was cut off"] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            imported_disk(&rootfs, Some("busybox"), folders, links);
+            mark_guest_files(&rootfs);
+            write_into_image(&rootfs, AGENT, b"agent\n", GuestMode::Executable).unwrap();
+            clear_block(&rootfs, "/usr/local/bin", 0);
+            if case == "it grows later" {
+                for _ in 0..2 {
+                    let verdict = check_at_a_start(&rootfs, None).unwrap();
+                    assert_eq!(verdict, VmShutdownVerdict::Clean);
+                    finish_writes(&rootfs).unwrap();
+                }
+            }
+
+            let verdict = if case == "the start before was cut off" {
+                fs::write(rootfs.with_extension("writing"), NEVER_MOUNTED).unwrap();
+                check_at_a_start(&rootfs, None)
+            } else {
+                check_before_growing(&rootfs)
+            };
+
+            assert_eq!(verdict.expect(case), VmShutdownVerdict::Unclean, "{case}");
+            assert_file_system_is_whole(&rootfs, case);
+            start(&rootfs);
+            assert!(stat(&rootfs, AGENT).contains("Type: regular"), "{case}");
+            assert_file_system_is_whole(&rootfs, case);
+        }
+    }
+
+    /// The agent's name is in the first block of its folder, and the second one
+    /// is damaged, so the other names cannot be looked up.
+    #[test]
+    fn a_name_that_shows_a_folder_goes_although_another_cannot_be_looked_up() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for grows in [false, true] {
+            let case = format!("grows: {grows}");
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            let mut all = folders.to_vec();
+            all.push("/root");
+            imported_disk(&rootfs, None, &all, links);
+            mark_guest_files(&rootfs);
+            run_debugfs(&rootfs, "mkdir /root/.ssh").unwrap();
+            let hosts = "/root/.ssh/known_hosts";
+            write_into_image(&rootfs, hosts, b"a person's", GuestMode::Private).unwrap();
+            run_debugfs(&rootfs, &format!("ln /root/.ssh {AGENT}")).unwrap();
+            let programs: Vec<_> = (0..60)
+                .map(|number| format!("symlink /usr/local/bin/a-program-{number} busybox"))
+                .collect();
+            run_debugfs_commands(&rootfs, &["-w"], &programs).unwrap();
+            clear_block(&rootfs, "/usr/local/bin", 1);
+            assert_eq!(look_up(&rootfs, AGENT).ok(), Some(Entry::Folder), "{case}");
+            look_up(&rootfs, NETWORK_READY_SCRIPT_PATH).unwrap_err();
+
+            let verdict = if grows {
+                check_before_growing(&rootfs)
+            } else {
+                fs::write(rootfs.with_extension("writing"), NEVER_MOUNTED).unwrap();
+                check_at_a_start(&rootfs, None)
+            };
+
+            assert_eq!(verdict.expect(&case), VmShutdownVerdict::Unclean, "{case}");
+            assert_eq!(look_up(&rootfs, AGENT).unwrap(), Entry::Missing, "{case}");
+            assert_eq!(debugfs_cat(&rootfs, hosts), "a person's", "{case}");
+            assert_file_system_is_whole(&rootfs, &case);
+        }
+    }
+
+    #[test]
+    fn a_folder_that_was_never_written_is_told_from_a_path_that_the_guest_made() {
+        for made_by_the_guest in [false, true] {
+            let case = format!("made by the guest: {made_by_the_guest}");
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            real_rootfs_with_guest_dirs(&rootfs);
+            let (path, expected) = if made_by_the_guest {
+                let path = "/etc/firecrab";
+                write_into_image(&rootfs, path, b"a file", GuestMode::Public).unwrap();
+                (path, VmShutdownVerdict::Clean)
+            } else {
+                run_debugfs(&rootfs, "mkdir /etc/firecrab").unwrap();
+                let folder = inode(&rootfs, "/etc/firecrab");
+                run_debugfs(&rootfs, &format!("clri <{folder}>")).unwrap();
+                ("/etc", VmShutdownVerdict::Unclean)
+            };
+
+            assert_eq!(check_at_a_start(&rootfs, None).expect(&case), expected);
+
+            assert!(stat(&rootfs, path).contains("Type: "), "{case}");
+            assert_file_system_is_whole(&rootfs, &case);
+        }
+    }
+
+    #[test]
+    fn every_start_leaves_the_file_system_whole() {
+        let imported = SBIN_LAYOUTS.map(Some);
+        for disk in imported.into_iter().chain([None]) {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            let name = match disk {
+                Some((name, folders, links)) => {
+                    imported_disk(&rootfs, Some("busybox"), folders, links);
+                    name
+                }
+                None => {
+                    catalog_disk(&rootfs);
+                    "a catalog template"
+                }
+            };
+
+            for count in 1..=3 {
+                start(&rootfs);
+                assert_file_system_is_whole(&rootfs, &format!("{name}, start {count}"));
+            }
+        }
+    }
+
+    fn inode(rootfs: &Path, guest_path: &str) -> String {
+        stat(rootfs, guest_path)
+            .split_ascii_whitespace()
+            .nth(1)
+            .unwrap_or_else(|| panic!("{guest_path} is missing"))
+            .to_owned()
+    }
+
+    /// What an older version did at each start: it freed the agent's inode and
+    /// left the name, because `/usr/local/sbin` is a link.
+    fn damage_as_an_older_version_did(rootfs: &Path) {
+        write_into_image(rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+        run_debugfs(rootfs, "rm /usr/local/sbin/firecrab-guest-agent").unwrap();
+    }
+
+    /// The state that the kernel leaves once it has read a damaged entry.
+    fn record_a_file_system_error(rootfs: &Path) {
+        run_debugfs(rootfs, "set_super_value state 2").unwrap();
+    }
+
+    #[test]
+    fn a_file_that_got_the_inode_of_the_agent_survives_the_next_start() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for kernel_saw_it in [false, true] {
+            let case = format!("the kernel saw it: {kernel_saw_it}");
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            imported_disk(&rootfs, None, folders, links);
+            let freed = {
+                write_into_image(&rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+                inode(&rootfs, AGENT)
+            };
+            damage_as_an_older_version_did(&rootfs);
+            let content = directory.path().join("content");
+            fs::write(&content, "a person's work").unwrap();
+            run_debugfs(&rootfs, &format!("write {} /etc/notes", content.display())).unwrap();
+            assert_eq!(inode(&rootfs, "/etc/notes"), freed, "{case}");
+            if kernel_saw_it {
+                record_a_file_system_error(&rootfs);
+            }
+
+            start(&rootfs);
+
+            assert_eq!(
+                debugfs_cat(&rootfs, "/etc/notes"),
+                "a person's work",
+                "{case}"
+            );
+            assert!(stat(&rootfs, "/etc/notes").contains("Links: 1 "), "{case}");
+            assert_ne!(inode(&rootfs, AGENT), freed, "{case}");
+            assert!(debugfs_cat(&rootfs, AGENT).contains("FIRECRAB_USAGE"));
+            assert_file_system_is_whole(&rootfs, &case);
+        }
+    }
+
+    /// `e2fsck` keeps the name that it reads first, and that depends on which of
+    /// the two parent folders is older.
+    #[test]
+    fn a_name_that_points_to_a_folder_is_cleared() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for root_is_older in [true, false] {
+            for kernel_saw_it in [false, true] {
+                let case =
+                    format!("/root is older: {root_is_older}, the kernel saw it: {kernel_saw_it}");
+                let directory = tempdir().unwrap();
+                let rootfs = directory.path().join("rootfs.ext4");
+                let mut all = folders.to_vec();
+                all.insert(if root_is_older { 0 } else { all.len() }, "/root");
+                imported_disk(&rootfs, None, &all, links);
+                write_into_image(&rootfs, AGENT, b"old agent\n", GuestMode::Executable).unwrap();
+                let freed = inode(&rootfs, AGENT);
+                damage_as_an_older_version_did(&rootfs);
+                run_debugfs(&rootfs, "mkdir /root/.ssh").unwrap();
+                assert_eq!(inode(&rootfs, "/root/.ssh"), freed, "{case}");
+                write_into_image(
+                    &rootfs,
+                    "/root/.ssh/known_hosts",
+                    b"a person's hosts",
+                    GuestMode::Private,
+                )
+                .unwrap();
+                if kernel_saw_it {
+                    record_a_file_system_error(&rootfs);
+                }
+
+                start(&rootfs);
+
+                assert_eq!(inode(&rootfs, "/root/.ssh"), freed, "{case}");
+                assert_eq!(
+                    debugfs_cat(&rootfs, "/root/.ssh/known_hosts"),
+                    "a person's hosts",
+                    "{case}"
+                );
+                assert!(stat(&rootfs, AGENT).contains("Type: regular"), "{case}");
+                assert_file_system_is_whole(&rootfs, &case);
+            }
+        }
+    }
+
+    #[test]
+    fn the_repair_runs_only_after_an_older_version() {
+        let fedora = SBIN_LAYOUTS[2];
+        let ubuntu = SBIN_LAYOUTS[1];
+        let known = Uuid::new_v4();
+        let unknown = Uuid::new_v4();
+        for (layout, marked, list, last_run, expected) in [
+            (fedora, false, false, None, true),
+            (fedora, true, false, None, false),
+            (fedora, true, false, Some(unknown), false),
+            (fedora, true, true, Some(known), false),
+            (fedora, true, true, None, false),
+            (fedora, true, true, Some(unknown), true),
+            (ubuntu, false, false, None, false),
+            (ubuntu, true, true, Some(unknown), false),
+        ] {
+            let (name, folders, links) = layout;
+            let case = format!("{name}, mark: {marked}, list: {list}, {last_run:?}");
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            imported_disk(&rootfs, Some("busybox"), folders, links);
+            if marked {
+                mark_guest_files(&rootfs);
+            }
+            if list {
+                ensure_guest_dir(&rootfs, "/var/lib/firecrab").unwrap();
+                let line = format!("{known} clean\n");
+                let path = crate::boot_record::BOOTS_PATH;
+                write_into_image(&rootfs, path, line.as_bytes(), GuestMode::Public).unwrap();
+            }
+            // A full check sets this time, and `e2fsck -p` of a clean disk does not.
+            run_debugfs(&rootfs, "set_super_value lastcheck 20000101120000").unwrap();
+            let last_checked = || {
+                let stats = run_debugfs(&rootfs, "show_super_stats -h").unwrap();
+                String::from_utf8_lossy(&stats.stdout)
+                    .lines()
+                    .find(|line| line.starts_with("Last checked:"))
+                    .expect("debugfs prints the last check")
+                    .to_owned()
+            };
+            let before = last_checked();
+
+            check_at_a_start(&rootfs, last_run).unwrap();
+
+            assert_eq!(last_checked() != before, expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_repair_after_an_older_version_is_unclean_when_a_check_corrected_something() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        for (damage, expected) in [
+            ("none", VmShutdownVerdict::Clean),
+            ("of the older version", VmShutdownVerdict::Unclean),
+            ("that `-p` repairs", VmShutdownVerdict::Unclean),
+        ] {
+            let directory = tempdir().unwrap();
+            let rootfs = directory.path().join("rootfs.ext4");
+            imported_disk(&rootfs, None, folders, links);
+            match damage {
+                "none" => {}
+                "of the older version" => damage_as_an_older_version_did(&rootfs),
+                _ => {
+                    for value in ["max_mnt_count 1", "mnt_count 5", "free_inodes_count 7"] {
+                        run_debugfs(&rootfs, &format!("set_super_value {value}")).unwrap();
+                    }
+                }
+            }
+
+            let verdict = check_at_a_start(&rootfs, None).unwrap();
+
+            assert_eq!(verdict, expected, "damage: {damage}");
+            assert_file_system_is_whole(&rootfs, damage);
+        }
+    }
+
+    #[test]
+    fn a_disk_that_cannot_be_repaired_is_not_written() {
+        let (_, folders, links) = SBIN_LAYOUTS[2];
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        imported_disk(&rootfs, None, folders, links);
+        // Cut off: smaller than its file system says.
+        OpenOptions::new()
+            .write(true)
+            .open(&rootfs)
+            .unwrap()
+            .set_len(5 << 20)
+            .unwrap();
+        let before = fs::read(&rootfs).unwrap();
+
+        let result = check_at_a_start(&rootfs, None);
+
+        assert_matches!(result, Err(RootfsError::RecoveryFailed { .. }));
+        // `e2fsck` itself marks the superblock, which ends at byte 2048.
+        let after = fs::read(&rootfs).unwrap();
+        assert!(after[2048..] == before[2048..]);
+    }
+
     #[test]
     fn specialize_guest_upgrades_old_oci_dhcp_hooks_and_preserves_native_init() {
         for init in ["busybox", "systemd", "openrc"] {
@@ -3121,6 +4701,55 @@ mod tests {
             &rootfs,
             crate::oci::fastfetch::GUEST_PATH
         ));
+    }
+
+    /// Runs the welcome profile in a bash login with `args`, the last one
+    /// being the command. A stand-in for fastfetch prints `WELCOME`.
+    fn login(args: &[&str], sandbox: Option<&str>) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempdir().unwrap();
+        let fastfetch = directory.path().join("fastfetch");
+        fs::write(&fastfetch, "#!/bin/sh\necho WELCOME\n").unwrap();
+        fs::set_permissions(&fastfetch, fs::Permissions::from_mode(0o755)).unwrap();
+        let profile = directory.path().join("firecrab-welcome.sh");
+        fs::write(
+            &profile,
+            FIRECRAB_WELCOME_PROFILE.replace("/usr/bin/fastfetch", fastfetch.to_str().unwrap()),
+        )
+        .unwrap();
+        let (command, options) = args.split_last().unwrap();
+        let mut bash = Command::new("bash");
+        bash.args(["--noprofile", "--norc"])
+            .args(options)
+            .arg(format!(". '{}'; {command}", profile.display()))
+            .stdin(std::process::Stdio::null());
+        match sandbox {
+            Some(name) => bash.env("FIRECRAB_SANDBOX", name),
+            None => bash.env_remove("FIRECRAB_SANDBOX"),
+        };
+        let output = bash.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn the_welcome_appears_only_in_an_interactive_login_that_is_not_firecrab_shell() {
+        assert_eq!(login(&["-lc", "printf x"], None), "x");
+        assert!(login(&["-lic", "true"], None).contains("WELCOME"));
+        assert!(!login(&["-lic", "true"], Some("ubuntu")).contains("WELCOME"));
+    }
+
+    #[test]
+    fn a_start_marks_which_guest_files_the_disk_has() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        real_rootfs_with_guest_dirs(&rootfs);
+
+        mark_guest_files(&rootfs);
+
+        assert_eq!(debugfs_cat(&rootfs, "/etc/firecrab/guest-files"), "1\n");
+        let stat = stat(&rootfs, "/etc/firecrab/guest-files");
+        assert!(stat.contains("Mode:  0644"), "{stat}");
     }
 
     #[test]

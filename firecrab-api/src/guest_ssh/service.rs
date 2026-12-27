@@ -39,7 +39,8 @@ $BB chmod 700 /root/.ssh
 $BB chmod 600 /root/.ssh/authorized_keys 2>/dev/null
 # For the shared key, sshd checks every folder above it too.
 $BB chown 0:0 /etc/firecrab /etc/firecrab/ssh /etc/firecrab/ssh/authorized_keys 2>/dev/null
-$BB chmod go-w /etc/firecrab /etc/firecrab/ssh /etc/firecrab/ssh/authorized_keys 2>/dev/null
+$BB chmod 755 /etc/firecrab /etc/firecrab/ssh 2>/dev/null
+$BB chmod 644 /etc/firecrab/ssh/authorized_keys 2>/dev/null
 /usr/bin/ssh-keygen -A >/dev/null 2>&1
 # Keep authentication records out of the interactive serial console.
 previous_umask=$(umask)
@@ -285,10 +286,14 @@ mod tests {
     fn the_shared_key_and_its_folders_belong_to_root_before_sshd_starts() {
         let script = sshd_service_script();
         let start = script.find("exec /usr/sbin/sshd").unwrap();
-        for repair in ["chown 0:0", "chmod go-w"] {
-            let line = format!(
-                "$BB {repair} /etc/firecrab /etc/firecrab/ssh {GUEST_SHARED_AUTHORIZED_KEYS} 2>/dev/null\n"
-            );
+        for line in [
+            format!(
+                "$BB chown 0:0 /etc/firecrab /etc/firecrab/ssh {GUEST_SHARED_AUTHORIZED_KEYS} 2>/dev/null\n"
+            ),
+            // The user who logs in has to open both folders and read the key.
+            "$BB chmod 755 /etc/firecrab /etc/firecrab/ssh 2>/dev/null\n".to_owned(),
+            format!("$BB chmod 644 {GUEST_SHARED_AUTHORIZED_KEYS} 2>/dev/null\n"),
+        ] {
             assert!(script.find(&line).is_some_and(|at| at < start), "{script}");
         }
     }

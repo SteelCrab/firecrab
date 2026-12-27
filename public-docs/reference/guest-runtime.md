@@ -11,6 +11,15 @@ The decision is recorded in `/etc/firecrab/init-system`.
 Older imported templates retain their previous behavior until re-imported.
 See [OCI activation](oci-import.md#guest-activation) for detection rules.
 
+Before a start writes to the disk, the host checks it with `e2fsck -p`, which makes only safe repairs.
+If the disk cannot be read after that, the host runs `e2fsck -f -p`.
+A start that did not finish its writes leaves a mark next to the disk.
+The next start then runs `e2fsck -f -p`, and `e2fsck -f -y` if that refuses the disk.
+A used disk gets the same two checks before it becomes larger.
+Older versions damaged disks with a linked `/usr/local/sbin`, as in Fedora.
+Such a disk gets `e2fsck -f -y` at its first start with this version, also in a new sandbox.
+It gets this check again after a start with an older version.
+
 | Guest path | Purpose |
 | --- | --- |
 | `/etc/firecrab/busybox` | Static utilities; PID 1 only for the fallback init path |
@@ -22,13 +31,21 @@ See [OCI activation](oci-import.md#guest-activation) for detection rules.
 | `/etc/firecrab/base-packages.ok` | Successful first-boot package-install marker |
 | `/etc/firecrab/shutdown`, `/etc/firecrab/rc.shutdown` | Orderly stop, started by the host over SSH |
 | `/etc/firecrab/offline-ok` | Present when this start may continue without DNS |
+| `/etc/firecrab/guest-files` | Version of the guest files that each start rewrites |
 | `/var/lib/firecrab/boots` | One line per start, with the verdict on the shutdown before it |
 | `/usr/local/sbin/firecrab-guest-agent` | CPU and memory sampling |
 | `/usr/local/sbin/firecrab-console-resize` | Host-only vsock requests to update ttyS0 dimensions |
 
 Native init owns mounts and service supervision.
 BusyBox uses `/etc/inittab` to run boot setup once and respawn the console.
-Both paths publish one network result on the console:
+
+In a BusyBox guest, a package can bring its own `/sbin/init`.
+`systemd-sysv` does this, and many desktop packages need it.
+Each start puts Firecrab's init back.
+So systemd does not run in such a VM.
+To use systemd, import an image that has it.
+
+Both init paths publish one network result on the console:
 
 | Marker | Meaning |
 | --- | --- |
@@ -60,6 +77,32 @@ cat /etc/firecrab/init-system
 `/sbin/init` alone does not prove which executable is running.
 
 `/dev/shm` is a shared memory filesystem that every user can write to, also in images whose init does not mount one.
+
+`rc.boot` writes the VM's address and name to `/etc/hosts` on each boot, on one line that ends with `# firecrab`.
+It keeps the other lines. When the new file does not fit on the disk, the old file stays as it was.
+The console welcome (fastfetch) appears only in an interactive login, and not when `FIRECRAB_SANDBOX` is set.
+
+`/etc/firecrab/guest-files` holds `1` after a start by an API that knows these files.
+Disks from the image catalog get this mark too, but they do not run `rc.boot`, so a start adds no line to their `/etc/hosts`.
+The mark does not prove that every guest file of that start was written:
+a start continues with only a warning when some of them do not fit on the disk.
+
+## `firecrab shell` account
+
+[`firecrab shell`](../guides/shell.md) prepares one account in a Debian or Ubuntu guest, as `root` over SSH.
+A guest without `/etc/firecrab/guest-files` must be restarted first.
+
+| Path | Purpose |
+| --- | --- |
+| `/var/lib/firecrab/shell-account` | Account name and the version of the finished preparation |
+| `/etc/sudoers.d/firecrab-shell` | `sudo` without a password for that account |
+| `~/.firecrab-job-*` | Process group of a command without a terminal, so that signals reach it |
+
+It installs `bash`, `sudo`, `git` and `less` when they are missing.
+It sets the set-user-ID bit of `sudo`, which an image import removes.
+It also adds the VM's name to `/etc/hosts` when the name is not there.
+In the prompt of the new account, the sandbox name replaces the host name.
+The host name of the VM does not change.
 
 ## Orderly stop
 

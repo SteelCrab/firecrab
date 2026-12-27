@@ -221,7 +221,7 @@ pub fn start_with_runtime(layout: &Layout, settings: &Runtime) -> Result<Status,
 }
 
 /// `launchctl bootstrap` of a missing plist reports only "Input/output error".
-fn require_installed(paths: &DaemonPaths) -> Result<(), Error> {
+pub fn require_installed(paths: &DaemonPaths) -> Result<(), Error> {
     match [&paths.plist, &paths.wrapper]
         .into_iter()
         .find(|path| !path.is_file())
@@ -244,14 +244,7 @@ pub fn status(layout: &Layout) -> Result<Status, Error> {
         .map_err(|source| io_error("query launchd service", &paths.plist, source))?
         .status
         .success();
-    let detail = if paths.ready.is_file() {
-        Some(
-            fs::read_to_string(&paths.ready)
-                .map_err(|source| io_error("read daemon marker", &paths.ready, source))?,
-        )
-    } else {
-        None
-    };
+    let detail = read_ready_marker(&paths.ready)?;
     let ready = detail.is_some();
     let api_reachable = api_reachable(layout, &paths);
     Ok(Status {
@@ -260,6 +253,15 @@ pub fn status(layout: &Layout) -> Result<Status, Error> {
         api_reachable,
         detail,
     })
+}
+
+/// One read: the wrapper removes the marker at any time.
+fn read_ready_marker(path: &Path) -> Result<Option<String>, Error> {
+    match fs::read_to_string(path) {
+        Ok(marker) => Ok(Some(marker)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(io_error("read daemon marker", path, source)),
+    }
 }
 
 pub fn paths(layout: &Layout) -> Result<DaemonPaths, Error> {
@@ -416,6 +418,32 @@ fn stop_if_loaded(layout: &Layout) -> Result<(), Error> {
     Ok(())
 }
 
+/// The Swift helper holds an exclusive `flock` on `runtime/vm.lock` for the
+/// whole life of the VM, and OS repair and disk growth hold it too. A pid in
+/// `runtime/vm-process` can be stale after a crash. `F_GETLK` reports a
+/// conflicting lock without taking it, so a VM that starts now cannot fail.
+pub fn vm_running(layout: &Layout) -> Result<bool, Error> {
+    use nix::fcntl::{FcntlArg, fcntl};
+    use nix::libc;
+
+    let path = layout.managed_home.join("runtime/vm.lock");
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(io_error("open VM lock", &path, source)),
+    };
+    let mut query = libc::flock {
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+        l_type: libc::F_WRLCK,
+        l_whence: libc::SEEK_SET as libc::c_short,
+    };
+    fcntl(&file, FcntlArg::F_GETLK(&mut query))
+        .map_err(|errno| io_error("query VM lock", &path, errno.into()))?;
+    Ok(query.l_type != libc::F_UNLCK)
+}
+
 fn registered_wrapper_matches(output: &[u8], wrapper: &Path) -> bool {
     let text = String::from_utf8_lossy(output);
     let Some(arguments) = text.split_once("arguments = {\n").map(|(_, rest)| rest) else {
@@ -508,6 +536,7 @@ fn api_reachable(layout: &Layout, paths: &DaemonPaths) -> bool {
     };
     let url = format!("http://127.0.0.1:{port}/api/host");
     reqwest::blocking::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(2))
         .build()
         .and_then(|client| client.get(url).send())
@@ -886,6 +915,63 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> Error {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    fn vm_lock_layout(root: &Path) -> Layout {
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        Layout {
+            install_dir: root.join("bin"),
+            managed_home: root.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_held_vm_lock_means_the_vm_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = vm_lock_layout(root.path());
+        let lock = fs::File::create(root.path().join("runtime/vm.lock")).unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+        assert!(vm_running(&layout).unwrap());
+    }
+
+    #[test]
+    fn a_free_vm_lock_means_no_vm_and_stays_free() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = vm_lock_layout(root.path());
+        let lock = fs::File::create(root.path().join("runtime/vm.lock")).unwrap();
+        assert!(!vm_running(&layout).unwrap());
+        fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+    }
+
+    #[test]
+    fn a_missing_ready_marker_means_not_ready() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("daemon-ready");
+        assert_eq!(read_ready_marker(&marker).unwrap(), None);
+        fs::write(&marker, "ip=192.0.2.7\n").unwrap();
+        assert_eq!(
+            read_ready_marker(&marker).unwrap().as_deref(),
+            Some("ip=192.0.2.7\n")
+        );
+    }
+
+    #[test]
+    fn a_missing_vm_lock_means_no_vm() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!vm_running(&vm_lock_layout(root.path())).unwrap());
+    }
+
+    #[test]
+    fn a_stale_vm_pid_of_a_live_process_does_not_mean_a_vm() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = vm_lock_layout(root.path());
+        fs::write(
+            root.path().join("runtime/vm-process"),
+            format!("vm_pid={}\n", std::process::id()),
+        )
+        .unwrap();
+        fs::File::create(root.path().join("runtime/vm.lock")).unwrap();
+        assert!(!vm_running(&layout).unwrap());
+    }
 
     #[test]
     fn loaded_service_must_use_the_requested_home_wrapper() {

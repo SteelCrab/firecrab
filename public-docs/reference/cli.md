@@ -69,6 +69,11 @@ See [mutual TLS setup](../guides/mtls.md) for issuance, server configuration,
 client examples, and certificate renewal. Linux `firecrab doctor` checks the
 configured leaf and CA and fails when either expires within 30 days.
 
+## Linux shell on macOS
+
+`firecrab shell` works only with the service of this Mac, not with a selected remote host.
+It returns the exit code of the command; see [Linux shell on macOS](../guides/shell.md).
+
 ## Resource commands
 
 `firecrab stack validate --file stack.yaml [--json]` checks a declarative YAML stack offline.
@@ -124,6 +129,7 @@ Defaults are one vCPU, 512 MiB RAM, and 2 GiB disk; override with `--cpu`, `--ra
 Use `--egress internet|isolated` and `--storage-root ID` for policy and disk placement.
 Use repeated `--volume NAME_OR_UUID:/guest/path` options for independent data disks.
 Manage them with `firecrab volume list|create|inspect|attach|detach|delete`.
+`vm pause` keeps guest RAM, `vm stop` discards it; see [pause and resume](../guides/operations.md#pause-and-resume-a-microvm).
 See [Persistent volumes](../guides/volumes.md) for the full workflow.
 See [Run and inspect](../guides/oci.md#run-and-inspect) for `vm run`, `--publish`, `--env`, `vm logs`, and `image delete`.
 
@@ -261,13 +267,6 @@ On macOS and Windows, the same `update --check` and `update --apply` flags targe
 - [API](api.md)
 - [Operations](../guides/operations.md)
 - [Build from source](../../CONTRIBUTING.md#run-from-source)
-
-### Pause and resume
-
-`vm pause` keeps guest RAM and execution state in the same Firecracker process.
-`vm resume` continues it without a guest reboot. RAM remains allocated while paused.
-Stop discards that execution state. Host/VMM shutdown also loses it.
-Use [pause/resume operations](../guides/operations.md#pause-and-resume-a-microvm) for limits and recovery.
 
 ## Warm pools
 

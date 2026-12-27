@@ -69,6 +69,13 @@ pub(crate) fn default_api_base() -> Result<String, crate::hosts::Error> {
     Ok(DEFAULT_API_BASE.to_owned())
 }
 
+/// The API runs on this host.
+pub(crate) fn is_loopback(base: &str) -> bool {
+    reqwest::Url::parse(base)
+        .ok()
+        .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+}
+
 /// Thin blocking HTTP client for firecrab-api, used by `status`/other
 /// subcommands that need live host data.
 pub struct ApiClient {
@@ -89,6 +96,10 @@ impl ApiClient {
         let mut builder = reqwest::blocking::Client::builder()
             .timeout(DEFAULT_REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none());
+        // A proxy of the user cannot reach this host's own loopback API.
+        if is_loopback(&base) {
+            builder = builder.no_proxy();
+        }
         if base.starts_with("https://") {
             let config =
                 crate::tls::client_config().map_err(|e| ApiError::Unreachable(e.to_string()))?;
@@ -394,10 +405,7 @@ impl ApiClient {
 
     fn mutation_timeout(&self) -> Duration {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if reqwest::Url::parse(self.base_url())
-            .ok()
-            .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
-        {
+        if is_loopback(self.base_url()) {
             // Includes a cold microManager boot before the request is forwarded.
             return Duration::from_secs(360);
         }

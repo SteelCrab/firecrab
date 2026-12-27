@@ -21,6 +21,7 @@ API·CLI·브라우저 검사 결과를 따로 기록한다.
 - [이미지·커널·OCI·레지스트리](#이미지커널oci레지스트리)
 - [Pipe Registry](#pipe-registry)
 - [MicroVM 및 SSH](#microvm-및-ssh)
+- [firecrab shell](#firecrab-shell)
 - [VM 수명](#vm-수명)
 - [nginx 통합 시나리오](#nginx-통합-시나리오)
 - [CLI](#cli)
@@ -236,6 +237,26 @@ SSH는 실제 인증을 확인한다. macOS는 관리 VM 프록시를 사용한�
   다음 부팅 로그에 B의 DHCP 주소가 나오고 SSH 호스트 키 검증이 통과해야 한다.
   실행 중 거부, 같은 ID와 ID 생략, 보안그룹 충돌, 임대 부족과 저장 실패 시 복원을 확인한다.
   실제 부팅 검사는 `npm run test:dhcp --prefix firecrab-e2e`로 실행한다.
+
+## firecrab shell
+
+안내: [Linux shell on macOS](../guides/shell.md).
+`scripts/ci-qa-shell.py VM_ID [IPV4] [--account NAME]`는 버려도 되는 VM에서 SH1–SH7을 실행한다.
+체크아웃의 게스트 스크립트를 SSH로 실행한다. macOS는 관리 VM 프록시를 쓴다.
+macOS에서는 `FIRECRAB_QA_MANAGER_HOST`와 `FIRECRAB_QA_MANAGER_KEY`를 설정한다.
+두 값이 없으면 스크립트는 경고를 출력하고 어떤 항목도 실행하지 않은 채 0으로 끝난다.
+`FIRECRAB_QA_REQUIRE_LIVE_GUEST=1`을 설정하면 값이 없을 때 오류가 난다.
+SH2와 SH3이 만든 계정은 VM에 남는다.
+`--account`를 주면 그 계정으로 SH4–SH7만 실행한다.
+
+- [ ] **SH1 — 확인:** apt 게스트는 `missing`, 다른 게스트는 `unsupported`를 답하고 뒤의 항목은 실행하지 않는다. 아무것도 바뀌지 않는다. `rc.boot`가 있는 게스트는 `/etc/hosts`에 VM 이름이 있다.
+- [ ] **SH2 — 동시에 두 번 만들기:** 두 실행이 같은 계정을 답한다. `/etc/passwd` 줄과 sudoers 규칙은 하나다.
+- [ ] **SH3 — 다른 계정:** 이미 있는 이름이면 `dev`를 만든다. 홈이 없는 계정은 다시 만든다.
+- [ ] **SH4 — sudo:** `sudo -n`이 3초 안에 root로 실행되고, VM이 자기 이름을 찾는다.
+- [ ] **SH5 — 명령:** 인자, 출력, 종료 코드 0, 3, 7, 127, 139가 그대로 전달된다.
+- [ ] **SH6 — 신호:** 터미널 없이 `INT`를 보내면 프로그램이 130으로 끝나고 작업 파일이 남지 않는다.
+- [ ] **SH7 — 터미널 닫기:** 그 터미널의 프로그램이 게스트에 남지 않는다.
+- [ ] **SH8 — macOS 전 과정:** `scripts/ci-qa-macos-e2e.sh sandbox`가 통과한다.
 
 ## VM 수명
 

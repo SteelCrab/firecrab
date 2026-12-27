@@ -909,6 +909,111 @@ fn sshd_starts_after_the_address_and_before_the_name_check() {
     assert!(at("FIRECRAB_NETWORK_OFFLINE") < boot.find("systemd-tmpfiles").unwrap());
 }
 
+/// Runs `hosts-file.sh` on `hosts` the way `rc.boot` does. `prelude` can
+/// replace a command with a shell function.
+fn run_hosts_file_on(hosts: &Path, prelude: &str) {
+    let script = provision::HOSTS_FILE.replace("/etc/hosts", hosts.to_str().unwrap());
+    let output = std::process::Command::new("sh")
+        .args([
+            "-c",
+            &format!("BB=\nipv4=172.30.0.5\nhostname() {{ echo fc-abc; }}\n{prelude}\n{script}"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+}
+
+fn run_hosts_file(before: &str) -> String {
+    let directory = tempdir().unwrap();
+    let hosts = directory.path().join("hosts");
+    std::fs::write(&hosts, before).unwrap();
+    run_hosts_file_on(&hosts, "");
+    assert!(!directory.path().join("hosts.firecrab").exists());
+    std::fs::read_to_string(&hosts).unwrap()
+}
+
+#[test]
+fn the_hosts_file_names_the_vm_and_keeps_the_users_lines() {
+    for (before, after) in [
+        (
+            "",
+            "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n172.30.0.5\tfc-abc # firecrab\n",
+        ),
+        (
+            "127.0.0.1 localhost\n10.0.0.9 db.local\n172.30.0.9\tfc-old # firecrab\n",
+            "127.0.0.1 localhost\n10.0.0.9 db.local\n172.30.0.5\tfc-abc # firecrab\n",
+        ),
+    ] {
+        assert_eq!(run_hosts_file(before), after, "{before:?}");
+    }
+}
+
+#[test]
+fn a_missing_hosts_file_is_created() {
+    let directory = tempdir().unwrap();
+    let hosts = directory.path().join("hosts");
+
+    run_hosts_file_on(&hosts, "");
+
+    assert_eq!(
+        std::fs::read_to_string(&hosts).unwrap(),
+        "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n172.30.0.5\tfc-abc # firecrab\n"
+    );
+}
+
+#[test]
+fn an_up_to_date_hosts_file_is_not_written_again() {
+    let directory = tempdir().unwrap();
+    let hosts = directory.path().join("hosts");
+    std::fs::write(&hosts, "").unwrap();
+    run_hosts_file_on(&hosts, "");
+    let first = std::fs::metadata(&hosts).unwrap().ino();
+    let written = std::fs::read_to_string(&hosts).unwrap();
+
+    run_hosts_file_on(&hosts, "");
+
+    assert_eq!(std::fs::metadata(&hosts).unwrap().ino(), first);
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), written);
+    assert!(!directory.path().join("hosts.firecrab").exists());
+}
+
+/// A full disk cuts the new file short. Without its managed line it would
+/// still differ from the old file, and replacing the old file would drop it.
+#[test]
+fn a_hosts_file_that_did_not_fit_is_left_alone() {
+    let directory = tempdir().unwrap();
+    let hosts = directory.path().join("hosts");
+    let before = "127.0.0.1 localhost\n10.0.0.9 db.local\n172.30.0.9\tfc-old # firecrab\n";
+    std::fs::write(&hosts, before).unwrap();
+
+    run_hosts_file_on(
+        &hosts,
+        "printf() { case \"$*\" in *'# firecrab'*) return 1 ;; esac; command printf \"$@\"; }",
+    );
+
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), before);
+    assert!(!directory.path().join("hosts.firecrab").exists());
+}
+
+/// The first `sudo` over SSH must not wait for DNS to give up on the name.
+#[test]
+fn the_boot_script_names_the_vm_before_sshd_starts() {
+    for fallback in [true, false] {
+        let script = provision::boot_script_for(fallback);
+        let hosts = script.find("/etc/hosts.firecrab").expect("names the VM");
+        let no_address = script
+            .rfind("no-ipv4-address\" >/dev/console\n  exit 0\nfi\n")
+            .unwrap();
+        assert!(
+            no_address < hosts && hosts < script.find("prestarted_sshd_pid=\"\"").unwrap(),
+            "{script}"
+        );
+    }
+}
+
 #[test]
 fn interrupted_runtime_setup_does_not_block_package_repair() {
     check_image_services_start(true, true);
@@ -2866,7 +2971,8 @@ fn runtime_preparation_recreates_image_directories_after_each_tmpfs_reset() {
     std::fs::write(
         root.join("usr/lib/tmpfiles.d/database.conf"),
         format!(
-            "d /run/mysqld 0750 {} {} -\nd /var/lib/untouched 0755 {} {} -\n",
+            "d /run/mysqld 0750 {} {} -\nd /var/lib/untouched 0755 {} {} -\n\
+             f+! /run/nologin 0644 - - - booting\n",
             owner.uid(),
             owner.gid(),
             owner.uid(),
@@ -2897,6 +3003,7 @@ fn runtime_preparation_recreates_image_directories_after_each_tmpfs_reset() {
         assert!(root.join("run/mysqld").is_dir());
         assert_eq!(guest_mode(&root, "/run/mysqld"), 0o750);
         assert!(!root.join("var/lib/untouched").exists());
+        assert!(!root.join("run/nologin").exists());
         assert!(!root.join("run/mysqld/stale.pid").exists());
         std::fs::write(root.join("run/mysqld/stale.pid"), b"old pid").unwrap();
         std::fs::remove_dir_all(root.join("run")).unwrap();

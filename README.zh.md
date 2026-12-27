@@ -122,6 +122,12 @@ firecrab service doctor
 firecrab service install
 ```
 
+`firecrab shell` 需要 v0.4.4 之后的版本。它会在沙盒（供您自己工作使用的 MicroVM）中打开 Linux shell（参见 [Linux shell on macOS](public-docs/guides/shell.md)）：
+
+```sh
+firecrab shell
+```
+
 单独安装 CLI 不会创建管理 VM。microManager 使用 `Virtualization.framework`、独立的持久数据磁盘和常驻 launchd 服务。详见 [macOS 指南](public-docs/getting-started/macos.md)。
 
 ### Windows

@@ -3,12 +3,13 @@ mod dev;
 mod filesystem;
 mod forward;
 pub(super) mod lifecycle;
+pub(crate) mod local;
 mod processes;
 mod provision;
 mod provision_log;
 mod repair;
 pub(super) mod resource;
-mod ssh;
+pub(super) mod ssh;
 
 use std::ffi::OsString;
 use std::fs;
@@ -76,6 +77,18 @@ pub enum Error {
     PrivateDev { detail: String, logs: PathBuf },
     #[error("the management VM is not running; run `firecrab service start` first")]
     ShellNotRunning,
+    #[error(
+        "the management VM runs, but its API did not answer within {0} seconds; run `firecrab service debug --logs`"
+    )]
+    ApiSilent(u64),
+    #[error(
+        "the management VM did not become ready (launchd loaded={loaded}, VM ready={ready}, API reachable={api})"
+    )]
+    NotReady {
+        loaded: bool,
+        ready: bool,
+        api: bool,
+    },
     #[error("the management SSH key is missing from {0}; run `firecrab service reinstall`")]
     ShellCredentials(PathBuf),
     #[error("could not run ssh: {0}")]
@@ -154,6 +167,7 @@ impl Error {
                     ..
                 },
             )
+            | Self::NotReady { .. }
             | Self::Dev(
                 dev::Error::GuestNotReady
                 | dev::Error::GuestSshUnavailable { .. }
@@ -360,18 +374,24 @@ fn run_start() -> Result<i32, Error> {
         report!("[PASS] microManager: running (automatic wake enabled)");
         return Ok(0);
     }
-    let paths = daemon::paths(&layout)?;
+    let status = start_service(&layout)?;
+    print_daemon_status(&status, &layout);
+    Ok(i32::from(!status.success()))
+}
+
+/// Boots the management VM through launchd. `daemon::start` stops a running
+/// VM first, so call it only when the VM is off.
+fn start_service(layout: &lifecycle::Layout) -> Result<daemon::Status, Error> {
+    let paths = daemon::paths(layout)?;
     if paths.plist.is_file() && paths.wrapper.is_file() {
         provision::require_guest_provisioned(&layout.managed_home)?;
         daemon::install(
-            &layout,
+            layout,
             &layout.helper_path(),
             &layout.managed_home.join("runtime/manager_ed25519"),
         )?;
     }
-    let status = daemon::start(&layout)?;
-    print_daemon_status(&status, &layout);
-    Ok(i32::from(!status.success()))
+    Ok(daemon::start(layout)?)
 }
 
 fn run_repair() -> Result<i32, Error> {
@@ -667,14 +687,12 @@ fn host_capability(layout: &lifecycle::Layout) -> debug::Capability {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn agent_ssh_arguments(home: &Path) -> Result<Vec<OsString>, super::resource::Error> {
+pub(super) fn management_ssh_arguments(
+    home: &Path,
+    session: ssh::Session,
+) -> Result<Vec<OsString>, super::resource::Error> {
     let settings = ssh::load(home).map_err(|e| super::resource::Error::Invalid(e.to_string()))?;
-    Ok(ssh::arguments(
-        &home.join("runtime"),
-        &settings,
-        ssh::Session::Command,
-    ))
+    Ok(ssh::arguments(&home.join("runtime"), &settings, session))
 }
 
 /// A root shell in the management VM over its key-only SSH, or one command

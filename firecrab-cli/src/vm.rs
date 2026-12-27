@@ -545,6 +545,12 @@ fn format_vm_human(vm: &VmResponse) -> String {
     out
 }
 
+/// Also shown by `firecrab shell`.
+pub(crate) const UNCLEAN_SHUTDOWN: &str =
+    "the previous shutdown was not clean; check recently written files";
+pub(crate) const NO_INTERNET: &str =
+    "no internet: the VM could not resolve DNS names when it started";
+
 /// What a person should know about the VM's last stop and latest start.
 fn vm_warnings(vm: &VmResponse) -> Vec<&'static str> {
     let mut warnings = Vec::new();
@@ -552,15 +558,15 @@ fn vm_warnings(vm: &VmResponse) -> Vec<&'static str> {
         warnings.push("the last stop was forced; files written just before it may be lost");
     }
     if vm.previous_shutdown == Some(VmShutdownVerdict::Unclean) {
-        warnings.push("the previous shutdown was not clean; check recently written files");
+        warnings.push(UNCLEAN_SHUTDOWN);
     }
     if vm.network_warning == Some(VmNetworkWarning::DnsUnreachable) {
-        warnings.push("no internet: the VM could not resolve DNS names when it started");
+        warnings.push(NO_INTERNET);
     }
     warnings
 }
 
-fn state_name(state: VmState) -> &'static str {
+pub(crate) fn state_name(state: VmState) -> &'static str {
     match state {
         VmState::Created => "created",
         VmState::Starting => "starting",

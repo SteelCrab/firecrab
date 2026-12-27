@@ -12,6 +12,8 @@ Linux runs the services directly; macOS and Windows use managed Debian.
 2. Open the [dashboard](guides/dashboard.md) at `http://127.0.0.1:5523/`.
 3. Create a network, install an image, then create and start a VM.
 
+On a Mac with microManager installed, `firecrab shell` does step 3 for you and opens a [Linux shell](guides/shell.md).
+
 | Platform | Setup |
 | --- | --- |
 | Linux host or remote CLI | [Installation](getting-started/installation.md) |
@@ -22,6 +24,7 @@ Linux runs the services directly; macOS and Windows use managed Debian.
 
 | Task | Guide |
 | --- | --- |
+| Open a Linux shell in a sandbox on a Mac | [Linux shell on macOS](guides/shell.md) |
 | Create VMs, use the console, and connect with SSH | [Dashboard](guides/dashboard.md) |
 | Configure and manage an app | [MicroService](guides/microservices.md) |
 | Register hosts and place VMs through one controller | [Multi-host placement](guides/multihost.md) |

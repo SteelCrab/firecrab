@@ -48,6 +48,7 @@ pub fn local_api_base(home: &Path) -> Result<Option<String>, Error> {
 }
 fn client() -> Result<reqwest::blocking::Client, Error> {
     reqwest::blocking::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(360))
         .build()
         .map_err(|e| Error::Native(e.to_string()))
@@ -152,6 +153,7 @@ pub fn start(home: &Path) -> Result<(), Error> {
 }
 pub fn require_idle(api_port: u16) -> Result<(), Error> {
     let client = reqwest::blocking::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
         .map_err(|e| Error::Native(e.to_string()))?;
@@ -201,6 +203,7 @@ pub fn uninstall(home: &Path) -> Result<(), Error> {
 }
 pub fn print_status(home: &Path) -> Result<i32, Error> {
     let response = reqwest::blocking::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(3))
         .build()
         .map_err(|e| Error::Native(e.to_string()))?

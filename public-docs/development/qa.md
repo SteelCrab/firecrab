@@ -29,11 +29,13 @@ The Firecrab API host is native Linux or managed Debian on macOS/Windows.
 | `scripts/ci-qa-api.sh` | G4–G5, H1–H3, N1–N5, S1–S3, L1–L3, I1/I8/I9, P1–P6, V14, C3/C5, X1–X4/X6 |
 | `scripts/ci-qa-nginx.sh` | NGX1–NGX9, including real SSH, env, shell, and forwarded HTTP |
 | `scripts/ci-qa-ssh.sh` | V8a–V8f; called by nginx and guest boot |
-| `scripts/ci-qa-guest.sh` | I5/I6, V1/V2/V6–V9/V11–V13/V15, N6, C1/C2/C2b/C4, X5 |
+| `scripts/ci-qa-guest.sh` | I5/I6, V1/V2/V6–V9/V11–V13/V15, SH1–SH7, N6, C1/C2/C2b/C4, X5 |
+| `scripts/ci-qa-shell.py VM_ID [IPV4] [--account NAME]` | SH1–SH7, the guest scripts of `firecrab shell`; called by guest boot and orderly stops |
 | `scripts/ci-qa-lifetime.sh` | R1–R7, including R4b–R4e, plus X7 |
 | `scripts/ci-qa-shutdown.sh` | R8–R11 for each `OCI_REFERENCE=INIT`; R10 and R11 on the first image only |
-| `scripts/ci-qa-macos-e2e.sh` | Native Mac gate, shell, repair, browser, API, nginx, guest, and lifetime |
+| `scripts/ci-qa-macos-e2e.sh` | Native Mac gate, shell, repair, browser, API, nginx, guest, lifetime, and sandbox |
 | `scripts/ci-qa-windows-e2e.ps1` | Native Windows gate/shell, WSL API/nginx/guest/lifetime/browser, plus Windows HTTP |
+| `scripts/ci-qa-macos-e2e.sh sandbox` | End-to-end `firecrab shell` with a real sandbox on a Mac |
 | `scripts/ci-qa-macos-e2e.sh repair` | G7/G7a runtime recovery and preservation; [detailed checks](macos-repair.md) |
 | `firecrab-e2e` | B1–B19; full or explicit import/form mode |
 | `firecrab-e2e` `test:dashboard` | Mocked dashboard/API/console checks |

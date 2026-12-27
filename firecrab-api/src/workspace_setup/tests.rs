@@ -17,6 +17,13 @@ async fn create_without_worker(
     state: &AppState,
     input: CreateWorkspaceRequest,
 ) -> Result<WorkspaceSetup, AppError> {
+    submit(state, input, false).await.map(|(_, job)| job)
+}
+async fn submit(
+    state: &AppState,
+    input: CreateWorkspaceRequest,
+    unique_name: bool,
+) -> Result<(StatusCode, WorkspaceSetup), AppError> {
     // Admission and persistence run normally, but no host image/network actions run in this fixture.
     state
         .workspace_setups
@@ -27,10 +34,31 @@ async fn create_without_worker(
     create(
         State(state.clone()),
         Extension(RequestId(Uuid::new_v4())),
+        Query(CreateOptions { unique_name }),
         ValidatedJson(input),
     )
     .await
-    .map(|(_, Json(job))| job)
+    .map(|(status, Json(job))| (status, job))
+}
+fn request(name: &str) -> CreateWorkspaceRequest {
+    CreateWorkspaceRequest {
+        name: name.into(),
+        ..input()
+    }
+}
+/// The status and code of a refused request.
+fn refusal(result: Result<(StatusCode, WorkspaceSetup), AppError>) -> (StatusCode, &'static str) {
+    let error = result.unwrap_err();
+    let code = error.code();
+    (
+        axum::response::IntoResponse::into_response(error).status(),
+        code,
+    )
+}
+async fn set_state(state: &AppState, id: Uuid, status: Status) {
+    let mut saved = read(state, id).await.unwrap();
+    saved.progress.state = status;
+    save(state, &saved).await.unwrap();
 }
 
 fn stored_network(
@@ -554,4 +582,79 @@ async fn foreign_architecture_oci_import_fails_before_creating_a_network_or_vm()
     assert!(state.store.list_micro_networks().unwrap().is_empty());
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn a_unique_name_is_refused_while_a_vm_or_a_preparation_has_it() {
+    let (_temp, state) = fixture().await;
+    let taken = (StatusCode::CONFLICT, "workspace_name_taken");
+    let vm = vms::test_support::record("dev", Uuid::new_v4());
+    state.vms.lock().unwrap().insert(vm.id, vm);
+    assert_eq!(refusal(submit(&state, request("dev"), true).await), taken);
+
+    let preparing = request("busy");
+    create_without_worker(&state, preparing.clone())
+        .await
+        .unwrap();
+    assert_eq!(refusal(submit(&state, request("busy"), true).await), taken);
+    set_state(&state, preparing.id, Status::Running).await;
+    assert_eq!(refusal(submit(&state, request("busy"), true).await), taken);
+
+    let failed = request("old");
+    create_without_worker(&state, failed.clone()).await.unwrap();
+    set_state(&state, failed.id, Status::Failed).await;
+    let (status, _) = submit(&state, request("old"), true).await.unwrap();
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let (status, job) = submit(&state, request("dev"), false).await.unwrap();
+    assert_eq!((status, job.name.as_str()), (StatusCode::ACCEPTED, "dev"));
+}
+
+#[tokio::test]
+async fn retrying_the_same_request_is_not_a_name_conflict() {
+    let (_temp, state) = fixture().await;
+    let input = request("dev");
+    let (first_status, first) = submit(&state, input.clone(), true).await.unwrap();
+    let (second_status, second) = submit(&state, input, true).await.unwrap();
+    assert_eq!(first_status, StatusCode::ACCEPTED);
+    assert_eq!(second_status, StatusCode::ACCEPTED);
+    assert_eq!(first.vm_id, second.vm_id);
+}
+
+#[tokio::test]
+async fn two_requests_at_once_make_one_sandbox() {
+    let (_temp, state) = fixture().await;
+    let (first, second) = tokio::join!(
+        submit(&state, request("dev"), true),
+        submit(&state, request("dev"), true),
+    );
+    let (made, refused) = if first.is_ok() {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(made.unwrap().0, StatusCode::ACCEPTED);
+    assert_eq!(
+        refusal(refused),
+        (StatusCode::CONFLICT, "workspace_name_taken")
+    );
+    assert_eq!(state.store.workspace_setups().unwrap().len(), 1);
+}
+
+#[test]
+fn a_name_must_start_with_a_letter_or_number() {
+    assert!(validate(&request("-x")).contains_key("name"));
+    assert!(validate(&request("")).is_empty());
+}
+
+#[test]
+fn the_option_is_read_from_the_query() {
+    let options = |uri: &str| {
+        Query::<CreateOptions>::try_from_uri(&uri.parse().unwrap())
+            .unwrap()
+            .0
+            .unique_name
+    };
+    assert!(options("/api/workspace-setups?uniqueName=true"));
+    assert!(!options("/api/workspace-setups"));
 }

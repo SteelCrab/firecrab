@@ -122,6 +122,12 @@ firecrab service doctor
 firecrab service install
 ```
 
+`firecrab shell` memerlukan rilis setelah v0.4.4. Perintah ini membuka shell Linux di sandbox, yaitu MicroVM untuk pekerjaan Anda sendiri (lihat [Linux shell on macOS](public-docs/guides/shell.md)):
+
+```sh
+firecrab shell
+```
+
 Penginstal CLI saja tidak memasang VM terkelola. microManager menggunakan `Virtualization.framework`, disk data persisten terpisah, dan layanan launchd yang menetap. Lihat [panduan macOS](public-docs/getting-started/macos.md).
 
 ### Windows

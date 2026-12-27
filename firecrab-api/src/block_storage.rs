@@ -284,9 +284,7 @@ fn ensure_mount_directory(rootfs: &Path, path: &str) -> Result<(), RootfsError> 
     for component in path.split('/').filter(|part| !part.is_empty()) {
         current.push('/');
         current.push_str(component);
-        if !rootfs::guest_path_exists(rootfs, &current) {
-            rootfs::run_debugfs(rootfs, &format!("mkdir {current}"))?;
-        }
+        rootfs::ensure_guest_dir(rootfs, &current)?;
         let output = rootfs::run_debugfs(rootfs, &format!("stat {current}"))?;
         if !String::from_utf8_lossy(&output.stdout).contains("Type: directory") {
             return Err(guest_error(
@@ -338,7 +336,7 @@ pub(crate) fn install_guest(
         fstab_contents(previous, if oci { &[] } else { volumes }).as_bytes(),
         rootfs::GuestMode::Public,
     )?;
-    let _ = rootfs::run_debugfs(rootfs, "mkdir /etc/firecrab");
+    let _ = rootfs::ensure_guest_dir(rootfs, "/etc/firecrab");
     rootfs::write_into_image(
         rootfs,
         MANIFEST,

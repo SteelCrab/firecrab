@@ -9,17 +9,23 @@
 //! stay as they are until a guest runs again. Until then a marker file on the
 //! host, `<generation>.unrecorded`, says that the shutdown was unclean. It
 //! holds the time of the disk's last mount, and only a later mount ends it.
+//!
+//! A second marker of the same kind, `<generation>.writing`, stands while a
+//! start writes to the disk, and during the check of the whole disk before it
+//! grows. A start that is cut off leaves it, and the next one then checks the
+//! whole disk. Only a whole marker of this kind counts: the writes and that
+//! check begin after it is on the host's disk.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use firecrab_api_types::VmShutdownVerdict;
 use uuid::Uuid;
 
 use crate::rootfs::{
-    GuestMode, OldFile, RootfsError, ensure_guest_dir, read_guest_file,
-    recover_before_specialization, remove_from_image, write_into_image,
+    Entry, GuestMode, Lookup, OldFile, RootfsError, check_whole_disk, ensure_guest_dir,
+    read_guest_file, recover_before_start, remove_from_image, write_into_image,
 };
 
 /// One line per start, oldest first: `<boot UUID> <clean|unclean>`.
@@ -35,6 +41,8 @@ pub(crate) enum DiskHistory {
     Existing {
         /// Boot UUID of the VM's latest run, if it had one.
         last_run: Option<Uuid>,
+        /// Whether this start makes the disk larger, after the record.
+        grows: bool,
     },
 }
 
@@ -49,13 +57,26 @@ pub(crate) fn record_boot(
     history: DiskHistory,
 ) -> Result<VmShutdownVerdict, RootfsError> {
     let marker = rootfs.with_extension("unrecorded");
+    // Read before e2fsck changes the disk.
+    let superblock = read_superblock(rootfs)?;
+    let cut_off = matches!(
+        read_marker(&writing_marker(rootfs)),
+        Marker::Dated(marked) if superblock.mounted_at <= marked
+    );
     let (clean, earlier) = match history {
         DiskHistory::Fresh => {
-            recover_before_specialization(rootfs)?;
+            // No run came before this one.
+            recover_before_start(rootfs, cut_off, |_| Ok(false))?;
             (true, String::new())
         }
-        DiskHistory::Existing { last_run } => recover_existing(rootfs, &marker, last_run)?,
+        DiskHistory::Existing { last_run, grows } => {
+            recover_existing(rootfs, &marker, &superblock, cut_off, last_run, grows)?
+        }
     };
+
+    // The writes of this start begin here, and [`finish_writes`] ends them. A
+    // mark that an earlier start left stays until then.
+    mark_writing(rootfs)?;
 
     let word = if clean { "clean" } else { "unclean" };
     let earlier: Vec<_> = earlier.lines().collect();
@@ -95,6 +116,29 @@ pub(crate) fn record_boot(
     })
 }
 
+/// The last step of a start's writes to `rootfs`: they reach the host's disk,
+/// and then the next start need not check all of it.
+pub(crate) fn finish_writes(rootfs: &Path) -> Result<(), RootfsError> {
+    File::open(rootfs)
+        .and_then(|disk| disk.sync_all())
+        .map_err(|source| evidence_error(rootfs, source))?;
+    remove_marker(&writing_marker(rootfs));
+    Ok(())
+}
+
+fn writing_marker(rootfs: &Path) -> PathBuf {
+    rootfs.with_extension("writing")
+}
+
+/// Makes the next start check the whole disk, unless a guest mounts it before
+/// or this start gets to [`finish_writes`].
+fn mark_writing(rootfs: &Path) -> Result<(), RootfsError> {
+    let writing = writing_marker(rootfs);
+    let mounted_at = read_superblock(rootfs)?.mounted_at;
+    write_marker(&writing, &marker_content(mounted_at))
+        .map_err(|source| evidence_error(&writing, source))
+}
+
 /// Makes the next start record `unclean` unless this one gets to its own record.
 /// For a new disk that takes the place of a lost one: the copy would look like
 /// a used disk that was closed properly. The directory of `rootfs` must exist.
@@ -109,12 +153,26 @@ pub(crate) fn expect_record(rootfs: &Path) -> Result<(), RootfsError> {
 fn recover_existing(
     rootfs: &Path,
     marker: &Path,
+    superblock: &Superblock,
+    cut_off: bool,
     last_run: Option<Uuid>,
+    grows: bool,
 ) -> Result<(bool, String), RootfsError> {
-    let superblock = read_superblock(rootfs)?;
-    let marked = marker_applies(marker, superblock.mounted_at);
+    let marked = match read_marker(marker) {
+        Marker::Missing => false,
+        Marker::NotWhole => true,
+        Marker::Dated(marked) => superblock.mounted_at <= marked,
+    };
     write_marker(marker, "").map_err(|source| evidence_error(marker, source))?;
-    let repaired = recover_before_specialization(rootfs)?;
+    let mut repaired = recover_before_start(rootfs, cut_off, |look_up| {
+        ran_without_list(rootfs, look_up, last_run)
+    })?;
+    // The step that makes the disk larger repairs it by force, but only after
+    // the record. A disk that the recovery refuses never gets there.
+    if grows && !cut_off {
+        mark_writing(rootfs)?;
+        repaired |= check_whole_disk(rootfs)?;
+    }
     let unharmed = !marked && superblock.closed && !repaired;
 
     let list = match read_guest_file(rootfs, BOOTS_PATH) {
@@ -129,6 +187,31 @@ fn recover_existing(
     // A run the list does not know was started by an API that keeps no list.
     let known = last_run.is_none_or(|run| knows(&list, run));
     Ok((unharmed && known, list))
+}
+
+/// Whether an API that keeps no list started the disk after this one did. A
+/// list that is missing or cannot be read says nothing.
+///
+/// Also true after a list that could not be written was removed and the next
+/// start failed before its launch: the new list lacks the run. That costs one
+/// check of the whole disk.
+fn ran_without_list(
+    rootfs: &Path,
+    look_up: &Lookup,
+    last_run: Option<Uuid>,
+) -> Result<bool, RootfsError> {
+    let Some(run) = last_run else {
+        return Ok(false);
+    };
+    if look_up(BOOTS_PATH)? != Entry::Other {
+        return Ok(false);
+    }
+    Ok(match read_guest_file(rootfs, BOOTS_PATH) {
+        Ok(OldFile::Saved(file)) => {
+            String::from_utf8(file.content).is_ok_and(|list| !knows(&list, run))
+        }
+        _ => false,
+    })
 }
 
 fn knows(list: &str, run: Uuid) -> bool {
@@ -188,19 +271,26 @@ fn marker_content(mounted_at: u64) -> String {
     format!("{mounted_at:010x}\n")
 }
 
-/// Whether the marker still says that the shutdown was unclean. Only a whole
-/// marker and a later mount time prove that a guest has run since. An earlier
-/// time proves nothing: a forced e2fsck, as for a disk that grows, sets a time
-/// ahead of its clock back to the present.
-fn marker_applies(marker: &Path, mounted_at: u64) -> bool {
+enum Marker {
+    Missing,
+    /// Empty, damaged or unreadable.
+    NotWhole,
+    /// Holds the disk's last mount time. Only a later mount time proves that a
+    /// guest has run since. An earlier one proves nothing: a forced e2fsck, as
+    /// for a disk that grows, sets a time ahead of its clock back to the present.
+    Dated(u64),
+}
+
+fn read_marker(marker: &Path) -> Marker {
     let content = match fs::read_to_string(marker) {
         Ok(content) => content,
-        Err(error) => return error.kind() != io::ErrorKind::NotFound,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Marker::Missing,
+        Err(_) => return Marker::NotWhole,
     };
-    u64::from_str_radix(content.trim_end(), 16)
-        .ok()
-        .filter(|&marked| marker_content(marked) == content)
-        .is_none_or(|marked| mounted_at <= marked)
+    match u64::from_str_radix(content.trim_end(), 16) {
+        Ok(marked) if marker_content(marked) == content => Marker::Dated(marked),
+        _ => Marker::NotWhole,
+    }
 }
 
 /// Writes the marker and makes sure that it survives a power loss.
@@ -208,6 +298,10 @@ fn write_marker(marker: &Path, content: &str) -> io::Result<()> {
     let mut file = File::create(marker)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()?;
+    sync_folder(marker)
+}
+
+fn sync_folder(marker: &Path) -> io::Result<()> {
     match marker.parent() {
         Some(directory) => File::open(directory)?.sync_all(),
         None => Ok(()),
@@ -229,13 +323,21 @@ fn date_marker(marker: &Path, rootfs: &Path) {
     }
 }
 
-/// A marker that stays only makes the next start record `unclean`.
+/// A marker that stays, or that a power loss brings back, does not stop the
+/// start. `unrecorded` then makes the next start record `unclean`. `writing`
+/// makes it check the whole disk, unless a guest's mount has reached the disk.
 fn remove_marker(marker: &Path) {
-    if let Err(error) = fs::remove_file(marker)
+    if let Err(error) = delete_marker(marker)
         && error.kind() != io::ErrorKind::NotFound
     {
         tracing::warn!(path = %marker.display(), %error, "failed to remove the boot marker");
     }
+}
+
+/// Removes the marker and makes sure that a power loss does not bring it back.
+fn delete_marker(marker: &Path) -> io::Result<()> {
+    fs::remove_file(marker)?;
+    sync_folder(marker)
 }
 
 fn write_list(rootfs: &Path, list: &str) -> Result<(), RootfsError> {
@@ -255,6 +357,7 @@ fn evidence_error(path: &Path, source: io::Error) -> RootfsError {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -262,13 +365,17 @@ mod tests {
     use tempfile::{TempDir, tempdir};
 
     use super::*;
+    use crate::rootfs::recover_before_specialization;
     use crate::rootfs::test_support::{
         debugfs_cat, fill_the_whole_disk, make_ext4, real_rootfs_with_guest_dirs, stat,
     };
     use crate::rootfs::{guest_path_exists, run_debugfs};
 
     fn existing(last_run: Option<Uuid>) -> DiskHistory {
-        DiskHistory::Existing { last_run }
+        DiskHistory::Existing {
+            last_run,
+            grows: false,
+        }
     }
 
     fn disk() -> (TempDir, PathBuf) {
@@ -280,6 +387,66 @@ mod tests {
 
     fn debugfs(rootfs: &Path, command: &str) {
         run_debugfs(rootfs, command).unwrap();
+    }
+
+    #[test]
+    fn the_mark_of_unfinished_writes_stays_until_the_last_step() {
+        let (_directory, rootfs) = disk();
+        let writing = rootfs.with_extension("writing");
+
+        record_boot(&rootfs, Uuid::new_v4(), DiskHistory::Fresh).unwrap();
+        assert!(writing.exists());
+
+        finish_writes(&rootfs).unwrap();
+        assert!(!writing.exists());
+    }
+
+    /// A folder that cannot be opened is the one way to make the sync fail
+    /// without a fake. Root can open it all the same.
+    #[test]
+    fn a_mark_is_gone_for_good_only_when_its_folder_is_synced() {
+        let (directory, rootfs) = disk();
+        let writing = rootfs.with_extension("writing");
+        let folder_mode = |mode| {
+            fs::set_permissions(directory.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for mode in [0o700, 0o300] {
+            fs::write(&writing, "").unwrap();
+            folder_mode(mode);
+            let opens = File::open(directory.path()).is_ok();
+            let deleted = delete_marker(&writing);
+            fs::write(&writing, "").unwrap();
+            let finished = finish_writes(&rootfs);
+            folder_mode(0o700);
+
+            assert_eq!(deleted.is_ok(), opens, "{mode:o}");
+            // Only a warning.
+            finished.unwrap();
+            assert!(!writing.exists(), "{mode:o}");
+        }
+    }
+
+    #[test]
+    fn the_mark_of_unfinished_writes_ends_when_a_guest_has_run() {
+        for guest_ran in [false, true] {
+            let (_directory, rootfs) = disk();
+            debugfs(&rootfs, "mkdir /etc/firecrab");
+            write_into_image(&rootfs, "/etc/firecrab/rc.boot", b"boot", GuestMode::Public).unwrap();
+            record_boot(&rootfs, Uuid::new_v4(), existing(None)).unwrap();
+            // `-f -p` refuses this folder, and only `-y` repairs it.
+            let stat = stat(&rootfs, "/etc/firecrab");
+            let mut words = stat.split_whitespace();
+            let folder = words.find(|word| *word == "Inode:").and(words.next());
+            let folder = folder.expect("debugfs prints the inode");
+            debugfs(&rootfs, &format!("clri <{folder}>"));
+            if guest_ran {
+                run_guest(&rootfs, 1_700_000_000);
+            }
+
+            let result = record_boot(&rootfs, Uuid::new_v4(), existing(None));
+
+            assert_eq!(result.is_err(), guest_ran, "{result:?}");
+        }
     }
 
     /// The marks a guest leaves behind when it was cut off.

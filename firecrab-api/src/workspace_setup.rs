@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use firecrab_api_types::{
     CreateMicroNetworkRequest, CreateVmRequest, CreateWorkspaceRequest, EgressPolicy,
@@ -95,6 +95,31 @@ async fn queue_capacity(state: &AppState, request: RequestId) -> Result<(), AppE
         return Err(conflict(
             "workspace_queue_full",
             "Wait for a workspace to finish preparing before creating another",
+            request,
+        ));
+    }
+    Ok(())
+}
+/// Refuses `name` while a VM has it or a workspace is being prepared with it.
+async fn name_free(state: &AppState, name: &str, request: RequestId) -> Result<(), AppError> {
+    let vm_has_it = state
+        .vms
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .any(|vm| vm.name == name);
+    let store = state.store.clone();
+    let jobs = tokio::task::spawn_blocking(move || store.workspace_setups())
+        .await
+        .map_err(|_| failed(request))?
+        .map_err(|_| failed(request))?;
+    let preparing = jobs.iter().any(|job| {
+        job.progress.name == name && matches!(job.progress.state, Status::Queued | Status::Running)
+    });
+    if vm_has_it || preparing {
+        return Err(conflict(
+            "workspace_name_taken",
+            "A VM or a workspace being prepared already has this name",
             request,
         ));
     }
@@ -247,15 +272,12 @@ fn validate(request: &CreateWorkspaceRequest) -> BTreeMap<String, String> {
     if request.id.is_nil() {
         fields.insert("id".into(), "must not be nil".into());
     }
-    if request.name.len() > 64
-        || !request
-            .name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-    {
+    // An empty name is chosen later.
+    if !request.name.is_empty() && !vms::valid_vm_name(&request.name) {
         fields.insert(
             "name".into(),
-            "use up to 64 letters, numbers, '.', '_' or '-'".into(),
+            "use up to 64 letters, numbers, '.', '_' or '-', starting with a letter or number"
+                .into(),
         );
     }
     if !(1..=32).contains(&request.cpu) {
@@ -273,10 +295,21 @@ fn validate(request: &CreateWorkspaceRequest) -> BTreeMap<String, String> {
     fields
 }
 
+/// Query options of `POST /api/workspace-setups`. They stay out of the body
+/// because the body is saved, and an older API cannot read a saved record with
+/// a field it does not know.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CreateOptions {
+    /// Refuse a name that a VM or a preparing workspace already has.
+    pub unique_name: bool,
+}
+
 /// Identical POST retries inspect the same reservation; only explicit failed-job retries resume it.
 pub async fn create(
     State(state): State<AppState>,
     Extension(request): Extension<RequestId>,
+    Query(options): Query<CreateOptions>,
     ValidatedJson(input): ValidatedJson<CreateWorkspaceRequest>,
 ) -> Result<(StatusCode, Json<WorkspaceSetup>), AppError> {
     let fields = validate(&input);
@@ -306,12 +339,15 @@ pub async fn create(
         }
         previous
     } else {
-        queue_capacity(&state, request).await?;
         let name = if input.name.is_empty() {
             format!("workspace-{}", &input.id.simple().to_string()[..8])
         } else {
             input.name.clone()
         };
+        if options.unique_name {
+            name_free(&state, &name, request).await?;
+        }
+        queue_capacity(&state, request).await?;
         let job = SavedSetup {
             reserved_network: Uuid::new_v4(),
             image_reference: None,

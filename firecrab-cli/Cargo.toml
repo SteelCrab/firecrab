@@ -40,6 +40,9 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.31", features = ["user"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.31", features = ["fs"] }
+
 [dev-dependencies]
 socket2 = "0.6"
 tower = { version = "0.5.3", features = ["util"] }

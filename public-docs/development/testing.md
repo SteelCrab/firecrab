@@ -19,6 +19,7 @@ API, CLI, and browser checks are separate evidence.
 - [Images, kernels, OCI, and registry](#images-kernels-oci-and-registry)
 - [Pipe Registry](#pipe-registry)
 - [MicroVM and SSH](#microvm-and-ssh)
+- [firecrab shell](#firecrab-shell)
 - [VM lifetime](#vm-lifetime)
 - [nginx combined scenario](#nginx-combined-scenario)
 - [CLI](#cli)
@@ -231,6 +232,26 @@ SSH requires real authentication, including the management-VM proxy on macOS.
   Confirm the VM and lease move together, A loses its member, and the next boot logs B's DHCP address and passes the SSH host-key check.
   Verify running rejection, unchanged/omitted IDs, incompatible security groups, and rollback on lease exhaustion or storage failure.
   The real boot case runs in `firecrab-e2e/tests/oci-dhcp-boot.spec.ts` with `npm run test:dhcp --prefix firecrab-e2e`.
+
+## firecrab shell
+
+Guide: [Linux shell on macOS](../guides/shell.md).
+`scripts/ci-qa-shell.py VM_ID [IPV4] [--account NAME]` runs SH1–SH7 on a disposable VM.
+It runs the guest scripts of the checkout over SSH; on macOS, use the management VM proxy.
+On macOS, set `FIRECRAB_QA_MANAGER_HOST` and `FIRECRAB_QA_MANAGER_KEY`.
+Without them the script prints a warning, runs no case and exits 0.
+Set `FIRECRAB_QA_REQUIRE_LIVE_GUEST=1` to make the missing variables an error.
+SH2 and SH3 leave accounts in the VM.
+With `--account`, only SH4–SH7 run, as that account.
+
+- [ ] **SH1 — Check:** an apt guest answers `missing`; other guests answer `unsupported`, and the later cases do not run. Nothing changes. A guest with `rc.boot` has its name in `/etc/hosts`.
+- [ ] **SH2 — Two creates:** two runs at the same time give the same account, with one `/etc/passwd` line and one sudoers rule.
+- [ ] **SH3 — Other accounts:** a name in use gives `dev`; an account without a home is made again.
+- [ ] **SH4 — sudo:** `sudo -n` runs as root within 3 seconds, and the VM resolves its own name.
+- [ ] **SH5 — Commands:** arguments, output and exit codes 0, 3, 7, 127 and 139 arrive unchanged.
+- [ ] **SH6 — Signal:** `INT` without a terminal ends the program with 130 and leaves no job file.
+- [ ] **SH7 — Closed terminal:** no program of the terminal stays in the guest.
+- [ ] **SH8 — macOS end to end:** `scripts/ci-qa-macos-e2e.sh sandbox` passes.
 
 ## VM lifetime
 

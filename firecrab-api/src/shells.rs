@@ -33,7 +33,7 @@ pub const MAX_SHELLS_PER_VM: usize = 8;
 
 /// Guest directory for pinned revision scripts.
 const SHELLS_DIR: &str = "/var/lib/firecrab/shells";
-const RUNNER_PATH: &str = "/usr/local/sbin/firecrab-run-shells.sh";
+pub(crate) const RUNNER_PATH: &str = "/usr/local/sbin/firecrab-run-shells.sh";
 const SYSTEMD_UNIT: &str = "/etc/systemd/system/firecrab-shells.service";
 const SYSTEMD_WANTS: &str = "/etc/systemd/system/multi-user.target.wants/firecrab-shells.service";
 const OPENRC_PATH: &str = "/etc/init.d/firecrab-shells";

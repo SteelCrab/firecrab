@@ -25,6 +25,7 @@ pub mod registries;
 pub mod schedules;
 pub mod secrets;
 pub mod security_groups;
+pub mod shell_access;
 pub mod shells;
 pub mod stack_applies;
 pub mod stack_sources;

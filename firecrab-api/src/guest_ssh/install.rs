@@ -44,12 +44,16 @@ pub fn install_on_guest(
             detail: format!("read host public key: {source}"),
         })?;
 
-    let _ = crate::rootfs::run_debugfs(rootfs, "mkdir /root");
-    let _ = crate::rootfs::run_debugfs(rootfs, "mkdir /root/.ssh");
-    let _ = crate::rootfs::run_debugfs(rootfs, "mkdir /etc/ssh");
-    let _ = crate::rootfs::run_debugfs(rootfs, "mkdir /etc/ssh/sshd_config.d");
-    let _ = crate::rootfs::run_debugfs(rootfs, "mkdir /etc/firecrab");
-    let _ = crate::rootfs::run_debugfs(rootfs, "mkdir /etc/firecrab/services.d");
+    for folder in [
+        "/root",
+        "/root/.ssh",
+        "/etc/ssh",
+        "/etc/ssh/sshd_config.d",
+        "/etc/firecrab",
+        "/etc/firecrab/services.d",
+    ] {
+        let _ = crate::rootfs::ensure_guest_dir(rootfs, folder);
+    }
 
     // debugfs writes the type bits along with the permission bits, so a
     // directory needs `04…`; `0100700` would leave sshd a regular file where
@@ -98,6 +102,9 @@ pub fn install_on_guest(
 
     // Last, so that it never takes the space the required files need.
     let shared = crate::rootfs::ensure_guest_dir(rootfs, "/etc/firecrab/ssh").and_then(|()| {
+        // A catalog disk never runs the service script that repairs these.
+        crate::rootfs::set_guest_file_mode(rootfs, "/etc/firecrab", "040755");
+        crate::rootfs::set_guest_file_mode(rootfs, "/etc/firecrab/ssh", "040755");
         crate::rootfs::write_into_image(
             rootfs,
             GUEST_SHARED_AUTHORIZED_KEYS,
@@ -266,6 +273,31 @@ mod tests {
             cat(&rootfs, GUEST_SHARED_AUTHORIZED_KEYS),
             cat(&rootfs, "/root/.ssh/authorized_keys")
         );
+    }
+
+    /// A catalog disk never runs the sshd service script that also repairs
+    /// these folders, and sshd opens the key as the user who logs in.
+    #[test]
+    fn a_folder_that_only_root_can_open_is_opened_for_the_shared_key() {
+        let directory = tempdir().unwrap();
+        let rootfs = directory.path().join("rootfs.ext4");
+        guest_image(&rootfs);
+        let paths = artifacts(directory.path());
+        crate::rootfs::run_debugfs(&rootfs, "mkdir /etc/firecrab/ssh").unwrap();
+        for folder in ["/etc/firecrab", "/etc/firecrab/ssh"] {
+            crate::rootfs::set_guest_file_mode(&rootfs, folder, "040700");
+            assert!(stat(&rootfs, folder).contains("Mode:  0700"), "{folder}");
+        }
+
+        install_on_guest(&rootfs, &paths).unwrap();
+
+        for folder in ["/etc/firecrab", "/etc/firecrab/ssh"] {
+            let stat = stat(&rootfs, folder);
+            assert!(
+                stat.contains("Type: directory") && stat.contains("Mode:  0755"),
+                "{folder}: {stat}"
+            );
+        }
     }
 
     /// The disk of an earlier version has no shared key, and once it is full

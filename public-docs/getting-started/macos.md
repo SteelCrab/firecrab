@@ -44,6 +44,16 @@ before launchd registration and the resident management VM are started.
 first install whose binaries already exist, rerun `~/.local/bin/firecrab service install`
 (or the CLI in the configured install directory). Verified downloads are reused.
 
+## Open a Linux shell
+
+```sh
+firecrab shell
+```
+
+It creates the sandbox `ubuntu` on the first run and opens a shell there.
+A sandbox is a MicroVM for your own work.
+See [Linux shell on macOS](../guides/shell.md).
+
 ## Service commands
 
 Update the managed guest from the Mac with `firecrab update --check` and
@@ -64,6 +74,9 @@ are installed separately with the CLI installer.
 | `firecrab service reinstall` | Clear installation state and reprovision from TOML; retain data |
 | `firecrab service uninstall` | Remove the service and binaries; retain managed data |
 | `firecrab service uninstall --purge` | Also delete the managed OS, data, and SSH key |
+
+`service shell` opens the management VM that runs Firecrab.
+For your own Linux shell, use [`firecrab shell`](../guides/shell.md).
 
 Stopping or repairing the management VM stops its workload MicroVMs.
 `stop` waits for the VM to exit and fails if shutdown cannot finish within 40 seconds.

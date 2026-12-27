@@ -61,7 +61,10 @@ MACOS = Platform(
         "micromanager-macos/",
         "scripts/build-micromanager-macos.sh",
         "scripts/ci-qa-macos-e2e.sh",
+        "scripts/ci-qa-macos-sandbox.py",
+        "firecrab-cli/src/sandbox_shell",
         "public-docs/getting-started/macos.md",
+        "public-docs/guides/shell.md",
         "public-docs/development/macos-repair.md",
     ),
     local=(
@@ -130,6 +133,7 @@ def is_shared(path: str) -> bool:
         "scripts/ci-qa-guest.sh",
         "scripts/test-ci-qa-guest.py",
         "scripts/ci-qa-ssh.sh",
+        "scripts/ci-qa-shell.py",
         "scripts/ci-m2-guest-boot.sh",
     ) or path.startswith("firecrab-e2e/"):
         return True

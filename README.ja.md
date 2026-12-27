@@ -122,6 +122,12 @@ firecrab service doctor
 firecrab service install
 ```
 
+`firecrab shell` は v0.4.4 より後のリリースで使えます。このコマンドは、自分の作業用の MicroVM であるサンドボックスで Linux シェルを開きます（[Linux shell on macOS](public-docs/guides/shell.md) を参照）。
+
+```sh
+firecrab shell
+```
+
 CLI のインストールだけでは管理 VM は作成されません。microManager は `Virtualization.framework`、独立した永続データディスク、常駐 launchd サービスを使います。[macOS ガイド](public-docs/getting-started/macos.md)を参照してください。
 
 ### Windows

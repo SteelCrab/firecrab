@@ -124,6 +124,12 @@ firecrab service doctor
 firecrab service install
 ```
 
+`firecrab shell` needs a release after v0.4.4. It opens a Linux shell in a sandbox, a MicroVM for your own work (see [Linux shell on macOS](public-docs/guides/shell.md)):
+
+```sh
+firecrab shell
+```
+
 The CLI installer alone does not install the VM. microManager uses `Virtualization.framework`, a separate persistent data disk, and a resident launchd service. See [microManager on macOS](public-docs/getting-started/macos.md).
 
 ### Windows

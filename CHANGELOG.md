@@ -28,6 +28,14 @@ Entries land here as work merges, and move under the next version heading when t
 ### Added
 
 - OCI guests mount cgroup v2 for container resource limits when the kernel supports it and the init system has left the mount point free.
+- `firecrab shell` on macOS opens a Linux shell in a sandbox, a MicroVM of your
+  own, and `firecrab shell -- COMMAND` runs one command there and returns its
+  exit code. The first run creates an Ubuntu 26.04 sandbox and an account with
+  `sudo`. It also opens your own existing Debian or Ubuntu VMs, after it asks.
+  See [Linux shell on macOS](public-docs/guides/shell.md).
+- `GET /api/shell-access` lists every VM with the Firecrab feature that runs
+  it. `POST /api/workspace-setups?uniqueName=true` returns
+  `409 workspace_name_taken` when a VM or a preparing workspace has the name.
 - `firecrab vm run` creates a MicroVM and starts it in one step. It takes the
   options of `vm create`, waits up to `--timeout` seconds (default 120) for
   `running`, and exits 1 when the VM fails or is still starting. `--no-wait`
@@ -77,6 +85,8 @@ Entries land here as work merges, and move under the next version heading when t
 
 ### Changed
 
+- `POST /api/workspace-setups` refuses a name that does not start with a letter
+  or number, as VM creation does.
 - `firecrab vm start`, `pause`, `resume`, `stop` and `delete` accept a VM name
   as well as a UUID, as `vm console` already did. A name that several VMs share
   asks which one to use in a terminal and fails in a script. `--network` on
@@ -154,6 +164,26 @@ Entries land here as work merges, and move under the next version heading when t
 
 ### Fixed
 
+- A VM from an imported image starts again after a package brought its own init,
+  for example with `dbus-user-session` or `gedit`. Before, it lost its network
+  and SSH at the next start. A VM that is already in this state is repaired by
+  its next start.
+- A Fedora VM (42 or later) could lose a file at a start, because Firecrab
+  removed its own file in a wrong way. The first start with this version checks
+  the disk and repairs it, and so does the first one after an older version.
+- A start that is cut off, for example by a crash of the computer, can leave a
+  damaged disk without any message. Before, such a VM could never start again.
+  The next start now checks the whole disk and repairs it.
+- A start no longer damages the disk when a folder that it creates is already
+  there. Such damage could end in a VM that does not start.
+- `sudo` in an imported image no longer waits many seconds before each command.
+  The guest's `/etc/hosts` did not name the VM. Each boot now writes that line.
+- The console welcome (fastfetch or neofetch) no longer appears in the output of
+  a command that runs in a login shell. It now needs an interactive login.
+- The CLI no longer sends requests for the API of its own computer through an
+  HTTP proxy from the environment.
+- A systemd guest from an imported image no longer refuses every login except
+  `root`'s when `/run/nologin` was created again after the boot.
 - An orderly stop of a VM no longer loses files that the guest wrote shortly
   before. Firecracker was ended without telling the guest, so everything that
   was not on the disk yet was gone. A stop by force can still lose them.

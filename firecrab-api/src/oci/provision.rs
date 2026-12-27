@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 ///
 /// Owning this path is what lets an imported image boot on the stock
 /// `root=/dev/vda rw` command line every template already uses.
-const GUEST_INIT: &str = "/sbin/init";
+pub(crate) const GUEST_INIT: &str = "/sbin/init";
 /// Guest path of the injected toolbox program.
 ///
 /// The last component **must** be `busybox`. busybox is a multi-call binary:
@@ -994,6 +994,7 @@ if [ -z "$ipv4" ]; then
   exit 0
 fi
 
+{hosts_file}
 # Preinstalled SSH must work without a name server, so it does not wait for the
 # name check below or for the optional package downloads.
 $BB mkdir -p /run/firecrab
@@ -1082,6 +1083,7 @@ exit 0
         services = GUEST_SERVICES,
         mount_cgroup = MOUNT_CGROUP,
         base_packages = BASE_PACKAGE_INSTALL,
+        hosts_file = HOSTS_FILE,
         network_verdict = NETWORK_VERDICT,
         prepare_runtime = PREPARE_RUNTIME,
     )
@@ -1092,6 +1094,10 @@ exit 0
 pub(in crate::oci) const NETWORK_VERDICT: &str = include_str!("guest/network-verdict.sh");
 
 pub(in crate::oci) const MOUNT_CGROUP: &str = include_str!("guest/mount-cgroup.sh");
+
+/// Writes this VM's address and name into `/etc/hosts` on every boot, and
+/// keeps the file as it was when the new one does not fit on the disk.
+pub(in crate::oci) const HOSTS_FILE: &str = include_str!("guest/hosts-file.sh");
 
 pub(in crate::oci) const PREPARE_RUNTIME: &str = include_str!("guest/prepare-runtime.sh");
 

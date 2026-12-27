@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# macOS E2E: G2 capability gate, fresh install, G6 service shell, API QA, and
-# nested guest boot.
+# macOS E2E: G2 capability gate, fresh install, G6 service shell, API QA,
+# nested guest boot, and SH8 `firecrab shell`.
 # The runner must expose Virtualization.framework nested virtualization.
 #
 # CI must set isolated FIRECRAB_INSTALL_DIR and FIRECRAB_MICROMANAGER_HOME
 # paths. The gate installs the current checkout; the caller purges afterward.
-# Usage: scripts/ci-qa-macos-e2e.sh [gate|shell|repair|browser|api|nginx|guest|lifetime|all]
+# Usage: scripts/ci-qa-macos-e2e.sh [gate|shell|repair|browser|api|nginx|guest|lifetime|sandbox|all]
 set -euo pipefail
 
 if [ "$(uname -s)" != Darwin ]; then
@@ -23,9 +23,9 @@ PHASE=${1:-all}
 export FIRECRAB_QA_WAIT_FACTOR=${FIRECRAB_QA_WAIT_FACTOR:-3}
 
 case "$PHASE" in
-    gate | shell | repair | browser | api | nginx | guest | lifetime | all) ;;
+    gate | shell | repair | browser | api | nginx | guest | lifetime | sandbox | all) ;;
     *)
-        printf 'usage: %s [gate|shell|repair|browser|api|nginx|guest|lifetime|all]\n' "$0" >&2
+        printf 'usage: %s [gate|shell|repair|browser|api|nginx|guest|lifetime|sandbox|all]\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -150,6 +150,12 @@ run_repair() {
     python3 "$root/scripts/ci-qa-macos-repair.py" --cli "$(command -v firecrab)"
 }
 
+# SH8: `firecrab shell` with a real sandbox. It stops the service of the
+# isolated home once, and with it every VM there.
+run_sandbox() {
+    python3 "$root/scripts/ci-qa-macos-sandbox.py" --cli "$(command -v firecrab)"
+}
+
 case "$PHASE" in
     gate)
         run_gate
@@ -185,6 +191,11 @@ case "$PHASE" in
         configure_manager_ssh
         run_lifetime
         ;;
+    sandbox)
+        require_api
+        configure_manager_ssh
+        run_sandbox
+        ;;
     all)
         run_gate
         run_shell
@@ -195,5 +206,6 @@ case "$PHASE" in
         "$root/scripts/ci-qa-nginx.sh" nginx:1.27-alpine
         "$root/scripts/ci-qa-guest.sh" alpine:3.21 ubuntu:24.04 fedora:42
         run_lifetime
+        run_sandbox
         ;;
 esac

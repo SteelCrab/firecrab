@@ -28,6 +28,7 @@ mod block_storage;
 mod network_dns;
 mod sandbox_environment;
 mod sandbox_guest;
+mod shell_access;
 pub use block_storage::*;
 mod auto_deploy;
 pub use auto_deploy::{AutoDeployPause, AutoDeployPolicy, AutoDeployStatus};
@@ -56,6 +57,7 @@ pub use sandbox_environment::*;
 pub use sandbox_guest::*;
 pub use schedules::*;
 pub use security_groups::*;
+pub use shell_access::*;
 
 /// The egress policies the API may request for a VM. New policies are added
 /// here and mirrored in `firecrab-helper`'s own (deliberately separate)

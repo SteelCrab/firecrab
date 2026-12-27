@@ -295,6 +295,7 @@ if [ "$FIRST_REFERENCE" = 1 ]; then
 fi
 
 FIRECRAB_API=$API "$root/scripts/ci-qa-ssh.sh" "$VM" "$ipv4"
+FIRECRAB_API=$API python3 "$root/scripts/ci-qa-shell.py" "$VM" "$ipv4"
 
 if [ "$FIRST_REFERENCE" = 1 ]; then
   cli vm stop "$VM" --json >/dev/null || {

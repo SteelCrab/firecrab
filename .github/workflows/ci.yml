@@ -742,7 +742,8 @@ jobs:
           shellcheck -s sh \
             scripts/firecracker-menual/bootstrap-alpine-in-guest.sh \
             scripts/firecracker-menual/bootstrap-ubuntu-in-guest.sh \
-            scripts/firecracker-menual/bootstrap-rocky-in-guest.sh
+            scripts/firecracker-menual/bootstrap-rocky-in-guest.sh \
+            firecrab-cli/src/sandbox_shell/guest/*.sh
 
       - name: M2Image release manifest
         run: |

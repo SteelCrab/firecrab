@@ -84,7 +84,7 @@ host() {
             -o BatchMode=yes \
             -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=accept-new \
-            -o "UserKnownHostsFile=$(dirname -- "$key")/known_hosts" \
+            -o "UserKnownHostsFile=\"$(dirname -- "$key")/known_hosts\"" \
             "root@${FIRECRAB_QA_MANAGER_HOST}" "set -e; $1" </dev/null
     elif [ "$(id -u)" -eq 0 ]; then
         sh -ec "$1" </dev/null
@@ -97,7 +97,7 @@ SSH_TRANSPORT=()
 if [ -n "${FIRECRAB_QA_MANAGER_HOST:-}" ]; then
     printf -v proxy '%q ' ssh -i "$FIRECRAB_QA_MANAGER_KEY" -o BatchMode=yes \
         -o StrictHostKeyChecking=accept-new \
-        -o "UserKnownHostsFile=$(dirname -- "$FIRECRAB_QA_MANAGER_KEY")/known_hosts" \
+        -o "UserKnownHostsFile=\"$(dirname -- "$FIRECRAB_QA_MANAGER_KEY")/known_hosts\"" \
         "root@$FIRECRAB_QA_MANAGER_HOST"
     proxy+='-W %h:%p'
     SSH_TRANSPORT=(-o "ProxyCommand=$proxy")
@@ -411,6 +411,12 @@ check_image() {
     found=$(guest 'cat /etc/firecrab/init-system') || fail "R8/$reference" "could not read the init system"
     [ "$found" = "$init" ] || fail "R8/$reference" "the guest boots with '$found', expected $init"
     wait_for_packages "R8/$reference"
+    # This image brings its own sshd with PAM and its own sudo, unlike the images
+    # of the guest boot check.
+    if [ "$init" = systemd ]; then
+        FIRECRAB_API=$API python3 "$(dirname -- "${BASH_SOURCE[0]}")/ci-qa-shell.py" "$VM" "$IPV4" \
+            || fail "SH/$reference" "the scripts of firecrab shell do not work on this guest"
+    fi
 
     check_orderly_stops "R8/$reference"
     check_boot_record "R9/$reference"

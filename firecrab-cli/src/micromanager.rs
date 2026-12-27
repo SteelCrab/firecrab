@@ -12,6 +12,8 @@ mod controller;
 mod debug;
 pub(crate) mod dev;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
+pub(crate) mod guest_ssh;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod host_platform;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -47,10 +49,13 @@ mod update;
 mod windows;
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::Subcommand;
 
+#[cfg(target_os = "macos")]
+pub(crate) use macos::local;
 #[cfg(target_os = "macos")]
 pub use macos::run;
 #[cfg(target_os = "macos")]
@@ -60,6 +65,10 @@ pub use windows::run;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::run_guest_command;
 
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub(crate) use resource::Error as ResourceError;
+#[cfg(target_os = "macos")]
+pub(crate) use resource::controller_id;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use update::run as run_update;
 
@@ -87,11 +96,25 @@ macro_rules! report {
 }
 pub(crate) use report;
 
-/// Writes one formatted chunk to stdout without a trailing newline, so a
-/// progress line can redraw itself in place.
+/// Sends every later `report!` of this process to stderr, for a command whose
+/// stdout carries only the output of another program.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn report_to_stderr() {
+    REPORT_TO_STDERR.store(true, Ordering::Relaxed);
+}
+
+static REPORT_TO_STDERR: AtomicBool = AtomicBool::new(false);
+
+/// Writes one formatted chunk to stdout (or stderr, see
+/// [`report_to_stderr`]) without a trailing newline, so a progress line can
+/// redraw itself in place.
 pub(crate) fn print_report(args: std::fmt::Arguments<'_>) {
     let text = args.to_string();
-    write_retrying_transient_errors(&mut io::stdout(), text.as_bytes());
+    if REPORT_TO_STDERR.load(Ordering::Relaxed) {
+        write_retrying_transient_errors(&mut io::stderr(), text.as_bytes());
+    } else {
+        write_retrying_transient_errors(&mut io::stdout(), text.as_bytes());
+    }
 }
 
 const WOULD_BLOCK_BACKOFF: Duration = Duration::from_millis(1);
@@ -333,6 +356,31 @@ mod tests {
 
         // Must return, not panic: a status line is best-effort.
         write_retrying_transient_errors(&mut AlwaysBroken, b"anything\n");
+    }
+
+    #[test]
+    fn reports_can_be_sent_to_stderr() {
+        const CHILD: &str = "FIRECRAB_TEST_REPORT_CHILD";
+        const MARKER: &str = "report-goes-to-stderr";
+        if std::env::var_os(CHILD).is_some() {
+            report_to_stderr();
+            report!("{MARKER}");
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "micromanager::tests::reports_can_be_sent_to_stderr",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stderr.contains(MARKER), "{stderr}");
+        assert!(!stdout.contains(MARKER), "{stdout}");
     }
 
     #[test]

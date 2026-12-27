@@ -25,7 +25,7 @@ Passing build or unit checks does not establish MicroVM boot, SSH, or host port 
 | `micromanager-windows-build` | Hosted Windows | CLI build/Clippy/tests, PowerShell 5.1 QA and Node browser-runner contracts, diagnostic JSON |
 | `micromanager-pr-report` | Ubuntu, PR only | Summarizes both platform jobs for affected PRs; fork PRs get a job summary |
 | `docs` | Ubuntu | Public links/language/length, changelog and release-note contracts, PR-report tests, rustdoc with warnings denied, 75% rustdoc coverage floor |
-| `install` | Ubuntu 24.04 | Shell checks, install/service permissions, API QA, Chromium with real boot and IPv4/IPv6 SSH, nginx, Alpine/Ubuntu/Fedora, VM lifetime and orderly stops, reinstall/uninstall |
+| `install` | Ubuntu 24.04 | Shell checks, install/service permissions, API QA, Chromium with real boot and IPv4/IPv6 SSH, nginx, Alpine/Ubuntu/Fedora, `firecrab shell` guest scripts (SH1–SH7), VM lifetime and orderly stops, reinstall/uninstall |
 | `install-distro` | Linux containers | Dependency installation on Debian 12, Fedora, Arch, and openSUSE; no systemd or guest boot |
 | `frontend` | Ubuntu, Node.js 22 | JavaScript lint/tests, production React build, browser regression tests, Vite lifecycle |
 | `e2e-dashboard` | Ubuntu, Node.js 22 | Mocked dashboard checks; Secrets QA contracts, unit tests, lint/types/builds, and real API/vault browser E2E without guest boot |
@@ -197,7 +197,8 @@ The [Windows guide](../getting-started/windows.md#known-limitation) explains why
 ## macOS runtime E2E
 
 Use a native M3-or-later Mac with nested virtualization and the signed helper.
-`scripts/ci-qa-macos-e2e.sh` provides `gate`, `shell`, `repair`, `browser`, `api`, `nginx`, `guest`, `lifetime`, and `all` phases.
+`scripts/ci-qa-macos-e2e.sh` provides `gate`, `shell`, `repair`, `browser`, `api`, `nginx`, `guest`, `lifetime`, `sandbox`, and `all` phases.
+The `sandbox` phase tests `firecrab shell` end to end with a real sandbox.
 The gate requires isolated `FIRECRAB_INSTALL_DIR` and `FIRECRAB_MICROMANAGER_HOME` paths.
 For source services, deploy with `service dev` and use the browser command in the [E2E guide](../../firecrab-e2e/README.md).
 Chromium runs on macOS; the registry and workload IPv6 SSH use the Debian management VM through SSH.

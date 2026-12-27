@@ -7,6 +7,7 @@ Keep the unauthenticated listener on a trusted loopback path.
 
 - [Request rules](#request-rules)
 - [VM endpoints and fields](#vm-endpoints)
+- [Shell access and workspace setups](#shell-access)
 - [Startup reconciliation](#api-startup-reconciliation)
 - [Schedules](../guides/schedules.md#rest-api)
 - [Other endpoints](#other-endpoints)
@@ -200,10 +201,61 @@ See [immutable inputs and controller ownership](../guides/stack-git-source.md#im
 | OCI | `GET /api/oci/inspect`, `POST /api/oci/import`, `GET /api/oci/import/{alias}` |
 | Registry | `/api/microregistry`, `/register`, `/register/{alias}`, `/local/{alias}`, `/docker-hub` |
 | Host | `/api/host`, `/api/network`, `/api/info` |
+| Shell access | `GET /api/shell-access`; see [Shell access](#shell-access) |
+| Workspace setups | `GET, POST /api/workspace-setups`, `GET, PATCH /api/workspace-setups/{id}`; see [Workspace setups](#workspace-setups) |
 | Update | GET / POST `/api/update`, GET `/api/update/progress` |
 
 See [MicroService](../guides/microservices.md) for configuration fields, validation, and deployment behavior.
 See [Deploy](../guides/deploy.md#rest) for running updates, release history, rollback, queued cancellation, retry, and exact operation status.
+
+## Shell access
+
+`GET /api/shell-access` lists every VM and says who runs it.
+`firecrab shell` uses it. An older API answers `404`.
+
+```json
+{
+  "vms": [
+    { "id": "VM_UUID", "name": "ubuntu", "state": "running", "owner": null }
+  ]
+}
+```
+
+The list is sorted by name, then ID.
+`owner` is `null` for a user's own VM, including a VM that a stack made.
+Else it is `builder`, `pool`, `queue`, `cluster`, `aiEnvironment`, `microService` or `messageBroker`.
+Accept unknown values; a newer API can send them.
+If an owner cannot be read, the request returns `500` and does not guess.
+
+## Workspace setups
+
+`POST /api/workspace-setups` prepares an Ubuntu 26.04 VM and starts it in the background.
+It downloads the image and the kernel, and selects or creates a network with internet access.
+
+```json
+{ "id": "NEW_UUID", "name": "ubuntu", "cpu": 2, "ram": 4096, "diskGb": 16 }
+```
+
+| Field | Rule |
+| --- | --- |
+| `id` | New UUID; the same request again returns that preparation, and retries a failed one |
+| `name` | VM name that starts with a letter or number; empty selects `workspace-` plus the first 8 characters of `id` |
+| `cpu` | 1–32; default 2 |
+| `ram` | 1024, 2048, 4096, 8192, 16384 or 32768 MiB; default 4096 |
+| `diskGb` | 8–500; default 32 |
+| `microNetworkId`, `storageRoot` | Optional |
+
+The answer is `202` with `vmId`, `state`, `phase`, `error` and `log`.
+Read `GET /api/workspace-setups/{id}` until `state` is `ready` or `failed`.
+
+With `?uniqueName=true`, a new preparation returns `409 workspace_name_taken`
+when a VM or a queued or running preparation already has the name.
+Without it, names can repeat.
+
+| Status and code | When |
+| --- | --- |
+| `409 workspace_queue_full` | Eight preparations are already queued or running |
+| `409 workspace_request_changed` | The `id` was used before with other settings |
 
 ## Host
 

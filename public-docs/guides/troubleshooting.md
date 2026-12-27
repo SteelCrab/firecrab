@@ -223,6 +223,18 @@ Only one bootstrap job can run at a time.
 The VM must have an active Firecracker process, and the proxy must forward
 WebSocket upgrades for `/ws`. Check the browser network panel and API log.
 
+## `firecrab shell` does not open
+
+The command writes the reason to stderr and exits with `125`.
+On a Mac, check the service and the boot messages of the sandbox:
+
+```sh
+firecrab service status
+firecrab vm logs NAME
+```
+
+See [Problems and answers](shell.md#problems-and-answers) for each message.
+
 ## Delete returns `409`
 
 The resource is active or still in use: stop a VM before deleting it, and remove

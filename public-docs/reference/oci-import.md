@@ -105,6 +105,7 @@ within the image; configuration directories alone do not identify an init system
 
 Native inittabs are preserved; `/sbin/init` selects native init when needed.
 `/etc/firecrab/init-system` preserves this choice during VM specialization and prevents duplicate metrics/readiness setup.
+For BusyBox guests, each start also puts `/sbin/init` back when a package replaced it.
 Older imports retain their previous behavior until re-imported.
 The toolbox is installed for every init path.
 See [Guest runtime](guest-runtime.md) for mounts, metrics, app environment, and SSH.

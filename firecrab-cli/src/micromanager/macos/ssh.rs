@@ -71,8 +71,12 @@ fn socket_directory(runtime: &Path) -> PathBuf {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Session {
+    /// A short command. It shares the API tunnel's connection when reuse is on.
     Command,
+    /// The resident API tunnel. It owns the shared connection.
     Tunnel,
+    /// A TCP forward or a MicroVM user shell. It has its own connection, so it
+    /// ends when its process ends and lives through a reconnect of the tunnel.
     Forward,
 }
 

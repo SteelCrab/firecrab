@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use crate::rootfs::{
-    GuestMode, RootfsError, guest_path_exists, remove_from_image, run_debugfs, warn_and_continue,
-    write_into_image,
+    GuestMode, RootfsError, ensure_guest_dir, guest_path_exists, remove_from_image, run_debugfs,
+    warn_and_continue, write_into_image,
 };
 
 /// Guest binary path (POSIX shell script).
@@ -215,13 +215,7 @@ fn ensure_bin_dir(rootfs: &Path) -> Result<bool, RootfsError> {
     if !guest_path_exists(rootfs, "/usr/local") {
         return Ok(false);
     }
-    let _ = run_debugfs(rootfs, "mkdir /usr/local/sbin");
-    if !guest_path_exists(rootfs, "/usr/local/sbin") {
-        return Err(RootfsError::Specialize {
-            path: rootfs.to_owned(),
-            detail: "debugfs failed to create /usr/local/sbin for metrics agent".into(),
-        });
-    }
+    ensure_guest_dir(rootfs, "/usr/local/sbin")?;
     Ok(true)
 }
 

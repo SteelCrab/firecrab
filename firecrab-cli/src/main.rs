@@ -22,6 +22,9 @@ mod pipe_ai;
 mod pipe_storage;
 mod pool;
 mod queue;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod sandbox_shell;
 mod schedule;
 #[cfg(target_os = "linux")]
 mod service;
@@ -39,7 +42,11 @@ mod volume;
 
 /// `clap`-derived top-level CLI, replacing `scripts/firecrab-doctor.sh`.
 #[derive(Parser)]
-#[command(name = "firecrab", version, about = "firecrab client for Linux hosts")]
+#[command(
+    name = "firecrab",
+    version,
+    about = "Lightweight Linux VMs for development"
+)]
 struct Cli {
     /// Override the API base URL.
     #[arg(long, global = true, value_name = "URL")]
@@ -53,6 +60,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open a Linux shell in a sandbox of this Mac, or run one command there.
+    #[cfg(target_os = "macos")]
+    Shell(sandbox_shell::Args),
     /// Manage authenticated cluster hosts and durable VM placement.
     Cluster {
         #[command(subcommand)]
@@ -196,6 +206,8 @@ fn main() {
 fn run(cli: Cli) -> i32 {
     let Cli { api, host, command } = cli;
     match command {
+        #[cfg(target_os = "macos")]
+        Command::Shell(args) => sandbox_shell::run(args, api.as_deref(), host.as_deref()),
         Command::Cluster { command } => {
             run_with_api_client(api.as_deref(), host.as_deref(), |client| {
                 cluster::run(client, command)

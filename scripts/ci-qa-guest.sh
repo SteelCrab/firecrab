@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # QA guest boot from OCI images (public-docs/development/qa.md I5, I6, N6, V1, V2, V6,
-# V7, V8, V9, V11, V12, V13, P1-P7, C1, C2, C4, C6, X5, X7).
+# V7, V8, V9, V11, V12, V13, SH1-SH7, P1-P7, C1, C2, C4, C6, X5, X7).
 # P1-P6 and C6 run only on the first OCI reference, after guest boot and
 # before that reference's image delete. X7 runs at the end of this script.
 # Default references: alpine, ubuntu, fedora from Docker Hub.
