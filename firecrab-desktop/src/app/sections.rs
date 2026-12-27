@@ -236,23 +236,7 @@ impl Desktop {
             .ai
             .as_ref()
             .is_some_and(|d| !d.chats(&vm.id).is_empty());
-        if (has_chat || vm.state == VmState::Running)
-            && section_tab(
-                ui,
-                &mut row,
-                Id::of("work"),
-                self.words.t("ai.work"),
-                None,
-                working,
-                gap,
-            )
-        {
-            if !working && ui.released(Id::of("work")) {
-                self.chats.screen.focus_vm = Some(vm.id.clone());
-            }
-            self.show_work(&vm.id);
-            ui.repaint();
-        }
+        let has_work = has_chat || vm.state == VmState::Running;
         let pages = &self.session.inside;
         let tabs = [
             (Section::Overview, "sidebar.overview", None),
@@ -272,6 +256,37 @@ impl Desktop {
                 pages.apps(&vm.id).known().map(<[_]>::len),
             ),
         ];
+        // A wide font needs more room: the space between the tabs gives way
+        // before the last tab loses a part of its name.
+        let mut widths = if has_work {
+            tab_width(ui, self.words.t("ai.work"), None, working).1
+        } else {
+            0.
+        };
+        for (section, key, count) in tabs {
+            let count = count.map(|n| n.to_string());
+            let selected = !working && current == section;
+            widths += tab_width(ui, self.words.t(key), count.as_deref(), selected).1;
+        }
+        let spaces = tabs.len() - usize::from(!has_work);
+        let gap = ((row.w - widths) / spaces as f32).floor().clamp(4., gap);
+        if has_work
+            && section_tab(
+                ui,
+                &mut row,
+                Id::of("work"),
+                self.words.t("ai.work"),
+                None,
+                working,
+                gap,
+            )
+        {
+            if !working && ui.released(Id::of("work")) {
+                self.chats.screen.focus_vm = Some(vm.id.clone());
+            }
+            self.show_work(&vm.id);
+            ui.repaint();
+        }
         for (section, key, count) in tabs {
             let id = Id::of(("section", section));
             let text = self.words.t(key);
@@ -311,6 +326,15 @@ pub(super) fn tab(
     section_tab(ui, row, id, text, count, selected, 22.)
 }
 
+/// The width of the name of a tab, and the width with its count.
+fn tab_width(ui: &mut Ui, text: &str, count: Option<&str>, selected: bool) -> (f32, f32) {
+    let style = ui.style().weight(if selected { 600 } else { 400 });
+    let small = ui.style().with_size(11.5);
+    let width = ui.text(text, style).width.ceil() + 1.;
+    let count = count.map_or(0., |text| ui.text(text, small).width.ceil() + 7.);
+    (width, width + count)
+}
+
 fn section_tab(
     ui: &mut Ui,
     row: &mut Rect,
@@ -323,8 +347,7 @@ fn section_tab(
     let t = ui.theme;
     let style = ui.style().weight(if selected { 600 } else { 400 });
     let small = ui.style().with_size(11.5);
-    let width = ui.text(text, style).width.ceil() + 1.;
-    let total = width + count.map_or(0., |text| ui.text(text, small).width.ceil() + 7.);
+    let (width, total) = tab_width(ui, text, count, selected);
     let mut at = row.cut_left(total);
     row.cut_left(gap);
     if selected {
