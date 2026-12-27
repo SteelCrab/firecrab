@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::test_program::write_program;
 #[cfg(unix)]
 fn fixture() -> (tempfile::TempDir, Runtime) {
