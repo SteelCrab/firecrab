@@ -198,6 +198,48 @@ fn application_layer() -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn busybox_guests_keep_clean_shutdown_commands_after_systemd_is_installed() {
+    let directory = tempdir().unwrap();
+    let toolbox = toolbox(&directory, "busybox", &static_program()).await;
+    let merged = merged(&directory, "busybox-root", &application_layer()).await;
+    let tree = merged.path().to_owned();
+    provision::inject_with_toolbox(merged, &toolbox)
+        .await
+        .unwrap();
+    for name in ["reboot", "poweroff", "halt"] {
+        let path = format!("/usr/local/sbin/{name}");
+        assert_eq!(guest_mode(&tree, &path), 0o755);
+        assert_eq!(
+            read_guest(&tree, &path),
+            b"#!/etc/firecrab/busybox sh\nexec /etc/firecrab/busybox reboot\n"
+        );
+    }
+}
+
+#[tokio::test]
+async fn local_shutdown_commands_and_dangling_links_survive_import() {
+    let directory = tempdir().unwrap();
+    let toolbox = toolbox(&directory, "busybox", &static_program()).await;
+    let merged = merged(&directory, "custom-root", &application_layer()).await;
+    let tree = merged.path().to_owned();
+    let bin = tree.join("opt/tools");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(tree.join("usr/local")).unwrap();
+    std::os::unix::fs::symlink("/opt/tools", tree.join("usr/local/sbin")).unwrap();
+    std::fs::write(bin.join("halt"), b"custom").unwrap();
+    std::os::unix::fs::symlink("missing", bin.join("poweroff")).unwrap();
+    provision::inject_with_toolbox(merged, &toolbox)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(bin.join("halt")).unwrap(), b"custom");
+    assert_eq!(
+        std::fs::read_link(bin.join("poweroff")).unwrap(),
+        Path::new("missing")
+    );
+    assert!(bin.join("reboot").is_file());
+}
+
+#[tokio::test]
 async fn injecting_a_guest_installs_an_init_the_stock_kernel_command_line_finds() {
     let directory = tempdir().expect("create fixture directory");
     let program = static_program();
@@ -809,22 +851,31 @@ fn sshd_starts_after_the_address_and_before_the_name_check() {
         at("no-ipv4-address\" >/dev/console\n  exit 0\nfi\n") < at("prestarted_sshd_pid=$!")
             && at("prestarted_sshd_pid=$!") < at("nslookup")
     );
-    // A failing runtime preparation ends the boot, so the host must know the
-    // verdict by then.
+    // The host needs a verdict even if preparing runtime directories fails.
     assert!(at("FIRECRAB_NETWORK_OFFLINE") < boot.find("systemd-tmpfiles").unwrap());
 }
 
 #[test]
+fn interrupted_runtime_setup_does_not_block_package_repair() {
+    check_image_services_start(true, true);
+}
+
+#[test]
 fn image_services_start_while_optional_package_install_waits() {
-    check_image_services_start(false);
+    check_image_services_start(false, false);
 }
 
 #[test]
 fn preinstalled_ssh_starts_without_waiting_for_optional_packages() {
-    check_image_services_start(true);
+    check_image_services_start(true, false);
 }
 
-fn check_image_services_start(preinstalled: bool) {
+#[test]
+fn failed_runtime_rules_block_applications_but_allow_ssh() {
+    check_image_services_start(false, true);
+}
+
+fn check_image_services_start(preinstalled: bool, fail_runtime: bool) {
     let directory = tempdir().unwrap();
     let root = directory.path();
     let services = root.join("services");
@@ -832,6 +883,9 @@ fn check_image_services_start(preinstalled: bool) {
     let app = services.join("app");
     std::fs::write(&app, "#!/bin/sh\n: > \"$QA_APP_READY\"\n").unwrap();
     std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let other = services.join("database");
+    std::fs::write(&other, "#!/bin/sh\n: > \"$QA_OTHER_READY\"\n").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
     let ssh = services.join("sshd");
     std::fs::write(
         &ssh,
@@ -849,7 +903,7 @@ sleep 1
     // This fixture checks startup ordering and PID reuse, not session creation.
     std::fs::write(
         &toolbox,
-        "#!/bin/sh\n[ \"$1\" != setsid ] || shift\nexec \"$@\"\n",
+        "#!/bin/sh\n[ \"$1\" != grep ] || exit 0\n[ \"$1\" != setsid ] || shift\nexec \"$@\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&toolbox, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -863,14 +917,20 @@ sleep 1
     }
     let boot = provision::boot_script();
     let worker = &boot[boot.find("# Preinstalled SSH must").unwrap()..];
+    let runtime = if fail_runtime {
+        provision::PREPARE_RUNTIME.replace("systemd-tmpfiles", "/bin/false")
+    } else {
+        ":".to_owned()
+    };
     let script = worker
         .replace(provision::NETWORK_VERDICT, ":")
-        .replace(provision::PREPARE_RUNTIME, ":")
+        .replace(provision::PREPARE_RUNTIME, &runtime)
         .replace(
             provision::BASE_PACKAGE_INSTALL,
             r#"
 attempt=0
 while [ "$attempt" -lt 200 ]; do
+  if [ "$QA_FAIL_RUNTIME" = true ]; then break; fi
   if [ -f "$QA_APP_READY" ]; then
     : > "$QA_PACKAGE_SAW_APP"
     break
@@ -889,6 +949,10 @@ if [ "$QA_PREINSTALLED_SSH" = true ]; then
 else
   [ ! -f "$QA_SSH_READY" ] || exit 91
 fi
+if [ "$QA_PREINSTALLED_SSH" != true ]; then
+  : > "$QA_BINARY"
+  chmod 755 "$QA_BINARY"
+fi
 : > "$QA_PACKAGES_DONE"
 "#,
         )
@@ -896,7 +960,10 @@ fi
         .replace("/run/firecrab", root.join("run").to_str().unwrap())
         .replace("/usr/bin/fastfetch", fastfetch.to_str().unwrap())
         .replace("/usr/sbin/sshd", ssh_binary.to_str().unwrap())
-        .replace("/dev/console", root.join("console").to_str().unwrap());
+        .replace(
+            ">/dev/console",
+            &format!(">>{}", root.join("console").display()),
+        );
     // The boot shell exits before its background package worker. Wait for that
     // worker here so its observations and exit status cannot race the assertions.
     let script = script
@@ -910,6 +977,9 @@ fi
     let output = std::process::Command::new("sh")
         .args(["-c", &script])
         .env("BB", &toolbox)
+        .env("QA_FAIL_RUNTIME", fail_runtime.to_string())
+        .env("QA_OTHER_READY", root.join("other-ready"))
+        .env("QA_BINARY", &ssh_binary)
         .env("QA_APP_READY", &ready)
         .env("QA_PACKAGE_SAW_APP", &observed)
         .env("QA_PACKAGES_DONE", root.join("packages-done"))
@@ -929,13 +999,31 @@ fi
         "The package worker must finish its startup observations"
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while (!observed.exists() || !ssh_ready.exists()) && std::time::Instant::now() < deadline {
+    let reported = || {
+        std::fs::read_to_string(root.join("console"))
+            .is_ok_and(|s| s.lines().any(|line| line == "FIRECRAB_STAGE ready"))
+    };
+    while (!reported()
+        || !ssh_ready.exists()
+        || (!fail_runtime && !root.join("other-ready").exists()))
+        && std::time::Instant::now() < deadline
+    {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(
-        observed.exists(),
-        "Application startup waited for optional packages; guest console:\n{console}"
+    assert_eq!(observed.exists(), !fail_runtime, "{console}");
+    assert_eq!(
+        root.join("other-ready").exists(),
+        !fail_runtime,
+        "{console}"
     );
+    if fail_runtime {
+        assert!(
+            console.contains("FIRECRAB_RUNTIME_FAILED tmpfiles")
+                || String::from_utf8_lossy(&output.stderr)
+                    .contains("FIRECRAB_RUNTIME_FAILED tmpfiles")
+        );
+        assert!(!ready.exists());
+    }
     assert!(
         ssh_ready.exists(),
         "SSH must start when its binary is available"
@@ -946,6 +1034,12 @@ fi
         "The package worker must not start a second live SSH service"
     );
     assert_eq!(root.join("package-saw-ssh").exists(), preinstalled);
+    let console = std::fs::read_to_string(root.join("console")).unwrap();
+    let stages: Vec<_> = console
+        .lines()
+        .filter_map(|line| line.strip_prefix("FIRECRAB_STAGE "))
+        .collect();
+    assert_eq!(stages, ["ssh:start", "ready"]);
 }
 
 #[tokio::test]
@@ -1869,106 +1963,351 @@ fn base_package_install_pulls_in_udev_where_systemd_ships_without_it() {
     );
 }
 
-/// Execute the generated installer against fake package tools. The timeout
-/// wrapper rejects any attempt to put a dpkg transaction under a deadline.
-#[test]
-fn apt_install_bounds_downloads_but_finishes_interrupted_configuration() {
-    for failed_stage in ["", "update", "download", "configure"] {
-        let directory = tempdir().unwrap();
-        let root = directory.path();
-        let write_tool = |name: &str, body: &str| {
-            let path = root.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        write_tool("dpkg", "echo recover >> \"$TEST_LOG\"; exit 1");
-        write_tool(
+/// The fake timeout refuses to interrupt a dpkg transaction.
+fn apt_fixture() -> TempDir {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    for (name, body) in [
+        ("dpkg", "echo recover >> log; exit 1"),
+        (
             "timeout",
             r#"
-echo "timeout $*" >> "$TEST_LOG"
+echo "timeout $*" >> log
 case " $* " in
   *" --download-only "*|*" update "*) shift; exec "$@" ;;
   *) exit 99 ;;
 esac
 "#,
-        );
-        write_tool(
+        ),
+        (
+            "apt-cache",
+            r#"
+echo "cache $*" >> log
+[ "$1" = gencaches ] && [ "$FAILURE" != update-once ]
+"#,
+        ),
+        (
             "apt-get",
             r#"
-echo "apt $*" >> "$TEST_LOG"
+echo "apt $*" >> log
 case " $* " in
-  *" --download-only "*) [ "$FAILED_STAGE" != download ] ;;
-  *" --no-download "*) [ "$FAILED_STAGE" != configure ] && touch "$TEST_INSTALLED" ;;
-  *" update "*) [ "$FAILED_STAGE" != update ] ;;
+  *" --download-only "*) stage=download ;;
+  *" --no-download "*) stage=configure ;;
+  *" update "*) stage=update ;;
+  *" clean "*) : > cleaned; exit 0 ;;
   *) exit 98 ;;
 esac
+[ "$FAILURE" != "$stage" ] || exit 1
+case "$stage:$FAILURE" in
+  update:update-once) [ ! -e lists/archive_Packages ] || exit 1 ;;
+  update:busy-retry) grep -q '^sleep 2$' log || exit 1 ;;
+  update:offline) grep -q '^sleep 40$' log || exit 1 ;;
+  download:download-once) [ "$(grep -c '^recover$' log)" -eq 2 ] || exit 1 ;;
+  configure:configure-once) [ -f cleaned ] || exit 1 ;;
+esac
+[ "$stage" != configure ] || { touch installed; chmod 755 installed; }
 "#,
+        ),
+        (
+            "bb",
+            r#"
+case "$1" in
+  pidof)
+    [ "$*" = "pidof apt apt-get dpkg unattended-upgr" ] || exit 1
+    case "$FAILURE" in
+      busy) exit 0 ;;
+      busy-retry) grep -q '^apt update ' log && ! grep -q '^sleep 2$' log ;;
+      *) exit 1 ;;
+    esac ;;
+  sleep) echo "$*" >> log ;;
+  rm) echo "$*" >> log; [ "$2" = -f ] && [ "$3" = lists/archive_Packages ] && unlink "$3" ;;
+  sync) echo "sync $(cat stamp 2>/dev/null)" >> log ;;
+  *) exit 97 ;;
+esac
+"#,
+        ),
+    ] {
+        let path = root.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let lists = root.join("lists");
+    std::fs::create_dir_all(lists.join("partial")).unwrap();
+    std::fs::create_dir(lists.join("auxfiles")).unwrap();
+    for name in [
+        "archive_Packages",
+        "lock",
+        "partial/current",
+        "auxfiles/current",
+    ] {
+        std::fs::write(lists.join(name), b"index").unwrap();
+    }
+    directory
+}
+
+fn run_apt(root: &Path, failure: &str) -> String {
+    let script = provision::BASE_PACKAGE_INSTALL
+        .replace("/usr/bin/", "./")
+        .replace("/var/lib/apt/lists", "lists")
+        .replace("/usr/sbin/sshd", "installed")
+        .replace("/etc/firecrab/base-packages.ok", "stamp")
+        .replace(">/dev/console", ">>console");
+    let output = std::process::Command::new("sh")
+        .current_dir(root)
+        .args(["-c", &script])
+        .env("BB", "./bb")
+        .env("FAILURE", failure)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    std::fs::read_to_string(root.join("log")).unwrap_or_default()
+}
+
+#[test]
+fn a_running_apt_keeps_its_lists_and_defers_configuration_to_the_next_boot() {
+    let directory = apt_fixture();
+    let root = directory.path();
+    let log = run_apt(root, "busy");
+    assert_eq!(log, "sleep 2\n".repeat(300));
+    let console = std::fs::read_to_string(root.join("console")).unwrap();
+    assert_eq!(console.lines().count(), 1);
+    assert!(console.contains("FIRECRAB_PACKAGES_FAILED"));
+    assert!(!root.join("stamp").exists());
+    assert!(root.join("lists/archive_Packages").exists());
+    run_apt(root, "");
+    assert!(root.join("installed").exists());
+}
+
+#[test]
+fn an_apt_index_retry_waits_for_another_package_manager_before_checking_lists() {
+    let directory = apt_fixture();
+    let log = run_apt(directory.path(), "busy-retry");
+    assert!(
+        log.contains("sleep 10\nsleep 2\ncache gencaches\n"),
+        "{log}"
+    );
+    assert!(directory.path().join("stamp").exists());
+}
+
+#[test]
+fn only_unreadable_indexes_are_replaced_after_update_failure() {
+    for failure in ["update-once", "offline", "update"] {
+        let directory = apt_fixture();
+        let root = directory.path();
+        let commands = run_apt(root, failure);
+        let damaged = failure == "update-once";
+        let removed: Vec<_> = commands.lines().filter(|s| s.starts_with("rm ")).collect();
+        assert_eq!(
+            removed,
+            &["rm -f lists/archive_Packages"][..usize::from(damaged)]
         );
-        // Only touch is needed from the toolbox on this successful apt branch.
-        write_tool("bb", "exec \"$@\"");
-        let stamp = root.join("base-packages.ok");
-        let log = root.join("commands.log");
-        let installed = root.join("installed");
-        let mut script = provision::BASE_PACKAGE_INSTALL.to_owned();
-        for name in ["apt-get", "dpkg", "timeout"] {
-            script = script.replace(
-                &format!("/usr/bin/{name}"),
-                root.join(name).to_str().unwrap(),
+        assert_eq!(
+            commands.matches("cache gencaches\n").count(),
+            if damaged { 1 } else { 3 }
+        );
+        assert_eq!(root.join("lists/archive_Packages").exists(), !damaged);
+        for name in ["lock", "partial/current", "auxfiles/current"] {
+            assert_eq!(
+                std::fs::read(root.join("lists").join(name)).unwrap(),
+                b"index"
             );
         }
-        script = script
-            .replace("/etc/firecrab/base-packages.ok", stamp.to_str().unwrap())
-            // Device writes accumulate; append to the file that stands in for it.
-            .replace(
-                ">/dev/console",
-                &format!(">>{}", root.join("console").display()),
-            );
-        let run = || {
-            std::process::Command::new("sh")
-                .args(["-c", &script])
-                .env("BB", root.join("bb"))
-                .env("TEST_LOG", &log)
-                .env("TEST_INSTALLED", &installed)
-                .env("FAILED_STAGE", failed_stage)
-                .output()
-                .unwrap()
-        };
-        let output = run();
-        assert!(output.status.success(), "{output:?}");
-        let commands = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(root.join("stamp").exists(), failure != "update");
+    }
+}
+
+#[test]
+fn a_linked_lists_directory_is_never_emptied() {
+    let directory = apt_fixture();
+    let root = directory.path();
+    std::fs::rename(root.join("lists"), root.join("other")).unwrap();
+    std::os::unix::fs::symlink("other", root.join("lists")).unwrap();
+    run_apt(root, "update-once");
+    assert!(root.join("other/archive_Packages").exists());
+    assert!(!root.join("stamp").exists());
+}
+
+#[test]
+fn a_failed_download_keeps_the_packages_that_finished() {
+    let directory = apt_fixture();
+    let root = directory.path();
+    let commands = run_apt(root, "download-once");
+    assert!(!commands.contains("apt clean"));
+    assert_eq!(commands.matches("recover\n").count(), 2);
+    assert!(root.join("installed").exists());
+}
+
+#[test]
+fn only_an_empty_old_stamp_with_missing_ssh_restarts_package_installation() {
+    let directory = apt_fixture();
+    let root = directory.path();
+    std::fs::write(root.join("stamp"), b"").unwrap();
+    let log = run_apt(root, "");
+    assert!(root.join("installed").exists());
+    assert_eq!(std::fs::read(root.join("stamp")).unwrap(), b"synced\n");
+    std::fs::write(root.join("stamp"), b"").unwrap();
+    assert_eq!(run_apt(root, ""), log);
+}
+
+#[test]
+fn removing_ssh_after_a_synced_install_is_respected() {
+    let directory = apt_fixture();
+    let root = directory.path();
+    std::fs::write(root.join("stamp"), b"synced\n").unwrap();
+    assert!(run_apt(root, "").is_empty());
+    assert!(!root.join("installed").exists());
+}
+
+#[test]
+fn apt_install_bounds_downloads_but_finishes_interrupted_configuration() {
+    for failure in [
+        "",
+        "update",
+        "offline",
+        "update-once",
+        "download",
+        "configure",
+        "download-once",
+        "configure-once",
+    ] {
+        let directory = apt_fixture();
+        let root = directory.path();
+        let commands = run_apt(root, failure);
         assert!(commands.starts_with("recover\n"), "{commands}");
+        let retries = failure.starts_with("download") || failure.starts_with("configure");
+        let success = matches!(failure, "" | "offline") || failure.ends_with("-once");
+        let updates = match failure {
+            "offline" | "update" => 4,
+            "update-once" => 2,
+            _ => 1,
+        };
+        let downloads = if failure == "update" {
+            0
+        } else if retries {
+            2
+        } else {
+            1
+        };
         assert_eq!(
             commands.matches("timeout 600 ").count(),
-            if failed_stage == "update" { 1 } else { 2 },
+            updates + downloads,
             "{commands}"
         );
-        assert!(commands.contains("Acquire::ForceIPv4=true"), "{commands}");
-        assert!(
-            commands.contains("APT::Update::Error-Mode=any"),
+        assert_eq!(
+            commands.matches("recover\n").count(),
+            1 + usize::from(retries)
+        );
+        assert_eq!(
+            commands.matches("apt clean\nrecover\n").count(),
+            usize::from(failure.starts_with("configure"))
+        );
+        let sleeps: Vec<_> = commands
+            .lines()
+            .filter_map(|s| s.strip_prefix("sleep "))
+            .collect();
+        assert_eq!(sleeps, &["10", "20", "40"][..updates - 1]);
+        for option in [
+            "Acquire::ForceIPv4=true",
+            "APT::Update::Error-Mode=any",
+            "Acquire::Languages=none",
+        ] {
+            assert!(commands.contains(option), "{commands}");
+        }
+        assert_eq!(root.join("installed").exists(), success, "{commands}");
+        assert_eq!(root.join("stamp").exists(), success, "{commands}");
+        assert_eq!(
+            commands.ends_with("sync \nsync synced\n"),
+            success,
             "{commands}"
         );
-        assert!(commands.contains("Acquire::Languages=none"), "{commands}");
-        assert_eq!(installed.exists(), failed_stage.is_empty(), "{commands}");
-        assert_eq!(stamp.exists(), failed_stage.is_empty(), "{commands}");
-        if !failed_stage.is_empty() {
-            assert!(
-                std::fs::read_to_string(root.join("console"))
-                    .unwrap()
-                    .contains("FIRECRAB_PACKAGES_FAILED")
-            );
-            assert!(
-                std::fs::read_to_string(root.join("console"))
-                    .unwrap()
-                    .contains(&format!("FIRECRAB_APT_FAILED stage={failed_stage} exit=1"))
-            );
-            if failed_stage != "configure" {
+        let console = std::fs::read_to_string(root.join("console")).unwrap_or_default();
+        assert_eq!(
+            console
+                .matches("FIRECRAB_APT_FAILED stage=update exit=1")
+                .count(),
+            updates - usize::from(failure != "update")
+        );
+        let stages: Vec<_> = console
+            .lines()
+            .filter_map(|s| s.strip_prefix("FIRECRAB_STAGE "))
+            .collect();
+        assert_eq!(
+            stages.iter().filter(|s| **s == "packages:update").count(),
+            updates
+        );
+        assert_eq!(console.contains("FIRECRAB_PACKAGES_FAILED"), !success);
+        if success {
+            assert!(stages.ends_with(&["packages:download", "packages:install"]));
+            assert!(commands.contains("--fix-broken --no-install-recommends --no-download"));
+            assert_eq!(run_apt(root, failure), commands);
+        } else {
+            assert!(console.contains(&format!("FIRECRAB_APT_FAILED stage={failure} exit=1")));
+            if failure != "configure" {
                 assert!(!commands.contains("--no-download"), "{commands}");
             }
-        } else {
-            assert!(commands.contains("--fix-broken --no-install-recommends --no-download"));
-            assert!(run().status.success());
-            assert_eq!(std::fs::read_to_string(&log).unwrap(), commands);
         }
+    }
+}
+
+#[test]
+fn pacman_drops_a_stale_database_lock_before_first_boot_installation() {
+    check_pacman_lock(false);
+}
+
+#[test]
+fn a_running_pacman_keeps_its_database_lock() {
+    check_pacman_lock(true);
+}
+
+fn check_pacman_lock(busy: bool) {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let lock = root.join("db.lck");
+    std::fs::write(&lock, b"").unwrap();
+    for (name, body) in [
+        ("pacman", r#": > called; test ! -e db.lck"#),
+        (
+            "bb",
+            r#"
+case "$1" in
+  pidof) [ "$*" = "pidof pacman" ] && [ "$BUSY" = true ] ;;
+  sleep) echo "$*" >> log ;;
+  rm) test "$3" = db.lck && unlink db.lck ;;
+  sync) exit 0 ;;
+  *) exit 1 ;;
+esac
+"#,
+        ),
+    ] {
+        let path = root.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let script = provision::BASE_PACKAGE_INSTALL
+        .replace("/usr/bin/", "./")
+        .replace("/sbin/apk", "./apk")
+        .replace("/var/lib/pacman/db.lck", "db.lck")
+        .replace("/etc/firecrab/base-packages.ok", "stamp")
+        .replace(">/dev/console", ">>console");
+    let status = std::process::Command::new("sh")
+        .current_dir(root)
+        .args(["-c", &script])
+        .env("BB", "./bb")
+        .env("BUSY", busy.to_string())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(lock.exists(), busy);
+    assert_eq!(root.join("called").exists(), !busy);
+    assert_eq!(root.join("stamp").exists(), !busy);
+    if busy {
+        assert_eq!(
+            std::fs::read_to_string(root.join("log")).unwrap(),
+            "sleep 2\n".repeat(300)
+        );
+        let console = std::fs::read_to_string(root.join("console")).unwrap();
+        assert_eq!(console.lines().count(), 1);
+        assert!(console.contains("FIRECRAB_PACKAGES_FAILED"));
     }
 }
 
@@ -1978,7 +2317,7 @@ fn dnf_recovers_metadata_once_and_never_stamps_a_failed_install() {
         let directory = tempdir().unwrap();
         let root = directory.path();
         for (name, body) in [
-            ("bb", "exec \"$@\""),
+            ("bb", r#"test "$1" = sync"#),
             (
                 "dnf",
                 r#"
@@ -1986,7 +2325,7 @@ echo "$*" >> "$TEST_LOG"
 case "$1" in
   clean) [ "$FAILURE" != clean ] ;;
   install)
-    n=$(cat "$TEST_COUNT" 2>/dev/null || echo 0)
+    n=$(/bin/cat "$TEST_COUNT" 2>/dev/null || echo 0)
     n=$((n+1)); echo "$n" > "$TEST_COUNT"
     [ "$FAILURE" != always ] && { [ "$FAILURE" = none ] || [ "$n" -gt 1 ]; }
     ;;
@@ -1998,6 +2337,10 @@ esac
             let path = root.join(name);
             std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let has_curl = failure != "always";
+        if has_curl {
+            std::fs::copy(root.join("bb"), root.join("curl")).unwrap();
         }
         let stamp = root.join("stamp");
         let script = provision::BASE_PACKAGE_INSTALL
@@ -2011,7 +2354,8 @@ esac
                 ">/dev/console",
                 &format!(">>{}", root.join("console").display()),
             );
-        let output = std::process::Command::new("sh")
+        let output = std::process::Command::new("/bin/sh")
+            .env("PATH", root)
             .args(["-c", &script])
             .env("BB", root.join("bb"))
             .env("TEST_LOG", root.join("log"))
@@ -2021,6 +2365,11 @@ esac
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let log = std::fs::read_to_string(root.join("log")).unwrap();
+        for install in log.lines().filter(|line| line.starts_with("install ")) {
+            let names: Vec<_> = install.split_ascii_whitespace().collect();
+            assert_eq!(names.contains(&"curl"), !has_curl, "{install}");
+            assert!(names.contains(&"openssh-server"));
+        }
         assert_eq!(stamp.exists(), matches!(failure, "none" | "first"), "{log}");
         assert_eq!(
             log.lines()
@@ -2324,6 +2673,9 @@ async fn native_init_registration_survives_specialization() {
                 "/bin/busybox"
             })
         );
+        for name in ["reboot", "poweroff", "halt"] {
+            assert!(std::fs::symlink_metadata(tree.join("usr/local/sbin").join(name)).is_err());
+        }
         let (agent, link) = if systemd {
             (
                 "/etc/systemd/system/firecrab-agent.service",

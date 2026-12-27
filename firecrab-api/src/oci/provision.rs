@@ -220,6 +220,30 @@ fn inject_blocking(
         ensure_securetty(tree, &mut unwind)?;
         let agetty = first_existing(tree, GUEST_AGETTY_CANDIDATES);
         if init == InitSystem::BusyBox {
+            // systemctl cannot stop a guest whose PID 1 is BusyBox. Firecracker
+            // ends the VM on reboot, including for halt and poweroff.
+            for name in ["reboot", "poweroff", "halt"] {
+                let path = format!("/usr/local/sbin/{name}");
+                let parent = resolve_guest_parent(tree, &path, &mut unwind)?;
+                match fs::symlink_metadata(parent.join(name)) {
+                    Ok(_) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        return Err(injection_io(
+                            "inspect shutdown command",
+                            parent.join(name),
+                            e,
+                        ));
+                    }
+                }
+                install_file(
+                    tree,
+                    &path,
+                    b"#!/etc/firecrab/busybox sh\nexec /etc/firecrab/busybox reboot\n",
+                    0o755,
+                    &mut unwind,
+                )?;
+            }
             install_file(
                 tree,
                 GUEST_INITTAB,
@@ -972,52 +996,73 @@ fi
 # Preinstalled SSH must work without a name server, so it does not wait for the
 # name check below or for the optional package downloads.
 $BB mkdir -p /run/firecrab
-prestarted_sshd_pid=""
-if [ -x {services}/sshd ] && [ -x /usr/sbin/sshd ]; then
+start_ssh() {{
+  [ -x {services}/sshd ] || return 0
+  if [ -n "$prestarted_sshd_pid" ] && $BB kill -0 "$prestarted_sshd_pid" 2>/dev/null; then
+    return 0
+  fi
+  if [ -x /usr/sbin/sshd ]; then
+    echo "FIRECRAB_STAGE ssh:start" >/dev/console
+  fi
   $BB setsid {services}/sshd >/dev/console 2>&1 &
   prestarted_sshd_pid=$!
   echo "$prestarted_sshd_pid" > /run/firecrab/sshd.pid
-fi
+  [ -x /usr/sbin/sshd ] || return 0
+  # Key generation can take time. Wait for a listener before reporting ready.
+  (
+    tries=0
+    while [ "$tries" -lt 10 ]; do
+      if $BB grep -q ':0016 [0-9A-F]*:0000 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+        echo "FIRECRAB_STAGE ready" >/dev/console
+        break
+      fi
+      $BB sleep 1
+      tries=$((tries + 1))
+    done
+  ) &
+}}
+
+prestarted_sshd_pid=""
+[ ! -x /usr/sbin/sshd ] || start_ssh
 
 {network_verdict}
-{prepare_runtime}
 
-# The image carries its application dependencies, so the application does not
-# wait for the optional package downloads.
-for service in {services}/*; do
-  [ -x "$service" ] || continue
-  name=${{service##*/}}
-  case "$name" in
-    app) ;;
-    *) continue ;;
-  esac
-  $BB setsid "$service" >/dev/console 2>&1 &
-  echo $! > /run/firecrab/$name.pid
-  [ "$name" = app ] && echo $! > /run/firecrab-app.pid
-done
+# sshd creates its own runtime directories. Isolate failures of image rules.
+prepare_runtime() (
+{prepare_runtime}
+)
+
+app_started=0
+if prepare_runtime && [ -x {services}/app ]; then
+  $BB setsid {services}/app >/dev/console 2>&1 &
+  echo $! > /run/firecrab/app.pid
+  echo $! > /run/firecrab-app.pid
+  app_started=1
+fi
 
 # Package configuration can take minutes on a small guest. Keep it separate
 # from application startup and the interactive console.
 (
 {base_packages}
 
-{prepare_runtime}
+runtime_ok=0
+prepare_runtime && runtime_ok=1
+start_ssh
+[ "$runtime_ok" -eq 1 ] || exit 0
 
-# A missing or failed SSH service can now use the installed packages.
 for service in {services}/*; do
   [ -x "$service" ] || continue
   name=${{service##*/}}
-  [ "$name" != app ] || continue
-  if [ "$name" = sshd ] && [ -n "$prestarted_sshd_pid" ] && $BB kill -0 "$prestarted_sshd_pid" 2>/dev/null; then
-    continue
-  fi
+  [ "$name" != sshd ] || continue
+  [ "$name" != app ] || [ "$app_started" -eq 0 ] || continue
   $BB setsid "$service" >/dev/console 2>&1 &
   echo $! > /run/firecrab/$name.pid
+  [ "$name" = app ] && echo $! > /run/firecrab-app.pid
 done
 
 # Fallback only: glibc guests already received a pinned /usr/bin/fastfetch at
 # import. Alpine and other musl trees still try the guest package manager.
-if [ ! -x /usr/bin/fastfetch ]; then
+if [ "$packages_busy" != 1 ] && [ ! -x /usr/bin/fastfetch ]; then
   if [ -x /usr/bin/apt-get ]; then
     DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get update -qq >/dev/null 2>&1
     DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -qq fastfetch >/dev/null 2>&1

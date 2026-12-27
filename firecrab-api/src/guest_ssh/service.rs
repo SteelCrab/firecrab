@@ -54,6 +54,18 @@ $BB chown 0:0 "$log_dir" "$log_file" || exit 1
 $BB chmod 700 "$log_dir" || exit 1
 $BB chmod 600 "$log_file" || exit 1
 umask "$previous_umask"
+# With -f, sshd skips the distribution's PAM defaults. A locked root account
+# on Fedora and Rocky needs PAM's account checks even for public keys.
+set --
+if [ -r /etc/os-release ]; then
+  while IFS= read -r field; do
+    case "$field" in
+      ID=fedora|ID='"fedora"'|ID="'fedora'"|ID=rocky|ID='"rocky"'|ID="'rocky'")
+        set -- -o UsePAM=yes -o AuthenticationMethods=publickey -o KbdInteractiveAuthentication=no
+        break ;;
+    esac
+  done < /etc/os-release
+fi
 exec /usr/sbin/sshd -D -E "$log_file" \
   -f /etc/ssh/sshd_config.d/50-firecrab.conf \
   -o PermitRootLogin=prohibit-password \
@@ -61,7 +73,7 @@ exec /usr/sbin/sshd -D -E "$log_file" \
   -o PubkeyAuthentication=yes \
   -o 'AuthorizedKeysFile=/etc/firecrab/ssh/authorized_keys /root/.ssh/authorized_keys' \
   -o 'Subsystem=sftp internal-sftp' \
-  -o AcceptEnv=COLORTERM
+  -o AcceptEnv=COLORTERM "$@"
 "#
     .to_owned()
 }
@@ -210,18 +222,39 @@ mod tests {
         // busybox must do nothing: CI runs as root and has a real /root/.ssh.
         let nothing = executable("nothing", "#!/bin/sh\nexit 0\n");
         let daemon = executable("sshd", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
+        let release = directory.path().join("os-release");
         let script = sshd_service_script()
+            .replace("/etc/os-release", release.to_str().unwrap())
             .replace("/etc/firecrab/busybox", &nothing)
             .replace("/usr/bin/ssh-keygen", &nothing)
             .replace("/usr/sbin/sshd", &daemon);
 
-        let output = Command::new("/bin/sh")
-            .args(["-c", &script])
-            .output()
-            .unwrap();
-
-        assert!(output.status.success(), "{output:?}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
+        let options = |id: &str| {
+            fs::write(&release, format!("ID={id}\nID_LIKE=fedora\n")).unwrap();
+            let output = Command::new("/bin/sh")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let stdout = options("debian");
+        for id in ["ubuntu", "alpine", "opensuse-leap"] {
+            assert_eq!(options(id), stdout);
+        }
+        assert!(!stdout.contains("UsePAM="));
+        for id in ["fedora", "\"fedora\"", "rocky", "\"rocky\""] {
+            let args = options(id);
+            for option in [
+                "UsePAM=yes",
+                "AuthenticationMethods=publickey",
+                "PasswordAuthentication=no",
+                "KbdInteractiveAuthentication=no",
+                "PermitRootLogin=prohibit-password",
+            ] {
+                assert!(args.lines().any(|arg| arg == option), "{id}: {option}");
+            }
+        }
         let argv: Vec<_> = stdout.lines().collect();
         assert!(
             argv.contains(

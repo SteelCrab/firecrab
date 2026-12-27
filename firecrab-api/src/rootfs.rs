@@ -496,6 +496,91 @@ pub(crate) fn install_guest_fastfetch(rootfs: &Path, program: &Path) {
     );
 }
 
+/// A package can replace /sbin/init without installing our systemd units.
+/// Keep the import's choice, but never replace a custom init or a parent link.
+fn restore_busybox_init(rootfs: &Path) -> Result<(), &'static str> {
+    use crate::oci::provision::GUEST_TOOLBOX;
+
+    let (link, target) = resolve_init(rootfs)?;
+    match target.to_str() {
+        Some(GUEST_TOOLBOX) => return Ok(()),
+        Some("/lib/systemd/systemd" | "/usr/lib/systemd/systemd") => {}
+        _ => {
+            tracing::warn!("Leaving a custom /sbin/init unchanged on a BusyBox import");
+            return Ok(());
+        }
+    }
+    let link = link.to_str().ok_or("Invalid init path")?;
+    ensure_symlink(rootfs, link, GUEST_TOOLBOX).map_err(|_| "Cannot replace the systemd link")?;
+    if resolve_init(rootfs)?.1 != Path::new(GUEST_TOOLBOX) {
+        return Err("The new init link does not lead to BusyBox");
+    }
+    Ok(())
+}
+
+/// Returns the physical path of the init entry and the file it resolves to.
+/// Interpret absolute and relative links in the image, never on the host.
+fn resolve_init(rootfs: &Path) -> Result<(PathBuf, PathBuf), &'static str> {
+    let mut pending = vec!["init".to_owned(), "sbin".to_owned()];
+    let mut path = PathBuf::from("/");
+    let mut entry = None;
+    let mut hops = 0;
+    while let Some(part) = pending.pop() {
+        match part.as_str() {
+            "" | "." => continue,
+            ".." => {
+                path.pop();
+                continue;
+            }
+            _ => {}
+        }
+        // debugfs parses a command string. Do not interpolate guest syntax.
+        if !part
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+        {
+            return Err("Unsupported component in the init path");
+        }
+        path.push(part);
+        if pending.is_empty() && entry.is_none() {
+            entry = Some(path.clone());
+        }
+        let output = run_debugfs(rootfs, &format!("stat {}", path.display()))
+            .map_err(|_| "Cannot inspect the init path")?;
+        let text = std::str::from_utf8(&output.stdout).map_err(|_| "Invalid init metadata")?;
+        let stat = parse_guest_stat(text).ok_or("Cannot read the init path")?;
+        if stat.is_regular && pending.is_empty() {
+            return Ok((entry.ok_or("Missing init entry")?, path));
+        }
+        if text.contains("Type: directory") {
+            continue;
+        }
+        if !text.contains("Type: symlink") || stat.size > 4096 || hops >= 40 {
+            return Err("Invalid or looping init link");
+        }
+        hops += 1;
+        let target = if let Some(link) = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Fast link dest: \"")?.strip_suffix('"'))
+        {
+            link.to_owned()
+        } else {
+            let output = run_debugfs(rootfs, &format!("cat {}", path.display()))
+                .map_err(|_| "Cannot read a long init link")?;
+            String::from_utf8(output.stdout).map_err(|_| "Invalid init link")?
+        };
+        if target.is_empty() || target.len() as u64 != stat.size {
+            return Err("Incomplete init link");
+        }
+        path.pop();
+        if target.starts_with('/') {
+            path = PathBuf::from("/");
+        }
+        pending.extend(target.split('/').rev().map(str::to_owned));
+    }
+    Err("Init does not resolve to a regular file")
+}
+
 /// Rewrites the injected busybox console on an OCI-imported disk.
 fn patch_oci_console(rootfs: &Path) {
     if guest_path_exists(rootfs, crate::oci::provision::INIT_SYSTEM_PATH) {
@@ -525,6 +610,9 @@ fn patch_oci_console(rootfs: &Path) {
     // the inittab below would point their init at a busybox they lack.
     if !is_oci_disk(rootfs) {
         return;
+    }
+    if let Err(reason) = restore_busybox_init(rootfs) {
+        tracing::error!(%reason, "Could not restore the imported BusyBox init. Guest startup will continue.");
     }
     let agetty = crate::oci::provision::first_present(
         crate::oci::provision::GUEST_AGETTY_CANDIDATES,
@@ -1996,6 +2084,86 @@ mod tests {
         SHUTDOWN_ENTRY, SHUTDOWN_WORKER,
     };
     use core::assert_matches;
+
+    #[test]
+    fn a_busybox_import_keeps_its_init_after_a_systemd_install() {
+        for (marker, target, expected) in [
+            ("busybox", "/usr/lib/systemd/systemd", GUEST_TOOLBOX),
+            ("", "/lib/systemd/systemd", GUEST_TOOLBOX),
+            ("busybox", "../lib/systemd/systemd", GUEST_TOOLBOX),
+            ("busybox", "/usr/bin/next", GUEST_TOOLBOX),
+            ("busybox", GUEST_TOOLBOX, GUEST_TOOLBOX),
+            ("busybox", "/custom", "/custom"),
+            ("busybox", "/missing", "/missing"),
+            ("busybox", "/sbin/init", "/sbin/init"),
+            ("systemd", "/lib/systemd/systemd", "/lib/systemd/systemd"),
+            ("openrc", "/lib/systemd/systemd", "/lib/systemd/systemd"),
+        ] {
+            let directory = tempdir().unwrap();
+            let disk = directory.path().join("rootfs");
+            real_rootfs_with_guest_dirs(&disk);
+            for dir in [
+                "/etc/firecrab",
+                "/usr",
+                "/usr/bin",
+                "/usr/lib",
+                "/usr/lib/systemd",
+            ] {
+                run_debugfs(&disk, &format!("mkdir {dir}")).unwrap();
+            }
+            for path in [GUEST_TOOLBOX, "/usr/lib/systemd/systemd", "/custom"] {
+                write_into_image(&disk, path, b"init", GuestMode::Executable).unwrap();
+            }
+            if !marker.is_empty() {
+                write_into_image(
+                    &disk,
+                    INIT_SYSTEM_PATH,
+                    format!("{marker}\n").as_bytes(),
+                    GuestMode::Public,
+                )
+                .unwrap();
+            }
+            for (link, dest) in [
+                ("/sbin", "usr/sbin"),
+                ("/usr/sbin", "bin"),
+                ("/lib", "usr/lib"),
+                ("/usr/bin/next", "/usr/lib/systemd/systemd"),
+                ("/usr/bin/init", target),
+            ] {
+                run_debugfs(&disk, &format!("symlink {link} {dest}")).unwrap();
+            }
+            let before = stat(&disk, "/usr/bin/init");
+            assert!(before.contains(target));
+            patch_oci_console(&disk);
+            let after = stat(&disk, "/usr/bin/init");
+            assert!(
+                after.contains(&format!("Fast link dest: \"{expected}\"")),
+                "{marker} {target}: {after}"
+            );
+            if expected == target {
+                assert_eq!(before, after);
+            }
+            assert!(stat(&disk, "/sbin").contains("Fast link dest: \"usr/sbin\""));
+            assert!(stat(&disk, "/usr/sbin").contains("Fast link dest: \"bin\""));
+            assert!(stat(&disk, "/usr/bin/next").contains("/usr/lib/systemd/systemd"));
+            assert_eq!(debugfs_cat(&disk, "/usr/lib/systemd/systemd"), "init");
+        }
+    }
+
+    #[test]
+    fn a_regular_init_is_preserved_on_a_legacy_import() {
+        let directory = tempdir().unwrap();
+        let disk = directory.path().join("rootfs");
+        real_rootfs_with_guest_dirs(&disk);
+        for dir in ["/etc/firecrab", "/sbin"] {
+            run_debugfs(&disk, &format!("mkdir {dir}")).unwrap();
+        }
+        for path in [GUEST_TOOLBOX, "/sbin/init"] {
+            write_into_image(&disk, path, b"local", GuestMode::Executable).unwrap();
+        }
+        patch_oci_console(&disk);
+        assert_eq!(debugfs_cat(&disk, "/sbin/init"), "local");
+    }
 
     #[test]
     fn the_guest_ipv6_sysctl_pins_the_address_the_api_stored() {
