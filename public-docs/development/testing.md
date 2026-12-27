@@ -44,7 +44,7 @@ Commands: [CI local checks](ci.md#local-checks) and [installer/platform checks](
 - [ ] **A11 — Swift/macOS:** run unit tests, verify the signed helper and CLI, and inspect diagnostic JSON.
 - [ ] **A12 — Windows build:** run CLI lint, tests, build, and diagnostic JSON check.
 - [ ] **A13 — Native release targets:** test and build all seven release targets listed below.
-- [ ] **A14 — Documentation unit checks:** run changelog, release-note, and PR-report tests; check the rustdoc coverage floor in CI.
+- [ ] **A14 — Documentation unit checks:** run changelog, release-note, and PR-report tests.
 - [ ] **A15 — Installer diagnostics:** syntax, smoke, help, check, and doctor checks pass; check and doctor leave host state unchanged.
 - [ ] **A16 — Installer lifecycle:** verify installation, daemon/socket permissions, KVM group, CLI, doctor, safe reinstall, uninstall, and purge.
 - [ ] **A17 — Distribution dependencies:** check and install dependencies on Debian 12, Fedora, Arch, and openSUSE Tumbleweed.

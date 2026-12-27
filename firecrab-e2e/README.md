@@ -7,7 +7,7 @@ Isolated Playwright suite.
 - [#146](https://github.com/SteelCrab/firecrab/issues/146) MicroNetwork IPv6
 - OCI DHCP boot (busybox `udhcpc`, same path as nginx-stable)
 - [#303](https://github.com/SteelCrab/firecrab/issues/303) console session end: `exit` stops the web terminal at "Session ended"
-- `npm run test:dashboard` runs only `@dashboard` specs, which fake the API or console and need no KVM (CI job `e2e-dashboard`)
+- `npm run test:dashboard` runs only `@dashboard` specs, which fake the API or console and need no KVM
 - `npm run test:mocked` runs every dashboard spec that answers `/api` in the browser (layout, MicroVM list and detail panel, list-screen panels, command palette, and the Host/MicroService/update/reconciliation suites) against Vite alone
 - Local OCI registry fixture only — no Docker Hub
 - Playwright is a test-only dependency of this package, not of `firecrab-frontend`
@@ -227,7 +227,6 @@ npm --prefix firecrab-e2e run test:dhcp
 - Needs the OpenSSH client (`ssh`), server (`/usr/sbin/sshd`), and `ldd` on the host; the local
   fixture packages the host server and its runtime libraries without contacting an external registry
 - Requires working KVM on the Linux Firecrab host, directly or inside a capable macOS/Windows management guest
-- Linux installer CI runs the complete Chromium suite; ARM64 KVM runtime still needs a separate capable host
 
 Playwright:
 
@@ -288,7 +287,6 @@ Missing automated cases fail the run. Later checks still run after a failure; a 
 build blocks live checks against old binaries. The runner contracts are checked with
 `python3 scripts/test-ci-qa-secrets.py`.
 
-CI runs the complete QA command in `e2e-dashboard` and retains reports for 14 days.
 Actual AWS account checks are a separate manual SEC16 case.
 It remains `WARNING` in the automated report; local fixtures and signing tests do not establish
 real account permissions or service compatibility. Follow the [QA procedure](../public-docs/development/qa.md#pipesecrets-qa).

@@ -37,11 +37,7 @@ desktop and mobile for each engine. DB requests are not mocked in these cases.
 Container cleanup runs on success, failure, and interrupt. It removes only the
 containers created by this run. Docker image layers may remain cached.
 
-The `pipe-databases` CI job runs an instrumented API and uploads its real
-database coverage to Codecov alongside the unit-test coverage. Continuous
-profiles preserve counts when the QA runner restarts or stops the API.
-The job retains the JSON report, redacted API log, LCOV report, browser
-screenshots, and failure traces for seven days.
+GitHub CI does not run these cases.
 
 ## Existing disposable fixtures
 
@@ -106,4 +102,4 @@ python3 scripts/test-pipe-databases-qa.py
 
 These tests use fake Docker commands to check remote-host refusal, cleanup after
 container/TLS failures, and propagation of browser/QA failures. They do not prove
-that Docker images boot; the real CI job supplies that evidence.
+that Docker images boot; a run with real containers supplies that evidence.

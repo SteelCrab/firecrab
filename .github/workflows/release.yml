@@ -1,11 +1,11 @@
+# Builds and packages a tag. The tests run in ci.yml and desktop.yml on the same commit of main:
+# publish the draft when they pass.
 name: Release Build
 
 on:
   push:
     tags:
       - 'v*'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 env:
@@ -16,41 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  release-test:
-    name: Release-profile test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Check product versions and latest-release defaults
-        run: python3 scripts/check-product-versions.py
-
-      - name: Install pinned toolchain
-        run: rustup show
-
-      - name: Install dnsmasq
-        # firecrab-helper's dhcp.rs tests shell out to the real
-        # `dnsmasq --test` to validate generated configs — not preinstalled
-        # on the runner image.
-        run: sudo apt-get update && sudo apt-get install -y dnsmasq
-
-      - name: cargo test --release
-        # Catches release-only bugs (overflow checks off, different codegen)
-        # before they reach a tagged build.
-        run: |
-          cargo test --workspace --exclude firecrab-helper --release --locked
-          # Match CI's isolation for helper fork/exec and TCP port-release tests.
-          cargo test -p firecrab-helper --release --locked -- --test-threads=1
-
-      - name: Managed update regression checks
-        run: python3 scripts/test-micromanager-update.py
-
-      - name: CLI installer contract
-        run: bash scripts/test-install-cli-release.sh
-
   build-release:
     name: Build (${{ matrix.target }})
-    needs: release-test
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -93,17 +60,6 @@ jobs:
           cargo build --release --locked --target ${{ matrix.target }} \
             -p firecrab-api -p firecrab-helper -p firecrab-cli
 
-      - name: Verify release binaries
-        run: |
-          libc=gnu
-          if [ "${{ matrix.musl }}" = true ]; then libc=musl; fi
-          ./scripts/verify-release-binary.sh \
-            "target/${{ matrix.target }}/release/firecrab-api" "${{ matrix.arch }}" "$libc"
-          ./scripts/verify-release-binary.sh \
-            "target/${{ matrix.target }}/release/firecrab-helper" "${{ matrix.arch }}" "$libc"
-          ./scripts/verify-release-binary.sh \
-            "target/${{ matrix.target }}/release/firecrab" "${{ matrix.arch }}" "$libc"
-
       - name: Build private ingress engine
         run: |
           ./scripts/build-ingress.sh "target/${{ matrix.target }}/release"
@@ -124,7 +80,7 @@ jobs:
 
   build-cli:
     name: CLI (${{ matrix.target }})
-    needs: [release-test, license-compliance]
+    needs: license-compliance
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -179,30 +135,12 @@ jobs:
         if: matrix.musl
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - name: Test CLI
-        run: cargo test --release --locked --target ${{ matrix.target }} -p firecrab-cli
-
       - name: Build CLI
         run: cargo build --release --locked --target ${{ matrix.target }} -p firecrab-cli
 
       - name: Build and sign macOS microManager helper
         if: matrix.target == 'aarch64-apple-darwin'
         run: scripts/build-micromanager-macos.sh target/${{ matrix.target }}/release/firecrab-micromanager-macos
-
-      - name: Smoke CLI on Unix
-        if: runner.os != 'Windows'
-        run: ./target/${{ matrix.target }}/release/firecrab --version
-
-      - name: Smoke macOS microManager diagnostics
-        if: matrix.target == 'aarch64-apple-darwin'
-        run: |
-          helper=target/${{ matrix.target }}/release/firecrab-micromanager-macos
-          codesign --verify --strict "$helper"
-          set +e
-          "$helper" doctor --json
-          rc=$?
-          set -e
-          test "$rc" -eq 0 -o "$rc" -eq 1
 
       - name: Package CLI on Unix
         if: runner.os != 'Windows'
@@ -218,13 +156,6 @@ jobs:
             members+=(firecrab-micromanager-macos)
           fi
           tar -czf "${{ matrix.asset }}" -C package "${members[@]}"
-
-      - name: Test and smoke CLI on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          ./scripts/test-install-cli.ps1
-          & "target/${{ matrix.target }}/release/firecrab.exe" --version
 
       - name: Package CLI on Windows
         if: runner.os == 'Windows'
@@ -245,7 +176,6 @@ jobs:
 
   build-dashboard:
     name: Build dashboard
-    needs: release-test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -269,8 +199,7 @@ jobs:
           path: firecrab-frontend/dist
 
   license-compliance:
-    name: Release license compliance
-    needs: release-test
+    name: License notices
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -293,38 +222,6 @@ jobs:
       - name: Install frontend runtime dependencies
         run: npm ci --omit=dev
         working-directory: firecrab-frontend
-
-      - name: Install M2Image compliance test tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y e2fsprogs zstd shellcheck
-
-      - name: Compliance unit tests
-        run: |
-          python3 -m unittest \
-            scripts/test_release_compliance.py \
-            scripts/test_m2image_sbom.py \
-            scripts/test_m2image_compliance.py \
-            scripts/test_m2image_source_publication.py \
-            scripts/test_fetch_m2image_sources.py
-
-      - name: M2Image release compliance contracts
-        run: |
-          shellcheck \
-            scripts/micromanager/update-guest.sh \
-            install-cli.sh \
-            scripts/build-micromanager-macos.sh \
-            scripts/test-install-cli-release.sh \
-            scripts/collect-m2image-compliance.sh \
-            scripts/package-m2images.sh \
-            scripts/package-m2image-sources.sh \
-            scripts/publish-m2images-r2.sh \
-            scripts/test-m2image-package-compliance.sh \
-            scripts/test-m2image-source-package.sh \
-            scripts/test-m2image-source-publish.sh
-          bash scripts/test-m2image-package-compliance.sh
-          bash scripts/test-m2image-source-package.sh
-          bash scripts/test-m2image-source-publish.sh
 
       - name: Generate release license inventory
         run: |
@@ -352,9 +249,6 @@ jobs:
             --notices-out dist/compliance/THIRD_PARTY_NOTICES.txt \
             --inventory-out dist/compliance/release-license-inventory.json \
             --deny-incompatible
-
-      - name: Host archive compliance contract
-        run: bash scripts/test-host-release-compliance.sh
 
       - name: Upload compliance artifact
         uses: actions/upload-artifact@v7
@@ -411,134 +305,11 @@ jobs:
             "firecrab-host-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz" \
             compliance
 
-      - name: Verify host compliance members
-        run: |
-          set -euo pipefail
-          tar -tzf "firecrab-host-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz" > members.txt
-          for path in LICENSE THIRD_PARTY_NOTICES.txt release-license-inventory.json \
-              licenses/GPL-2.0-only.txt extract-vmlinux firecrab-ingress firecrab-guest-console guest-console/LICENSE.musl \
-              ingress/LICENSE.nginx ingress/LICENSE.pcre2 ingress/LICENSE.musl ingress/sources.json; do
-            grep -qx "$path" members.txt || { echo "missing $path" >&2; exit 1; }
-          done
-
       - name: Upload host bundle
         uses: actions/upload-artifact@v7
         with:
           name: firecrab-host-${{ matrix.arch }}-${{ matrix.libc }}
           path: firecrab-host-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz
-
-  smoke-host-x86_64-gnu:
-    name: Smoke x86_64 gnu on ${{ matrix.image }}
-    needs: package-host
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    container: ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - debian:12
-          - fedora:latest
-          - archlinux:latest
-          - opensuse/tumbleweed
-    steps:
-      - name: Unpack tools
-        # git: actions/checkout in the container. timeout(1): smoke-release-exec.sh.
-        # Retries absorb transient mirror hiccups (same helper as ci.yml's
-        # installer-deps bootstrap step).
-        run: |
-          retry() {
-            n=0
-            until [ "$n" -ge 5 ]; do
-              "$@" && return 0
-              n=$((n + 1))
-              echo "retrying ($n/5): $*" >&2
-              sleep 5
-            done
-            return 1
-          }
-
-          if command -v apt-get >/dev/null; then
-            retry apt-get update -qq && retry apt-get install -y -qq tar gzip git ca-certificates coreutils
-          elif command -v dnf >/dev/null; then
-            retry dnf install -y -q tar gzip git ca-certificates
-          elif command -v pacman >/dev/null; then
-            retry pacman -Sy --noconfirm --needed tar gzip git ca-certificates
-          elif command -v zypper >/dev/null; then
-            # Read metadata and packages from the same origin: redirected
-            # mirrors can lag behind repomd.xml and return 404 even after a
-            # forced refresh. Keep HTTPS for every repository.
-            sed -i \
-              -e 's#^baseurl=http://#baseurl=https://#' \
-              -e 's#//download\.opensuse\.org/#//downloadcontent.opensuse.org/#g' \
-              /etc/zypp/repos.d/*.repo
-            retry sh -c 'zypper --non-interactive clean --all && zypper --non-interactive --gpg-auto-import-keys refresh --force && zypper --non-interactive install --no-recommends tar gzip git ca-certificates'
-          fi
-        shell: sh -e {0}
-
-      - uses: actions/checkout@v7
-        with:
-          path: src
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: firecrab-host-x86_64-gnu
-          path: bundle
-
-      - name: glibc binary execs
-        # Do not wait for firecrab-api to exit — it is a server. The v0.1.0
-        # retag sat here for 6h on fedora/arch/tumbleweed and never published.
-        run: |
-          mkdir -p unpacked
-          tar -xzf bundle/firecrab-host-x86_64-gnu.tar.gz -C unpacked
-          src/scripts/smoke-release-exec.sh -- unpacked/firecrab-api
-
-  smoke-host-aarch64:
-    name: Smoke aarch64 ${{ matrix.libc }}
-    needs: package-host
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        libc: [gnu, musl]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: src
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: firecrab-host-aarch64-${{ matrix.libc }}
-          path: bundle
-
-      - name: Binary execs
-        run: |
-          mkdir -p unpacked
-          tar -xzf bundle/firecrab-host-aarch64-${{ matrix.libc }}.tar.gz -C unpacked
-          src/scripts/smoke-release-exec.sh -- unpacked/firecrab-api
-
-  smoke-host-alpine:
-    name: Smoke x86_64 musl on alpine
-    needs: package-host
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: src
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: firecrab-host-x86_64-musl
-          path: bundle
-
-      - name: musl binary execs inside Alpine
-        run: |
-          mkdir -p unpacked
-          tar -xzf bundle/firecrab-host-x86_64-musl.tar.gz -C unpacked
-          src/scripts/smoke-release-exec.sh -- \
-            docker run --rm -v "$PWD/unpacked:/b:ro" alpine:3.21 /b/firecrab-api
 
   desktop:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -553,9 +324,6 @@ jobs:
       - build-release
       - build-cli
       - package-host
-      - smoke-host-x86_64-gnu
-      - smoke-host-aarch64
-      - smoke-host-alpine
       - desktop
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest

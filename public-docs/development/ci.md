@@ -1,7 +1,6 @@
 # CI and runtime E2E
 
-The [CI workflow](../../.github/workflows/ci.yml) defines the automated checks.
-It runs on pull requests, pushes to `main`, manual dispatch, and daily at 17:00 UTC.
+GitHub runs only builds and tests. Everything else on this page runs by hand.
 Use [QA](qa.md) for script coverage and reporting rules.
 Use the [English](testing.md) / [Korean](testing.ko.md) checklists for cases.
 Passing build or unit checks does not establish MicroVM boot, SSH, or host port forwarding.
@@ -18,40 +17,14 @@ Passing build or unit checks does not establish MicroVM boot, SSH, or host port 
 
 ## Automated jobs
 
-| Job | Runner | Checks |
+| Workflow | When | What |
 | --- | --- | --- |
-| `rust` | Ubuntu | fmt, workspace Clippy/tests/LLVM coverage, shared development deployment and guest QA contracts |
-| `micromanager-macos-build` | Hosted macOS | Swift tests, signed helper and entitlement, CLI build/Clippy/tests, deployment contract, diagnostic JSON |
-| `micromanager-windows-build` | Hosted Windows | CLI build/Clippy/tests, PowerShell 5.1 QA and Node browser-runner contracts, diagnostic JSON |
-| `micromanager-pr-report` | Ubuntu, PR only | Summarizes both platform jobs for affected PRs; fork PRs get a job summary |
-| `docs` | Ubuntu | Public links/language/length, changelog and release-note contracts, PR-report tests, rustdoc with warnings denied, 75% rustdoc coverage floor |
-| `install` | Ubuntu 24.04 | Shell checks, install/service permissions, API QA, Chromium with real boot and IPv4/IPv6 SSH, nginx, Alpine/Ubuntu/Fedora, `firecrab shell` guest scripts (SH1–SH7), VM lifetime and orderly stops, reinstall/uninstall |
-| `install-distro` | Linux containers | Dependency installation on Debian 12, Fedora, Arch, and openSUSE; no systemd or guest boot |
-| `frontend` | Ubuntu, Node.js 22 | JavaScript lint/tests, production React build, browser regression tests, Vite lifecycle |
-| `e2e-dashboard` | Ubuntu, Node.js 22 | Mocked dashboard checks; Secrets QA contracts, unit tests, lint/types/builds, and real API/vault browser E2E without guest boot |
+| [`ci.yml`](../../.github/workflows/ci.yml) | Pull requests, pushes to `main` | Builds and tests the workspace on Linux, the CLI on macOS and Windows, the macOS manager, and the dashboard |
+| [`desktop.yml`](../../.github/workflows/desktop.yml) | Changes in `firecrab-desktop` | Builds and tests Firecrab Desktop on macOS, Windows and Linux (x86_64 and ARM64), and its guest tools |
+| [`release.yml`](../../.github/workflows/release.yml) | A `v*` tag | Builds and packages the release files, and makes a draft release |
 
-
-The Linux installer job requires working `/dev/kvm`; absence fails guest QA rather than skipping it.
-Its Chromium step has a 30-minute budget, nginx has 25 minutes, and the public-image guest step has 90 minutes.
-The orderly-stop step has 30 minutes. It builds one systemd and one OpenRC image from `scripts/fixtures/qa-init/`.
-Guest references are `alpine:3.21`, `ubuntu:24.04`, and `fedora:42`; nginx uses `nginx:1.27-alpine`.
-These checks fetch public images and first-boot packages, so retain repository/network failures in the result.
-
-Hosted macOS and Windows jobs do not provide the nested virtualization needed for runtime E2E.
-Their doctor JSON may report an unready host; the job checks the diagnostic contract and accepts exit 0 or 1.
-Runtime tests require a separate capable host whose doctor reports `ready: true`.
-The Linux installer job runs Playwright against the installed API using a local static BusyBox and OCI registry fixture.
-There is no ARM64 KVM runtime job; native macOS/Windows browser runs remain manual.
-Browser, nginx, and guest failures are retained without suppressing the other eligible runtime steps.
-QA logs, JSON/JUnit results, and failure traces are uploaded as `linux-runtime-qa-<attempt>` for 14 days.
-The [release workflow](../../.github/workflows/release.yml) separately tests and packages release artifacts.
-
-The `e2e-dashboard` job also runs `python3 scripts/ci-qa-secrets.py`.
-Secrets uses disposable loopback API processes and local provider fixtures; it does not reuse the installed API.
-Reports include SEC1–SEC14, command logs, JSON/JUnit results, and failure traces.
-They are retained as `e2e-dashboard-results` for 14 days, even on failure.
-Real AWS account checks remain manual SEC16 warnings.
-See [Secrets QA](qa.md#pipesecrets-qa) for commands and evidence limits.
+The release workflow runs no tests. Publish the draft when `ci.yml` and `desktop.yml` pass on the same commit.
+Hosted runners do not boot a MicroVM: use a capable host for the runtime checks below.
 
 ## Local checks
 
@@ -94,7 +67,6 @@ This subset does not establish MicroVM boot support for the native macOS API bin
 Run `npm ci --prefix firecrab-e2e` before its runner checks.
 The React frontend uses Vite. The E2E-only `typecheck:pipe` uses [tsrs](https://github.com/oxc-project/tsrs), which ships binaries for macOS arm64 and Linux x64/arm64 only.
 On Windows or Intel macOS, run the E2E type check in WSL2 or on Linux.
-The docs job also enforces the rustdoc coverage floor.
 
 ## Installer and platform checks
 
@@ -207,7 +179,7 @@ The script defaults `FIRECRAB_QA_WAIT_FACTOR` to 3 for nginx/SSH waits.
 The [repair phase](macos-repair.md) checks G7/G7a on an idle installed
 runtime, including missing registration, SSH/API failure advice, recovery, and
 file preservation. `all` runs it after the shell phase and refreshes management
-SSH settings afterward. Python guard/restoration tests run on hosted Linux CI;
+SSH settings afterward. Python guard/restoration tests run by hand on Linux;
 native runtime evidence remains a separate Mac check.
 
 ## Results and evidence

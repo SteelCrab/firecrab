@@ -176,7 +176,7 @@ The RabbitMQ management listener is private to the guest network on port 15672.
 
 ## Runtime acceptance
 
-The Linux installer CI runs `scripts/ci-qa-queue.py --disposable-host --restart-api`.
+On a disposable Linux/KVM host, run `scripts/ci-qa-queue.py --disposable-host --restart-api`.
 It imports the pinned image, boots the real Queue MicroVM, sends confirmed work,
 restarts the API and engine, then verifies the same message, VM ID and credentials.
 It also exercises sender/receiver disconnects, permissions, failure retention and safe deletion.

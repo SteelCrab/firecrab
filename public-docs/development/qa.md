@@ -113,8 +113,7 @@ These checks validate web-console secret management; VM environment injection is
 
 Hosted macOS and Windows jobs provide build/unit checks, not nested-VM runtime evidence.
 Runtime tests require `service doctor` to report `ready: true` on a capable host.
-ARM64 KVM has no registered runtime CI job.
-See [CI](ci.md) for phases, deadlines, and retained artifacts.
+No CI job boots a MicroVM. See [CI](ci.md).
 
 macOS nginx checks HTTP inside Debian and through the Mac relay, with SSH proxied through Debian.
 Windows nginx additionally checks native Windows localhost HTTP.
@@ -178,5 +177,5 @@ Needs a network (N1) and an installed template (I3 or I6).
 
 P6 boots a guest.
 Run it with V7, not in the API-only pass.
-CI runs P1–P7, C6, and X7 on the first OCI reference in `scripts/ci-qa-guest.sh`, after that guest boots and before the image delete.
+`scripts/ci-qa-guest.sh` runs P1–P7, C6, and X7 on its first OCI reference, after that guest boots and before the image delete.
 P7 requires `FIRECRAB_QA_POOL_RESTART=1` on a disposable host. Other runs report it as a warning.

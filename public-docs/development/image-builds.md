@@ -86,7 +86,7 @@ when compatibility changes (for example `rocky-9.8` to `rocky-9.9`); bump only
 For a new distribution family, add its manifest entry and builder, then update:
 
 - Bootstrap guest script mapping
-- CI boot matrix in `.github/workflows/ci.yml`
+- Boot checks in `scripts/ci-qa-guest.sh`
 
 ## Local host payload
 

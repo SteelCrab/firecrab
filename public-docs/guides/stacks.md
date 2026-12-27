@@ -114,7 +114,6 @@ Run the same command after building the CLI:
 cargo run -p firecrab-cli --locked -- stack validate --file examples/stacks/basic.yaml --json
 ```
 
-The repository's Rust CI job validates the example with this command.
 The shared `firecrab-stack` crate provides the parser and local validation for later API and controller use.
 
 ## Limits and next steps

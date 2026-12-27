@@ -243,7 +243,7 @@ Report sensitive security problems privately to the maintainers.
 
 ## CI
 
-The [CI workflow](https://github.com/SteelCrab/firecrab/blob/main/.github/workflows/ci.yml) runs Rust, frontend, documentation, installer, and available automated scenario checks.
+The [CI workflow](https://github.com/SteelCrab/firecrab/blob/main/.github/workflows/ci.yml) builds and tests the Rust workspace, the CLI and the dashboard. Run the other checks by hand.
 See [CI and runtime E2E](public-docs/development/ci.md) for exact job coverage, local checks, source/release options, and evidence requirements.
 
 GitHub-hosted macOS and Windows CI cannot provide nested virtualization, so direct microVM runtime validation requires manual steps.
