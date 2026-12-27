@@ -7,7 +7,7 @@ The command works on macOS only for now.
 
 ## Before you start
 
-`firecrab shell` needs a release after v0.4.4.
+`firecrab shell` needs Firecrab 0.5.0 or later.
 
 [Install microManager on macOS](../getting-started/macos.md) first.
 

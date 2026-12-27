@@ -19,9 +19,14 @@ async fn fixture(
     fail: Option<&'static str>,
 ) -> (Router, AppState, Arc<Mutex<Vec<&'static str>>>) {
     let templates = TemplateRegistry::from_specs(root, std::iter::empty()).unwrap();
+    // VM folders go below `root`, not into the default `data/vms` of the crate.
     let state = AppState::with_db_file(templates, root.join("state.db"))
         .await
-        .unwrap();
+        .unwrap()
+        .with_test_storage(crate::storage::StorageRegistry::single(
+            "default",
+            root.join("storage"),
+        ));
     let socket = root.join("helper.sock");
     let (_, calls) = crate::network::test_support::spawn_recording_helper(&socket, fail);
     let state = state.with_test_network(crate::network::NetworkClient::with_socket_path(socket));

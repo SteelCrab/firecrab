@@ -3,9 +3,14 @@
 Open `http://127.0.0.1:5523/` after installation.
 
 The local service accepts IP addresses, `localhost` and names ending in `.localhost`.
-For a proxy, set `FIRECRAB_ALLOWED_ORIGINS=https://dashboard.example.org` in `api.env`
-using the proxy's public scheme, name and port. Restart the API after changing it.
+For a proxy, put the full origin of your own proxy, for example
+`FIRECRAB_ALLOWED_ORIGINS=https://dashboard.example.org`, in `api.env`.
+Write it as the browser sends it: the scheme, the name, and the port only when
+it is not 443 for `https` or 80 for `http`. An entry without `http://` or
+`https://` is ignored. Restart the API after changing it.
 The list is empty by default. Separate multiple origins with commas.
+On macOS and Windows the browser must open the dashboard and the API on the same
+origin of that proxy; a page of another site cannot wake the management VM.
 
 ## VM workflow
 

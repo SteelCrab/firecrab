@@ -1202,12 +1202,22 @@ threading.Thread(target=_power_off, daemon=True).start()
         let (id, runtime) = seed_active(&host, "transient-helper", VmState::Running);
         surviving_shim(&host, id, &runtime).await;
         let socket = host._directory.path().join("recording-helper.sock");
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        let log = Arc::clone(&host.helper_log);
+        // Replace the helper only after the first one has refused `create_tap`,
+        // however long the machine takes to get there.
+        let swap = tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while !log.lock().unwrap().contains(&"create_tap") {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the first helper did not get create_tap in time");
             fs::remove_file(&socket).unwrap();
             crate::network::test_support::spawn_recording_helper(&socket, None);
         });
         let report = reconcile(&host.state).await;
+        swap.await.unwrap();
         assert!(report.network_mismatches.is_empty());
         assert_eq!(
             api_result(&host, id).await.outcome,

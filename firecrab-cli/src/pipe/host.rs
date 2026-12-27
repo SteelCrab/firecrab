@@ -236,6 +236,26 @@ pub(super) fn apply_service_locked(config_file: &Path) -> Result<()> {
     apply_mode_locked(config_file, None, None, ApplyMode::ServiceRoute, || Ok(()))
 }
 
+/// Compare a full replacement with the stored manifest. Saved MicroService
+/// routes stay. A retired service Quick Tunnel that the manifest already has
+/// unchanged may stay too; a new or changed one is refused.
+fn check_replacement(config: &mut Config, manifest: &Path) -> Result<()> {
+    let saved = if manifest.is_file() {
+        Some(Config::read(manifest)?)
+    } else {
+        None
+    };
+    config.validate_for_apply(saved.as_ref())?;
+    match &saved {
+        Some(saved) => config.preserve_service_routes(saved)?,
+        None if config.routes.iter().any(|route| route.owner.is_some()) => {
+            return Err("MicroService routes must be managed through their service".into());
+        }
+        None => {}
+    }
+    Ok(())
+}
+
 fn apply_mode_locked(
     config_file: &Path,
     nginx: Option<&Path>,
@@ -245,15 +265,10 @@ fn apply_mode_locked(
 ) -> Result<()> {
     let mut config = Config::read(config_file)?;
     if mode == ApplyMode::Configuration {
-        config.validate_for_apply()?;
         let manifest = ServiceEnv::from_process_env()
             .confdir
             .join("pipe/manifest.json");
-        if manifest.is_file() {
-            config.preserve_service_routes(&Config::read(&manifest)?)?;
-        } else if config.routes.iter().any(|route| route.owner.is_some()) {
-            return Err("MicroService routes must be managed through their service".into());
-        }
+        check_replacement(&mut config, &manifest)?;
     }
     let env = ServiceEnv::from_process_env();
     let nginx_path = nginx.map(Path::to_path_buf).unwrap_or_else(|| {

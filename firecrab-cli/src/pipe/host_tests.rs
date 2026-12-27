@@ -1327,3 +1327,38 @@ fn repeated_service_route_cleanup_verifies_the_serving_generation() {
             .contains(&format!("systemctl reload {INGRESS_UNIT}"))
     );
 }
+
+#[test]
+fn a_saved_retired_service_tunnel_does_not_block_saving_routes_but_a_new_one_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let manifest = directory.path().join("manifest.json");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../firecrab-helper-protocol/tests/fixtures/v0.4.4-quick-tunnels.json");
+    fs::copy(&fixture, &manifest).unwrap();
+    let saved = Config::read(&manifest).unwrap();
+
+    let mut config = saved.clone();
+    config.routes.push(
+        serde_json::from_value(serde_json::json!({
+            "host": "blog.example.com", "upstreams": ["172.30.1.4:80"]
+        }))
+        .unwrap(),
+    );
+    check_replacement(&mut config, &manifest).unwrap();
+
+    let mut changed = saved.clone();
+    changed.quick_tunnels[0].name = "Firecrab: other".into();
+    let mut added = saved.clone();
+    let mut entry = saved.quick_tunnels[0].clone();
+    entry.id = uuid::Uuid::from_u128(9);
+    added.quick_tunnels.push(entry);
+    for mut config in [changed, added] {
+        let error = check_replacement(&mut config, &manifest).unwrap_err();
+        assert!(error.to_string().contains("can only be deleted"), "{error}");
+    }
+
+    let mut config = saved;
+    let missing = directory.path().join("missing.json");
+    let error = check_replacement(&mut config, &missing).unwrap_err();
+    assert!(error.to_string().contains("can only be deleted"), "{error}");
+}

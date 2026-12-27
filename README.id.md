@@ -83,7 +83,7 @@ Kelola platform melalui dashboard browser, CLI, atau REST API.
 
 Di Linux, satu `install.sh` sudah cukup. Di macOS dan Windows, `firecrab service install` membuat VM Debian terkelola yang menjalankan Firecrab yang sama, dan dashboard yang sama dibuka di `localhost:5523`.
 
-macOS memerlukan Apple silicon M3 atau lebih baru dan telah divalidasi pada Apple M5. Windows ditandai Preview karena microVM belum dapat dimulai di WSL2.
+macOS memerlukan Apple silicon M3 atau lebih baru dan telah divalidasi pada Apple M5. Windows ditandai Preview karena microVM di WSL2 baru diuji di VM lab, belum di komputer Windows fisik.
 
 Logo Linux, Apple, dan Debian berasal dari simple-icons (CC0); ikon roda gigi dari Lucide (ISC). Semua logo dan merek dagang milik pemiliknya masing-masing.
 
@@ -124,7 +124,7 @@ firecrab service doctor
 firecrab service install
 ```
 
-`firecrab shell` memerlukan rilis setelah v0.4.4. Perintah ini membuka shell Linux di sandbox, yaitu MicroVM untuk pekerjaan Anda sendiri (lihat [Linux shell on macOS](public-docs/guides/shell.md)):
+`firecrab shell` memerlukan Firecrab 0.5.0 atau lebih baru. Perintah ini membuka shell Linux di sandbox, yaitu MicroVM untuk pekerjaan Anda sendiri (lihat [Linux shell on macOS](public-docs/guides/shell.md)):
 
 ```sh
 firecrab shell

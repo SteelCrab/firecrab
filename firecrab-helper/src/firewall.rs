@@ -8,7 +8,9 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::process::Stdio;
 
-use firecrab_helper_protocol::network::{MacAddr, MicroNetworkSpec, tap_name};
+use firecrab_helper_protocol::network::{
+    MICRO_NETWORK_BRIDGE_PREFIX, MacAddr, MicroNetworkSpec, tap_name,
+};
 use rtnetlink::new_connection;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
@@ -34,6 +36,11 @@ const L2_TABLE_PREFIX: &str = "firecrab_l2_";
 const LEGACY_BRIDGE_TABLE: &str = "firecrab_l2";
 /// Where the kernel lists network devices; a VM's TAP appears here once created.
 const SYS_CLASS_NET: &str = "/sys/class/net";
+/// Base chain of the shared `inet` table that keeps packets from VMs away
+/// from the host's loopback addresses (see [`host_loopback_rules`]).
+const HOST_LOOPBACK_CHAIN: &str = "host_loopback";
+/// Hook of [`HOST_LOOPBACK_CHAIN`]: packets the host itself receives.
+const HOST_LOOPBACK_HOOK: &str = "type filter hook input priority filter; policy accept;";
 
 /// The egress posture the helper resolves an API-supplied policy ID into.
 /// The API selects the ID; the helper is the trust boundary and owns the
@@ -212,8 +219,9 @@ pub async fn ensure_firewall(
         })
         .collect();
     // Host INPUT/FORWARD DROP (UFW, firewalld, nftables.service, iptables)
-    // swallows DHCP/DNS on a newly created bridge. The owned nft table only
-    // hooks forward/postrouting, so each backend is punched here — even when
+    // swallows DHCP/DNS on a newly created bridge. The owned nft table
+    // accepts nothing for the host itself (its input chain only drops
+    // packets to 127.0.0.0/8), so each backend is punched here — even when
     // the Firecrab ruleset is unchanged, so a UFW reload or firewalld
     // restart is repaired on the next reconcile.
     crate::bridge::enable_ip_forward().map_err(FirewallError::Forwarding)?;
@@ -458,6 +466,62 @@ pub async fn remove_firewall(actor: &FirewallActor) -> Result<(), FirewallError>
     let relays = state.relays.prepare(&[]).await?;
     state.relays.commit(relays).await;
     Ok(())
+}
+
+/// Adds [`HOST_LOOPBACK_CHAIN`] to the shared table when the helper starts,
+/// before it answers any request: VMs that already run, and hosts where no VM
+/// has a policy yet, have the rule from the first moment. Nothing else in the
+/// table changes, so the policies already in the kernel stay as they are.
+/// Every later `EnsureFirewall` writes the same chain again as part of the
+/// recreated table ([`render_apply_ruleset`]).
+pub async fn ensure_host_loopback(actor: &FirewallActor) -> Result<(), FirewallError> {
+    let mut state = actor.state.lock().await;
+    state.kernel_snapshot = None;
+    run_nft(&render_host_loopback_install()).await
+}
+
+/// The rules of [`HOST_LOOPBACK_CHAIN`], two per bridge name pattern: a
+/// packet that arrives on the default bridge or on any MicroNetwork bridge
+/// never reaches 127.0.0.0/8 of the host. The one exception is an answer of
+/// a connection the host itself opened through a port forward
+/// (`vm_*_dnat_out`): its masquerade is undone before the input hook, so it
+/// arrives with its original 127.0.0.1 destination. `route_localnet` stays
+/// on for the bridges because exactly those port forwards need it. The
+/// wildcard covers every MicroNetwork bridge without depending on the list
+/// of networks, and the interface match keeps every interface that is not
+/// ours out of this chain.
+fn host_loopback_rules() -> Vec<String> {
+    [
+        crate::bridge::BRIDGE_NAME.to_owned(),
+        format!("{MICRO_NETWORK_BRIDGE_PREFIX}*"),
+    ]
+    .iter()
+    .flat_map(|bridge| {
+        [
+            format!(
+                "iifname \"{bridge}\" ip daddr 127.0.0.0/8 ct direction reply ct status dnat accept"
+            ),
+            format!("iifname \"{bridge}\" ip daddr 127.0.0.0/8 drop"),
+        ]
+    })
+    .collect()
+}
+
+/// [`HOST_LOOPBACK_CHAIN`] as separate statements for an existing table:
+/// `add table` and `add chain` keep what is there, and `flush chain` makes a
+/// repeated install leave exactly one copy of each rule.
+fn render_host_loopback_install() -> String {
+    let mut ruleset = format!(
+        "add table inet {TABLE_INET}\n\
+         add chain inet {TABLE_INET} {HOST_LOOPBACK_CHAIN} {{ {HOST_LOOPBACK_HOOK} }}\n\
+         flush chain inet {TABLE_INET} {HOST_LOOPBACK_CHAIN}\n"
+    );
+    for rule in host_loopback_rules() {
+        ruleset.push_str(&format!(
+            "add rule inet {TABLE_INET} {HOST_LOOPBACK_CHAIN} {rule}\n"
+        ));
+    }
+    ruleset
 }
 
 /// Policies whose TAP exists right now. A VM's L2 chain hooks its TAP's
@@ -737,6 +801,10 @@ fn render_apply_ruleset(
     } else {
         format!("\t\tip6 saddr {{ {} }} drop\n", offline6.join(", "))
     };
+    let host_loopback: String = host_loopback_rules()
+        .iter()
+        .map(|rule| format!("\t\t{rule}\n"))
+        .collect();
     Ok(format!(
         // L3: NAT + egress/ingress dispatch keyed by the VM's leased IP. Each
         // VM's `netdev` L2 table guarantees the source IP is genuine, so
@@ -776,6 +844,10 @@ fn render_apply_ruleset(
          \t\tip daddr vmap @vm_ingress\n\
          \t\tip6 daddr vmap @vm_ingress6\n\
          \t\tdrop\n\
+         \t}}\n\
+         \tchain {HOST_LOOPBACK_CHAIN} {{\n\
+         \t\t{HOST_LOOPBACK_HOOK}\n\
+         {host_loopback}\
          \t}}\n\
          {postrouting}\
          }}\n"
@@ -872,11 +944,16 @@ fn render_vm_policy_for_network(uplink: &str, policy: &VmPolicy, internet_enable
 
     // `add` then `delete` makes recreating the table idempotent; its base
     // chain sees every frame the VM sends, before the bridge switches it.
+    // Its first rule: no frame from the VM to 127.0.0.0/8 goes on, before
+    // any accept. Here an answer to the host still has the bridge address
+    // as its destination, so the exception of the shared input chain
+    // ([`host_loopback_rules`]) is not needed.
     format!(
         "add table netdev {l2_table}\n\
          delete table netdev {l2_table}\n\
          add table netdev {l2_table}\n\
          add chain netdev {l2_table} l2 {{ type filter hook ingress device \"{tap}\" priority -300; policy accept; }}\n\
+         {l2} ether type ip ip daddr 127.0.0.0/8 drop\n\
          {l2} ether saddr {mac} ip saddr 0.0.0.0 udp sport 68 udp dport 67 accept\n\
          {l2} ether type arp arp operation request arp saddr ip 0.0.0.0 arp saddr ether {mac} accept\n\
          {l2_v6_exceptions}\
@@ -1370,7 +1447,10 @@ mod tests {
         ];
         let ruleset = render_apply_ruleset("eth0", &networks).unwrap();
 
-        assert!(!ruleset.contains("iifname \"fcbr0\""));
+        // No dispatch for the default bridge; only the host loopback chain
+        // names it.
+        assert!(!ruleset.contains("iifname \"fcbr0\" jump"));
+        assert!(!ruleset.contains("oifname \"fcbr0\""));
 
         for network in networks {
             let bridge = network.bridge_name();
@@ -1536,6 +1616,68 @@ mod tests {
         assert!(!ruleset.contains("bridge firecrab"));
         // Never a blanket flush of the whole host ruleset.
         assert!(!ruleset.contains("flush ruleset"));
+    }
+
+    /// The rules a [`HOST_LOOPBACK_CHAIN`] needs for one bridge name pattern,
+    /// in the order they must appear.
+    fn expected_loopback_rules(bridge: &str) -> [String; 2] {
+        [
+            format!(
+                "iifname \"{bridge}\" ip daddr 127.0.0.0/8 ct direction reply ct status dnat accept"
+            ),
+            format!("iifname \"{bridge}\" ip daddr 127.0.0.0/8 drop"),
+        ]
+    }
+
+    #[test]
+    fn packets_from_every_firecrab_bridge_never_reach_host_loopback() {
+        let wildcard = format!("{MICRO_NETWORK_BRIDGE_PREFIX}*");
+        // With no network and with one: the chain never depends on the list.
+        for networks in [Vec::new(), vec![sample_network(0x1234, "172.31.0.1", 24)]] {
+            let ruleset = render_apply_ruleset("eth0", &networks).unwrap();
+            let chain = ruleset
+                .find(&format!("\tchain {HOST_LOOPBACK_CHAIN} {{\n"))
+                .expect("host loopback chain");
+            let body = &ruleset[chain..];
+            let body = &body[..body.find("\t}\n").unwrap()];
+            assert!(body.contains("type filter hook input priority filter; policy accept;"));
+            for bridge in [crate::bridge::BRIDGE_NAME, wildcard.as_str()] {
+                let [answer, drop] = expected_loopback_rules(bridge);
+                // Answers of a port forward the host itself opened pass
+                // first; everything else to 127.0.0.0/8 is dropped.
+                let answer_at = body.find(&answer).unwrap_or_else(|| panic!("{body}"));
+                let drop_at = body.find(&drop).unwrap_or_else(|| panic!("{body}"));
+                assert!(answer_at < drop_at, "{body}");
+            }
+            // Only our bridges: no rule without an interface match.
+            for line in body.lines().filter(|line| line.contains("127.0.0.0/8")) {
+                assert!(line.trim_start().starts_with("iifname \""), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn host_loopback_chain_is_added_to_the_shared_table_without_recreating_it() {
+        // Written when the helper starts: VMs that already run keep their
+        // policies, so the shared table and its maps must stay as they are.
+        let ruleset = render_host_loopback_install();
+        assert!(ruleset.starts_with(&format!("add table inet {TABLE_INET}\n")));
+        assert!(!ruleset.contains("delete"), "{ruleset}");
+        assert!(ruleset.contains(&format!(
+            "add chain inet {TABLE_INET} {HOST_LOOPBACK_CHAIN} {{ type filter hook input priority filter; policy accept; }}\n\
+             flush chain inet {TABLE_INET} {HOST_LOOPBACK_CHAIN}\n"
+        )));
+        let wildcard = format!("{MICRO_NETWORK_BRIDGE_PREFIX}*");
+        for bridge in [crate::bridge::BRIDGE_NAME, wildcard.as_str()] {
+            for rule in expected_loopback_rules(bridge) {
+                assert!(
+                    ruleset.contains(&format!(
+                        "add rule inet {TABLE_INET} {HOST_LOOPBACK_CHAIN} {rule}\n"
+                    )),
+                    "{ruleset}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1720,6 +1862,29 @@ mod tests {
         assert!(ruleset.contains("ether type ip ip saddr != 172.30.0.42 drop"));
         // Non-IPv4/ARP ethertypes (IPv6, VLAN) are dropped.
         assert!(ruleset.contains("ether type != { ip, arp } drop"));
+    }
+
+    #[test]
+    fn a_vm_tap_drops_frames_to_loopback_before_any_accept() {
+        for policy in [
+            sample_policy(EgressPolicy::Internet, false),
+            sample_policy(EgressPolicy::Isolated, true),
+            dual_stack_policy(),
+        ] {
+            let ruleset = render_vm_policy_for_network("eth0", &policy, true);
+            let l2 = format!("add rule netdev {} l2", l2_table(policy.vm_id));
+            let drop = ruleset
+                .find(&format!("{l2} ether type ip ip daddr 127.0.0.0/8 drop\n"))
+                .unwrap_or_else(|| panic!("{ruleset}"));
+            let first_accept = ruleset
+                .lines()
+                .filter(|line| line.starts_with(&l2) && line.ends_with(" accept"))
+                .map(|line| ruleset.find(line).unwrap())
+                .min()
+                .unwrap();
+            assert!(drop < first_accept, "{ruleset}");
+            assert!(drop < ruleset.find(&format!("{l2} accept\n")).unwrap());
+        }
     }
 
     fn dual_stack_policy() -> VmPolicy {
@@ -1952,7 +2117,10 @@ mod tests {
             std::slice::from_ref(&policy),
         );
         assert!(!ruleset.contains("dnat ip to 172.31.0.42:80"), "{ruleset}");
-        assert!(!ruleset.contains("ct status dnat accept"), "{ruleset}");
+        assert!(
+            !ruleset.contains("tcp dport 80 ct status dnat accept"),
+            "{ruleset}"
+        );
         assert!(
             ruleset.contains("ip saddr { 172.31.0.0/24 } drop"),
             "{ruleset}"
@@ -2213,6 +2381,29 @@ mod tests {
         );
         assert!(owned_snapshot(br#"{}"#).is_err());
         assert!(owned_snapshot(b"not json").is_err());
+    }
+
+    #[test]
+    fn firewall_snapshot_keeps_the_host_loopback_chain() {
+        // A changed or missing loopback rule must count as drift, so the
+        // next reconcile writes the shared table again.
+        let original = serde_json::json!({"nftables": [
+            {"table": {"family": "inet", "name": TABLE_INET, "handle": 1}},
+            {"chain": {"family": "inet", "table": TABLE_INET, "name": HOST_LOOPBACK_CHAIN,
+                "type": "filter", "hook": "input", "prio": 0, "policy": "accept", "handle": 2}},
+            {"rule": {"family": "inet", "table": TABLE_INET, "chain": HOST_LOOPBACK_CHAIN,
+                "handle": 3, "expr": [{"drop": null}]}}
+        ]});
+        let expected = owned_snapshot(&serde_json::to_vec(&original).unwrap()).unwrap();
+        assert_eq!(expected.len(), 3);
+        for index in 1..=2 {
+            let mut changed = original.clone();
+            changed["nftables"].as_array_mut().unwrap().remove(index);
+            assert_ne!(
+                expected,
+                owned_snapshot(&serde_json::to_vec(&changed).unwrap()).unwrap()
+            );
+        }
     }
 
     #[test]

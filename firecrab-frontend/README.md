@@ -37,10 +37,15 @@ FIRECRAB_DEV_API_PORT=31100 npm run dev
 ```
 
 Use the API port printed by the selected `service dev` instance instead of the
-example. The server defaults to port 8080. Its resource controls stay disabled
-unless `FIRECRAB_DEV_RESOURCE_PORT` is also provided. Both proxies target only
-localhost. This prevents an isolated preview from silently using the primary
-controller on port 5524.
+example. The server defaults to port 8080. Both proxies target only localhost.
+
+Resource controls and the agent terminal can change things only in the
+dashboard that `firecrab service dev` starts. That dashboard proves its session
+to the resource controller. A Vite server that you start alone does not. With
+`FIRECRAB_DEV_RESOURCE_PORT` it can only read resource settings: the controller
+refuses saves, agent tasks and terminals from it with `403`. Without that
+variable the resource controls stay disabled, so an isolated preview never uses
+the primary controller on port 5524 by mistake.
 
 Build and test:
 

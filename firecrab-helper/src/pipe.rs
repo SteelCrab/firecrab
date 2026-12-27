@@ -5,7 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use firecrab_helper_protocol::network::HelperFailure;
-use firecrab_helper_protocol::pipe::{Operation, Snapshot};
+use firecrab_helper_protocol::pipe::{Config, Operation, Snapshot};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -104,6 +104,29 @@ async fn execute(
         .map_err(|_| failure("pipe command timed out"))?
 }
 
+/// Refuse a new or changed retired service Quick Tunnel before the CLI runs.
+/// One that the stored manifest already has unchanged may stay until it is
+/// deleted, so it does not block other changes. This gives the caller an early
+/// `InvalidRequest`; the CLI checks again under its lock, and that one decides.
+async fn validate_for_apply(cli: &Path, config: &Config) -> Result<(), HelperFailure> {
+    let retired = config
+        .quick_tunnels
+        .iter()
+        .any(|entry| entry.target.ensure_writable().is_err());
+    let saved = if retired {
+        serde_json::from_slice::<Snapshot>(&execute(cli, "inspect", None).await?)
+            .map_err(failure)?
+            .config
+    } else {
+        None
+    };
+    config
+        .validate_for_apply(saved.as_ref())
+        .map_err(|error| HelperFailure::InvalidRequest {
+            detail: error.to_string(),
+        })
+}
+
 /// Validate a helper operation, execute its fixed CLI action and inspect the result.
 pub(super) async fn run(request: Operation) -> Result<Snapshot, HelperFailure> {
     run_with_cli(&cli()?, request).await
@@ -157,6 +180,7 @@ async fn run_with_cli(cli: &Path, request: Operation) -> Result<Snapshot, Helper
                 .map_err(|error| HelperFailure::InvalidRequest {
                     detail: error.to_string(),
                 })?;
+            validate_for_apply(cli, &request.config).await?;
             execute(
                 cli,
                 "quick-connect",
@@ -176,12 +200,7 @@ async fn run_with_cli(cli: &Path, request: Operation) -> Result<Snapshot, Helper
             .await?;
         }
         Operation::Apply { request } => {
-            request
-                .config
-                .validate_for_apply()
-                .map_err(|error| HelperFailure::InvalidRequest {
-                    detail: error.to_string(),
-                })?;
+            validate_for_apply(cli, &request.config).await?;
             if let Some(credentials) = &request.credentials {
                 request
                     .config
@@ -435,5 +454,103 @@ esac
             expected
         );
         assert!(directory.path().join("disconnected").exists());
+    }
+
+    #[tokio::test]
+    async fn a_saved_retired_service_tunnel_does_not_block_an_apply_but_a_new_one_is_refused() {
+        use firecrab_helper_protocol::pipe::{ApplyRequest, Config, QuickTunnelTarget};
+        let directory = tempfile::tempdir().unwrap();
+        let cli = directory.path().join("firecrab");
+        std::fs::write(
+            &cli,
+            r#"#!/bin/sh
+location="${0%/*}"
+case "$1:$2" in
+  pipe:apply-managed) cat > "$location/apply.json" ;;
+  pipe:quick-connect) cat > "$location/quick.json" ;;
+  pipe:inspect) cat "$location/snapshot.json" ;;
+  *) exit 23 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../firecrab-helper-protocol/tests/fixtures/v0.4.4-quick-tunnels.json");
+        let saved = Config::read(&fixture).unwrap();
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "config": saved.clone(), "units": [], "nginxAvailable": true, "cloudflaredAvailable": true
+        }))
+        .unwrap();
+        std::fs::write(
+            directory.path().join("snapshot.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+
+        let mut config = saved.clone();
+        config.routes.push(
+            serde_json::from_value(serde_json::json!({
+                "host": "blog.example.com", "upstreams": ["172.30.1.4:80"]
+            }))
+            .unwrap(),
+        );
+        let request = ApplyRequest {
+            config: config.clone(),
+            credentials: None,
+        };
+        run_with_cli(
+            &cli,
+            Operation::Apply {
+                request: request.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let sent: ApplyRequest =
+            serde_json::from_slice(&std::fs::read(directory.path().join("apply.json")).unwrap())
+                .unwrap();
+        assert_eq!(sent, request);
+        let quick = firecrab_helper_protocol::pipe::QuickConnectRequest {
+            config: Config {
+                quick_tunnel: Some(
+                    serde_json::from_value(serde_json::json!({ "upstreams": ["172.30.1.2:80"] }))
+                        .unwrap(),
+                ),
+                ..config.clone()
+            },
+        };
+        run_with_cli(&cli, Operation::ConnectQuickTunnel { request: quick })
+            .await
+            .unwrap();
+        assert!(directory.path().join("quick.json").exists());
+
+        std::fs::remove_file(directory.path().join("apply.json")).unwrap();
+        let mut changed = config.clone();
+        changed.quick_tunnels[0].target = QuickTunnelTarget::Service {
+            service_id: uuid::Uuid::from_u128(9),
+        };
+        let mut added = config;
+        let mut entry = saved.quick_tunnels[0].clone();
+        entry.id = uuid::Uuid::from_u128(9);
+        added.quick_tunnels.push(entry);
+        for config in [changed, added] {
+            let error = run_with_cli(
+                &cli,
+                Operation::Apply {
+                    request: ApplyRequest {
+                        config,
+                        credentials: None,
+                    },
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                matches!(&error, HelperFailure::InvalidRequest { detail } if detail.contains("can only be deleted")),
+                "{error:?}"
+            );
+        }
+        assert!(!directory.path().join("apply.json").exists());
     }
 }

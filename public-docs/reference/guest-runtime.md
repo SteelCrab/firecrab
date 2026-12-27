@@ -41,7 +41,8 @@ BusyBox uses `/etc/inittab` to run boot setup once and respawn the console.
 
 In a BusyBox guest, a package can bring its own `/sbin/init`.
 `systemd-sysv` does this, and many desktop packages need it.
-Each start puts Firecrab's init back.
+When `/sbin/init` leads to systemd or is missing, each start puts Firecrab's init back.
+Any other init stays.
 So systemd does not run in such a VM.
 To use systemd, import an image that has it.
 

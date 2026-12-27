@@ -221,10 +221,14 @@ impl Config {
         Ok(config)
     }
 
-    /// A full replacement cannot bring retired service connectors back.
-    pub fn validate_for_apply(&self) -> Result<()> {
+    /// A full replacement cannot bring retired service connectors back. An
+    /// entry that `saved`, the stored manifest, already has with the same id
+    /// and content may stay until it is deleted; a new or changed one is refused.
+    pub fn validate_for_apply(&self, saved: Option<&Config>) -> Result<()> {
         for entry in &self.quick_tunnels {
-            entry.target.ensure_writable()?;
+            if !saved.is_some_and(|saved| saved.quick_tunnels.contains(entry)) {
+                entry.target.ensure_writable()?;
+            }
         }
         self.validate()
     }
@@ -540,8 +544,10 @@ pub struct QuickConnectRequest {
 
 impl QuickConnectRequest {
     /// Require anonymous app targets and bound the complete request before setup.
+    /// Retired service entries are compared with the stored manifest where it
+    /// is read: `Config::validate_for_apply`.
     pub fn validate(&self) -> Result<()> {
-        self.config.validate_for_apply()?;
+        self.config.validate()?;
         if self.config.quick_tunnel.is_none() {
             return Err("select at least one app for the Quick Tunnel connection".into());
         }

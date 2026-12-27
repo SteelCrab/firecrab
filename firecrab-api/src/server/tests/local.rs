@@ -102,7 +102,7 @@ async fn plain_requests_check_the_address_before_serving_any_route() {
     let reply = fetch(
         address,
         get,
-        "Host: localhost\r\nSec-Fetch-Site: cross-site\r\nOrigin: https://Proxy.Example.:443\r\n",
+        "Host: localhost\r\nSec-Fetch-Site: cross-site\r\nOrigin: https://proxy.example.\r\n",
     )
     .await;
     assert!(reply.contains(" 200 OK"));
@@ -250,4 +250,74 @@ fn an_unusable_origin_warns_once_and_leaves_the_other_origins_in_place() {
     assert_eq!(text.matches("WARN").count(), 1);
     assert!(text.contains("FIRECRAB_ALLOWED_ORIGINS") && text.contains("dashboard.example.org"));
     assert_eq!(config.allowed_origins, ["https://proxy.example"]);
+}
+
+#[test]
+fn an_origin_is_kept_in_the_form_a_browser_sends() {
+    use std::io::{Read, Seek};
+    let mut log = tempfile::tempfile().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(Arc::new(log.try_clone().unwrap()))
+        .finish();
+    let entries = [
+        ("https://dash.example:443", "https://dash.example"),
+        ("https://Dash.Example", "https://dash.example"),
+        ("https://dash.example/", "https://dash.example"),
+        ("http://127.0.0.1:80", "http://127.0.0.1"),
+        ("http://[::1]:8080", "http://[::1]:8080"),
+        ("HTTP://Proxy.Example.:8443/", "http://proxy.example.:8443"),
+        ("https://proxy.example:8443", "https://proxy.example:8443"),
+    ];
+    let input = entries.map(|(entry, _)| entry).join(",");
+    let config = tracing::subscriber::with_default(subscriber, || {
+        HttpConfig::from_values("127.0.0.1:0", &input).unwrap()
+    });
+    let stored: Vec<_> = config
+        .allowed_origins
+        .iter()
+        .map(|origin| origin.to_str().unwrap())
+        .collect();
+    assert_eq!(stored, entries.map(|(_, form)| form));
+
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    let changed: Vec<_> = entries
+        .iter()
+        .filter(|(entry, form)| entry != form)
+        .collect();
+    assert_eq!(lines.len(), changed.len(), "{text}");
+    for (entry, form) in changed {
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains(entry) && line.contains(form)),
+            "{entry}: {text}"
+        );
+    }
+    assert!(
+        !text.contains("[::1]") && !text.contains("https://proxy.example:8443"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_write_from_a_proxy_matches_an_origin_written_with_its_default_port() {
+    use tower::ServiceExt;
+    let directory = tempfile::tempdir().unwrap();
+    let config = HttpConfig::from_values("127.0.0.1:0", "https://Dash.Example:443/").unwrap();
+    let app = build_router(test_state(directory.path()).await, &config)
+        .layer(Extension(super::super::local::PlainListener));
+    let request = Request::builder()
+        .method("DELETE")
+        .uri("/api/vms/00000000-0000-0000-0000-000000000000")
+        .header(header::HOST, "127.0.0.1:5523")
+        .header(header::ORIGIN, "https://dash.example")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_ne!(response.status(), axum::http::StatusCode::FORBIDDEN);
 }

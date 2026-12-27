@@ -83,7 +83,7 @@
 
 Linux 只需要 `install.sh`。macOS 与 Windows 使用 `firecrab service install` 创建管理用 Debian VM 来运行同样的 Firecrab，均通过 `localhost:5523` 打开相同的仪表盘。
 
-macOS 需要 Apple silicon M3 或更新型号，已在 Apple M5 上验证。Windows 因 WSL2 尚无法启动 microVM 而标记为 Preview。
+macOS 需要 Apple silicon M3 或更新型号，已在 Apple M5 上验证。Windows 上 WSL2 中的 microVM 只在实验室 VM 中测试过，尚未在实体 Windows 电脑上测试，因此标记为 Preview。
 
 Linux、Apple、Debian 标志来自 simple-icons（CC0），齿轮图标来自 Lucide（ISC）。所有标志和商标均属于其各自所有者。
 
@@ -124,7 +124,7 @@ firecrab service doctor
 firecrab service install
 ```
 
-`firecrab shell` 需要 v0.4.4 之后的版本。它会在沙盒（供您自己工作使用的 MicroVM）中打开 Linux shell（参见 [Linux shell on macOS](public-docs/guides/shell.md)）：
+`firecrab shell` 需要 Firecrab 0.5.0 或更高版本。它会在沙盒（供您自己工作使用的 MicroVM）中打开 Linux shell（参见 [Linux shell on macOS](public-docs/guides/shell.md)）：
 
 ```sh
 firecrab shell

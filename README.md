@@ -85,7 +85,7 @@ Manage the platform through a browser dashboard, CLI, or REST API.
 
 On Linux, one `install.sh` is enough. On macOS and Windows, `firecrab service install` creates a managed Debian VM that runs the same Firecrab, and you open the same dashboard at `localhost:5523`.
 
-macOS needs Apple silicon M3 or later and is validated on an Apple M5. Windows is marked Preview because microVMs cannot start on WSL2 yet.
+macOS needs Apple silicon M3 or later and is validated on an Apple M5. Windows is marked Preview because microVMs on WSL2 have been tested only in a lab VM, not on physical Windows computers.
 
 Logos: Linux, Apple, and Debian from simple-icons (CC0); the gear icon from Lucide (ISC). All logos and trademarks belong to their respective owners.
 
@@ -126,7 +126,7 @@ firecrab service doctor
 firecrab service install
 ```
 
-`firecrab shell` needs a release after v0.4.4. It opens a Linux shell in a sandbox, a MicroVM for your own work (see [Linux shell on macOS](public-docs/guides/shell.md)):
+`firecrab shell` needs Firecrab 0.5.0 or later. It opens a Linux shell in a sandbox, a MicroVM for your own work (see [Linux shell on macOS](public-docs/guides/shell.md)):
 
 ```sh
 firecrab shell

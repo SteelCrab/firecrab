@@ -143,7 +143,7 @@ dumping unrelated environment variables or secrets.
 | Managed cloudflared | `/usr/local/lib/firecrab/pipe/cloudflared`, root:root 0755 |
 | Public install marker | `/usr/local/lib/firecrab/pipe/cloudflared.json`, root:root 0644 |
 | Generated manifest/config | `/etc/firecrab/pipe/{manifest.json,ingress.conf}` |
-| Generated units | `/etc/systemd/system/firecrab-{ingress,tunnel,address-updater}.service` and per-connector units |
+| Generated units | `/etc/systemd/system/firecrab-{ingress,tunnel}.service` and per-connector units |
 
 Pipe does not discover an arbitrary system `nginx` on PATH. Ingress comes from
 the Firecrab host bundle, or an explicit protected `FIRECRAB_INGRESS_BINARY`
@@ -186,7 +186,7 @@ Root's staged sequence, after installation authorization, is:
 5. Run the matching CLI's `pipe install` as operator to install the pinned
    cloudflared and marker. This is preparation, not permission to publish.
 6. Inspect again. Expect engine flags true, no token, no connector and no running
-   ingress/updater before user registration. Record actual results and hashes.
+   ingress before user registration. Record actual results and hashes.
 
 Do not install a distro-wide nginx service or start a default public port 80
 listener to satisfy this preflight. Managed ingress is rendered and controlled
@@ -246,18 +246,17 @@ API and current static assets:
 - Both private engine paths are verified, present and executable. The pinned
   cloudflared install marker matches its bytes. No service start is needed to
   verify a binary version.
-- The Firecrab Tunnel panel loads without browser/auth automation. The API's
-  disabled engine state must not be confused with a helper transport failure.
 - The two owned strict-DNS Environment seed/recovery checks and exported
   artifacts remain intact. Port 8080 is reserved for the separate bounded HTTP/
   WebSocket overlay after those checks pass.
 
-The user then registers directly and supplies the test domain and saved
-connection name. The agent never opens an authentication page, obtains or
-reads the token, or substitutes another account. Before the later Connect action,
-Root must confirm the exact owned Backend runtime/port and the authorized fixed
-address. Connect can automatically install/start its private connector and
-updater and begin public routing. It is not a metadata-only preflight.
+The user then connects the Cloudflare account directly and supplies the test
+domain and saved connection name. The agent never opens an authentication page,
+obtains or reads the token, or substitutes another account. Before the later
+Connect action, Root must confirm the exact owned Backend runtime/port and the
+hostname on the user's own test domain. Connect can automatically install and
+start its private Cloudflare Tunnel connector and begin public routing. It is
+not a metadata-only preflight.
 
 Use [the bounded fixture recipe](https://github.com/SteelCrab/firecrab/blob/v0.4.0/public-docs/development/sandbox-preview-qa-recipe.md) for that later
 HTTP/WebSocket-only overlay. Record live public HTTP, WebSocket frames, local

@@ -66,16 +66,25 @@ impl HttpConfig {
             .map(str::trim)
             .filter(|origin| !origin.is_empty())
             .filter_map(|origin| {
-                if let Ok(value) = HeaderValue::from_str(origin)
-                    && local::origin_host(origin).is_some()
-                {
-                    return Some(value);
-                }
+                // These parts can hold a secret, so they stay out of the log.
                 let entry = if origin.contains(['@', '?', '#']) {
                     "[redacted]"
                 } else {
                     origin
                 };
+                // A browser compares this byte for byte with its `Origin`.
+                if let Some(form) = local::browser_origin(origin)
+                    && let Ok(value) = HeaderValue::from_str(&form)
+                {
+                    if form != origin {
+                        tracing::warn!(
+                            entry,
+                            used = %form,
+                            "Using FIRECRAB_ALLOWED_ORIGINS entry in the form a browser sends"
+                        );
+                    }
+                    return Some(value);
+                }
                 tracing::warn!(
                     ?entry,
                     "Ignoring FIRECRAB_ALLOWED_ORIGINS entry without a usable HTTP or HTTPS host"

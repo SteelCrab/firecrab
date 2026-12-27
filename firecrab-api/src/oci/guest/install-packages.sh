@@ -124,8 +124,25 @@ if [ ! -f "$stamp" ] ||
       apk_attempt=$((apk_attempt + 1))
     done
   elif [ -x /usr/bin/zypper ]; then
-    stage install
-    /usr/bin/zypper --non-interactive install -y iputils iproute2 ca-certificates curl procps openssh udev && ok=1
+    zypper_install() {
+      stage install
+      /usr/bin/zypper --non-interactive install -y iputils iproute2 ca-certificates curl procps openssh udev
+    }
+    if zypper_install; then
+      ok=1
+    else
+      # A start that was cut off can leave empty metadata files that zypper
+      # trusts again. Fetch them once more; signatures are still checked.
+      echo "FIRECRAB_ZYPPER_RETRY fresh-metadata" >/dev/console
+      /usr/bin/zypper --non-interactive clean --all
+      if zypper_install; then
+        ok=1
+      elif [ "$?" -eq 106 ] &&
+          /usr/bin/rpm -q iputils iproute2 ca-certificates curl procps openssh udev >/dev/null 2>&1; then
+        # 106: zypper skipped a repository, but every package is installed.
+        ok=1
+      fi
+    fi
   elif [ -x /usr/bin/pacman ]; then
     if wait_for_packages pacman; then
       stage install

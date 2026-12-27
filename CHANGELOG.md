@@ -109,8 +109,8 @@ Entries land here as work merges, and move under the next version heading when t
   than the Mac's CPU count, and 16 GiB RAM, reduced so that macOS keeps 8 GiB,
   but at least 4 GiB. Unsaved controller (Sleepy) settings use the same CPU and
   RAM defaults, and the resource status in controller mode shows the CPU and
-  RAM its daemon boots with. Saved allocations and settings keep their values. New AI Sandbox workspaces default to 4 vCPU,
-  8 GiB RAM and a 16 GiB disk.
+  RAM its daemon boots with. Saved allocations and settings keep their values.
+  New AI Sandbox workspaces default to 4 vCPU, 8 GiB RAM and a 16 GiB disk.
   See [#576](https://github.com/SteelCrab/firecrab/issues/576).
 - AI Sandbox's App run no longer has a security scan. It runs tests, the build
   and the app. The first scan downloaded Trivy's 132 MB vulnerability database
@@ -123,8 +123,10 @@ Entries land here as work merges, and move under the next version heading when t
   `rm -rf /root/.cache/trivy /root/.local/bin/trivy`. An existing
   `.github/workflows/firecrab-checks.yml` keeps its Trivy step until you edit it.
 - Stopping a VM gives its guest up to 15 seconds to end its programs and to
-  write its files to the disk. A guest that does not answer or needs longer is
-  then stopped by force. The dashboard, the CLI and the API
+  write its files to the disk. Before, Firecracker was ended without telling
+  the guest, so files that the guest wrote shortly before the stop could be
+  lost. A guest that does not answer or needs longer is then stopped by force,
+  and a stop by force can still lose them. The dashboard, the CLI and the API
   (`lastStop`, `previousShutdown`) say when a stop was forced or the previous
   shutdown was not clean. In the guest, `/var/lib/firecrab/boots` lists the
   starts with the same verdict. After the update each VM shows these warnings
@@ -166,7 +168,10 @@ Entries land here as work merges, and move under the next version heading when t
 - After the update the helper deletes `firecrab-address-updater.service`, the
   saved connection tokens and the Quick Tunnels that Firecrab made for fixed
   addresses, so those apps are no longer public. Quick Tunnels that you made and
-  temporary addresses in AI Sandbox keep running until you stop them.
+  temporary addresses in AI Sandbox keep running until you stop them. If a
+  `Firecrab: NAME` Quick Tunnel is still listed in Pipe, the cleanup could not
+  finish; delete it there. See
+  [Cloudflare Tunnel](public-docs/guides/cloudflare-tunnel.md).
 
 ### Fixed
 
@@ -190,10 +195,23 @@ Entries land here as work merges, and move under the next version heading when t
   HTTP proxy from the environment.
 - A systemd guest from an imported image no longer refuses every login except
   `root`'s when `/run/nologin` was created again after the boot.
-- An orderly stop of a VM no longer loses files that the guest wrote shortly
-  before. Firecracker was ended without telling the guest, so everything that
-  was not on the disk yet was gone. A stop by force can still lose them.
-- The service on this computer now refuses requests for other host names. Put the name of your own proxy into FIRECRAB_ALLOWED_ORIGINS.
+- The API on its plain HTTP address (`127.0.0.1:5523` by default) now refuses
+  requests for other host names. It still accepts IP addresses, `localhost` and
+  names that end in `.localhost`.
+  Put the full origin of your own proxy, for example
+  `https://dashboard.example.org`, into `FIRECRAB_ALLOWED_ORIGINS`. See
+  [Dashboard](public-docs/guides/dashboard.md).
+- On macOS and Windows the resource controller accepts changes, agent tasks and
+  agent terminals only from the dashboard on the API port and from the
+  dashboard that `firecrab service dev` starts. A Vite server that you start
+  alone can only read resource settings. After the update, run
+  `firecrab service dev` once again if a development dashboard is running.
+- On macOS and Windows a page of another site can no longer wake the management
+  VM. A dashboard on another site must go through a proxy on its own origin.
+- A `Firecrab: NAME` Quick Tunnel that is still listed in Pipe no longer blocks
+  other changes to Pipe.
+- An openSUSE VM whose first setup was cut off, for example by a power loss, no
+  longer fails at every later start. It fetches the package lists again.
 - A VM that writes much data to its disk is no longer killed by its memory limit
   or made very slow. Its systemd unit now has `MemoryHigh` below `MemoryMax`,
   so the kernel frees disk cache earlier. A VM gets it at its next start; hosts
@@ -203,7 +221,6 @@ Entries land here as work merges, and move under the next version heading when t
   resolve and programs of other users failed.
 - `firecrab doctor` passes the images check when a guest rootfs is installed.
   A fresh install skips the check and points to the Images page.
-
 - macOS microManager connects again after its SSH control directory under
   `/private/tmp` is removed, for example by temporary-file cleanup. Before, the
   service could not open its API tunnel, restarted the management VM again and

@@ -83,7 +83,7 @@ AI 에이전트는 격리된 MicroVM 환경에서 실행한다.
 
 Linux는 `install.sh` 한 번이면 됩니다. macOS와 Windows에서는 `firecrab service install`이 관리용 Debian VM을 만들어 같은 Firecrab을 실행하고, 결과는 똑같이 `localhost:5523` 대시보드로 열립니다.
 
-macOS는 Apple silicon M3 이상이 필요하며 Apple M5에서 검증했습니다. Windows는 WSL2에서 아직 microVM을 시작하지 못하므로 Preview로 표시했습니다.
+macOS는 Apple silicon M3 이상이 필요하며 Apple M5에서 검증했습니다. Windows는 WSL2의 microVM을 실험용 VM에서만 시험했고 실제 Windows 컴퓨터에서는 시험하지 않았으므로 Preview로 표시했습니다.
 
 로고: Linux·Apple·Debian은 simple-icons(CC0), 기어 아이콘은 Lucide(ISC)에서 가져왔습니다. 모든 로고와 상표는 해당 소유자에게 속합니다.
 
@@ -124,7 +124,7 @@ firecrab service doctor
 firecrab service install
 ```
 
-`firecrab shell`은 v0.4.4 다음 릴리스부터 쓸 수 있습니다. 이 명령은 내 작업용 MicroVM인 샌드박스에서 Linux 셸을 엽니다([Linux shell on macOS](public-docs/guides/shell.md) 참고).
+`firecrab shell`은 Firecrab 0.5.0부터 쓸 수 있습니다. 이 명령은 내 작업용 MicroVM인 샌드박스에서 Linux 셸을 엽니다([Linux shell on macOS](public-docs/guides/shell.md) 참고).
 
 ```sh
 firecrab shell

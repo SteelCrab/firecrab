@@ -1612,7 +1612,7 @@ fn names_that_show_folders(look_up: &Lookup) -> Result<Vec<&'static str>, Rootfs
 fn repair_damage_of_older_version(rootfs: &Path, folders: &[&str]) -> Result<bool, RootfsError> {
     tracing::info!(
         path = %rootfs.display(),
-        "repairing a disk that an older version of Firecrab may have damaged"
+        "checking a disk that an older version of Firecrab may have damaged"
     );
     unlink_folder_names(rootfs, &[], folders)?;
     // `-y`: `-p` refuses the damage that the older version leaves.

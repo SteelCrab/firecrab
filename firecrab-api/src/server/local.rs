@@ -24,6 +24,22 @@ pub(super) fn origin_host(origin: &str) -> Option<String> {
     Some(host(uri.authority()?)?.to_ascii_lowercase())
 }
 
+/// The form in which a browser sends `origin` in its `Origin` header: the
+/// scheme, the host in small letters, the port only if it is not the usual
+/// one of the scheme, and no `/` at the end. `None` when `origin_host`
+/// does not accept it.
+pub(super) fn browser_origin(origin: &str) -> Option<String> {
+    origin_host(origin)?;
+    let uri = origin.parse::<Uri>().ok()?;
+    let scheme = uri.scheme_str()?;
+    let host = uri.host()?.to_ascii_lowercase();
+    let usual = if scheme == "https" { 443 } else { 80 };
+    Some(match uri.port_u16() {
+        Some(port) if port != usual => format!("{scheme}://{host}:{port}"),
+        _ => format!("{scheme}://{host}"),
+    })
+}
+
 impl Hosts {
     pub(super) fn new(origins: &[HeaderValue]) -> Self {
         Self(

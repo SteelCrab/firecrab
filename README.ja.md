@@ -83,7 +83,7 @@ AI エージェントは隔離された MicroVM 環境で実行します。
 
 Linux は `install.sh` 一つで実行できます。macOS と Windows では `firecrab service install` が管理用 Debian VM を作成して同じ Firecrab を実行し、`localhost:5523` から同じダッシュボードを開きます。
 
-macOS は Apple silicon M3 以降が必要で、Apple M5 で検証済みです。Windows は WSL2 で microVM を起動できないため Preview と表示されています。
+macOS は Apple silicon M3 以降が必要で、Apple M5 で検証済みです。Windows は、WSL2 上の microVM をラボの VM でしか試験しておらず、実機の Windows では試験していないため Preview と表示されています。
 
 Linux・Apple・Debian のロゴは simple-icons（CC0）、歯車アイコンは Lucide（ISC）です。ロゴと商標は各所有者に帰属します。
 
@@ -124,7 +124,7 @@ firecrab service doctor
 firecrab service install
 ```
 
-`firecrab shell` は v0.4.4 より後のリリースで使えます。このコマンドは、自分の作業用の MicroVM であるサンドボックスで Linux シェルを開きます（[Linux shell on macOS](public-docs/guides/shell.md) を参照）。
+`firecrab shell` は Firecrab 0.5.0 以降で使えます。このコマンドは、自分の作業用の MicroVM であるサンドボックスで Linux シェルを開きます（[Linux shell on macOS](public-docs/guides/shell.md) を参照）。
 
 ```sh
 firecrab shell

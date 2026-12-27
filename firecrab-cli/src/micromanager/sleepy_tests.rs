@@ -276,3 +276,119 @@ async fn host_shell_lease_and_websocket_tunnel_inhibit_sleep_until_disconnect() 
     server.abort();
     guest_task.abort();
 }
+async fn raw(addr: std::net::SocketAddr, line: &str, headers: &str) -> String {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(format!("{line}\r\n{headers}Content-Length: 0\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+#[tokio::test]
+async fn a_request_from_another_site_does_not_wake_the_management_vm() {
+    let root = home();
+    let fake = Fake::default();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (guest_addr, guest_task) = guest(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(true)),
+        Arc::clone(&calls),
+    )
+    .await;
+    let controller = Controller::new(fake.clone(), root.path().into(), guest_addr).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(Arc::clone(&controller).serve(listener));
+    for (line, headers) in [
+        (
+            "POST /api/vms/example/start HTTP/1.1",
+            "Host: 127.0.0.1:5523\r\nOrigin: https://elsewhere.example\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: no-cors\r\n",
+        ),
+        (
+            "POST /api/vms HTTP/1.1",
+            "Host: localhost:5523\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Site: Cross-Site\r\n",
+        ),
+        (
+            "POST /api/vms HTTP/1.1",
+            "Host: localhost:5523\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n",
+        ),
+        (
+            "GET /ws/vms/example/console HTTP/1.1",
+            "Host: 127.0.0.1:5523\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: https://elsewhere.example\r\nsec-fetch-site: cross-site\r\nSec-Fetch-Mode: websocket\r\n",
+        ),
+    ] {
+        let reply = raw(addr, line, headers).await;
+        assert!(
+            reply.starts_with("HTTP/1.1 403"),
+            "{line} {headers}: {reply}"
+        );
+    }
+    assert_eq!(fake.wakes.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(controller.status().state, "sleeping");
+
+    // A link of another site to a WebSocket path is no page to open.
+    let reply = raw(
+        addr,
+        "GET /ws/vms/example/console HTTP/1.1",
+        "Host: localhost:5523\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n",
+    )
+    .await;
+    assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+    assert_eq!(fake.wakes.load(Ordering::SeqCst), 0);
+
+    // A link from another site still opens the dashboard; it does not wake the VM.
+    let reply = raw(
+        addr,
+        "GET / HTTP/1.1",
+        "Host: localhost:5523\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n",
+    )
+    .await;
+    assert!(!reply.starts_with("HTTP/1.1 403"), "{reply}");
+    assert_eq!(fake.wakes.load(Ordering::SeqCst), 0);
+
+    // The CLI, the dashboard, its WebSocket and a proxy in front still wake it.
+    for (line, headers) in [
+        (
+            "POST /api/vms/example/start HTTP/1.1",
+            "Host: 127.0.0.1:5523\r\n",
+        ),
+        (
+            "POST /api/vms/example/start HTTP/1.1",
+            "Host: localhost:5523\r\nOrigin: http://localhost:5523\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\n",
+        ),
+        (
+            "GET /ws/vms/example/console HTTP/1.1",
+            "Host: localhost:5523\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: http://localhost:5523\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: websocket\r\n",
+        ),
+        (
+            "POST /api/vms/example/start HTTP/1.1",
+            "Host: dashboard.example.org\r\nOrigin: https://dashboard.example.org\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\n",
+        ),
+    ] {
+        controller.idle(Duration::ZERO).await;
+        assert_eq!(controller.status().state, "sleeping");
+        let wakes = fake.wakes.load(Ordering::SeqCst);
+        let reply = raw(addr, line, headers).await;
+        assert!(
+            reply.starts_with("HTTP/1.1 200"),
+            "{line} {headers}: {reply}"
+        );
+        assert_eq!(fake.wakes.load(Ordering::SeqCst), wakes + 1, "{headers}");
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while controller.active.load(Ordering::SeqCst) != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    server.abort();
+    guest_task.abort();
+}

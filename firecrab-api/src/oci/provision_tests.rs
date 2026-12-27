@@ -2204,6 +2204,67 @@ esac
     directory
 }
 
+fn zypper_fixture() -> TempDir {
+    let directory = tempdir().unwrap();
+    for (name, body) in [
+        (
+            "zypper",
+            r#"
+echo "zypper $*" >> log
+case " $* " in
+  *" clean --all "*) touch cleaned; exit 0 ;;
+  *" install "*) ;;
+  *) exit 98 ;;
+esac
+case "$FAILURE" in
+  damaged) [ -e cleaned ] || exit 106 ;;
+  skipped) touch installed; exit 106 ;;
+  missing) exit 106 ;;
+  offline) exit 4 ;;
+esac
+touch installed
+"#,
+        ),
+        ("rpm", "[ -e installed ]"),
+        ("bb", r#"[ "$1" = sync ] || exit 97"#),
+    ] {
+        let path = directory.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn zypper_fetches_its_metadata_again_after_a_failed_install() {
+    for (failure, installs, complete) in [
+        ("", 1, true),
+        ("damaged", 2, true),
+        ("skipped", 2, true),
+        ("missing", 2, false),
+        ("offline", 2, false),
+    ] {
+        let directory = zypper_fixture();
+        let root = directory.path();
+        let commands = run_apt(root, failure);
+        let lines: Vec<_> = commands.lines().collect();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains(" install "))
+                .count(),
+            installs,
+            "{failure}: {commands}"
+        );
+        if installs == 2 {
+            assert_eq!(lines[1], "zypper --non-interactive clean --all");
+        }
+        assert_eq!(root.join("stamp").exists(), complete, "{failure}");
+        let console = std::fs::read_to_string(root.join("console")).unwrap();
+        assert_eq!(console.contains("FIRECRAB_PACKAGES_FAILED"), !complete);
+    }
+}
+
 fn run_apt(root: &Path, failure: &str) -> String {
     let script = provision::BASE_PACKAGE_INSTALL
         .replace("/usr/bin/", "./")

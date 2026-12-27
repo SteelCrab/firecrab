@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise private bootstrap verification without network, root, or a VM."""
+"""Exercise private bootstrap verification and the API relay without network, root, or a VM."""
 
 import json
 import os
@@ -13,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP = ROOT / "scripts/micromanager/dev-container-bootstrap.sh"
+PUBLISH = ROOT / "scripts/micromanager/dev-container-publish.sh"
 HELPERS = ROOT / "scripts/firecrab-release.sh"
 INSTALLER = r'''#!/bin/bash
 set -euo pipefail
@@ -71,6 +72,29 @@ elif asset == 'SHA256SUMS':
     output.write_text(f'{digest}  ./{filename}\n')
 else:
     raise AssertionError(('unexpected asset', asset))
+'''
+
+RELAY_COMMAND = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ['TEST_ROOT'])
+name = pathlib.Path(sys.argv[0]).name
+args = sys.argv[1:]
+event = {'command': name, 'args': args}
+if name == 'nft':
+    event['stdin'] = sys.stdin.read()
+with (root / 'events').open('a') as events:
+    events.write(json.dumps(event) + '\n')
+if name == 'ip':
+    assert args == ['-4', '-o', 'address', 'show', 'scope', 'global'], args
+    sys.stdout.write(os.environ['IP_OUTPUT'])
+    sys.exit(0)
+if name == 'nft':
+    assert args == ['-f', '-'], args
+    if os.environ.get('NFT_FAIL') == '1':
+        print('Error: Could not process rule: Operation not permitted', file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
+assert name == 'socat', name
 '''
 
 
@@ -213,6 +237,77 @@ class PrivateBootstrapTest(unittest.TestCase):
         self.assertFalse(any(event["command"] in ["curl", "installer"] for event in self.events()))
         self.assertFalse(self.installed.exists())
         self.assert_clean_downloads()
+
+
+class RelayTest(unittest.TestCase):
+    ADDRESS = "172.17.0.2"
+    DOCKER = f"2: eth0    inet {ADDRESS}/16 brd 172.17.255.255 scope global eth0\\       valid_lft forever\n"
+    BRIDGES = ("3: mnb0123456789ab    inet 172.31.0.1/24 brd 172.31.0.255 scope global mnb0123456789ab\\       valid_lft forever\n"
+               "4: fcbr0    inet 172.30.0.1/24 brd 172.30.0.255 scope global fcbr0\\       valid_lft forever\n")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="firecrab-relay-test-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        commands = self.root / "commands"
+        commands.mkdir()
+        for name in ["ip", "nft", "socat"]:
+            command = commands / name
+            command.write_text(RELAY_COMMAND)
+            command.chmod(0o755)
+        self.path = str(commands) + os.pathsep + os.environ["PATH"]
+
+    def relay(self, ip_output=DOCKER, **flags):
+        (self.root / "events").unlink(missing_ok=True)
+        environment = dict(os.environ, TEST_ROOT=str(self.root), PATH=self.path,
+                           IP_OUTPUT=ip_output, NFT_FAIL="0")
+        environment.update({name: str(value) for name, value in flags.items()})
+        return subprocess.run(["bash", str(PUBLISH)], env=environment,
+                              text=True, capture_output=True, timeout=5)
+
+    def events(self, command=None):
+        path = self.root / "events"
+        events = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [event for event in events if command in (None, event["command"])]
+
+    def test_vms_in_the_container_are_kept_away_from_the_relay_before_it_starts(self):
+        result = self.relay()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([event["command"] for event in self.events()], ["ip", "nft", "socat"])
+        ruleset = self.events("nft")[0]["stdin"]
+        # Its own table, recreated on every start: `add`, `delete`, then the table.
+        lines = [line.strip() for line in ruleset.splitlines() if line.strip()]
+        self.assertEqual(lines[:3], ["add table inet firecrab_dev_publish",
+                                     "delete table inet firecrab_dev_publish",
+                                     "table inet firecrab_dev_publish {"])
+        self.assertIn("type filter hook input priority filter; policy accept;", lines)
+        for bridge in ["fcbr0", "mnb*"]:
+            self.assertIn(f'iifname "{bridge}" ip daddr {self.ADDRESS} tcp dport 5523 drop', lines)
+        # Nothing else is dropped: the other side of the Docker network keeps the relay.
+        self.assertEqual(len([line for line in lines if line.endswith(" drop")]), 2)
+        self.assertEqual(self.events("socat")[0]["args"],
+                         [f"TCP4-LISTEN:5523,bind={self.ADDRESS},reuseaddr,fork", "TCP4:127.0.0.1:5523"])
+
+    def test_the_relay_never_binds_an_address_of_a_firecrab_bridge(self):
+        result = self.relay(ip_output=self.BRIDGES + self.DOCKER)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"bind={self.ADDRESS},", self.events("socat")[0]["args"][0])
+        self.assertIn(f"ip daddr {self.ADDRESS} tcp dport 5523", self.events("nft")[0]["stdin"])
+
+    def test_a_failing_nft_stops_before_the_relay(self):
+        result = self.relay(NFT_FAIL=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("[FAIL]", result.stderr)
+        self.assertIn("nft", result.stderr)
+        self.assertEqual(self.events("socat"), [])
+
+    def test_no_private_address_stops_before_nft_or_the_relay(self):
+        for output in ["", self.BRIDGES]:
+            with self.subTest(output=output):
+                result = self.relay(ip_output=output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("private Docker interface has no IPv4 address", result.stderr)
+                self.assertEqual([event["command"] for event in self.events()], ["ip"])
 
 
 if __name__ == "__main__":

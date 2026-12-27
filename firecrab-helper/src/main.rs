@@ -94,6 +94,9 @@ enum StartupError {
     /// Couldn't enable IPv4 forwarding globally.
     #[error("failed to enable net.ipv4.ip_forward")]
     IpForward(#[source] io::Error),
+    /// Couldn't add the host loopback chain to the shared nftables table.
+    #[error("failed to install the host loopback firewall rules")]
+    HostLoopback(#[source] firewall::FirewallError),
 }
 
 /// Failures tearing down every Firecrab-owned interface and nftables table
@@ -295,6 +298,12 @@ async fn run() -> Result<(), StartupError> {
     // idempotent, so doing it once here (rather than on every ensure_bridge
     // call) is enough.
     bridge::enable_ip_forward().map_err(StartupError::IpForward)?;
+    // Before the socket exists: packets from VMs that already run never
+    // reach the host's 127.0.0.0/8, also when the API never sends
+    // EnsureFirewall (no VM policy yet) or reaches an older helper first.
+    firewall::ensure_host_loopback(&config.firewall)
+        .await
+        .map_err(StartupError::HostLoopback)?;
     println!("[INFO] bridge MTU: {}", config.bridge_mtu);
     let listener = bind_socket(&config.socket_path)?;
     println!(

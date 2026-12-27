@@ -60,7 +60,7 @@ systemctl restart firecrab-api
 | Variable | Default | Job |
 | --- | --- | --- |
 | `FIRECRAB_BIND_ADDR` | `127.0.0.1:5523` | HTTP listen address |
-| `FIRECRAB_ALLOWED_ORIGINS` | Empty | Comma-separated browser origins, including your own proxy origin |
+| `FIRECRAB_ALLOWED_ORIGINS` | Empty | Comma-separated full browser origins, such as your own proxy's `https://dashboard.example.org` |
 | `FIRECRAB_IMAGE_ROOT` | Installed image path | Kernels and rootfs files |
 | `FIRECRAB_IMAGE_BASE_URL` | Public MicroRegistry | Image package base URL; `none` disables remote installs |
 | `FIRECRAB_OCI_MAX_BLOB_BYTES` | 16 GiB | Maximum compressed size of one downloaded OCI config or layer blob |

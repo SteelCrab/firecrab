@@ -7,7 +7,7 @@ fn a_044_manifest_keeps_app_and_route_hosts_but_does_not_serve_the_service() {
         .join("tests/fixtures/v0.4.4-quick-tunnels.json");
     let config = Config::read(&manifest).unwrap();
     assert_eq!(config.quick_tunnels.len(), 3);
-    assert!(config.validate_for_apply().is_err());
+    assert!(config.validate_for_apply(None).is_err());
     assert_eq!(
         serde_json::to_vec_pretty(&config).unwrap(),
         std::fs::read(manifest).unwrap()
@@ -19,6 +19,71 @@ fn a_044_manifest_keeps_app_and_route_hosts_but_does_not_serve_the_service() {
             entry.name != "Firecrab: shop"
         );
     }
+}
+
+fn retired_manifest() -> Config {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/v0.4.4-quick-tunnels.json");
+    Config::read(&manifest).unwrap()
+}
+
+#[test]
+fn an_unchanged_retired_service_tunnel_from_the_saved_manifest_does_not_block_a_save() {
+    let saved = retired_manifest();
+    let mut config = saved.clone();
+    config.routes.push(
+        serde_json::from_value(json!({
+            "host": "blog.example.com", "upstreams": ["172.30.1.4:80"]
+        }))
+        .unwrap(),
+    );
+    config.validate_for_apply(Some(&saved)).unwrap();
+    crate::pipe::QuickConnectRequest {
+        config: Config {
+            quick_tunnel: Some(
+                serde_json::from_value(json!({ "upstreams": ["172.30.1.2:80"] })).unwrap(),
+            ),
+            ..config.clone()
+        },
+    }
+    .validate()
+    .unwrap();
+
+    let without_it = Config {
+        quick_tunnels: saved.quick_tunnels[1..].to_vec(),
+        ..saved.clone()
+    };
+    assert!(config.validate_for_apply(Some(&without_it)).is_err());
+}
+
+#[test]
+fn a_new_or_changed_retired_service_tunnel_is_still_refused() {
+    let saved = retired_manifest();
+    let changes: [fn(&mut QuickTunnelEntry); 3] = [
+        |entry| entry.name = "Firecrab: other".into(),
+        |entry| {
+            entry.target = QuickTunnelTarget::Service {
+                service_id: Uuid::from_u128(9),
+            }
+        },
+        |entry| entry.id = Uuid::from_u128(9),
+    ];
+    for change in changes {
+        let mut config = saved.clone();
+        change(&mut config.quick_tunnels[0]);
+        let error = config.validate_for_apply(Some(&saved)).unwrap_err();
+        assert!(error.to_string().contains("can only be deleted"), "{error}");
+    }
+    let mut config = saved.clone();
+    let mut added = saved.quick_tunnels[0].clone();
+    added.id = Uuid::from_u128(9);
+    config.quick_tunnels.push(added);
+    assert!(config.validate_for_apply(Some(&saved)).is_err());
+    let mut changed = saved.clone();
+    changed.quick_tunnels[1].target = QuickTunnelTarget::Service {
+        service_id: Uuid::from_u128(9),
+    };
+    assert!(changed.validate_for_apply(Some(&saved)).is_err());
 }
 
 #[test]

@@ -360,6 +360,17 @@ impl<B: Backend> Controller<B> {
             }
             return Ok(());
         }
+        // A page of another site must not wake the VM or keep it awake. This is
+        // stricter than the guest API, which refuses such a request only after
+        // the wake and knows the allowed origins.
+        if request.cross_site {
+            return reply(
+                &mut stream,
+                403,
+                "Requests from another site do not reach Firecrab",
+            )
+            .await;
+        }
         // Keep wake serialized to completion even if the client leaves, but do
         // not execute a timed-out client's buffered mutation after that boot.
         let acquiring = self.lease(request.work());
@@ -427,6 +438,10 @@ struct Request {
     method: String,
     path: String,
     origin: bool,
+    /// `Sec-Fetch-Site: cross-site` on anything but a link that opens a page.
+    /// Stricter than `firecrab-api/src/server/local.rs`: the guest's
+    /// FIRECRAB_ALLOWED_ORIGINS is not known here, so its sites are refused too.
+    cross_site: bool,
     bytes: Vec<u8>,
 }
 impl Request {
@@ -474,9 +489,17 @@ async fn read_header(stream: &mut TcpStream) -> io::Result<Request> {
     let origin = headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("origin"));
-    let upgrade = headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("upgrade") && value.trim().eq_ignore_ascii_case("websocket")
-    });
+    let header = |wanted: &str, expected: &str| {
+        headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case(wanted) && value.trim().eq_ignore_ascii_case(expected)
+        })
+    };
+    let navigation = matches!(method.as_str(), "GET" | "HEAD")
+        && header("sec-fetch-mode", "navigate")
+        && header("sec-fetch-dest", "document")
+        && !path.starts_with("/ws/");
+    let cross_site = !navigation && header("sec-fetch-site", "cross-site");
+    let upgrade = header("upgrade", "websocket");
     if !upgrade {
         let mut rewritten = format!("{method} {target} HTTP/1.1\r\n");
         for (name, value) in headers {
@@ -495,6 +518,7 @@ async fn read_header(stream: &mut TcpStream) -> io::Result<Request> {
         method,
         path,
         origin,
+        cross_site,
         bytes,
     })
 }
