@@ -8,6 +8,8 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 | Version | Date | Work |
 | --- | --- | --- |
 | [Unreleased](#unreleased) | — | — |
+| [0.5.0](#050---2026-12-27) | 2026-12-27 | Firecrab Desktop, Linux shell on macOS, orderly stop and disk repairs |
+| [0.4.4](#044---2026-11-07) | 2026-11-07 | AI Sandbox setup and Firecrab addresses for MicroServices |
 | [0.4.3](#043---2026-11-02) | 2026-11-02 | AI Sandbox, CODE workspaces, registry kernels and inactive VM network changes |
 | [0.4.2](#042---2026-11-01) | 2026-11-01 | React dashboard and MicroVM agent workspaces |
 | [0.4.1](#041---2026-10-30) | 2026-10-30 | Latest managed installations and cross-platform updates |
@@ -25,14 +27,22 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
 
+## [0.5.0] - 2026-12-27
+
 ### Added
 
-- OCI guests mount cgroup v2 for container resource limits when the kernel supports it and the init system has left the mount point free.
+- [Firecrab Desktop](public-docs/getting-started/desktop.md) manages local
+  Linux sandboxes from a window, a terminal or a browser. Open terminals,
+  run Linux apps and containers, manage images and work with AI agents
+  in a sandbox. A disk image is available for Apple silicon. Preview packages
+  include Debian and RPM packages for both Linux architectures and an
+  installer for Windows x64.
 - `firecrab shell` on macOS opens a Linux shell in a sandbox, a MicroVM of your
   own, and `firecrab shell -- COMMAND` runs one command there and returns its
   exit code. The first run creates an Ubuntu 26.04 sandbox and an account with
   `sudo`. It also opens your own existing Debian or Ubuntu VMs, after it asks.
   See [Linux shell on macOS](public-docs/guides/shell.md).
+- OCI guests mount cgroup v2 for container resource limits when the kernel supports it and the init system has left the mount point free.
 - `GET /api/shell-access` lists every VM with the Firecrab feature that runs
   it. `POST /api/workspace-setups?uniqueName=true` returns
   `409 workspace_name_taken` when a VM or a preparing workspace has the name.
@@ -82,12 +92,6 @@ Entries land here as work merges, and move under the next version heading when t
   its own reasoning effort, starts a new conversation after a VM restart, and
   shows no board preview. It needs an xAI subscription that includes Grok Build.
   See [#576](https://github.com/SteelCrab/firecrab/issues/576).
-- [Firecrab Desktop](public-docs/getting-started/desktop.md) manages local
-  Linux sandboxes from a window, a terminal or a browser. Open terminals,
-  run Linux apps and containers, manage images and work with AI agents
-  in a sandbox. A disk image is available for Apple silicon. Preview packages
-  include Debian and RPM packages for both Linux architectures and an
-  installer for Windows x64.
 
 ### Changed
 
@@ -172,6 +176,10 @@ Entries land here as work merges, and move under the next version heading when t
   `Firecrab: NAME` Quick Tunnel is still listed in Pipe, the cleanup could not
   finish; delete it there. See
   [Cloudflare Tunnel](public-docs/guides/cloudflare-tunnel.md).
+
+### Deprecated
+
+- None.
 
 ### Fixed
 
@@ -259,6 +267,40 @@ Entries land here as work merges, and move under the next version heading when t
   app is stopped, visitors see an error page and App run says so. A new app
   port, **Stop public access** and a VM restart stop the tunnel. A tunnel that
   an older build started keeps running and is used the same way.
+
+### Improved
+
+- None.
+
+## [0.4.4] - 2026-11-07
+
+### Added
+
+- None.
+
+### Changed
+
+- Align Rust, dashboard and E2E package versions and lockfiles on 0.4.4.
+
+### Deprecated
+
+- None.
+
+### Fixed
+
+- AI Sandbox prepares Ubuntu workspaces from a pinned OCI image and a stable
+  kernel. Setup waits for SSH before it installs coding tools. See [#576](https://github.com/SteelCrab/firecrab/issues/576).
+- AI Sandbox can retry coding tool installation after a VM restart. It clears
+  abandoned installation locks and shows the failed step when setup stops.
+- AI Sandbox shows **New task** before the first task exists.
+- Firecrab Tunnel can publish a MicroService without a domain when you select
+  its `<name>.internal` route. The Firecrab address follows the service across
+  redeployments. Remove that Firecrab address before downgrading the helper
+  to an earlier version.
+
+### Improved
+
+- Show image preparation logs during AI Sandbox setup.
 
 ## [0.4.3] - 2026-11-02
 

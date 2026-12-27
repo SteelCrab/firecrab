@@ -609,3 +609,5 @@ jobs:
           files: dist/*
           body_path: release-notes.md
           generate_release_notes: false
+          # Publish by hand after a look at the files: the installers take the latest release.
+          draft: true

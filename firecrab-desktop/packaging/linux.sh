@@ -34,7 +34,7 @@ Version: $version
 Architecture: $deb
 Section: utils
 Priority: optional
-Maintainer: SteelCrab <pista@firecrab.dev>
+Maintainer: SteelCrab <SteelCrab@users.noreply.github.com>
 Homepage: https://firecrab.dev
 Depends: libc6 (>= 2.36), libgcc-s1, libgtk-3-0t64 | libgtk-3-0, libayatana-appindicator3-1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libwayland-client0, libwayland-egl1, libegl1, fontconfig, xdg-utils
 Recommends: libegl-mesa0, libvulkan1, libnotify-bin, xdg-desktop-portal
