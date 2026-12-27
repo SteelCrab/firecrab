@@ -1237,7 +1237,14 @@ jobs:
               -e 's#^baseurl=http://#baseurl=https://#' \
               -e 's#//download\.opensuse\.org/#//downloadcontent.opensuse.org/#g' \
               /etc/zypp/repos.d/*.repo
-            retry sh -c 'zypper --non-interactive clean --all && zypper --non-interactive --gpg-auto-import-keys refresh --force && zypper --non-interactive install --no-recommends bash ca-certificates curl git'
+            # The rolling image can be ahead of the repository. Align the
+            # disposable container before installing version-locked dependencies.
+            retry sh -c '
+              zypper --non-interactive clean --all &&
+              zypper --non-interactive --gpg-auto-import-keys refresh --force &&
+              zypper --non-interactive --no-refresh dist-upgrade --no-recommends --allow-downgrade &&
+              zypper --non-interactive --no-refresh install --no-recommends bash ca-certificates curl git
+            '
           fi
         shell: sh -e {0}
 

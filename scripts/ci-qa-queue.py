@@ -142,6 +142,24 @@ def client(script, mode=None, **environment):
         raise RuntimeError("RabbitMQ client assertion failed")
 
 
+def restart_engine(vm_id):
+    # RabbitMQ can accept a message while first-boot packages are still
+    # installing. The host needs the guest SSH service for an orderly stop.
+    def ready():
+        status = api(f"/api/vms/{vm_id}/ssh-host-key/check")["status"]
+        if status == "mismatch":
+            raise EngineFailed("The Queue guest presented a different SSH host key")
+        return status == "match"
+
+    wait("the Queue guest SSH service", ready)
+    api("/api/queue/engine/stop", "POST", status=202)
+    wait("engine stop", lambda: engine_phase("stopped"))
+    if api(f"/api/vms/{vm_id}").get("lastStop") != "orderly":
+        raise EngineFailed("Queue persistence requires an orderly guest stop")
+    api("/api/queue/engine/start", "POST", status=202)
+    return wait("persistent engine restart", lambda: engine_phase("running"))
+
+
 def run(args, report):
     checks = report["checks"]
     if api("/api/queue/engine") is not None:
@@ -183,10 +201,7 @@ def run(args, report):
             if disk_identity(args.database, engine["vmId"]) != report["diskBefore"]:
                 raise RuntimeError("API restart changed the Queue disk identity")
             checkpoint(checks, "API restart re-adopts the same live engine and disk")
-        api("/api/queue/engine/stop", "POST", status=202)
-        wait("engine stop", lambda: engine_phase("stopped"))
-        api("/api/queue/engine/start", "POST", status=202)
-        restarted = wait("persistent engine restart", lambda: engine_phase("running"))
+        restarted = restart_engine(engine["vmId"])
         if restarted["vmId"] != engine["vmId"]:
             raise RuntimeError("Engine restart replaced the VM")
         if api(path + "/connection/publish", "POST")["url"] != publish:

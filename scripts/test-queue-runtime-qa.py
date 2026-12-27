@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 spec = importlib.util.spec_from_file_location("queue_qa", Path(__file__).with_name("ci-qa-queue.py"))
 qa = importlib.util.module_from_spec(spec)
@@ -40,6 +40,30 @@ class QueueQaContracts(unittest.TestCase):
         with patch.object(qa, "api", return_value={"phase": "failed", "error": "Image import failed"}):
             with self.assertRaisesRegex(qa.EngineFailed, "Image import failed"):
                 qa.wait("engine boot", lambda: qa.engine_phase("running"))
+
+    def test_persistence_restart_waits_for_the_guest_shutdown_channel(self):
+        check = "/api/vms/one/ssh-host-key/check"
+        answers = [{"status": "noAddress"}, {"status": "unreachable"}, {"status": "match"},
+                   None, {"phase": "stopped"}, {"lastStop": "orderly"}, None, {"phase": "running"}]
+        with patch.object(qa, "api", side_effect=answers) as api, patch.object(qa.time, "sleep"):
+            self.assertEqual(qa.restart_engine("one"), {"phase": "running"})
+        self.assertEqual(api.call_args_list, [
+            call(check), call(check), call(check),
+            call("/api/queue/engine/stop", "POST", status=202), call("/api/queue/engine"),
+            call("/api/vms/one"),
+            call("/api/queue/engine/start", "POST", status=202), call("/api/queue/engine"),
+        ])
+
+    def test_persistence_does_not_restart_a_forcibly_stopped_broker(self):
+        answers = [{"status": "match"}, None, {"phase": "stopped"}, {"lastStop": "forced"}]
+        with patch.object(qa, "api", side_effect=answers), self.assertRaisesRegex(qa.EngineFailed, "orderly"):
+            qa.restart_engine("one")
+
+    def test_a_different_guest_cannot_satisfy_the_restart_check(self):
+        with patch.object(qa, "api", return_value={"status": "mismatch"}) as api:
+            with self.assertRaisesRegex(qa.EngineFailed, "host key"):
+                qa.restart_engine("one")
+        api.assert_called_once_with("/api/vms/one/ssh-host-key/check")
 
     def test_disk_probe_reads_identity_without_returning_private_columns(self):
         with tempfile.TemporaryDirectory() as root:

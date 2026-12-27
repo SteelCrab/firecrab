@@ -656,10 +656,13 @@ for (const [width, locale] of [
         exact: true,
       })
       .click();
-    assert.deepEqual(
-      state.calls.filter((c) => c.method === "POST").at(-1).body,
-      { key: "ctrl+c" },
-    );
+    await expect
+      .poll(() =>
+        state.calls
+          .filter((call) => call.method === "POST")
+          .map(({ path, body }) => ({ path, body })),
+      )
+      .toEqual([{ path: "/reviewer/input", body: { key: "ctrl+c" } }]);
     const before = state.calls.filter((c) => c.method === "POST").length;
     await page.reload();
     await expect(page.getByRole("log").first()).toBeVisible();
