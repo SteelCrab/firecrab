@@ -21,7 +21,9 @@ if [ "${1:-}" != --window ]; then
 fi
 desktop-file-validate "$entry"
 program=$(sed -n 's/^Exec=//p' "$entry")
-test "$(command -v "$program")" = /usr/bin/firecrab-desktop
+# Fedora links /usr/sbin to /usr/bin, so the same file can have two names.
+found=$(command -v "$program")
+test "$(readlink -f "$found")" = "$(readlink -f /usr/bin/firecrab-desktop)"
 test -s "$icon"
 for file in LICENSE THIRD_PARTY_NOTICES; do
     test -s "$licenses/$file"

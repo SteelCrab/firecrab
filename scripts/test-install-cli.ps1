@@ -12,6 +12,17 @@ function Restore-ProcessEnvironment {
     }
 }
 
+# The installer reports a failure on standard error and exits with 1.
+function Assert-Rejected {
+    param([string]$Expected, [string[]]$Arguments)
+
+    $shell = (Get-Process -Id $PID).Path
+    $output = & $shell -NoProfile -ExecutionPolicy Bypass -File $installer @Arguments 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 1 -or $output -notmatch $Expected) {
+        throw "installer did not reject with '$Expected' (exit code $LASTEXITCODE): $output"
+    }
+}
+
 $oldArch = $env:FIRECRAB_CLI_ARCH
 $oldReleaseBase = $env:FIRECRAB_RELEASE_BASE
 $oldAllowFileUrl = $env:FIRECRAB_TEST_ALLOW_FILE_URL
@@ -105,34 +116,18 @@ try {
         throw "installer did not add its directory to the user PATH"
     }
     [System.IO.File]::AppendAllText($archive, "tampered")
-    $rejected = $false
-    try {
-        & $installer -InstallDir $installDir
-    } catch {
-        if ($_.Exception.Message -notmatch "checksum mismatch") { throw }
-        $rejected = $true
-    }
-    if (-not $rejected -or [System.IO.File]::ReadAllText($installed) -ne "firecrab replacement") {
-        throw "tampered release was not rejected with the installed binary preserved"
+    Assert-Rejected -Expected "checksum mismatch" -Arguments "-InstallDir", $installDir
+    if ([System.IO.File]::ReadAllText($installed) -ne "firecrab replacement") {
+        throw "rejected release changed the installed binary"
     }
 
     foreach ($unsafeBase in @("http://example.test/releases", "ftp://example.test/releases")) {
         $env:FIRECRAB_RELEASE_BASE = $unsafeBase
-        try {
-            & $installer -PrintUrl
-            throw "unsafe release URL was accepted: $unsafeBase"
-        } catch {
-            if ($_.Exception.Message -match "unsafe release URL was accepted") { throw }
-        }
+        Assert-Rejected -Expected "must use HTTPS" -Arguments "-PrintUrl"
     }
     $env:FIRECRAB_RELEASE_BASE = ([System.Uri](Join-Path $scratch "releases")).AbsoluteUri.TrimEnd("/")
     Remove-Item -LiteralPath Env:FIRECRAB_TEST_ALLOW_FILE_URL
-    try {
-        & $installer -PrintUrl
-        throw "file release URL was accepted without explicit test opt-in"
-    } catch {
-        if ($_.Exception.Message -match "was accepted without") { throw }
-    }
+    Assert-Rejected -Expected "require FIRECRAB_TEST_ALLOW_FILE_URL" -Arguments "-PrintUrl"
 } finally {
     [Environment]::SetEnvironmentVariable("Path", $oldUserPath, "User")
     $env:Path = $oldProcessPath
@@ -143,3 +138,5 @@ try {
 }
 
 Write-Output "all tests passed"
+# The last rejected install leaves 1 in $LASTEXITCODE.
+exit 0
