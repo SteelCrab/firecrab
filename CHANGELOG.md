@@ -8,6 +8,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 | Version | Date | Work |
 | --- | --- | --- |
 | [Unreleased](#unreleased) | — | — |
+| [0.5.2](#052---2026-12-28) | 2026-12-28 | Terminals inside the window and the browser page of Firecrab Desktop |
 | [0.5.1](#051---2026-12-27) | 2026-12-27 | Linux apps open and stay visible, shorter error messages |
 | [0.5.0](#050---2026-12-27) | 2026-12-27 | Firecrab Desktop, Linux shell on macOS, orderly stop and disk repairs |
 | [0.4.4](#044---2026-11-07) | 2026-11-07 | AI Sandbox setup and Firecrab addresses for MicroServices |
@@ -27,6 +28,8 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 ## [Unreleased]
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
+
+## [0.5.2] - 2026-12-28
 
 ### Added
 
