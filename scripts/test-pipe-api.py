@@ -71,8 +71,12 @@ def main(args):
 
         def request(method, path, body=None, ingress=False):
             connection = http.client.HTTPConnection("127.0.0.1", ingress_port if ingress else api_port, timeout=30)
+            headers = {"Content-Type": "application/json"}
+            if ingress:
+                # Only the ingress serves this name. The API accepts its own address.
+                headers["Host"] = "app.example.com"
             try:
-                connection.request(method, path, body=None if body is None else json.dumps(body), headers={"Host": "app.example.com", "Content-Type": "application/json"})
+                connection.request(method, path, body=None if body is None else json.dumps(body), headers=headers)
                 response = connection.getresponse(); return response.status, response.read()
             finally:
                 connection.close()
