@@ -1,0 +1,538 @@
+use super::*;
+use crate::distro::{Distro, Logo};
+use crate::session::inside::View;
+use crate::tui::input::Hit;
+use crate::tui::pictures::Picture;
+use crate::tui::screen::{BOLD, Button, DIM, NORMAL, REVERSE, Screen, Width};
+use crate::tui::sidebar::middle;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
+
+impl Tui {
+    pub(in crate::tui) fn scene_card(
+        &mut self,
+        s: &mut Screen<'_>,
+        key: &str,
+        y: usize,
+        room: usize,
+    ) -> usize {
+        let folder = self.place().abilities.folder;
+        if self
+            .scene
+            .as_ref()
+            .is_none_or(|card| card.player.scene.key != key)
+            || key == "ai/ctl" && self.scope_folders != folder
+        {
+            self.scope_folders = folder;
+            let scene = if key.starts_with("ai/") {
+                crate::scene::Films {
+                    accounts: self.session.film_accounts(),
+                    folder,
+                }
+                .scene(key, false)
+            } else {
+                crate::scene::Scene::ready(key)
+            };
+            self.scene = scene.map(|mut scene| {
+                super::frames::layers(&mut scene.parts);
+                crate::tui::scene::Card::new(scene, self.remote, self.reduced)
+            });
+        }
+        let Some(card) = &mut self.scene else {
+            return y;
+        };
+        let area = Rect::new((s.left + 2) as u16, y as u16, (s.w - 4) as u16, room as u16);
+        let height = card.draw(
+            s.buf,
+            area,
+            &self.words,
+            self.now,
+            !self.covered && self.dialog.is_none(),
+        );
+        if let Some(row) = card.step_row() {
+            let n = card.player.scene.steps.len();
+            let start = (s.w - 76) / 2;
+            super::frames::joins(s.buf, Rect::new((s.left + start) as u16, y as u16, 76, 17));
+            for i in 0..n {
+                s.hit(
+                    start + i * 76 / n,
+                    row as usize,
+                    start + (i + 1) * 76 / n,
+                    Hit::Scene(i),
+                );
+            }
+        }
+        if self.covered || self.dialog.is_some() {
+            card.pause();
+        }
+        y + height as usize
+    }
+
+    pub(in crate::tui) fn guest_screen(&mut self, s: &mut Screen<'_>, what: What) {
+        let w = self.words;
+        let manage = self.nav.page() != &Page::Sandbox;
+        let mut y = if self.bar.width > 5 || manage { 2 } else { 3 };
+        let add = match what {
+            What::Podbag(Group::Images) => "sandbox.download",
+            What::Podbag(Group::Projects) => "guest.up",
+            What::Podbag(Group::Volumes) => "containers.volume_add",
+            What::Podbag(Group::Networks | Group::Engine) => "containers.check",
+            What::Podbag(_) => "containers.add",
+            What::Apps(Shelf::Add) => "apps.find",
+            What::Apps(_) => "apps.add",
+        };
+        let top = y - 1;
+        if manage {
+            let (title, scene) = match what {
+                What::Podbag(_) => ("sidebar.containers", "container"),
+                What::Apps(_) => ("sidebar.apps", "app"),
+            };
+            let line = if self.bar.width > 5 { 0 } else { top + 1 };
+            let x = s.put(2, line, w.t(title), BOLD) + 2;
+            let filter = self
+                .nav
+                .filter()
+                .and_then(|id| self.session.vm(id))
+                .map_or_else(|| w.t("containers.all").to_owned(), |vm| vm.short_name());
+            let end = s.fit(
+                x,
+                line,
+                s.w.saturating_sub(x + 3),
+                &format!("f ‹ {filter} ›"),
+                DIM,
+            );
+            s.hit(x, line, end, Hit::Key(Char('f')));
+            if self.bar.width <= 5 {
+                y += 1;
+            }
+            let spare = s.h.saturating_sub(y + 10);
+            y = self.scene_card(s, scene, y, spare);
+            let names: &[Text] = match what {
+                What::Podbag(_) => &[
+                    "sidebar.containers",
+                    "group.image.name",
+                    "group.volume.name",
+                    "group.network.name",
+                    "containers.projects",
+                    "containers.engine",
+                ],
+                What::Apps(_) => &[
+                    "apps.installed",
+                    "state.running",
+                    "apps.updates",
+                    "apps.add",
+                ],
+            };
+            let mut x = 2;
+            let gap = if s.w >= 72 { 2 } else { 1 };
+            let all_fit = names
+                .iter()
+                .map(|key| w.t(key).width() + 2 + gap)
+                .sum::<usize>()
+                <= s.w + gap - 2;
+            let room = if all_fit {
+                s.w
+            } else {
+                (s.w - 3) / names.len()
+            };
+            for (i, name) in names.iter().enumerate() {
+                let on = match what {
+                    What::Podbag(tab) => tab == TABS[i],
+                    What::Apps(sh) => sh == SHELVES[i],
+                };
+                let name = w.t(name);
+                let index = (i + 1).to_string();
+                let text = if s.w < 64 && !on {
+                    index
+                } else if s.w < 64 {
+                    format!("{index} {name}")
+                } else {
+                    format!("{index} {}", middle(name, room.saturating_sub(2 + gap)))
+                };
+                let end = s.put(
+                    x,
+                    y,
+                    &text,
+                    if on {
+                        BOLD.add_modifier(Modifier::UNDERLINED)
+                    } else {
+                        DIM
+                    },
+                );
+                s.hit(x, y, end, Hit::Key(Char((b'1' + i as u8) as char)));
+                x = end + gap;
+            }
+            y += 1;
+        } else if let Some(vm) = self.session.chosen() {
+            let mut x = s.fit(
+                2,
+                y - 1,
+                s.w.saturating_sub(22),
+                &middle(&vm.name, s.w.saturating_sub(22).min(28)),
+                BOLD,
+            ) + 2;
+            for button in self.actions(vm) {
+                let b = match button.code() {
+                    Enter => Button::new("t", w.of(label::IN_A_TERMINAL)),
+                    Char('s') => button,
+                    _ => continue,
+                };
+                if x + b.width() < s.w {
+                    x = s.button(x, y - 1, &b) + 2;
+                }
+            }
+        }
+        if matches!(what, What::Apps(_)) {
+            s.fit(2, y, s.w - 3, w.t(self.system_key()), DIM);
+            y += 1;
+        }
+        if let Some(secret) = &self.guest.secret
+            && self.secret_visible()
+            && self.dialog.is_none()
+        {
+            s.fit(
+                2,
+                y,
+                s.w - 4,
+                &w.fill("containers.one_time", &[("name", &secret.name)]),
+                BOLD,
+            );
+            y += 1;
+            s.fit(2, y, s.w - 4, secret.value.expose(), REVERSE);
+            s.buttons(
+                2,
+                y + 1,
+                s.w,
+                &[
+                    Button::new("C", w.of(label::COPY)),
+                    Button::new("x", w.of(label::CLOSE)),
+                ],
+            );
+            y += 2;
+        }
+        let at = self.guest.at;
+        let row = self.guest.rows.get(at);
+        let detail = self
+            .guest
+            .detail
+            .filter(|_| row.is_some_and(|r| r.actions.iter().any(|(_, a)| *a == Do::Logs)));
+        let bottom = s.h - 2;
+        let available = bottom.saturating_sub(y);
+        let lines = if detail.is_some() {
+            available
+                .saturating_sub(self.guest.rows.len().min(available.saturating_sub(3)))
+                .min(6)
+                .min(available.saturating_sub(2))
+        } else {
+            0
+        };
+        let room = bottom.saturating_sub(y + lines);
+        let notices = self
+            .guest
+            .rows
+            .iter()
+            .map(|row| {
+                if row.name != "@engine" || !row.actions.iter().any(|(_, a)| *a == Do::NewSandbox) {
+                    return Vec::new();
+                }
+                crate::tui::screen::wrap(&row.title, s.w.saturating_sub(6).max(1))
+            })
+            .collect::<Vec<_>>();
+        let mut offset = self
+            .guest
+            .offset
+            .min(at)
+            .min(self.guest.rows.len().saturating_sub(room))
+            .max((at + 1).saturating_sub(room));
+        let mut needed = notices
+            .iter()
+            .take(at + 1)
+            .skip(offset)
+            .map(|notice| notice.len() + 1)
+            .sum::<usize>();
+        while needed > room && offset < at {
+            needed -= notices[offset].len() + 1;
+            offset += 1;
+        }
+        self.guest.offset = offset;
+        if self.guest.rows.is_empty() {
+            s.put(2, y, w.t("containers.none"), DIM);
+        }
+        let program_width = if matches!(what, What::Apps(_)) {
+            self.guest
+                .rows
+                .iter()
+                .filter(|r| !r.name.starts_with('@'))
+                .map(|r| r.title.width())
+                .max()
+                .unwrap_or_default()
+                .min(s.w / 2)
+        } else {
+            0
+        };
+        let mut line = y;
+        for (i, row) in self.guest.rows.iter().enumerate().skip(offset).take(room) {
+            if line >= y + room {
+                break;
+            }
+            let on = i == at
+                && !row.actions.is_empty()
+                && self.bar.focus.is_none()
+                && self.dialog.is_none();
+            if notices[i].is_empty() {
+                self.draw_guest_row(s, row, i, line, on, program_width);
+                line += 1;
+                continue;
+            }
+            for sentence in &notices[i] {
+                if line >= y + room {
+                    break;
+                }
+                s.put(3, line, sentence, if on { REVERSE } else { NORMAL });
+                s.hit(2, line, s.w, Hit::Guest(i, Enter));
+                line += 1;
+            }
+            if line < y + room {
+                let label = w.t(label::NEW);
+                let right = s.row(
+                    line,
+                    on,
+                    DIM,
+                    Some(Hit::Guest(i, Null)),
+                    Some((label, Hit::Guest(i, Enter))),
+                    None,
+                );
+                s.fit(3, line, right.saturating_sub(4), &row.detail, DIM);
+                line += 1;
+            }
+        }
+        if let (Some(detail), Some(row)) = (detail, row)
+            && lines >= 2
+        {
+            self.draw_details(s, row, detail, bottom - lines, lines);
+        }
+        let mut x = 2;
+        let mut keys = vec![
+            Button::new("Space", w.t("containers.more")),
+            Button::new(
+                "r",
+                if what == What::Podbag(Group::Volumes) {
+                    w.t("containers.measure")
+                } else {
+                    w.of(label::TRY_AGAIN)
+                },
+            ),
+        ];
+        if self
+            .session
+            .snapshot()
+            .is_some_and(|s| s.vms.iter().any(|v| self.can_add_to(v)))
+        {
+            keys.insert(0, Button::new("a", w.t(add)));
+        }
+        if let Some((key, _)) = row.filter(|r| !r.busy).and_then(|r| r.actions.first()) {
+            keys.insert(0, Button::enter(w.t(key)));
+        }
+        s.line(bottom);
+        for btn in keys {
+            if x + btn.width() < s.w {
+                x = s.button(x, bottom + 1, &btn) + 2;
+            }
+        }
+    }
+
+    fn draw_guest_row(
+        &self,
+        s: &mut Screen<'_>,
+        r: &Row,
+        i: usize,
+        y: usize,
+        on: bool,
+        program_width: usize,
+    ) {
+        let ink = if on {
+            REVERSE
+        } else if r.heading {
+            BOLD
+        } else if r.busy {
+            DIM
+        } else {
+            NORMAL
+        };
+        let sub = if on {
+            REVERSE
+        } else if r.detail.starts_with('!') {
+            s.colors.attention()
+        } else {
+            DIM
+        };
+        let off = r.name == "@off";
+        let enabled = !r.actions.is_empty() && !r.busy && r.name != "@stopped";
+        let primary = r
+            .actions
+            .first()
+            .map(|(key, _)| self.words.t(key))
+            .filter(|label| enabled && (off || s.w >= 56) && label.width() < s.w / 3);
+        let right = s.row(
+            y,
+            on,
+            ink,
+            enabled.then_some(Hit::Guest(i, Null)),
+            primary.map(|label| (label, Hit::Guest(i, Enter))),
+            (enabled && !off).then_some(Hit::Guest(i, Char(' '))),
+        );
+        if r.name == "@stopped" {
+            s.fit(2, y, s.w - 4, &r.title, ink);
+            s.hit(0, y, s.w, Hit::Guest(i, Enter));
+            return;
+        }
+        let mut x = if r.heading { 2 } else { 3 };
+        if !r.image.is_empty() || r.name == "@vm" || off {
+            let image = if r.name == "@vm" || off {
+                self.session.vm(&r.vm).map_or("", |v| v.template.as_str())
+            } else {
+                &r.image
+            };
+            let logo = Distro::of(image).logo;
+            if logo != Logo::Linux && s.picture(x, y, Picture::Tab(logo, !off)) {
+                x += 3;
+            } else if off {
+                s.put(x, y, "○", DIM);
+                x += 2;
+            } else if !r.image.is_empty() {
+                let letter = r
+                    .image
+                    .rsplit('/')
+                    .next()
+                    .and_then(|name| name.chars().next())
+                    .unwrap_or('·')
+                    .to_ascii_uppercase();
+                s.put(
+                    x,
+                    y,
+                    &letter.to_string(),
+                    s.colors
+                        .image(crate::images::known(image).map_or("", |k| k.logo))
+                        .patch(ink),
+                );
+                x += 2;
+            }
+        }
+        let program = program_width > 0 && !r.name.starts_with('@');
+        let max = if program {
+            program_width.min(right.saturating_sub(x + 2))
+        } else if r.detail.is_empty() {
+            right - x
+        } else {
+            (right - x) / 2
+        };
+        let end = s.put(x, y, &middle(&r.title, max), ink);
+        let next = if program {
+            x + max + 2
+        } else if s.w >= 64 {
+            (x + 15).max(end + 2)
+        } else {
+            end + 1
+        };
+        let room = right.saturating_sub(next);
+        let touching = self.touching(&r.vm, &r.name);
+        let sub = if touching.is_some() {
+            s.put(0, y, "▌", s.colors.agent());
+            s.colors.agent()
+        } else {
+            sub
+        };
+        let mut detail = touching.as_deref().unwrap_or(r.detail.as_str());
+        if s.w < 56 && !off && !program {
+            while detail.width() > room {
+                let Some((rest, _)) = detail.rsplit_once("  ") else {
+                    detail = "";
+                    break;
+                };
+                detail = rest.trim_end();
+            }
+        }
+        s.fit(next, y, room, detail, sub);
+    }
+
+    fn draw_details(&self, s: &mut Screen<'_>, row: &Row, detail: Do, top: usize, lines: usize) {
+        let mut x = 2;
+        for (key, name, action) in [
+            ('z', "containers.log", Do::Logs),
+            ('o', "containers.info", Do::Info),
+            ('p', "containers.processes", Do::Processes),
+        ] {
+            if !row.actions.iter().any(|(_, a)| *a == action) {
+                continue;
+            }
+            let end = s.put(
+                x,
+                top,
+                &format!("{key} {}", self.words.t(name)),
+                if action == detail { BOLD } else { DIM },
+            );
+            s.hit(x, top, end, Hit::Key(Char(key)));
+            x = end + 2;
+        }
+        let inside = &self.session.inside;
+        let mut data = match detail {
+            Do::Info => {
+                let mut lines = vec![format!("{}   {}", row.title, row.detail)];
+                if let Some(data) = inside
+                    .containers(&row.vm)
+                    .known()
+                    .and_then(|cs| cs.iter().find(|c| c.name == row.name || c.id == row.name))
+                {
+                    if let Some(ports) = &data.ports
+                        && !ports.is_empty()
+                    {
+                        let text = ports
+                            .iter()
+                            .map(|p| format!("{} → {} / {}", p.outside, p.inside, p.protocol))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        lines.push(format!("{}  {text}", self.words.t("containers.ports")));
+                    }
+                    if !data.networks.is_empty() {
+                        lines.push(format!(
+                            "{}  {}",
+                            self.words.t("group.network.name"),
+                            data.networks.join(", ")
+                        ));
+                    }
+                    for mount in &data.volumes {
+                        lines.push(format!("{}  {}", mount.name, mount.path));
+                    }
+                    if let Some(project) = &data.project {
+                        lines.push(format!(
+                            "{}  {project}",
+                            self.words.t("containers.projects")
+                        ));
+                    }
+                }
+                lines
+            }
+            Do::Processes => match inside.processes(&row.vm, &row.name) {
+                View::Known { what, .. } => what.clone(),
+                View::Failed(error) => vec![error.into()],
+                _ => vec![self.words.of(label::LOADING).into()],
+            },
+            _ => inside
+                .log()
+                .chain(inside.log_error())
+                .map(str::to_owned)
+                .collect(),
+        };
+        if data.is_empty() {
+            data.push(self.words.t("containers.empty_logs").into());
+        }
+        let skip = if detail == Do::Logs {
+            data.len().saturating_sub(lines - 1)
+        } else {
+            0
+        };
+        for (i, line) in data.iter().skip(skip).take(lines - 1).enumerate() {
+            s.fit(3, top + 1 + i, s.w - 5, line, NORMAL);
+        }
+    }
+}

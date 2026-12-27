@@ -1,0 +1,263 @@
+[
+  {
+    "key": "gimp",
+    "name": "GIMP",
+    "logo": "gimp",
+    "kind": "apps_gimp",
+    "packages": {
+      "Apt": "gimp",
+      "Dnf4": "gimp",
+      "Dnf5": "gimp",
+      "Apk2": "gimp",
+      "Apk3": "gimp",
+      "Zypper": "gimp",
+      "Pacman": "gimp"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "inkscape",
+    "name": "Inkscape",
+    "logo": "inkscape",
+    "kind": "apps_inkscape",
+    "packages": {
+      "Apt": "inkscape",
+      "Dnf4": "inkscape",
+      "Dnf5": "inkscape",
+      "Apk2": "inkscape",
+      "Apk3": "inkscape",
+      "Zypper": "inkscape",
+      "Pacman": "inkscape"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "calc",
+    "name": "LibreOffice Calc",
+    "logo": "libre",
+    "kind": "apps_calc",
+    "packages": {
+      "Apt": "libreoffice-calc",
+      "Dnf4": "libreoffice-calc",
+      "Dnf5": "libreoffice-calc",
+      "Apk2": "libreoffice-calc",
+      "Apk3": "libreoffice-calc",
+      "Zypper": "libreoffice-calc",
+      "Pacman": "libreoffice-fresh"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core", "libreoffice-gtk3", "libreoffice-l10n-{lang}"],
+      "Dnf4": ["adwaita-icon-theme", "libreoffice-gtk3", "libreoffice-langpack-{lang}"],
+      "Dnf5": ["adwaita-icon-theme", "libreoffice-gtk3", "libreoffice-langpack-{lang}"],
+      "Apk2": ["adwaita-icon-theme", "libreoffice-lang-{lang}"],
+      "Apk3": ["adwaita-icon-theme", "libreoffice-lang-{lang}"],
+      "Zypper": ["adwaita-icon-theme", "libreoffice-gtk3", "libreoffice-l10n-{lang}"],
+      "Pacman": ["adwaita-icon-theme", "libreoffice-fresh-{lang}"]
+    }
+  },
+  {
+    "key": "browser",
+    "name": "Epiphany",
+    "logo": "globe",
+    "kind": "apps_browser",
+    "packages": {
+      "Apt": "epiphany-browser",
+      "Dnf4": "epiphany",
+      "Dnf5": "epiphany",
+      "Apk2": "epiphany",
+      "Apk3": "epiphany",
+      "Zypper": "epiphany",
+      "Pacman": "epiphany"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "files",
+    "name": "Files",
+    "logo": "folder",
+    "kind": "apps_files",
+    "packages": {
+      "Apt": "nautilus",
+      "Dnf4": "nautilus",
+      "Dnf5": "nautilus",
+      "Apk2": "nautilus",
+      "Apk3": "nautilus",
+      "Zypper": "nautilus",
+      "Pacman": "nautilus"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core", "gvfs"],
+      "Dnf4": ["adwaita-icon-theme", "gvfs"],
+      "Dnf5": ["adwaita-icon-theme", "gvfs"],
+      "Apk2": ["adwaita-icon-theme", "gvfs"],
+      "Apk3": ["adwaita-icon-theme", "gvfs"],
+      "Zypper": ["adwaita-icon-theme", "gvfs"],
+      "Pacman": ["adwaita-icon-theme", "gvfs"]
+    }
+  },
+  {
+    "key": "pdf",
+    "name": "Document Viewer",
+    "logo": "pdf",
+    "kind": "apps_pdf",
+    "packages": {
+      "Apt": "papers",
+      "Dnf4": "papers",
+      "Dnf5": "papers",
+      "Apk2": "papers",
+      "Apk3": "papers",
+      "Zypper": "papers",
+      "Pacman": "papers"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "editor",
+    "name": "Text Editor",
+    "logo": "doc",
+    "kind": "apps_editor",
+    "packages": {
+      "Apt": "gnome-text-editor",
+      "Dnf4": "gnome-text-editor",
+      "Dnf5": "gnome-text-editor",
+      "Apk2": "gnome-text-editor",
+      "Apk3": "gnome-text-editor",
+      "Zypper": "gnome-text-editor",
+      "Pacman": "gnome-text-editor"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "calculator",
+    "name": "Calculator",
+    "logo": "calc",
+    "kind": "apps_calculator",
+    "packages": {
+      "Apt": "gnome-calculator",
+      "Dnf4": "gnome-calculator",
+      "Dnf5": "gnome-calculator",
+      "Apk2": "gnome-calculator",
+      "Apk3": "gnome-calculator",
+      "Zypper": "gnome-calculator",
+      "Pacman": "gnome-calculator"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "viewer",
+    "name": "Image Viewer",
+    "logo": "pic",
+    "kind": "apps_viewer",
+    "packages": {
+      "Apt": "loupe",
+      "Dnf4": "loupe",
+      "Dnf5": "loupe",
+      "Apk2": "loupe",
+      "Apk3": "loupe",
+      "Zypper": "loupe",
+      "Pacman": "loupe"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  },
+  {
+    "key": "writer",
+    "name": "LibreOffice Writer",
+    "logo": "libre",
+    "kind": "apps_writer",
+    "packages": {
+      "Apt": "libreoffice-writer",
+      "Dnf4": "libreoffice-writer",
+      "Dnf5": "libreoffice-writer",
+      "Apk2": "libreoffice-writer",
+      "Apk3": "libreoffice-writer",
+      "Zypper": "libreoffice-writer",
+      "Pacman": "libreoffice-fresh"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core", "libreoffice-gtk3", "libreoffice-l10n-{lang}"],
+      "Dnf4": ["adwaita-icon-theme", "libreoffice-gtk3", "libreoffice-langpack-{lang}"],
+      "Dnf5": ["adwaita-icon-theme", "libreoffice-gtk3", "libreoffice-langpack-{lang}"],
+      "Apk2": ["adwaita-icon-theme", "libreoffice-lang-{lang}"],
+      "Apk3": ["adwaita-icon-theme", "libreoffice-lang-{lang}"],
+      "Zypper": ["adwaita-icon-theme", "libreoffice-gtk3", "libreoffice-l10n-{lang}"],
+      "Pacman": ["adwaita-icon-theme", "libreoffice-fresh-{lang}"]
+    }
+  },
+  {
+    "key": "terminal",
+    "name": "foot",
+    "logo": "terminal",
+    "kind": "apps_terminal",
+    "packages": {
+      "Apt": "foot",
+      "Dnf4": "foot",
+      "Dnf5": "foot",
+      "Apk2": "foot",
+      "Apk3": "foot",
+      "Zypper": "foot",
+      "Pacman": "foot"
+    },
+    "extras": {
+      "Apt": ["fonts-dejavu-mono"],
+      "Dnf4": ["dejavu-sans-mono-fonts"],
+      "Dnf5": ["dejavu-sans-mono-fonts"],
+      "Zypper": ["dejavu-fonts"]
+    }
+  },
+  {
+    "key": "meld",
+    "name": "Meld",
+    "logo": "meld",
+    "kind": "apps_meld",
+    "packages": {
+      "Apt": "meld",
+      "Dnf4": "meld",
+      "Dnf5": "meld",
+      "Apk2": "meld",
+      "Apk3": "meld",
+      "Zypper": "meld",
+      "Pacman": "meld"
+    },
+    "extras": {
+      "Apt": ["adwaita-icon-theme", "at-spi2-core"],
+      "Dnf4": ["adwaita-icon-theme"],
+      "Dnf5": ["adwaita-icon-theme"],
+      "Zypper": ["adwaita-icon-theme"]
+    }
+  }
+]

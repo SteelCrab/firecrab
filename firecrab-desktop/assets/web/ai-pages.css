@@ -1,0 +1,98 @@
+.agent-management { container-type: inline-size; min-width: 0; }
+.agent-empty { margin-top: 20px; color: var(--muted); text-align: center; }
+.glance-bar, .glance-counts, .glance-open, .glance-provider, .glance-line, .glance-step,
+.scope-bar, .scope-picker, .scope-choices {
+  display: flex; align-items: center;
+}
+.glance-bar {
+  flex-wrap: wrap; justify-content: space-between; gap: 8px;
+  margin-block: 18px 12px;
+}
+.glance-counts { flex-wrap: wrap; gap: 6px 16px; font-weight: 500; }
+.glance-counts > span { display: inline-flex; align-items: center; gap: 6px; }
+.glance-counts > span::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--amber);
+}
+.glance-counts .glance-active::before { background: light-dark(#de2f1c, #ff5b48); }
+.glance-bar .button { gap: 6px; }
+.glance-cards {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px;
+}
+.glance-card, .scope-table {
+  min-width: 0; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--line);
+}
+.glance-card.asking { box-shadow: inset 0 0 0 1.5px var(--amber); }
+.glance-open {
+  gap: 7px; width: 100%; min-height: 38px; border-radius: 11px 11px 0 0;
+  padding-inline: 11px 9px; font-weight: 600;
+}
+.glance-open > bdi, .glance-line > bdi, .glance-step > bdi {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.glance-provider, .glance-open > svg:last-child {
+  color: var(--muted); flex: none; font-size: 12px; font-weight: 400; gap: 5px;
+}
+.glance-open > svg:last-child { margin-inline-start: auto; }
+.glance-line {
+  align-items: baseline; justify-content: space-between; gap: 6px;
+  margin-inline: 12px; padding-bottom: 9px; font-size: 12px; color: var(--muted);
+}
+.glance-line > bdi { color: var(--ink); font-size: 13px; }
+.glance-line > span { max-width: 60%; }
+.glance-steps { padding: 0 12px 10px; }
+.glance-step { gap: 7px; min-height: 27px; color: var(--ink2); font-size: 12px; }
+.glance-step > svg, .glance-step > span { color: var(--muted); }
+.glance-step > span { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
+.glance [data-tone=Warn] { color: var(--amber); }
+.glance [data-tone=Bad] { color: var(--red); }
+.glance [data-tone=Now] { color: var(--ink); }
+.glance [data-tone=Now] > svg { color: light-dark(#de2f1c, #ff5b48); }
+.glance-questions .chat-question {
+  border-radius: 0; box-shadow: none; border-top: 1px solid var(--line);
+  margin-inline: 2px; padding: 10px 10px 12px;
+}
+.scope-bar, .scope-about, .scope-row p, .scope-notes {
+  color: var(--muted); font-size: 12px; line-height: 19px;
+}
+.scope-bar { gap: 8px 12px; flex-wrap: wrap; margin-block: 12px; }
+.scope-bar p { min-width: 0; flex: 1 1 225px; }
+.scope-picker {
+  max-width: 100%; padding-inline-start: 8px; gap: 4px; border-radius: 7px;
+  background: var(--hover); color: var(--ink);
+}
+.scope-picker select {
+  height: 28px; min-width: 0; max-width: 250px; border: 0; border-radius: 7px;
+  background: var(--hover); font-size: 13px; font-weight: 500; text-overflow: ellipsis;
+}
+.scope-choices {
+  flex-wrap: wrap; width: fit-content; max-width: 100%; padding: 2px;
+  border-radius: 8px; background: var(--hover); font-size: 12px; color: var(--ink2);
+}
+.scope-choices button { min-height: 24px; padding-inline: 10px; border-radius: 6px; text-align: center; }
+.scope-choices button[aria-checked=true] {
+  background: var(--page); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0000001c;
+}
+.scope-about { margin-top: 6px; }
+.scope-table { margin-top: 12px; padding: 2px 14px; }
+.scope-row {
+  display: grid; grid-template-columns: 17px minmax(0, 1fr) auto; align-items: center;
+  gap: 6px 11px; min-height: 52px; padding-block: 6px;
+}
+.scope-row + .scope-row { border-top: 1px solid var(--line); }
+.scope-row > svg { width: 17px; height: 17px; color: var(--ink2); }
+.scope-row strong { font-weight: 600; }
+.scope-notes { margin-top: 12px; margin-inline: 42px 14px; }
+.scope-notes p + p { margin-top: 4px; }
+@media (hover: hover) {
+  .glance-open:hover { background: var(--hover); }
+  .scope-choices button[aria-checked=false]:hover { color: var(--ink); background: var(--pressed); }
+}
+@container (width < 600px) {
+  .glance-cards { grid-template-columns: minmax(0, 1fr); }
+}
+@container (width < 470px) {
+  .scope-row { grid-template-columns: 17px minmax(0, 1fr); padding-block: 10px; }
+  .scope-row .scope-choices { grid-column: 2; }
+  .scope-editor > .scope-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

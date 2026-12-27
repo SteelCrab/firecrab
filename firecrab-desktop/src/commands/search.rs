@@ -1,0 +1,162 @@
+use super::Catalog;
+use crate::host::Vm;
+use crate::words::Words;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Target {
+    Page(&'static str),
+    Sandbox(String),
+    Command(String),
+}
+
+pub struct Hit {
+    pub target: Target,
+    pub name: String,
+    pub kind: String,
+    pub about: String,
+}
+
+const PAGES: &[(&str, &str, &[&str])] = &[
+    (
+        "ai.all",
+        "ai.all",
+        &["대화", "채팅", "chat", "agent", "에이전트"],
+    ),
+    ("ai.scope", "ai.scope", &["권한", "허용", "permission"]),
+    (
+        "ai.accounts",
+        "ai.accounts",
+        &["codex", "claude", "로그인", "login", "account"],
+    ),
+    (
+        "containers",
+        "sidebar.containers",
+        &["podbag", "docker", "도커", "container"],
+    ),
+    ("apps", "sidebar.apps", &["gui", "앱", "프로그램", "app"]),
+    ("image", "sidebar.linux_images", &["image"]),
+    ("network", "group.network.name", &["network"]),
+    ("volume", "group.volume.name", &["volume"]),
+    ("pool", "group.pool.name", &["pool"]),
+    ("schedule", "group.schedule.name", &["schedule"]),
+    ("host", "group.host.name", &["host"]),
+    ("service", "group.service.name", &["service"]),
+    ("check", "group.check.name", &["check"]),
+    (
+        "update",
+        "group.update.name",
+        &["version", "버전", "update"],
+    ),
+    ("ai.new_chat", "ai.new_chat", &[]),
+    (
+        "sandbox.new",
+        "sandbox.new",
+        &["만들기", "ubuntu", "vm", "가상 머신"],
+    ),
+];
+
+fn score(query: &str, text: &str) -> Option<u8> {
+    let name = text.to_lowercase();
+    if name == query {
+        Some(0)
+    } else if name.starts_with(query) {
+        Some(1)
+    } else if query.split_whitespace().all(|part| name.contains(part)) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+impl Catalog {
+    pub fn results(&self, w: Words, text: &str, vms: &[Vm]) -> Vec<Hit> {
+        let query = text.trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        for &(page, key, aliases) in PAGES {
+            if !page.starts_with("ai.")
+                && !matches!(page, "containers" | "apps" | "sandbox.new")
+                && self.group(page).is_none()
+            {
+                continue;
+            }
+            let names = [w.t(key), Words::EN.t(key), Words::KO.t(key)];
+            let rank = names
+                .into_iter()
+                .chain(aliases.iter().copied())
+                .filter_map(|s| score(&query, s))
+                .min();
+            if let Some(rank) = rank {
+                rows.push((
+                    rank,
+                    Hit {
+                        target: Target::Page(page),
+                        name: w.t(key).into(),
+                        kind: w.t("search.page").into(),
+                        about: String::new(),
+                    },
+                ));
+            }
+        }
+        for vm in vms {
+            if let Some(rank) = score(&query, &vm.name) {
+                rows.push((
+                    rank,
+                    Hit {
+                        target: Target::Sandbox(vm.id.clone()),
+                        name: vm.name.clone(),
+                        kind: w.t("group.sandbox.name").into(),
+                        about: String::new(),
+                    },
+                ));
+            }
+        }
+        for command in self.find(w, &query) {
+            let rank = [
+                command.name(w),
+                command.name(Words::EN),
+                command.name(Words::KO),
+                &command.path,
+            ]
+            .into_iter()
+            .filter_map(|s| score(&query, s))
+            .min()
+            .unwrap_or(3);
+            rows.push((
+                rank,
+                Hit {
+                    target: Target::Command(command.path.clone()),
+                    name: command.name(w).into(),
+                    kind: command.display_path().into(),
+                    about: command.about(w).into(),
+                },
+            ));
+        }
+        rows.sort_by_key(|(rank, _)| *rank);
+        rows.into_iter().map(|(_, hit)| hit).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_missing_command_group_never_appears_as_a_search_destination() {
+        let catalog = Catalog::default();
+        for key in [
+            "image", "network", "volume", "pool", "schedule", "host", "service", "check", "update",
+        ] {
+            let (_, name, _) = PAGES.iter().find(|p| p.0 == key).unwrap();
+            let hits = catalog.results(Words::EN, Words::EN.t(name), &[]);
+            assert!(hits.iter().all(|h| h.target != Target::Page(key)), "{key}");
+        }
+        assert!(
+            catalog
+                .results(Words::EN, "docker", &[])
+                .iter()
+                .any(|h| h.target == Target::Page("containers"))
+        );
+    }
+}

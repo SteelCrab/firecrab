@@ -1,0 +1,20 @@
+{
+  "en": ["linux distro distribution os", "web server webserver proxy", "database DB data store queue", "language programming runtime", "tool utility tools", "app application apps"],
+  "ko": ["리눅스 배포판 운영체제", "웹서버 웹 서버 프록시", "데이터베이스 디비 저장소", "프로그래밍 언어 개발", "도구 유틸리티", "앱 응용 프로그램"],
+  "ja": ["リナックス ディストリビューション", "ウェブサーバー サーバー プロキシ", "データベース", "プログラミング言語 言語", "ツール 道具", "アプリ アプリケーション"],
+  "zh-Hans": ["发行版 操作系统", "网站 网页服务器 服务器 代理", "数据库", "编程语言 语言", "工具", "应用 应用程序"],
+  "zh-Hant": ["發行版 作業系統", "網站 網頁伺服器 伺服器 代理", "資料庫", "程式語言 語言", "工具", "應用程式 應用"],
+  "es": ["distribución sistema operativo", "servidor web proxy", "base de datos", "lenguaje de programación", "herramienta herramientas", "aplicación aplicaciones"],
+  "fr": ["distribution système", "serveur web proxy", "base de données", "langage de programmation", "outil outils", "application applications"],
+  "de": ["distribution betriebssystem", "webserver server proxy", "datenbank datenbanken", "programmiersprache sprache", "werkzeug werkzeuge", "anwendung anwendungen"],
+  "it": ["distribuzione sistema operativo", "server web proxy", "base di dati banca dati", "linguaggio di programmazione", "strumento strumenti", "applicazione applicazioni"],
+  "pt-BR": ["distribuição sistema operacional", "servidor web proxy", "banco de dados base de dados", "linguagem de programação", "ferramenta ferramentas", "aplicativo aplicativos"],
+  "ru": ["линукс дистрибутив", "веб-сервер сервер прокси", "база данных бд", "язык программирования", "инструмент утилита", "приложение приложения"],
+  "pl": ["dystrybucja system", "serwer WWW proxy", "baza danych", "język programowania", "narzędzie narzędzia", "aplikacja aplikacje"],
+  "tr": ["dağıtım işletim sistemi", "web sunucusu sunucu", "veritabanı veri tabanı", "programlama dili", "araç araçlar", "uygulama uygulamalar"],
+  "ar": ["لينكس توزيعة نظام تشغيل", "خادم ويب وكيل", "قاعدة بيانات قواعد البيانات", "لغة برمجة", "أداة أدوات", "تطبيق تطبيقات"],
+  "hi": ["लिनक्स वितरण ऑपरेटिंग सिस्टम", "वेब सर्वर प्रॉक्सी", "डेटाबेस डाटाबेस", "प्रोग्रामिंग भाषा", "टूल उपकरण", "ऐप एप्लिकेशन"],
+  "id": ["distribusi distro sistem operasi", "server web peladen", "basis data pangkalan data", "bahasa pemrograman", "alat perkakas", "aplikasi"],
+  "vi": ["bản phân phối hệ điều hành", "máy chủ web", "cơ sở dữ liệu", "ngôn ngữ lập trình", "công cụ", "ứng dụng"],
+  "th": ["ลินุกซ์ ระบบปฏิบัติการ", "เว็บเซิร์ฟเวอร์ เซิร์ฟเวอร์", "ฐานข้อมูล", "ภาษาโปรแกรม", "เครื่องมือ", "แอป แอปพลิเคชัน"]
+}

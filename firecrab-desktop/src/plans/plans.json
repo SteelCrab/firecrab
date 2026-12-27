@@ -1,0 +1,118 @@
+{
+  "vm list": {},
+  "vm create": {
+    "ask": [{"field":"--template","as":"cards"}, {"field":"--name","as":"text"}],
+    "fill": {"--name":"free:dev","--cpu":"2","--ram":"4096","--disk-gb":"disk","--network":"network"}
+  },
+  "vm run": {
+    "ask": [{"field":"--template","as":"cards"}, {"field":"--name","as":"text"}],
+    "fill": {"--name":"free:dev","--cpu":"2","--ram":"4096","--disk-gb":"disk","--network":"network"}
+  },
+  "vm start": {"ask": [{"field":"<VM>","as":"list"}]},
+  "vm pause": {"ask": [{"field":"<VM>","as":"list"}]},
+  "vm resume": {"ask": [{"field":"<VM>","as":"list"}]},
+  "vm stop": {"ask": [{"field":"<VM>","as":"list"}]},
+  "vm delete": {"ask": [{"field":"<VM>","as":"list"}]},
+  "vm logs": {"ask": [{"field":"<VM>","as":"list"}], "fill": {"--tail":"200"}},
+  "vm console": {"ask": [{"field":"<TARGET>","as":"list"}]},
+  "shell": {"ask": [{"field":"[NAME]","as":"list"}]},
+  "folder list": {},
+  "folder add": {"ask": [{"field":"[PATH]","as":"folder"}, {"field":"--sandbox","as":"list"}]},
+  "folder remove": {"ask": [{"field":"<PATH>","as":"list"}]},
+  "folder resolve": {
+    "ask": [{"field":"[PATHS]","as":"list"}, {"field":"--keep","as":"chips","of":["mac","sandbox"]}],
+    "fill": {"--all":"true"}
+  },
+  "network list": {},
+  "network create": {
+    "ask": [{"field":"--name","as":"text"}],
+    "fill": {"--name":"free:net","--subnet-cidr":"subnet"}
+  },
+  "network delete": {"ask": [{"field":"<ID>","as":"list"}]},
+  "image list": {},
+  "image inspect": {"ask": [{"field":"<REFERENCE>","as":"search"}]},
+  "image import": {"ask": [{"field":"<REFERENCE>","as":"search"}]},
+  "image import-status": {"ask": [{"field":"<ALIAS>","as":"list"}]},
+  "image delete": {"ask": [{"field":"<ALIAS>","as":"list"}]},
+  "volume list": {},
+  "volume create": {
+    "ask": [{"field":"--size","as":"chips","of":["10","20","50","100"]}],
+    "fill": {"<NAME>":"free:data","--size":"20"}
+  },
+  "volume inspect": {"ask": [{"field":"<TARGET>","as":"list"}]},
+  "volume attach": {
+    "ask": [{"field":"<TARGET>","as":"list"}, {"field":"--vm","as":"list"}],
+    "fill": {"--mount-path":"mount"}
+  },
+  "volume detach": {"ask": [{"field":"<TARGET>","as":"list"}]},
+  "volume delete": {"ask": [{"field":"<TARGET>","as":"list"}]},
+  "pool list": {},
+  "pool create": {
+    "ask": [{"field":"--template","as":"cards"}],
+    "fill": {"--name":"free:pool","--cpu":"2","--ram":"4096","--disk-gb":"disk","--network":"network","--min-ready":"2","--max-size":"4"}
+  },
+  "pool show": {"ask": [{"field":"<POOL>","as":"list"}]},
+  "pool update": {
+    "ask": [
+      {"field":"<POOL>","as":"list"},
+      {"field":"--min-ready","as":"chips","of":["0","1","2","3","4","8"]},
+      {"field":"--max-size","as":"chips","of":["1","2","4","6","8","16"]}
+    ],
+    "fill": {"--min-ready":"READY/MIN","--max-size":"MEMBERS/MAX"}
+  },
+  "pool delete": {"ask": [{"field":"<POOL>","as":"list"}]},
+  "pool acquire": {"ask": [{"field":"<POOL>","as":"list"}]},
+  "pool leases": {"ask": [{"field":"<POOL>","as":"list"}]},
+  "pool release": {"ask": [{"field":"<LEASE>","as":"list"}], "fill": {"<POOL>":"owner"}},
+  "schedule list": {},
+  "schedule get": {"ask": [{"field":"<ID>","as":"list"}]},
+  "schedule create": {
+    "ask": [{"field":"--vm","as":"list"}, {"field":"--action","as":"chips","of":["start","stop"]}, {"field":"--cron","as":"when"}],
+    "fill": {"--name":"sentence","--action":"start","--cron":"0 9 * * *","--time-zone":"zone"}
+  },
+  "schedule update": {
+    "ask": [{"field":"--vm","as":"list"}, {"field":"--action","as":"chips","of":["start","stop"]}, {"field":"--cron","as":"when"}],
+    "fill": {"--name":"current","--vm":"current","--action":"current","--cron":"current","--time-zone":"current","--at":"current","--disabled":"current"}
+  },
+  "schedule enable": {"ask": [{"field":"<ID>","as":"list"}]},
+  "schedule disable": {"ask": [{"field":"<ID>","as":"list"}]},
+  "schedule runs": {"ask": [{"field":"<ID>","as":"list"}]},
+  "schedule delete": {"ask": [{"field":"<ID>","as":"list"}]},
+  "host add": {"ask": [{"field":"<URL>","as":"text"}], "fill": {"<NAME>":"address"}},
+  "host list": {},
+  "host use": {"ask": [{"field":"<NAME>","as":"list"}]},
+  "host show": {"ask": [{"field":"[NAME]","as":"list"}]},
+  "host remove": {"ask": [{"field":"<NAME>","as":"list"}]},
+  "service resorce": {
+    "ask": [
+      {"field":"--cpu","as":"chips","of":["1","2","4","8","12","16"]},
+      {"field":"--ram","as":"chips","of":["1024","2048","4096","8192","16384","32768"]},
+      {"field":"--disk","as":"chips","of":["16","32","64","128","256","512"]}
+    ],
+    "fill": {"--cpu":"allocation","--ram":"allocation","--disk":"allocation"}
+  },
+  "service install": {},
+  "service reinstall": {},
+  "service repair": {},
+  "service uninstall": {},
+  "service start": {},
+  "service stop": {},
+  "service restart": {},
+  "service status": {},
+  "service doctor": {},
+  "service validate": {},
+  "service settings": {},
+  "service debug": {"fill":{"--logs":"true","--tail":"200"}},
+  "service shell": {},
+  "service dev": {},
+  "service dev start": {},
+  "service dev stop": {},
+  "service dev restart": {},
+  "service dev clean": {},
+  "status": {},
+  "doctor": {},
+  "info": {},
+  "update": {},
+  "service enable": {},
+  "service disable": {}
+}

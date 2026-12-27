@@ -1,0 +1,2 @@
+# Written from api/objects.rs list_volumes, podbag 0.6.1.
+{"Volumes":[{"Name":"db-data","CreatedAt":"2026-12-01T00:00:00Z","Labels":{}},{"Name":"old-data","CreatedAt":"2026-12-02T00:00:00Z","Labels":{}}]}

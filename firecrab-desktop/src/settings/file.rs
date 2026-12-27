@@ -1,0 +1,256 @@
+//! Read preferences independently. Only the fields the person changed are ours to write.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::Mutex;
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::{Choice, Pictures, Saved, Settings, Sidebar};
+
+type Object = Map<String, Value>;
+
+#[derive(Clone)]
+pub(super) enum Change {
+    Tip,
+    Sandbox(String),
+    Language(Choice),
+    Pictures(Pictures),
+    Rights(String, crate::ai::Rights),
+    Preferences(Settings, Settings),
+}
+
+fn field<'a, T: Deserialize<'a>>(value: &'a Value, key: &str) -> Option<T> {
+    T::deserialize(value.get(key)?).ok()
+}
+
+pub(super) fn read(file: &Path) -> Option<Saved> {
+    let data: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    let sidebar = &data["sidebar"];
+    let width = field::<f64>(sidebar, "width")
+        .map(super::width)
+        .unwrap_or_else(|| Sidebar::default().width);
+    let mut saved = Saved {
+        settings: Settings {
+            guided: field(&data, "guided").unwrap_or(false),
+            tips: field(&data, "tips").unwrap_or(true),
+            next_tip: field(&data, "nextTip").unwrap_or_default(),
+            sidebar: Sidebar {
+                width,
+                narrow: field(sidebar, "narrow").unwrap_or(false),
+            },
+            films: field(&data, "films").unwrap_or(true),
+            seen_films: field(&data, "seenFilms").unwrap_or_default(),
+            folded_films: field(&data, "foldedFilms").unwrap_or_default(),
+        },
+        pictures: field(&data, "pictures").unwrap_or_default(),
+        language: field(&data, "language"),
+        last_sandbox: field(&data, "lastSandbox"),
+        ai: Default::default(),
+    };
+    if let Some(rights) = data["ai"]["rights"].as_object() {
+        for (vm, value) in rights {
+            if let Ok(rules) = crate::ai::Rights::deserialize(value) {
+                saved.ai.rights.insert(vm.clone(), rules);
+            }
+        }
+    }
+    Some(saved)
+}
+
+fn nested(data: &mut Object, key: &str) -> Object {
+    match data.remove(key) {
+        Some(Value::Object(values)) => values,
+        _ => Object::new(),
+    }
+}
+
+fn preferences(data: &mut Object, before: Settings, after: Settings) {
+    if before.guided != after.guided {
+        data.insert("guided".into(), after.guided.into());
+    }
+    if before.tips != after.tips {
+        data.insert("tips".into(), after.tips.into());
+    }
+    if before.next_tip != after.next_tip {
+        data.insert("nextTip".into(), after.next_tip.into());
+    }
+    if before.films != after.films {
+        data.insert("films".into(), after.films.into());
+    }
+    if before.sidebar != after.sidebar {
+        let mut sidebar = nested(data, "sidebar");
+        if before.sidebar.width != after.sidebar.width {
+            sidebar.insert("width".into(), after.sidebar.width.into());
+        }
+        if before.sidebar.narrow != after.sidebar.narrow {
+            sidebar.insert("narrow".into(), after.sidebar.narrow.into());
+        }
+        data.insert("sidebar".into(), Value::Object(sidebar));
+    }
+    guides(data, "seenFilms", &BTreeSet::new(), &after.seen_films);
+    guides(
+        data,
+        "foldedFilms",
+        &before.folded_films,
+        &after.folded_films,
+    );
+}
+
+fn guides(data: &mut Object, field: &str, before: &BTreeSet<String>, after: &BTreeSet<String>) {
+    if before == after {
+        return;
+    }
+    // Another view may have changed a different guide since this one opened.
+    let mut entries = match data.remove(field) {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    };
+    entries.retain(|v| {
+        v.as_str()
+            .is_none_or(|key| !before.contains(key) || after.contains(key))
+    });
+    for key in after.difference(before) {
+        if !entries.iter().any(|v| v == key) {
+            entries.push(key.clone().into());
+        }
+    }
+    data.insert(field.into(), Value::Array(entries));
+}
+
+#[derive(Default)]
+pub(super) struct Pending(Mutex<VecDeque<Change>>);
+
+impl Pending {
+    pub fn rights(&self) -> crate::ai::Settings {
+        let mut pending = crate::ai::Settings::default();
+        let changes = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        for change in changes.iter() {
+            if let Change::Rights(vm, rights) = change {
+                pending.rights.insert(vm.clone(), *rights);
+            }
+        }
+        pending
+    }
+
+    pub fn writing(&self) -> bool {
+        !self.0.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    pub fn push(&self, change: Change) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(change);
+    }
+
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        // Keep failed writes in order without blocking a face while the disk is busy.
+        loop {
+            let next = self
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .front()
+                .cloned();
+            let Some(change) = next else { return Ok(()) };
+            save(file, change)?;
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+        }
+    }
+}
+
+fn save(file: &Path, change: Change) -> io::Result<()> {
+    let folder = file.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(folder)?;
+    #[cfg(unix)]
+    let _lock = {
+        let dir = fs::File::open(folder)?;
+        dir.lock()?;
+        dir
+    };
+    let auto = matches!(change, Change::Tip | Change::Sandbox(_));
+    let (mut data, backup) = match fs::read(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (Object::new(), false),
+        Err(error) => return Err(error),
+        Ok(bytes) => match serde_json::from_slice::<Object>(&bytes) {
+            Ok(data) => (data, false),
+            Err(_) if auto => return Ok(()),
+            Err(_) => (Object::new(), !bytes.iter().all(u8::is_ascii_whitespace)),
+        },
+    };
+    match change {
+        Change::Tip => {
+            if !matches!(
+                data.get("language"),
+                None | Some(Value::Null | Value::String(_))
+            ) {
+                return Ok(());
+            }
+            let n = data.get("nextTip").and_then(Value::as_u64).unwrap_or(0);
+            data.insert("nextTip".into(), n.wrapping_add(1).into());
+        }
+        Change::Sandbox(id) => {
+            data.insert("lastSandbox".into(), id.into());
+        }
+        Change::Language(choice) => {
+            data.insert("language".into(), choice.tag().into());
+        }
+        Change::Pictures(mode) => {
+            data.insert("pictures".into(), json!(mode));
+        }
+        Change::Rights(vm, rules) => {
+            let mut ai = nested(&mut data, "ai");
+            let mut rights = nested(&mut ai, "rights");
+            rights.insert(vm, json!(rules));
+            ai.insert("rights".into(), Value::Object(rights));
+            data.insert("ai".into(), Value::Object(ai));
+        }
+        Change::Preferences(before, after) => preferences(&mut data, before, after),
+    }
+    let unique = getrandom::u64().map_err(|_| io::ErrorKind::Other)?;
+    let next = file.with_extension(format!("{}.{unique:x}.tmp", std::process::id()));
+    let mut out = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&next)?;
+    let result = (|| {
+        out.write_all(&serde_json::to_vec_pretty(&data)?)?;
+        drop(out);
+        if backup {
+            preserve(file)?;
+        }
+        fs::rename(&next, file)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(next);
+    }
+    result
+}
+
+fn preserve(file: &Path) -> io::Result<()> {
+    let mut backup = file.as_os_str().to_owned();
+    backup.push(".bak");
+    let mut index = 0;
+    loop {
+        let mut name = backup.clone();
+        if index > 0 {
+            name.push(format!(".{index}"));
+        }
+        match OpenOptions::new().write(true).create_new(true).open(&name) {
+            Ok(reservation) => {
+                drop(reservation);
+                return fs::rename(file, &name).inspect_err(|_| {
+                    let _ = fs::remove_file(name);
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => index += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}

@@ -1,0 +1,286 @@
+use super::*;
+use crate::{mock::Mock, session::Jobs, settings::Store, words::Words};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    crossterm::event::{Event, KeyEvent, KeyModifiers},
+};
+
+fn open() -> Tui {
+    Tui::new(
+        std::sync::Arc::new(Mock::sample()),
+        Jobs::Inline,
+        Store::sample(),
+        Words::EN,
+    )
+}
+fn draw(app: &mut Tui) {
+    Terminal::new(TestBackend::new(132, 35))
+        .unwrap()
+        .draw(|f| app.draw(f))
+        .unwrap();
+}
+fn review() -> Tui {
+    let mut app = open();
+    app.event(Event::Key(Char('2').into()));
+    draw(&mut app);
+    app.event(Event::Key(Char('d').into()));
+    draw(&mut app);
+    app
+}
+
+fn plan(app: &Tui) -> Option<Key> {
+    let Dialog::Guest(p) = app.dialog.as_ref()? else {
+        return None;
+    };
+    let Popup::Plan(k, _) = p.as_ref() else {
+        return None;
+    };
+    Some(k.clone())
+}
+
+#[test]
+fn the_control_range_in_the_terminal_updates_its_still_when_folder_support_changes() {
+    use crate::session::Msg;
+
+    let mut app = open();
+    app.apply(Msg::ReducedMotion(true));
+    app.event(Event::Key(Char('R').into()));
+    let mut snapshot = app.session.snapshot().unwrap().clone();
+    for folder in [false, true, false] {
+        snapshot.abilities.folder = folder;
+        app.apply(Msg::Snapshot(Ok(snapshot.clone())));
+        draw(&mut app);
+        let card = app.scene.as_mut().unwrap();
+        assert_eq!(card.player.scene.key, "ai/ctl");
+        card.seek(4);
+        draw(&mut app);
+        let scene = &app.scene.as_ref().unwrap().player.scene;
+        assert_eq!(scene.steps[4].1 == "scene.ctl.step5", folder);
+        let image = scene.at(scene.still(4));
+        assert_eq!(
+            image.iter().any(|s| matches!(
+                s.kind,
+                crate::scene::Kind::Text {
+                    value: "~/work/shop",
+                    ..
+                }
+            )),
+            folder
+        );
+    }
+}
+
+#[test]
+fn a_stop_question_does_not_cancel_an_open_plan() {
+    let mut app = review();
+    let key = plan(&app).unwrap();
+    app.session.foreign_write("1", None);
+    app.hear(Vec::new());
+    draw(&mut app);
+    assert_eq!(plan(&app).as_ref(), Some(&key));
+    assert!(app.session.inside.question(&key).is_some());
+    app.close_dialog();
+    draw(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::StopJob(_))));
+}
+
+#[test]
+fn typing_cannot_answer_a_new_plan_or_switch_on_data_deletion() {
+    for key in [Char(' '), Char('y'), Enter] {
+        let mut app = review();
+        let old = plan(&app).unwrap();
+        let start = app.now;
+        app.event_at(Event::Key(key.into()), start + Duration::from_millis(600));
+        assert!(plan(&app).as_ref() == Some(&old));
+        app.event_at(
+            Event::Key(Char('y').into()),
+            start + Duration::from_millis(800),
+        );
+        assert!(plan(&app).as_ref() == Some(&old));
+        app.event_at(
+            Event::Key(Char(' ').into()),
+            start + Duration::from_millis(1100),
+        );
+        assert!(plan(&app).as_ref() != Some(&old));
+    }
+}
+#[test]
+fn replacing_a_plan_or_quitting_stops_the_reviewed_work() {
+    for quit in [false, true] {
+        let mut app = review();
+        let key = plan(&app).unwrap();
+        assert!(app.session.inside.question(&key).is_some());
+        if quit {
+            app.event(Event::Key(KeyEvent::new(Char('c'), KeyModifiers::CONTROL)));
+        } else {
+            app.show(Dialog::Help);
+        }
+        assert!(app.session.inside.question(&key).is_none());
+    }
+}
+
+#[test]
+fn opening_two_addresses_before_the_next_pass_keeps_both_requests() {
+    let mut app = open();
+    app.event(Event::Key(Char('2').into()));
+    draw(&mut app);
+    app.guest_key(Enter);
+    app.guest_key(Down);
+    app.guest_key(Enter);
+    assert_eq!(app.guest.out.len(), 2);
+}
+#[test]
+fn closing_the_one_time_card_discards_its_value() {
+    let mut app = open();
+    app.event(Event::Key(Char('2').into()));
+    draw(&mut app);
+    app.event(Event::Key(Char('a').into()));
+    app.event(Event::Paste("postgr".into()));
+    app.event(Event::Key(Enter.into()));
+    app.event(Event::Key(Enter.into()));
+    draw(&mut app);
+    assert!(app.secret_visible());
+    app.event(Event::Key(Char('x').into()));
+    assert!(!app.secret_visible() && app.copy_secret().is_none());
+}
+#[test]
+fn a_shell_returns_to_a_guest_page_that_can_read_again() {
+    let mut app = open();
+    app.event(Event::Key(Char('2').into()));
+    draw(&mut app);
+    app.event(Event::FocusLost);
+    app.returned_from_shell();
+    draw(&mut app);
+    assert!(!app.covered && app.guest.read.is_some());
+}
+#[test]
+fn every_guest_tab_sends_the_keys_in_its_hint_line_to_that_page() {
+    for page in TABS
+        .map(What::Podbag)
+        .into_iter()
+        .chain(SHELVES.map(What::Apps))
+    {
+        for key in [Enter, Char('a'), Char(' '), Char('r')] {
+            let mut app = open();
+            match page {
+                What::Podbag(group) => app.nav.containers(group),
+                What::Apps(shelf) => app.nav.apps(shelf),
+            }
+            draw(&mut app);
+            if app
+                .guest
+                .rows
+                .get(app.guest.at)
+                .is_none_or(|r| r.actions.is_empty())
+                && key == Enter
+            {
+                continue;
+            }
+            let effect = app.event(Event::Key(key.into()));
+            assert!(effect.is_some(), "{key:?} {page:?}");
+        }
+    }
+    for section in ['2', '3', '4'] {
+        let mut app = open();
+        app.event(Event::Key(Char(section).into()));
+        draw(&mut app);
+        assert!(matches!(
+            app.event(Event::Key(Char('t').into())),
+            Some(Effect::Shell { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_clipped_label_ends_in_an_ellipsis_even_before_a_wide_letter() {
+    use crate::tui::screen::{NORMAL, Screen};
+    use ratatui::{buffer::Buffer, layout::Rect};
+    let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+    let mut s = Screen {
+        buf: &mut buf,
+        left: 0,
+        w: 40,
+        h: 12,
+        colors: crate::tui::logos::Colors::Plain,
+        sample: None,
+        pictures: None,
+        cursor: None,
+        hits: Vec::new(),
+    };
+    s.fit(0, 0, 7, "시작 메뉴", NORMAL);
+    s.put(33, 1, "A longer line", NORMAL);
+    assert_eq!(s.buf[(5, 0)].symbol(), "…");
+    assert_eq!(s.buf[(39, 1)].symbol(), "…");
+}
+
+#[test]
+fn a_second_install_question_keeps_the_added_terminal_row() {
+    use crate::nav::Shelf;
+    let mut app = open();
+    app.nav.apps(Shelf::Add);
+    draw(&mut app);
+    for choice in ["inkscape", "calc"] {
+        let pages = &mut app.session.inside;
+        let act = pages
+            .shelf("1")
+            .known()
+            .unwrap()
+            .iter()
+            .find(|c| c.key == choice)
+            .unwrap()
+            .install("en");
+        pages.plan("1", act).unwrap();
+        draw(&mut app);
+        assert!(plan(&app).is_some());
+        draw(&mut app);
+        app.event_at(
+            Event::Key(if choice == "inkscape" { Char('y') } else { Esc }.into()),
+            app.now + Duration::from_secs(2),
+        );
+        draw(&mut app);
+        assert_eq!(app.session.inside.added("1"), ["inkscape"]);
+    }
+    app.nav.apps(Shelf::Installed);
+    draw(&mut app);
+    assert!(app.session.inside.added("1").is_empty());
+}
+
+#[test]
+fn a_shelf_search_shows_installed_and_open_after_adding_the_program() {
+    use crate::nav::Shelf;
+    let mut app = open();
+    app.nav.apps(Shelf::Add);
+    draw(&mut app);
+    let pages = &mut app.session.inside;
+    let hits = pages.shelf_hits("1", "spreadsheet");
+    let (card, title) = hits[0].shelf.clone().unwrap();
+    let key = pages
+        .plan(
+            "1",
+            apps::Act::Shelf {
+                key: card,
+                language: "en".into(),
+            },
+        )
+        .unwrap();
+    assert!(pages.go(&key));
+    app.guest.search = Some(Search {
+        key,
+        text: "spreadsheet".into(),
+        found: Some(hits),
+    });
+    draw(&mut app);
+    let row = app
+        .guest
+        .rows
+        .iter()
+        .find(|r| r.vm == "1" && r.title == title)
+        .unwrap();
+    assert_eq!(row.detail, Words::EN.t("apps.installed"));
+    assert!(
+        row.actions
+            .iter()
+            .any(|a| matches!(a, ("word.open", Do::App)))
+    );
+}

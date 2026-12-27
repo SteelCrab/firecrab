@@ -1077,7 +1077,7 @@ sleep 1
     let boot = provision::boot_script();
     let worker = &boot[boot.find("# Preinstalled SSH must").unwrap()..];
     let runtime = if fail_runtime {
-        provision::PREPARE_RUNTIME.replace("systemd-tmpfiles", "/bin/false")
+        provision::PREPARE_RUNTIME.replace("systemd-tmpfiles", "false")
     } else {
         ":".to_owned()
     };

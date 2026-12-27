@@ -1,0 +1,345 @@
+use super::*;
+use crate::nav::{Shelf, Tab};
+use crate::session::inside::{Look, What};
+
+impl Desktop {
+    pub(super) fn paint_page(&mut self, ui: &mut Ui, mut area: Rect) {
+        let mut head = area.with_h(TABS);
+        ui.p.hitbox(head, TITLEBAR, CursorIcon::Default);
+        if area.y == 0.
+            && let WindowFrame::Client { maximized } = ui.p.window_frame()
+        {
+            self.paint_caption(ui, head.cut_right(CAPTION * 3.), maximized);
+        }
+        if !matches!(self.nav.page(), Page::Manage(_))
+            && let Some(card) = self.commands.film.as_mut()
+        {
+            card.pause();
+        }
+        if (!matches!(self.nav.page(), Page::Command { .. })
+            || self.hidden
+            || self.dialog.is_some()
+            || self.quitting)
+            && let Some(player) = &mut self.commands.player
+        {
+            player.pause();
+        }
+        if !matches!(self.nav.page(), Page::Containers(_))
+            && let Some(card) = &mut self.guest.containers
+        {
+            card.pause();
+        }
+        if !matches!(self.nav.page(), Page::Apps(_))
+            && let Some(card) = &mut self.guest.apps
+        {
+            card.pause();
+        }
+        let working = self.work_open();
+        let section = self
+            .session
+            .chosen()
+            .map_or(Section::Overview, |vm| self.nav.section(&vm.id));
+        let what = match self.nav.page() {
+            Page::Containers(tab) => Some(What::Podbag(*tab)),
+            Page::Apps(shelf) => Some(What::Apps(*shelf)),
+            Page::Sandbox if working && self.work_containers() => {
+                Some(What::Podbag(Tab::Containers))
+            }
+            Page::Sandbox if !working => match section {
+                Section::Overview => None,
+                Section::Containers => Some(What::Podbag(Tab::Containers)),
+                Section::Images => Some(What::Podbag(Tab::Images)),
+                Section::Apps => Some(What::Apps(Shelf::Installed)),
+            },
+            _ => None,
+        };
+        if self
+            .nav
+            .filter()
+            .is_some_and(|id| self.session.vm(id).is_none())
+        {
+            self.nav.narrow_to(None);
+        }
+        let chosen = self.session.chosen().cloned();
+        let target = if self.nav.page() == &Page::Sandbox {
+            chosen.as_ref().map(|vm| vm.id.as_str())
+        } else {
+            self.nav.filter()
+        };
+        let vms: Vec<_> = self
+            .session
+            .snapshot()
+            .filter(|_| what.is_some())
+            .into_iter()
+            .flat_map(|s| &s.vms)
+            .filter(|vm| target.is_none_or(|id| vm.id == id))
+            .cloned()
+            .collect();
+        let looks: Vec<_> = vms
+            .iter()
+            .filter_map(|vm| {
+                let mut what = what?;
+                if what == What::Apps(Shelf::Installed)
+                    && (self.nav.page() == &Page::Sandbox
+                        || self
+                            .session
+                            .inside
+                            .apps(&vm.id)
+                            .known()
+                            .is_some_and(|apps| apps.is_empty()))
+                {
+                    what = What::Apps(Shelf::Add);
+                }
+                Some(Look { vm: &vm.id, what })
+            })
+            .collect();
+        if self.hidden || self.quitting || self.dialog.is_some() {
+            self.session.inside.pause(ui.now());
+        } else if working && self.nav.page() == &Page::Sandbox {
+            self.session.inside.observe(ui.now(), &looks);
+        } else {
+            self.session.inside.frame(ui.now(), &looks);
+        }
+        if let Some(key) = self.agent_page() {
+            self.paint_agents(ui, area, key);
+            return;
+        }
+        match self.nav.page() {
+            Page::Search | Page::Manage(_) | Page::Command { .. } => {
+                area.cut_top(
+                    if area.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
+                        TABS
+                    } else {
+                        12.
+                    },
+                );
+                self.paint_commands(ui, area);
+            }
+            Page::Sandbox => {
+                area.cut_top(TABS);
+                if let Some(vm) = &chosen {
+                    self.sandbox_title(ui, head, vm);
+                    self.sections(ui, &mut area, vm, section);
+                }
+                if working && let Some(vm) = &chosen {
+                    self.work_page(ui, area, vm);
+                } else if section == Section::Overview {
+                    self.paint_tip(ui, &mut area);
+                    self.paint_main(ui, area);
+                } else if let Some(what) = what {
+                    self.guest_page(ui, area, &vms, what, false);
+                }
+            }
+            _ => {
+                if let Some(what) = what {
+                    self.guest_page(ui, area, &vms, what, true);
+                }
+            }
+        }
+    }
+
+    fn sandbox_title(&mut self, ui: &mut Ui, mut head: Rect, vm: &Vm) {
+        let t = ui.theme;
+        let dark = self.dark(ui);
+        head.cut_right(12.);
+        let text = self.words.t("ai.chat");
+        let width = look::button_width(ui, text);
+        if look::button(
+            ui,
+            Id::of("chat-toggle"),
+            head.cut_right(width).center_v(27.),
+            text,
+            if self.chat_open() {
+                Kind::Soft
+            } else {
+                Kind::Quiet
+            },
+            true,
+        ) {
+            self.toggle_chat(ui);
+        }
+        if self.work_open() {
+            head.cut_right(8.);
+            let free = !self.session.is_busy(&vm.id)
+                && !self.session.opening(&vm.id)
+                && !vm.state.moving();
+            let can = free && (vm.state == VmState::Running || vm.state.can_start());
+            let title = self.words.of(if vm.state.can_start() {
+                label::ON_AND_TERMINAL
+            } else {
+                label::TERMINAL
+            });
+            let id = Id::of("terminal");
+            let width = look::button_width(ui, title);
+            let clicked = if head.w - width >= 222. {
+                look::button(
+                    ui,
+                    id,
+                    head.cut_right(width).center_v(27.),
+                    title,
+                    Kind::Soft,
+                    can,
+                )
+            } else {
+                look::icon_button(
+                    ui,
+                    id,
+                    head.cut_right(30.).center_v(28.),
+                    Icon::Prompt,
+                    title,
+                    false,
+                    can,
+                )
+            };
+            if clicked {
+                ui.focus(None);
+                self.act(Action::Terminal {
+                    vm: vm.id.clone(),
+                    folder: None,
+                });
+            }
+        }
+        head.cut_left(INSET);
+        sidebar::logo(ui, head.cut_left(17.).center_v(17.), vm, dark);
+        head.cut_left(9.);
+        let style = ui.style().with_size(14.).weight(600);
+        let name = cut(ui, &vm.short_name(), head.w - 132., style);
+        let width = ui.text(&name, style).width.ceil() + 1.;
+        let at = head.cut_left(width);
+        ui.label(at, &name, style, t.ink);
+        if name != vm.name {
+            ui.tooltip(Id::of(("section-name", &vm.id)), at, &vm.name);
+        }
+        head.cut_left(9.);
+        if vm.state == VmState::Running && !self.session.is_busy(&vm.id) {
+            sidebar::dot(ui, head.cut_left(6.), dark);
+            head.cut_left(6.);
+        }
+        ui.label(
+            head,
+            self.short_state(vm),
+            ui.style().with_size(12.5),
+            t.muted,
+        );
+    }
+
+    fn sections(&mut self, ui: &mut Ui, area: &mut Rect, vm: &Vm, current: Section) {
+        let t = ui.theme;
+        let mut row = area.cut_top(40.);
+        ui.p.fill(row.cut_bottom(1.), t.line);
+        let compact = row.w < 430.;
+        let gap = if compact { 10. } else { 22. };
+        let mut row = row.pad(if compact { 13. } else { INSET }, 0.);
+        let working = self.work_open();
+        let has_chat = self
+            .session
+            .ai
+            .as_ref()
+            .is_some_and(|d| !d.chats(&vm.id).is_empty());
+        if (has_chat || vm.state == VmState::Running)
+            && section_tab(
+                ui,
+                &mut row,
+                Id::of("work"),
+                self.words.t("ai.work"),
+                None,
+                working,
+                gap,
+            )
+        {
+            if !working && ui.released(Id::of("work")) {
+                self.chats.screen.focus_vm = Some(vm.id.clone());
+            }
+            self.show_work(&vm.id);
+            ui.repaint();
+        }
+        let pages = &self.session.inside;
+        let tabs = [
+            (Section::Overview, "sidebar.overview", None),
+            (
+                Section::Containers,
+                "sidebar.containers",
+                pages.containers(&vm.id).known().map(<[_]>::len),
+            ),
+            (
+                Section::Images,
+                "group.image.name",
+                pages.images(&vm.id).known().map(<[_]>::len),
+            ),
+            (
+                Section::Apps,
+                "sidebar.apps",
+                pages.apps(&vm.id).known().map(<[_]>::len),
+            ),
+        ];
+        for (section, key, count) in tabs {
+            let id = Id::of(("section", section));
+            let text = self.words.t(key);
+            let count = count.map(|n| n.to_string());
+            let selected = !working && current == section;
+            if self.touched(&vm.id, section, None).is_some() {
+                ui.p.rounded(
+                    Rect::new(row.x - 8., row.y + 16., 5., 5.),
+                    2.5,
+                    chat::coral(self.dark(ui)),
+                );
+            }
+            if section_tab(ui, &mut row, id, text, count.as_deref(), selected, gap) {
+                self.chats.rooms.entry(vm.id.clone()).or_default().work = false;
+                self.nav.show(&vm.id, section);
+                self.main.to_top();
+                ui.repaint();
+            }
+        }
+        if current != Section::Overview && !working {
+            if row.w < 224. {
+                row = area.cut_top(36.).pad(INSET, 0.);
+            }
+            self.sandbox_actions(ui, row, vm);
+        }
+    }
+}
+
+pub(super) fn tab(
+    ui: &mut Ui,
+    row: &mut Rect,
+    id: Id,
+    text: &str,
+    count: Option<&str>,
+    selected: bool,
+) -> bool {
+    section_tab(ui, row, id, text, count, selected, 22.)
+}
+
+fn section_tab(
+    ui: &mut Ui,
+    row: &mut Rect,
+    id: Id,
+    text: &str,
+    count: Option<&str>,
+    selected: bool,
+    gap: f32,
+) -> bool {
+    let t = ui.theme;
+    let style = ui.style().weight(if selected { 600 } else { 400 });
+    let small = ui.style().with_size(11.5);
+    let width = ui.text(text, style).width.ceil() + 1.;
+    let total = width + count.map_or(0., |text| ui.text(text, small).width.ceil() + 7.);
+    let mut at = row.cut_left(total);
+    row.cut_left(gap);
+    if selected {
+        ui.p.fill(at.with_h(2.).translate(0., at.h - 1.), t.ink);
+    }
+    let clicked = sidebar::hit(ui, id, at, text);
+    let ink = if selected || ui.hovered(id) {
+        t.ink
+    } else {
+        t.muted
+    };
+    ui.label(at.cut_left(width), text, style, ink);
+    if let Some(n) = count {
+        at.cut_left(6.);
+        ui.label(at, n, small, t.muted);
+    }
+    clicked
+}

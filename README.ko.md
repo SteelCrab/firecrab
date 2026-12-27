@@ -28,6 +28,8 @@
 
 ## 개요
 
+[Firecrab Desktop](public-docs/getting-started/desktop.md)으로 창, 터미널 또는 브라우저에서 로컬 Linux 샌드박스를 관리합니다.
+
 <details>
 <summary>목적</summary>
 

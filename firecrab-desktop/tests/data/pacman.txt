@@ -1,0 +1,16 @@
+# Written from pacman command formats in the package manager sources and manuals.
+/usr/share/applications/draw.desktop is owned by draw 1-1
+---
+draw	1-1	20480
+---
+extra/draw 2-1
+    Paint
+---
+draw	1-1	20480
+libdraw	1-1	1024
+---
+
+---
+draw 1-1 -> 2-1
+---
+draw	2-1	3000

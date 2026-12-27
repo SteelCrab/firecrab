@@ -1,0 +1,29 @@
+# Written from dnf4 command formats in the package manager sources and manuals.
+/usr/share/applications/draw.desktop	draw
+---
+draw	1	20480
+---
+draw	2	24576	Paint
+---
+Removing:
+ draw aarch64 1 @base 20 k
+Removing unused dependencies:
+ libdraw aarch64 1 @base 15 k
+Transaction Summary
+================
+Remove 2 Packages
+Freed space: 35 k
+Operation aborted.
+---
+
+---
+draw.aarch64 2 base
+---
+Installing:
+ draw aarch64 2 base 24 k
+Transaction Summary
+================
+Install 1 Package
+Total download size: 3 k
+Installed size: 24 k
+Operation aborted.

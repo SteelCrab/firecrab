@@ -1,0 +1,473 @@
+//! Firecrab in the current terminal. Only the event loop reads from it.
+
+mod chat;
+mod commands;
+mod dialog;
+mod draw;
+mod first;
+mod form;
+mod guest;
+mod guide;
+mod input;
+mod logos;
+mod pictures;
+pub mod scene;
+mod screen;
+mod shell;
+mod sidebar;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ratatui::layout::Rect;
+
+use crate::create::Size;
+use crate::hints::Hints;
+use crate::host::{Action, Folder, Host, Keep};
+use crate::session::{CREATE, Jobs, Msg, News, Session};
+use crate::settings::Store;
+use crate::tips::{Face, Place};
+use crate::words::Words;
+
+use form::{Form, PathField};
+use input::Hit;
+use logos::Colors;
+pub use shell::{run, run_with_pictures};
+
+enum Dialog {
+    Help,
+    Guest(Box<guest::Popup>),
+    Menu(usize),
+    Pictures(usize),
+    Language(usize),
+    Command(commands::Popup),
+    New(Box<Form>),
+    Path(PathField),
+    Connect {
+        vm: String,
+        folder: PathBuf,
+    },
+    StopJob(u64),
+    Stop(String),
+    Delete(String),
+    Conflict {
+        vm: String,
+        folder: PathBuf,
+        keep: Keep,
+    },
+}
+
+/// Work for the event loop, outside the screen.
+#[derive(Debug, PartialEq)]
+pub enum Effect {
+    Redraw,
+    Quit,
+    Browser,
+    Copy(String),
+    CopyOutput(String),
+    Command(crate::commands::Line),
+    Shell {
+        vm: String,
+        name: String,
+        folder: Option<PathBuf>,
+    },
+    Inside(String),
+    Check(String),
+}
+
+enum Opening {
+    Sandbox(String),
+    Command,
+}
+
+struct Message {
+    guest: Option<String>,
+    text: String,
+    until: Option<Instant>,
+}
+
+pub struct Tui {
+    session: Session,
+    chat: chat::State,
+    guest: guest::State,
+    scene: Option<scene::Card>,
+    scope_folders: bool,
+    covered: bool,
+    remote: bool,
+    reduced: bool,
+    now: Instant,
+    bar: sidebar::Bar,
+    nav: crate::nav::Nav,
+    hints: Hints,
+    cmd: commands::Page,
+    setup: first::Setup,
+    words: Words,
+    colors: Colors,
+    pictures: pictures::Pictures,
+    folder: Option<PathBuf>,
+    dialog: Option<Dialog>,
+    last_key: Option<Instant>,
+    opened: Option<Instant>,
+    scroll: usize,
+    message: Option<Message>,
+    opening: Option<Opening>,
+    hits: Vec<(Rect, Hit)>,
+    small: bool,
+    motion: crate::settings::Motion,
+}
+
+impl Tui {
+    pub fn new(host: Arc<dyn Host>, jobs: Jobs, store: Store, words: Words) -> Self {
+        let store = store.for_jobs(&jobs);
+        let warn = words.lang == crate::lang::Lang::Ar && store.terminal_words().1;
+        let words = if warn { Words::EN } else { words };
+        let motion = crate::settings::Motion::new(&jobs);
+        let mut session = Session::new(host.clone(), jobs, words);
+        session.commands.foreground = Some(Default::default());
+        session.restore_selection(&store);
+        let chat = chat::State::attach(&mut session, &store, host.as_ref(), words);
+        let mut app = Self {
+            motion,
+            session,
+            chat,
+            pictures: pictures::Pictures::new(store.pictures()),
+            hints: Hints::new(store),
+            guest: guest::State::default(),
+            scene: None,
+            scope_folders: false,
+            covered: false,
+            remote: std::env::var_os("SSH_CONNECTION").is_some()
+                || std::env::var_os("SSH_TTY").is_some(),
+            reduced: crate::settings::reduced_motion(),
+            now: Instant::now(),
+            bar: sidebar::Bar::default(),
+            nav: crate::nav::Nav::default(),
+            cmd: commands::Page::default(),
+            setup: first::Setup::default(),
+            words,
+            colors: Colors::detect(),
+            folder: None,
+            dialog: None,
+            last_key: None,
+            opened: None,
+            scroll: 0,
+            message: None,
+            opening: None,
+            hits: Vec::new(),
+            small: false,
+        };
+        app.refresh();
+        app.session.load_catalog();
+        if warn {
+            app.say(words.t("language.terminal_ar").into(), false);
+        }
+        app
+    }
+
+    fn place(&self) -> Place {
+        Place {
+            face: Face::Terminal,
+            tray: false,
+            abilities: self
+                .session
+                .snapshot()
+                .map(|s| s.abilities)
+                .unwrap_or_default(),
+        }
+    }
+
+    fn folders(&self) -> impl Iterator<Item = &Folder> {
+        let chosen = self.session.chosen();
+        self.session
+            .snapshot()
+            .into_iter()
+            .filter(|s| s.abilities.folder)
+            .flat_map(|s| &s.folders)
+            .filter(move |row| chosen.is_some_and(|vm| vm.id == row.vm_id))
+    }
+
+    fn row(&self) -> Option<&Folder> {
+        let path = self.folder.as_ref()?;
+        self.folders().find(|row| row.folder == *path)
+    }
+
+    fn returned_from_shell(&mut self) {
+        self.covered = false;
+        self.pictures.reset();
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        let news = self.session.refresh();
+        self.hear(news);
+    }
+
+    fn act(&mut self, action: Action) {
+        let news = self.session.act(action);
+        self.hear(news);
+    }
+
+    pub fn apply(&mut self, message: Msg) -> bool {
+        if let Msg::ReducedMotion(reduced) = message {
+            self.reduced = reduced;
+            self.update_motion(reduced);
+            if let Some(card) = &mut self.scene {
+                card.reduced = reduced;
+                card.pause();
+            }
+            return true;
+        }
+        let same = !self.session.has_finished_actions()
+            && matches!(&message, Msg::Snapshot(state) if Some(state) == self.session.state());
+        let before = self.session.chosen().map(|vm| vm.id.clone());
+        let catalog = matches!(&message, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Catalog(..)));
+        if let Msg::Snapshot(Ok(snapshot)) = &message
+            && let Some(old) = self.session.snapshot()
+        {
+            for vm in &old.vms {
+                if !snapshot.vms.iter().any(|new| new.id == vm.id) {
+                    self.nav.forget(&vm.id);
+                    self.guest.forget(&vm.id);
+                    self.chat.forget(&vm.id);
+                }
+            }
+        }
+        let news = self.session.apply(message);
+        self.guest_news();
+        if catalog {
+            if let Some(catalog) = self.session.commands.catalog() {
+                self.nav.keep(|page| page.exists(catalog));
+            }
+            self.catalog_loaded();
+        }
+        self.fill_form();
+        self.read_ready();
+        self.hear_commands();
+        if let Some(id) = self.session.take_stop_question()
+            && !self.session.is_busy(&id)
+        {
+            self.show(Dialog::Stop(id));
+        }
+        let changed = before.as_ref() != self.session.chosen().map(|vm| &vm.id);
+        if changed {
+            self.folder = None;
+        }
+        self.hear(news);
+        self.resume_chat();
+        let quitting = if matches!(self.dialog, Some(Dialog::Command(commands::Popup::Quit(_)))) {
+            self.session.unfinished()
+        } else {
+            None
+        };
+        match &mut self.dialog {
+            Some(Dialog::Command(commands::Popup::Quit(text))) => {
+                if let Some(warning) = quitting {
+                    *text = warning;
+                } else {
+                    self.close_dialog();
+                }
+            }
+            Some(Dialog::Delete(id)) if !self.session.can_delete(id) => self.close_dialog(),
+            _ => {}
+        }
+        if !same || changed {
+            self.hits.clear();
+        }
+        !same || changed
+    }
+
+    fn hear(&mut self, news: Vec<News>) {
+        self.pending_stop();
+        for item in news {
+            match item {
+                News::Read => self.read(),
+                News::Choices(choices) => {
+                    if let Some(Dialog::New(form)) = &mut self.dialog {
+                        form.loaded(choices);
+                    }
+                }
+                News::Ai(item) => self.chat_news(item),
+                News::Said(text, failed) => self.say(text, failed),
+                News::Picked { vm, folder, .. } => {
+                    self.show(Dialog::Connect { vm, folder });
+                }
+            }
+        }
+    }
+
+    fn read(&mut self) {
+        if self.session.setup().is_none() {
+            self.setup = first::Setup::default();
+        }
+        if self.cmd.open
+            && matches!(
+                self.session.state(),
+                Some(Err(
+                    crate::host::Trouble::NoCommand | crate::host::Trouble::Setup(_)
+                ))
+            )
+        {
+            self.close_commands();
+        }
+        let Some(snapshot) = self.session.snapshot() else {
+            if matches!(
+                self.dialog,
+                Some(
+                    Dialog::Stop(_)
+                        | Dialog::Delete(_)
+                        | Dialog::Connect { .. }
+                        | Dialog::Conflict { .. }
+                )
+            ) {
+                self.close_dialog();
+            }
+            return;
+        };
+        if !self.cmd.active {
+            self.hints.read(snapshot);
+        }
+        if self.row().is_none() {
+            self.folder = None;
+        }
+        let gone = match &self.dialog {
+            Some(Dialog::Stop(id)) => {
+                self.session.is_busy(id) || self.session.stop_question(id).is_none()
+            }
+            Some(Dialog::Connect { vm, .. } | Dialog::Path(PathField { vm, .. })) => {
+                !snapshot.abilities.folder || self.session.vm(vm).is_none()
+            }
+            Some(Dialog::Conflict { vm, folder, .. }) => !snapshot
+                .folders
+                .iter()
+                .any(|row| row.vm_id == *vm && row.folder == *folder && !row.conflicts.is_empty()),
+            _ => false,
+        };
+        if gone || self.hints.guide().is_some() {
+            self.close_dialog();
+        }
+    }
+
+    fn say(&mut self, text: String, failed: bool) {
+        if !failed && self.failed() {
+            return;
+        }
+        self.message = Some(Message {
+            guest: None,
+            text,
+            until: (!failed).then(|| Instant::now() + Duration::from_secs(5)),
+        });
+    }
+
+    fn failed(&self) -> bool {
+        self.message.as_ref().is_some_and(|m| m.until.is_none())
+    }
+
+    fn expire(&mut self, now: Instant) -> bool {
+        if self.chat_tick(now)
+            || self.film_tick(now)
+            || self.guest_tick(now)
+            || self
+                .scene
+                .as_ref()
+                .and_then(scene::Card::deadline)
+                .is_some_and(|at| now >= at)
+        {
+            return true;
+        }
+        if self
+            .message
+            .as_ref()
+            .and_then(|m| m.until)
+            .is_some_and(|end| end <= now)
+        {
+            self.message = None;
+            return true;
+        }
+        false
+    }
+
+    fn close_dialog(&mut self) {
+        self.hits.clear();
+        self.opened = None;
+        if let Some(Dialog::StopJob(number)) = self.dialog {
+            let _ = self.session.answer_stop(number, false);
+        }
+        if let Some(Dialog::Guest(popup)) = self.dialog.take()
+            && let guest::Popup::Plan(key, _) = popup.as_ref()
+        {
+            self.session.inside.stop(key);
+        }
+        self.pending_stop();
+    }
+
+    fn pending_stop(&mut self) {
+        let Some((number, ..)) = self.session.stop_prompt() else {
+            return;
+        };
+        match self.dialog {
+            None => {}
+            Some(Dialog::StopJob(old)) if old != number => {}
+            _ => return,
+        }
+        self.hits.clear();
+        self.opened = Some(self.now.max(Instant::now()));
+        self.dialog = Some(Dialog::StopJob(number));
+        self.scroll = 0;
+    }
+
+    fn show(&mut self, dialog: Dialog) {
+        self.close_dialog();
+        self.opened = Some(self.now.max(Instant::now()));
+        self.dialog = Some(dialog);
+        self.scroll = 0;
+    }
+
+    fn new_form(&mut self, size: Size) {
+        if self.session.is_busy(CREATE) {
+            return;
+        }
+        let form = Form::new(&self.session, size);
+        self.show(Dialog::New(Box::new(form)));
+        let news = self.session.load_choices();
+        self.hear(news);
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_stop_preserves_the_open_dialog_until_it_closes() {
+        let mut app = Tui::new(
+            Arc::new(crate::mock::Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        app.refresh();
+        app.show(Dialog::Help);
+        app.session.foreign_write("1", None);
+        app.hear(Vec::new());
+        assert!(matches!(app.dialog, Some(Dialog::Help)));
+        app.close_dialog();
+        assert!(matches!(app.dialog, Some(Dialog::StopJob(_))));
+    }
+
+    #[test]
+    fn a_new_motion_preference_reaches_the_open_card() {
+        let mut tui = Tui::new(
+            Arc::new(crate::mock::Mock::without_images()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let scene = crate::scene::Scene::new("network").unwrap();
+        tui.scene = Some(scene::Card::new(scene, false, false));
+        for value in [true, false] {
+            assert!(tui.apply(Msg::ReducedMotion(value)));
+            assert_eq!(tui.scene.as_ref().unwrap().reduced, value);
+        }
+    }
+}

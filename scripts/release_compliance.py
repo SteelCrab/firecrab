@@ -10,7 +10,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-RUNTIME_ROOTS = {"firecrab-api", "firecrab-helper", "firecrab-cli"}
+RUNTIME_ROOTS = {"firecrab-api", "firecrab-helper", "firecrab-cli", "firecrab-desktop", "fc-screen"}
 NOTICE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT", "AUTHORS")
 
 # Keep the mechanical release gate deliberately small and fail closed. These are
@@ -113,8 +113,13 @@ def cargo_sets(metadata: dict[str, Any]) -> tuple[set[str], set[str]]:
                 queue.append(dep_id)
         return visited
 
-    runtime = closure(runtime_only=True) - workspace
-    reachable = closure(runtime_only=False) - workspace
+    # The vendored UI shares the desktop lockfile but needs its own attribution.
+    first_party = {
+        package_id for package_id in workspace
+        if packages[package_id]["name"] != "podbag-ui"
+    }
+    runtime = closure(runtime_only=True) - first_party
+    reachable = closure(runtime_only=False) - first_party
     return runtime, reachable - runtime
 
 
@@ -351,6 +356,11 @@ def _sort_key(item: dict[str, Any]) -> tuple[str, str, str]:
 def validate_runtime(records: list[dict[str, Any]]) -> list[str]:
     failures = []
     for item in records:
+        # The desktop uses the unmodified option-ext crate through tray-icon and dirs.
+        if (item.get("ecosystem") == "cargo" and item.get("name") == "option-ext"
+                and item.get("version") == "0.2.0" and item.get("license") == "MPL-2.0"
+                and item.get("source") == "registry+https://github.com/rust-lang/crates.io-index"):
+            continue
         if not license_allowed(item.get("license")):
             failures.append(
                 f"{item['ecosystem']}:{item['name']}@{item['version']}: "
@@ -366,9 +376,8 @@ def render_notices(
         "FireCrab third-party notices",
         "============================",
         "",
-        "This file is generated from target-filtered Cargo metadata and the frontend",
-        "npm lockfile during the release build. Runtime entries are reachable by the",
-        "distributed host binaries, the React dashboard, or non-dev npm packages.",
+        "Runtime entries cover the shipped targets selected for this release.",
+        "Sources are target-filtered Cargo metadata and any included npm lockfile.",
         "Build/test-only dependencies are inventoried separately at the end.",
         "",
         f"Runtime dependencies: {len(runtime)}",

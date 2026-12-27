@@ -28,6 +28,8 @@
 
 ## Ringkasan
 
+Gunakan [Firecrab Desktop](public-docs/getting-started/desktop.md) untuk mengelola sandbox Linux lokal melalui jendela, terminal, atau peramban.
+
 <details>
 <summary>Tujuan</summary>
 

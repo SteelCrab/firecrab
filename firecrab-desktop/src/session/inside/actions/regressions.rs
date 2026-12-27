@@ -1,0 +1,365 @@
+use super::*;
+use crate::host::Trouble;
+use crate::mock::Mock;
+use crate::session::{Jobs, Msg, Session};
+
+#[test]
+fn a_failed_list_and_a_late_address_keep_work_forwards_and_unread_news() {
+    let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let mut snapshot = session.snapshot().unwrap().clone();
+    let pages = &mut session.inside;
+    pages.address("1", "db", 5432, false);
+    let forward = Arc::downgrade(&pages.actions.forwards[&("1".into(), 5432)]);
+    let mut draft = pages.draft("1");
+    draft.typed("postgres");
+    pages.act("1", draft.finish().unwrap());
+    let (tx, _rx) = mpsc::channel();
+    pages.send = Some(Arc::new(move |msg| {
+        let _ = tx.send(msg);
+    }));
+    pages.act("1", Pod::Pull("nginx".into()));
+    session.read(Err(Trouble::ServiceOff));
+    assert!(session.inside.busy("1", "nginx").is_some());
+    snapshot
+        .vms
+        .iter_mut()
+        .find(|vm| vm.id == "1")
+        .unwrap()
+        .ipv4 = Some("192.0.2.15".into());
+    session.read(Ok(snapshot));
+    assert!(session.inside.busy("1", "nginx").is_some());
+    assert!(forward.upgrade().is_some());
+    assert_eq!(
+        session
+            .inside
+            .news()
+            .iter()
+            .filter(|n| matches!(n, News::Secret { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_completed_create_delivers_its_secret_once_even_after_stop() {
+    let mut pages = super::super::tests::sample();
+    let (tx, rx) = mpsc::channel();
+    pages.send = Some(Arc::new(move |msg| {
+        let _ = tx.send(msg);
+    }));
+    let mut draft = pages.draft("1");
+    draft.typed("postgres");
+    let key = pages.act("1", draft.finish().unwrap()).unwrap();
+    loop {
+        let Msg::Inside(reply) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!()
+        };
+        if matches!(reply.0, Message::Action(_)) {
+            pages.stop(&key);
+            pages.apply(*reply);
+            break;
+        }
+        pages.apply(*reply);
+    }
+    assert!(matches!(
+        pages.news().as_slice(),
+        [
+            News::Secret { .. },
+            News::Done {
+                notice: Some(_),
+                ..
+            }
+        ]
+    ));
+    assert!(pages.news().is_empty());
+}
+
+fn paused() -> Pages {
+    let mut pages = super::super::tests::sample();
+    pages.send = Some(Arc::new(|_| {}));
+    pages
+}
+
+#[test]
+fn reading_the_plan_is_not_a_package_write() {
+    let mut pages = paused();
+    pages.plan("1", App::Update(None)).unwrap();
+    assert!(!pages.writing_packages("1"));
+}
+
+#[test]
+fn a_package_write_warns_the_tray_before_the_sandbox_turns_off() {
+    let host = Arc::new(Mock::sample());
+    let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let key = session.inside.plan("1", App::Update(None)).unwrap();
+    session.inside.send = Some(Arc::new(|_| {}));
+    assert!(session.inside.go(&key));
+    let _ = session.apply(Msg::Menu(crate::session::MenuChoice::Stop("1".into())));
+    assert!(host.asked().is_empty());
+    assert_eq!(session.take_stop_question().as_deref(), Some("1"));
+    let (title, explanation) = session.stop_question("1").unwrap();
+    assert!(title.contains("Packages are being changed"));
+    assert_eq!(explanation, "Turning it off now can break its system.");
+    assert!(session.stop_question("2").is_none());
+}
+
+#[test]
+fn a_package_write_keeps_the_warning_about_unsaved_files() {
+    let host = Arc::new(Mock::sample());
+    host.state
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .abilities
+        .orderly_stop = false;
+    let mut session = Session::new(host, Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let key = session.inside.plan("1", App::Update(None)).unwrap();
+    session.inside.send = Some(Arc::new(|_| {}));
+    assert!(session.inside.go(&key));
+    let (_, text) = session.stop_question("1").unwrap();
+    assert!(text.starts_with(Words::EN.t("sandbox.breakage")));
+    assert!(text.ends_with(Words::EN.of(crate::words::label::STOP_WARNING)));
+}
+
+#[test]
+fn restarting_the_service_offers_cancel_before_changing_any_sandbox() {
+    let host = Arc::new(Mock::sample());
+    let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let _ = session.load_catalog();
+    let key = session.inside.plan("1", Pod::Prepare).unwrap();
+    session.inside.send = Some(Arc::new(|_| {}));
+    assert!(session.inside.go(&key));
+    let form = crate::commands::Form::new(
+        session
+            .commands
+            .catalog()
+            .unwrap()
+            .command("service restart")
+            .unwrap(),
+    );
+    let _ = session.run(form.line());
+    let (first, title, text) = session.stop_prompt().unwrap();
+    assert!(title.contains(&session.vm("1").unwrap().name));
+    assert!(text.contains("service restart"));
+    let _ = session.answer_stop(first, false);
+    assert!(host.lines().is_empty());
+    let _ = session.run(form.line());
+    let (second, ..) = session.stop_prompt().unwrap();
+    let _ = session.answer_stop(first, true);
+    assert!(host.lines().is_empty());
+    let _ = session.answer_stop(second, true);
+    assert_eq!(host.lines().len(), 1);
+}
+
+#[test]
+fn a_new_package_writer_needs_a_new_service_confirmation() {
+    let host = Arc::new(Mock::sample());
+    let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let _ = session.load_catalog();
+    let key = session.inside.plan("1", App::Update(None)).unwrap();
+    let later = session.inside.plan("3", App::Update(None)).unwrap();
+    session.inside.send = Some(Arc::new(|_| {}));
+    assert!(session.inside.go(&key));
+    let form = crate::commands::Form::new(
+        session
+            .commands
+            .catalog()
+            .unwrap()
+            .command("service restart")
+            .unwrap(),
+    );
+    let _ = session.run(form.line());
+    let (first, title, ..) = session.stop_prompt().unwrap();
+    assert!(!title.contains("web-test"));
+    assert!(session.inside.go(&later));
+    let _ = session.answer_stop(first, true);
+    assert!(host.lines().is_empty());
+    let (second, title, ..) = session.stop_prompt().unwrap();
+    assert_ne!(first, second);
+    assert!(title.contains("dev") && title.contains("web-test"));
+    let _ = session.answer_stop(first, true);
+    assert!(host.lines().is_empty());
+    let _ = session.answer_stop(second, true);
+    assert_eq!(host.lines().len(), 1);
+}
+
+#[test]
+fn an_interactive_stop_only_returns_to_the_terminal_after_approval() {
+    let host = Arc::new(Mock::sample());
+    let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let _ = session.load_catalog();
+    session.commands.foreground = Some(Default::default());
+    let key = session.inside.plan("1", App::Update(None)).unwrap();
+    session.inside.send = Some(Arc::new(|_| {}));
+    assert!(session.inside.go(&key));
+    let command = session
+        .commands
+        .catalog()
+        .unwrap()
+        .command("vm stop")
+        .unwrap();
+    let mut form = crate::commands::Form::new(command);
+    form.set("<VM>", "1");
+    let mut line = form.line();
+    line.terminal = true;
+    let _ = session.run(line.clone());
+    let (number, ..) = session.stop_prompt().unwrap();
+    assert!(session.commands.foreground.as_ref().unwrap().is_empty());
+    let _ = session.answer_stop(number, true);
+    assert_eq!(
+        session.commands.foreground.as_mut().unwrap().pop_front(),
+        Some(line)
+    );
+    assert!(host.asked().is_empty());
+}
+
+#[test]
+fn a_foreign_package_write_only_allows_the_same_boot_to_be_stopped() {
+    let host = Arc::new(Mock::sample());
+    let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let vm = session.vm("1").unwrap().clone();
+    session.foreign_write(&vm.id, None);
+    let (number, title, _) = session.stop_prompt().unwrap();
+    assert!(title.contains(&vm.name));
+    assert!(host.asked().is_empty());
+    let mut next = session.snapshot().unwrap().clone();
+    next.vms.retain(|v| v.id != vm.id);
+    let _ = session.apply(Msg::Snapshot(Ok(next)));
+    let _ = session.answer_stop(number, true);
+    assert!(host.asked().is_empty());
+}
+
+#[test]
+fn an_install_leaves_all_four_readers_free_and_search_waits() {
+    use super::super::{Look, What};
+    use crate::nav::Shelf;
+    let mut pages = paused();
+    let key = pages.act("1", App::Install("test".into())).unwrap();
+    pages.frame(
+        pages.now,
+        &[Look {
+            vm: "1",
+            what: What::Apps(Shelf::Installed),
+        }],
+    );
+    let find = pages.find("1", "one").unwrap();
+    assert!(pages.active.is_empty());
+    assert!(pages.waiting.iter().any(|(vm, _)| vm == "1"));
+    assert!(pages.waiting(&find));
+    pages.finished(ResultOfAct {
+        key,
+        output: Ok(Output::Done(Default::default(), None)),
+    });
+    assert!(!pages.waiting(&find));
+    assert_eq!(pages.active.len(), 1);
+}
+
+#[test]
+fn a_container_an_app_and_their_tools_have_independent_busy_keys() {
+    let mut pages = paused();
+    pages.act("1", Pod::Start("web".into())).unwrap();
+    pages.act("1", App::Launch("web".into())).unwrap();
+    pages.read_processes("1", "web").unwrap();
+    pages.address("1", "web", 80, false).unwrap();
+    pages.address("1", "web", 81, false).unwrap();
+    pages.terminal("1", "web").unwrap();
+    for name in [
+        "web",
+        "app:web",
+        "processes:web",
+        "address:web:80",
+        "address:web:81",
+        "terminal:web",
+    ] {
+        assert!(pages.busy("1", name).is_some());
+    }
+}
+
+#[test]
+fn reading_processes_preserves_the_row_error_and_has_its_own_failure() {
+    let mut pages = paused();
+    let key = pages.act("1", Pod::Start("web".into())).unwrap();
+    pages.finished(ResultOfAct {
+        key: key.clone(),
+        output: Err(Lack::Invalid.into()),
+    });
+    let read = pages.read_processes("1", "web").unwrap();
+    pages.finished(ResultOfAct {
+        key: read,
+        output: Err(Lack::Busy.into()),
+    });
+    assert_eq!(pages.error("1", "web").unwrap().0, &key);
+    assert!(pages.error("1", "processes:web").is_none());
+    assert!(matches!(
+        pages.processes("1", "web"),
+        super::super::View::Lack(Lack::Busy)
+    ));
+    pages.act("1", Pod::Start("web".into())).unwrap();
+    assert!(pages.error("1", "web").is_none());
+}
+
+#[test]
+fn the_last_search_replaces_waiting_words_and_ignores_a_late_result() {
+    let mut pages = paused();
+    let old = pages.find("1", "first").unwrap();
+    pages.find("1", "middle").unwrap();
+    let last = pages.find("1", "last").unwrap();
+    assert!(pages.actions.work[0].stop.asked());
+    assert_eq!(pages.actions.work.len(), 2);
+    let Phase::Queued(r) = &pages.actions.work[1].phase else {
+        panic!()
+    };
+    assert!(matches!(&r.act, Act::Find(q) if q=="last"));
+    pages.finished(ResultOfAct {
+        key: old,
+        output: Ok(Output::Found(vec![])),
+    });
+    pages.finished(ResultOfAct {
+        key: last.clone(),
+        output: Ok(Output::Found(vec![])),
+    });
+    assert!(matches!(pages.news().as_slice(),[News::Found{key,..}] if *key==last));
+}
+
+#[test]
+fn a_change_of_link_ends_the_forward_and_keeps_the_unread_notice() {
+    let mut pages = super::super::tests::sample();
+    pages.address("1", "db", 5432, false);
+    let forward = Arc::downgrade(&pages.actions.forwards[&("1".into(), 5432)]);
+    let mut draft = pages.draft("1");
+    draft.typed("postgres");
+    pages.act("1", draft.finish().unwrap());
+    let mut vm = pages.rows[0].vm.clone();
+    vm.state = crate::host::VmState::Stopped;
+    pages.sync(&[vm]);
+    assert!(forward.upgrade().is_none());
+    assert_eq!(
+        pages
+            .news()
+            .iter()
+            .filter(|n| matches!(n, News::Secret { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn retries_clear_both_kinds_of_container_errors_but_leave_programs_alone() {
+    let mut pages = paused();
+    let key = pages.act("1", Pod::Start("web".into())).unwrap();
+    pages.finished(ResultOfAct {
+        key,
+        output: Err(Lack::Invalid.into()),
+    });
+    assert!(pages.error("1", "web").is_some());
+    pages.act("1", Pod::Pull("web".into())).unwrap();
+    assert!(pages.error("1", "web").is_none());
+}

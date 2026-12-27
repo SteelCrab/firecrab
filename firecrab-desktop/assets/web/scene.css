@@ -1,0 +1,71 @@
+.film-symbols {position:absolute}
+.film {
+  --page:light-dark(#fff,#1d1c19); --sunken:light-dark(#f5f4f0,#262521);
+  --soft:light-dark(#e9e7e0,#3a382f); --edge:light-dark(#d3d1c8,#4a483f);
+  --line:light-dark(#ebeae5,#312f29); --wire:light-dark(#c3c0b5,#5d5a50);
+  --ink:light-dark(#26251e,#f1efe8); --ink2:light-dark(#5a5852,#bdbaaf);
+  --muted:light-dark(#6f6c62,#98958a); --faint:light-dark(#b7b4a9,#615f56);
+  --amber:light-dark(#935600,#e6ab55); --amberbg:light-dark(#93560018,#e6ab5526);
+  --on:light-dark(#2f9e5b,#4cc27c); --ontint:light-dark(#2f9e5b26,#4cc27c2e);
+  --night:light-dark(#26251e12,#ffffff10); --hold:light-dark(#de2f1c,#ff5b48);
+  --ubuntu:light-dark(#e95420,#f0683a); --debian:light-dark(#b8123e,#ec5a7c);
+  --fedora:light-dark(#3c6eb4,#74a5e4); --alpine:light-dark(#0d597f,#58a6d0);
+  --nginx:light-dark(#009639,#35b866); --postgres:light-dark(#4169e1,#7f9bf0);
+  --claude:light-dark(#c9603f,#e08463); --gemini:light-dark(#2f74e0,#7aa9ff);
+  --slack:light-dark(#b8175a,#f0598f); --openai:var(--ink); --grok:var(--ink);
+  --white:#fff; --close:#ff5f57; --minimize:#febc2e; --expand:#28c840;
+  --term:light-dark(#24231d,#11100d); --terminalTitle:#f1efe8;
+  --terminalInfo:#a7a498; --terminalButton:#24231d; --terminalText:#d9d6cb;
+  font:13px/19px -apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+  letter-spacing:-.005em; -webkit-font-smoothing:antialiased; color:var(--ink); background:var(--sunken);
+}
+.film.ai { --sunken:light-dark(#f5f4f0,#24231f); --soft:light-dark(#e6e4dc,#3a382f); --edge:light-dark(#d3d1c8,#45433b); }
+.film text {unicode-bidi:plaintext;font:12.5px -apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+.film text.h {font-size:16px;font-weight:650}
+.film text.b {font-weight:600}
+.film text.s {font-size:11px}
+.film text.tiny {font-size:10px}
+.film text.t,.film text.t2 {font-size:10.5px}
+.film text.m,.film text.m2 {font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+.film text.m2 {font-size:10.5px}
+.film-card {display:block;box-sizing:border-box;border-radius:11px;padding:10px 12px 12px;margin-bottom:18px;container-type:inline-size}
+.film-card > svg {direction:ltr;stroke:none;display:block;width:100%;max-width:600px;margin:auto;height:auto;stroke-linejoin:round;stroke-linecap:round}
+.film-card button {all:unset;cursor:pointer;box-sizing:border-box;white-space:nowrap}
+.film-card button:focus-visible {outline:2px solid var(--ink);outline-offset:1px}
+.film-foot,.film-tabs,.film-bars,.film-tools {display:flex;align-items:center;gap:4px}
+.film-foot {padding:4px 0 0 8px;flex-wrap:wrap;min-height:42px;justify-content:flex-end}
+.film-captions {display:grid;flex:1;min-width:0;min-height:38px;align-items:center;padding:4px 0}
+.film-captions>* {grid-area:1/1;min-width:0;margin:0;overflow-wrap:anywhere;font-size:13.5px;font-weight:500;line-height:19px}
+.film-captions>span {visibility:hidden}
+.film-tools button {font-size:18px;text-align:center;width:28px;height:28px;border-radius:7px}
+.film-tools button:hover,.film-tabs {background:var(--soft)}
+.film-tabs {border-radius:8px;padding:2px;margin-right:4px}
+.film-tabs button {padding:4px 8px;border-radius:6px}
+.film-tabs button[aria-pressed=true] {background:var(--page);font-weight:600}
+.film-bars {padding:6px 8px 0}
+.film-bars button {flex:1;display:flex;align-items:center;height:14px}
+.film-bars button::before {content:"";width:100%;height:3px;border-radius:2px;background:linear-gradient(var(--ink),var(--ink)) 0/var(--progress,0%) 100% no-repeat var(--edge)}
+.film-card.folded {padding:0;border-radius:9px}
+.film-card.folded>button {height:38px;padding:0 14px;width:100%}
+.film-card:not(.compact)>ol,.film-card.compact>svg,.film-card.compact .film-bars,.film-card.compact .film-captions,.film-card.compact .film-tools button:not(:last-child),.film-card:not(.side) .film-bars span {display:none}
+.film-tools [hidden] {visibility:hidden}
+.film-card.compact>ol {padding-inline-start:22px;margin:0;overflow-wrap:anywhere}
+@container(max-width:520px){.film-card.ai .film-captions{flex-basis:100%}}
+.film-card.side:not(.folded) {
+  display:grid;height:295.5px;padding-bottom:10px;column-gap:20px;direction:ltr;
+  grid-template-columns:570px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 32px
+}
+.film-card.side > svg {grid-area:1/1/4/2;margin:0}
+.side .film-foot {display:contents}
+.side .film-tabs {grid-area:1/2;justify-self:start;height:32px}
+.side .film-tools {grid-area:3/2;justify-self:end;align-self:end}
+.side .film-captions {position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);padding:0}
+.side .film-bars {grid-area:2/2;align-self:center;flex-direction:column;align-items:stretch;gap:6px;padding:0;font-size:13px;line-height:18px}
+.side:dir(rtl) :is(.film-bars,.film-tabs) {direction:rtl}
+.side .film-bars button {display:grid;grid-template-columns:3px 13px minmax(0,1fr);gap:7px;height:auto;flex:none;align-items:start;white-space:normal;overflow-wrap:anywhere;color:var(--muted);line-height:18px}
+.side .film-bars button::before {height:100%;width:3px;background:var(--edge)}
+.side .film-bars button[aria-current=true] {color:var(--ink);font-weight:600}
+.side .film-bars button[aria-current=true]::before {background:linear-gradient(var(--ink),var(--ink)) 0 0/100% var(--progress,0%) no-repeat var(--edge)}
+.side .film-bars.measure button {font-weight:600}
+.side .film-bars.short button {font-size:12.5px;line-height:17px}
+.side .film-bars.short:not(.measure) button[aria-current=false] span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

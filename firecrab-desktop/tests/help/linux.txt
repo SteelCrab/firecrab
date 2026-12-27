@@ -1,0 +1,1180 @@
+##### firecrab
+Lightweight Linux VMs for development
+
+Usage: firecrab [OPTIONS] <COMMAND>
+
+Commands:
+  cluster       Manage authenticated cluster hosts and durable VM placement
+  sandbox       Select models, converse and run isolated project tasks inside a MicroVM
+  volume        Manage persistent MicroBlockStorage data volumes [alias: microblockstorage]
+  queue         Manage the internal RabbitMQ engine and application queues
+  ca            Bootstrap the private CA and issue authenticated host certificates offline
+  ai            Connect Pipe AI providers and select models through the host REST API
+  mcp           Serve local MCP tools over stdin/stdout using the selected REST host
+  stack         Validate stack files, manage ownership, preview changes and explicitly apply them
+  schedule      Manage time-based MicroVM start and stop operations
+  microservice  Manage desired MicroService configurations through the host API
+  pipe          Configure the independent ingress and Cloudflare Tunnel services
+  doctor        Diagnose host readiness for firecrab (KVM, nft, dnsmasq, UFW, ...)
+  info          Show version and resolved host configuration paths
+  status        Show systemd unit status and the API host status
+  update        Check for a newer firecrab release, and optionally install it
+  vm            Manage MicroVMs through the host API
+  network       Manage MicroNetworks through the host API
+  pool          Manage warm MicroVM pools and lease their VMs
+  image         Inspect template images through the host API
+  host          Save and select remote firecrab hosts
+  service       Install, remove, or control the firecrab host services
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+  -V, --version      Print version
+
+##### firecrab vm
+Manage MicroVMs through the host API
+
+Usage: firecrab vm [OPTIONS] <COMMAND>
+
+Commands:
+  list     List every MicroVM on the host
+  create   Create a MicroVM from an installed image
+  run      Create a MicroVM and start it in one step
+  start    Start an inactive MicroVM
+  pause    Pause guest execution while keeping its memory allocated
+  resume   Resume a paused MicroVM without rebooting it
+  stop     Stop a running MicroVM
+  delete   Delete an inactive MicroVM and its disk
+  logs     Print a MicroVM's console transcript, including its app output
+  console  Attach to a running MicroVM's serial console [alias: terminal]
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm list
+List every MicroVM on the host
+
+Usage: firecrab vm list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the API response as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm create
+Create a MicroVM from an installed image
+
+Usage: firecrab vm create [OPTIONS] --name <NAME> --template <TEMPLATE> --network <NETWORK>
+
+Options:
+      --api <URL>
+          Override the API base URL
+
+      --name <NAME>
+          User-facing MicroVM name
+
+      --host <NAME>
+          Use a named host from ~/.firecrab/config.toml
+
+      --template <TEMPLATE>
+          Installed image alias, such as `alpine-3.24.1`
+
+      --cpu <CPU>
+          Number of virtual CPUs
+
+          [default: 1]
+
+      --ram <RAM>
+          Memory in MiB
+
+          [default: 512]
+
+      --disk-gb <DISK_GB>
+          Disk capacity in GiB
+
+          [default: 2]
+
+      --network <NETWORK>
+          MicroNetwork UUID or name for the VM's ENI-like attachment
+
+      --egress <EGRESS>
+          Outbound network posture
+
+          Possible values:
+          - internet: Permit outbound internet access
+          - isolated: Permit only gateway-local services such as DHCP and DNS
+
+          [default: internet]
+
+      --storage-root <STORAGE_ROOT>
+          Storage root id; omitted uses the API's default root
+
+      --volume <VOLUME:/PATH>
+          Existing data volume, repeated as NAME_OR_UUID:/guest/path
+
+  -p, --publish <HOST:GUEST[/PROTO]>
+          Host port forwarded to a guest port, repeated as HOST:GUEST[/tcp|udp]
+
+  -e, --env <NAME=VALUE>
+          Environment variable for the image's app, repeated as NAME=VALUE
+
+      --json
+          Emit the resulting VM as JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+##### firecrab vm run
+Create a MicroVM and start it in one step
+
+Usage: firecrab vm run [OPTIONS] --name <NAME> --template <TEMPLATE> --network <NETWORK>
+
+Options:
+      --api <URL>
+          Override the API base URL
+
+      --name <NAME>
+          User-facing MicroVM name
+
+      --host <NAME>
+          Use a named host from ~/.firecrab/config.toml
+
+      --template <TEMPLATE>
+          Installed image alias, such as `alpine-3.24.1`
+
+      --cpu <CPU>
+          Number of virtual CPUs
+
+          [default: 1]
+
+      --ram <RAM>
+          Memory in MiB
+
+          [default: 512]
+
+      --disk-gb <DISK_GB>
+          Disk capacity in GiB
+
+          [default: 2]
+
+      --network <NETWORK>
+          MicroNetwork UUID or name for the VM's ENI-like attachment
+
+      --egress <EGRESS>
+          Outbound network posture
+
+          Possible values:
+          - internet: Permit outbound internet access
+          - isolated: Permit only gateway-local services such as DHCP and DNS
+
+          [default: internet]
+
+      --storage-root <STORAGE_ROOT>
+          Storage root id; omitted uses the API's default root
+
+      --volume <VOLUME:/PATH>
+          Existing data volume, repeated as NAME_OR_UUID:/guest/path
+
+  -p, --publish <HOST:GUEST[/PROTO]>
+          Host port forwarded to a guest port, repeated as HOST:GUEST[/tcp|udp]
+
+  -e, --env <NAME=VALUE>
+          Environment variable for the image's app, repeated as NAME=VALUE
+
+      --json
+          Emit the resulting VM as JSON
+
+      --no-wait
+          Return after the start request instead of waiting for `running`
+
+      --timeout <TIMEOUT>
+          Seconds to wait for `running`; reaching it does not stop the VM
+
+          [default: 120]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+##### firecrab vm start
+Start an inactive MicroVM
+
+Usage: firecrab vm start [OPTIONS] <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the resulting VM as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm pause
+Pause guest execution while keeping its memory allocated
+
+Usage: firecrab vm pause [OPTIONS] <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the resulting VM as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm resume
+Resume a paused MicroVM without rebooting it
+
+Usage: firecrab vm resume [OPTIONS] <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the resulting VM as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm stop
+Stop a running MicroVM
+
+Usage: firecrab vm stop [OPTIONS] <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the resulting VM as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm delete
+Delete an inactive MicroVM and its disk
+
+Usage: firecrab vm delete [OPTIONS] <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit a deletion acknowledgement as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm logs
+Print a MicroVM's console transcript, including its app output
+
+Usage: firecrab vm logs [OPTIONS] <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>     Override the API base URL
+      --tail <LINES>  Print only the last lines of the transcript
+      --host <NAME>   Use a named host from ~/.firecrab/config.toml
+      --json          Emit the API response as JSON
+  -h, --help          Print help
+
+##### firecrab vm console
+Attach to a running MicroVM's serial console
+
+Usage: firecrab vm console [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>  MicroVM UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab network
+Manage MicroNetworks through the host API
+
+Usage: firecrab network [OPTIONS] <COMMAND>
+
+Commands:
+  list    List every MicroNetwork on the host
+  create  Create a MicroNetwork
+  delete  Delete an empty MicroNetwork
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab network list
+List every MicroNetwork on the host
+
+Usage: firecrab network list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the API response as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab network create
+Create a MicroNetwork
+
+Usage: firecrab network create [OPTIONS] --name <NAME> --subnet-cidr <CIDR>
+
+Options:
+      --api <URL>           Override the API base URL
+      --name <NAME>         Network name
+      --host <NAME>         Use a named host from ~/.firecrab/config.toml
+      --subnet-cidr <CIDR>  Reserved IPv4 CIDR block, for example 172.31.0.0/24
+      --json                Emit the created network as JSON
+  -h, --help                Print help
+
+##### firecrab network delete
+Delete an empty MicroNetwork
+
+Usage: firecrab network delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>  MicroNetwork UUID
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit a JSON deletion receipt
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab image
+Inspect template images through the host API
+
+Usage: firecrab image [OPTIONS] <COMMAND>
+
+Commands:
+  list           List known template images and their local install state
+  inspect        Resolve an OCI reference without downloading its layers
+  import         Start a background OCI import
+  import-status  Show the latest background OCI import snapshot
+  delete         Delete an installed template image from the host
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab image list
+List known template images and their local install state
+
+Usage: firecrab image list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the API response as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab image inspect
+Resolve an OCI reference without downloading its layers
+
+Usage: firecrab image inspect [OPTIONS] <REFERENCE>
+
+Arguments:
+  <REFERENCE>  OCI reference accepted by `docker pull`, such as `nginx:1.27`
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the inspection response as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab image import
+Start a background OCI import
+
+Usage: firecrab image import [OPTIONS] <REFERENCE>
+
+Arguments:
+  <REFERENCE>  OCI reference accepted by `docker pull`, such as `nginx:1.27`
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the initial import snapshot as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab image import-status
+Show the latest background OCI import snapshot
+
+Usage: firecrab image import-status [OPTIONS] <ALIAS>
+
+Arguments:
+  <ALIAS>  Derived image alias returned by `image inspect` or `image import`
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the import snapshot as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab image delete
+Delete an installed template image from the host
+
+Usage: firecrab image delete [OPTIONS] <ALIAS>
+
+Arguments:
+  <ALIAS>  Installed image alias shown by `image list`, such as `nginx-1.27`
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit a deletion acknowledgement as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab volume
+Manage persistent MicroBlockStorage data volumes
+
+Usage: firecrab volume [OPTIONS] <COMMAND>
+
+Commands:
+  list     List named data volumes and their exclusive attachments
+  create   Create an empty ext4 data volume
+  inspect  Show one volume by name or UUID
+  attach   Attach a volume to an inactive user MicroVM
+  detach   Detach from an inactive MicroVM without deleting data
+  delete   Permanently delete an unattached volume and its data
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab volume list
+List named data volumes and their exclusive attachments
+
+Usage: firecrab volume list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab volume create
+Create an empty ext4 data volume
+
+Usage: firecrab volume create [OPTIONS] --size <GIB> <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --api <URL>                    Override the API base URL
+      --size <GIB>                   Capacity in GiB
+      --host <NAME>                  Use a named host from ~/.firecrab/config.toml
+      --storage-root <STORAGE_ROOT>
+      --json
+  -h, --help                         Print help
+
+##### firecrab volume inspect
+Show one volume by name or UUID
+
+Usage: firecrab volume inspect [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>
+
+Options:
+      --api <URL>    Override the API base URL
+      --json
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab volume attach
+Attach a volume to an inactive user MicroVM
+
+Usage: firecrab volume attach [OPTIONS] --vm <VM> --mount-path <MOUNT_PATH> <TARGET>
+
+Arguments:
+  <TARGET>
+
+Options:
+      --api <URL>                Override the API base URL
+      --vm <VM>
+      --host <NAME>              Use a named host from ~/.firecrab/config.toml
+      --mount-path <MOUNT_PATH>
+      --json
+  -h, --help                     Print help
+
+##### firecrab volume detach
+Detach from an inactive MicroVM without deleting data
+
+Usage: firecrab volume detach [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>
+
+Options:
+      --api <URL>    Override the API base URL
+      --json
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab volume delete
+Permanently delete an unattached volume and its data
+
+Usage: firecrab volume delete [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>
+
+Options:
+      --api <URL>    Override the API base URL
+      --json
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab pool
+Manage warm MicroVM pools and lease their VMs
+
+Usage: firecrab pool [OPTIONS] <COMMAND>
+
+Commands:
+  list     List every pool with its member counts
+  create   Create a pool that keeps booted MicroVMs ready to lease
+  show     Show one pool and its members
+  update   Change a pool's sizing or lease TTL
+  delete   Delete a pool and its members once no lease is active
+  acquire  Lease one ready VM from a pool
+  leases   List a pool's leases, newest first
+  release  Give a leased VM back; it is deleted and replaced, never reused
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab pool list
+List every pool with its member counts
+
+Usage: firecrab pool list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the API response as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab pool create
+Create a pool that keeps booted MicroVMs ready to lease
+
+Usage: firecrab pool create [OPTIONS] --name <NAME> --template <TEMPLATE> --network <NETWORK> --min-ready <MIN_READY> --max-size <MAX_SIZE>
+
+Options:
+      --api <URL>
+          Override the API base URL
+
+      --name <NAME>
+          Pool name; member VMs are named after it
+
+      --host <NAME>
+          Use a named host from ~/.firecrab/config.toml
+
+      --template <TEMPLATE>
+          Installed image alias; the pool pins its current version
+
+      --network <NETWORK>
+          MicroNetwork UUID every member joins
+
+      --min-ready <MIN_READY>
+          Members kept booted and unleased
+
+      --max-size <MAX_SIZE>
+          Most members at once, leased and draining included
+
+      --lease-ttl <LEASE_TTL>
+          Seconds a lease lasts before its VM is deleted and replaced
+
+          [default: 600]
+
+      --cpu <CPU>
+          Number of virtual CPUs per member
+
+          [default: 1]
+
+      --ram <RAM>
+          Memory in MiB per member
+
+          [default: 512]
+
+      --disk-gb <DISK_GB>
+          Disk capacity in GiB per member
+
+          [default: 2]
+
+      --egress <EGRESS>
+          Outbound network posture of every member
+
+          Possible values:
+          - internet: Permit outbound internet access
+          - isolated: Permit only gateway-local services such as DHCP and DNS
+
+          [default: internet]
+
+      --storage-root <STORAGE_ROOT>
+          Storage root id; omitted uses the API's default root
+
+      --json
+          Emit the created pool as JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+##### firecrab pool show
+Show one pool and its members
+
+Usage: firecrab pool show [OPTIONS] <POOL>
+
+Arguments:
+  <POOL>  Pool UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the pool as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab pool update
+Change a pool's sizing or lease TTL
+
+Usage: firecrab pool update [OPTIONS] <POOL>
+
+Arguments:
+  <POOL>  Pool UUID or name
+
+Options:
+      --api <URL>              Override the API base URL
+      --min-ready <MIN_READY>
+      --host <NAME>            Use a named host from ~/.firecrab/config.toml
+      --max-size <MAX_SIZE>
+      --lease-ttl <LEASE_TTL>  Applies to leases acquired after the change
+      --json                   Emit the pool as JSON
+  -h, --help                   Print help
+
+##### firecrab pool delete
+Delete a pool and its members once no lease is active
+
+Usage: firecrab pool delete [OPTIONS] <POOL>
+
+Arguments:
+  <POOL>  Pool UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the pool as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab pool acquire
+Lease one ready VM from a pool
+
+Usage: firecrab pool acquire [OPTIONS] <POOL>
+
+Arguments:
+  <POOL>  Pool UUID or name
+
+Options:
+      --api <URL>
+          Override the API base URL
+      --idempotency-key <IDEMPOTENCY_KEY>
+          Retrying with the same key returns the same lease instead of a second VM. Omitted keys are generated and printed on failure
+      --host <NAME>
+          Use a named host from ~/.firecrab/config.toml
+      --json
+          Emit the lease as JSON
+  -h, --help
+          Print help
+
+##### firecrab pool leases
+List a pool's leases, newest first
+
+Usage: firecrab pool leases [OPTIONS] <POOL>
+
+Arguments:
+  <POOL>  Pool UUID or name
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the API response as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab pool release
+Give a leased VM back; it is deleted and replaced, never reused
+
+Usage: firecrab pool release [OPTIONS] <POOL> <LEASE>
+
+Arguments:
+  <POOL>   Pool UUID or name
+  <LEASE>  Lease UUID
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the ended lease as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule
+Manage time-based MicroVM start and stop operations
+
+Usage: firecrab schedule [OPTIONS] <COMMAND>
+
+Commands:
+  list     List saved schedules and their next execution times
+  get      Read a schedule, including its latest execution result
+  create   Create a one-time or recurring schedule
+  update   Replace a schedule's complete configuration
+  enable   Enable a schedule, starting with its next future occurrence
+  disable  Disable future runs; an active operation continues to completion
+  runs     Show the latest 100 executions, newest first
+  delete   Delete an idle schedule and its execution history
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule list
+List saved schedules and their next execution times
+
+Usage: firecrab schedule list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the complete schedule responses as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule get
+Read a schedule, including its latest execution result
+
+Usage: firecrab schedule get [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Schedule identifier
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule create
+Create a one-time or recurring schedule
+
+Usage: firecrab schedule create [OPTIONS] --name <NAME> --vm <VM> --action <ACTION>
+
+Options:
+      --api <URL>              Override the API base URL
+      --name <NAME>            Display name containing 1–64 UTF-8 bytes and no control characters
+      --host <NAME>            Use a named host from ~/.firecrab/config.toml
+      --vm <VM>                Target MicroVM UUID
+      --action <ACTION>        VM lifecycle operation: start or stop [possible values: start, stop]
+      --at <AT>                One RFC 3339 instant, including Z or an explicit offset
+      --cron <CRON>            Five fields: minute hour day month weekday; use named weekdays
+      --time-zone <TIME_ZONE>  IANA zone, such as Asia/Seoul. Required with --cron
+      --disabled               Save the schedule without enabling it
+  -h, --help                   Print help
+
+##### firecrab schedule update
+Replace a schedule's complete configuration
+
+Usage: firecrab schedule update [OPTIONS] --name <NAME> --vm <VM> --action <ACTION> <ID>
+
+Arguments:
+  <ID>  Schedule identifier
+
+Options:
+      --api <URL>              Override the API base URL
+      --name <NAME>            Display name containing 1–64 UTF-8 bytes and no control characters
+      --host <NAME>            Use a named host from ~/.firecrab/config.toml
+      --vm <VM>                Target MicroVM UUID
+      --action <ACTION>        VM lifecycle operation: start or stop [possible values: start, stop]
+      --at <AT>                One RFC 3339 instant, including Z or an explicit offset
+      --cron <CRON>            Five fields: minute hour day month weekday; use named weekdays
+      --time-zone <TIME_ZONE>  IANA zone, such as Asia/Seoul. Required with --cron
+      --disabled               Save the schedule without enabling it
+  -h, --help                   Print help
+
+##### firecrab schedule enable
+Enable a schedule, starting with its next future occurrence
+
+Usage: firecrab schedule enable [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Schedule identifier
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule disable
+Disable future runs; an active operation continues to completion
+
+Usage: firecrab schedule disable [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Schedule identifier
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule runs
+Show the latest 100 executions, newest first
+
+Usage: firecrab schedule runs [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Schedule identifier
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab schedule delete
+Delete an idle schedule and its execution history
+
+Usage: firecrab schedule delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Schedule identifier
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab host
+Save and select remote firecrab hosts
+
+Usage: firecrab host [OPTIONS] <COMMAND>
+
+Commands:
+  add     Save a named firecrab host
+  list    List saved hosts and mark the current one
+  use     Make a saved host current
+  show    Resolve a host and verify that its API is reachable
+  remove  Remove a saved host
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab host add
+Save a named firecrab host
+
+Usage: firecrab host add [OPTIONS] <NAME> <URL>
+
+Arguments:
+  <NAME>  Short name used by `--host` and `host use`
+  <URL>   API base URL, for example `https://firecrab.example.com:5523`
+
+Options:
+      --api <URL>    Override the API base URL
+      --use          Make this host current immediately
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab host list
+List saved hosts and mark the current one
+
+Usage: firecrab host list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit machine-readable JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab host use
+Make a saved host current
+
+Usage: firecrab host use [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Name of a saved host
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab host show
+Resolve a host and verify that its API is reachable
+
+Usage: firecrab host show [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Saved name; the current host or loopback default when omitted
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit machine-readable JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab host remove
+Remove a saved host
+
+Usage: firecrab host remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Name of a saved host
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab update
+Check for a newer firecrab release, and optionally install it
+
+Usage: firecrab update [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --check        Only report whether a newer release exists (the default)
+      --apply        Install the latest release for this host or its managed Debian guest
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+      --json         Emit the report as JSON instead of the human format
+  -h, --help         Print help
+
+##### firecrab service
+Install, remove, or control the firecrab host services
+
+Usage: firecrab service [OPTIONS] <COMMAND>
+
+Commands:
+  dev        Build an isolated development environment without changing host systemd services
+  install    Install the host services (install.sh equivalent)
+  uninstall  Stop and remove units, binaries and the dashboard
+  reinstall  Uninstall (keeping data unless --purge) and install again
+  start      Start firecrab-helper then firecrab-api
+  stop       Stop firecrab-api then firecrab-helper
+  restart    Stop then start both units
+  enable     Enable both units at boot
+  disable    Disable both units at boot
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service dev
+Build an isolated development environment without changing host systemd services
+
+Usage: firecrab service dev [OPTIONS]
+       firecrab service dev <COMMAND>
+
+Commands:
+  start    Start the deployed API/helper and dashboard without rebuilding or booting the VM
+  stop     Stop the API/helper if the VM is running, and stop the development dashboard
+  restart  Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM
+  clean    Stop workload MicroVMs, restore installed services, and remove development state
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>        Override the API base URL
+      --source <SOURCE>  Checkout root (defaults to the current directory)
+      --host <NAME>      Use a named host from ~/.firecrab/config.toml
+      --port <PORT>      Development dashboard port [default: 8080]
+      --release
+      --restore
+  -y, --yes
+  -h, --help             Print help
+
+##### firecrab service dev start
+Start the deployed API/helper and dashboard without rebuilding or booting the VM
+
+Usage: firecrab service dev start [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service dev stop
+Stop the API/helper if the VM is running, and stop the development dashboard
+
+Usage: firecrab service dev stop [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service dev restart
+Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM
+
+Usage: firecrab service dev restart [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service dev clean
+Stop workload MicroVMs, restore installed services, and remove development state
+
+Usage: firecrab service dev clean [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service install
+Install the host services (install.sh equivalent)
+
+Usage: firecrab service install [OPTIONS]
+
+Options:
+      --api <URL>            Override the API base URL
+      --version <TAG>        Release tag to install (default: latest)
+      --host <NAME>          Use a named host from ~/.firecrab/config.toml
+      --libc <LIBC>          Force the bundle libc: gnu, glibc or musl
+      --bin-dir <DIR>        Install binaries from this directory instead of a release (needs a checkout)
+      --dashboard-dir <DIR>  Dashboard build to install alongside --bin-dir
+      --no-deps              Do not install packages or firecracker; report what is missing
+      --no-frontend          Skip the dashboard
+      --check                Report every step without changing the host
+  -h, --help                 Print help
+
+##### firecrab service uninstall
+Stop and remove units, binaries and the dashboard
+
+Usage: firecrab service uninstall [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --purge        Also delete $DATADIR and $CONFDIR (VM disks and the database!)
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service reinstall
+Uninstall (keeping data unless --purge) and install again
+
+Usage: firecrab service reinstall [OPTIONS]
+
+Options:
+      --api <URL>            Override the API base URL
+      --purge                Also delete $DATADIR and $CONFDIR before installing
+      --host <NAME>          Use a named host from ~/.firecrab/config.toml
+      --version <TAG>        Release tag to install (default: latest)
+      --libc <LIBC>          Force the bundle libc: gnu, glibc or musl
+      --bin-dir <DIR>        Install binaries from this directory instead of a release (needs a checkout)
+      --dashboard-dir <DIR>  Dashboard build to install alongside --bin-dir
+      --no-deps              Do not install packages or firecracker; report what is missing
+      --no-frontend          Skip the dashboard
+      --check                Report every step without changing the host
+  -h, --help                 Print help
+
+##### firecrab service start
+Start firecrab-helper then firecrab-api
+
+Usage: firecrab service start [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service stop
+Stop firecrab-api then firecrab-helper
+
+Usage: firecrab service stop [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service restart
+Stop then start both units
+
+Usage: firecrab service restart [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service enable
+Enable both units at boot
+
+Usage: firecrab service enable [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab service disable
+Disable both units at boot
+
+Usage: firecrab service disable [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab status
+Show systemd unit status and the API host status
+
+Usage: firecrab status [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the [`status::StatusReport`] as JSON instead of the human format
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab doctor
+Diagnose host readiness for firecrab (KVM, nft, dnsmasq, UFW, ...)
+
+Usage: firecrab doctor [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --digest       Also print sha256 (first 12 hex chars) of template images
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+      --json         Emit the [`doctor::Report`] as JSON instead of the human format
+  -h, --help         Print help
+
+##### firecrab info
+Show version and resolved host configuration paths
+
+Usage: firecrab info [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the [`info::InfoReport`] as JSON instead of the human format
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help

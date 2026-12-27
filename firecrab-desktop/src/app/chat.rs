@@ -1,0 +1,612 @@
+//! Sandbox chats keep their drafts and reading positions when another page opens.
+
+use super::*;
+use crate::ai::{self, ChatId, Desk, Head, Provider, Shown, view};
+use podbag_ui::Color;
+use std::collections::HashMap;
+use std::time::{Duration, Instant, SystemTime};
+
+pub(super) mod choices;
+mod compose;
+mod history;
+pub(super) mod question;
+
+pub(super) use question::Questions;
+pub(super) const WIDTH: f32 = 304.;
+
+#[derive(Default)]
+pub(super) struct Chats {
+    pub screen: live::Screen,
+    pub covered: bool,
+    pub repair: Option<crate::session::inside::Key>,
+    pub rooms: HashMap<String, Room>,
+    pub access: Option<Arc<crate::guest::access::Access>>,
+    pub pages: ai_pages::Pages,
+    pub lack: Option<crate::guest::Lack>,
+    pub questions: Questions,
+    pub setup: HashMap<(String, Provider), Setup>,
+    pub stop_all: Option<Vec<ChatId>>,
+    drafts: HashMap<(String, Option<ChatId>), compose::Draft>,
+    history: HashMap<ChatId, history::History>,
+    list: ScrollState,
+    focus: bool,
+}
+
+pub(super) enum Setup {
+    Installing(Vec<ai::Step>),
+    Login(String, Option<String>),
+    Failed(String),
+}
+
+#[derive(Default)]
+pub(super) struct Room {
+    pub open: bool,
+    pub work: bool,
+    pub selected: Option<ChatId>,
+    pub activity: work::Activity,
+    pub list: bool,
+    new: bool,
+}
+
+pub(super) fn coral(dark: bool) -> Color {
+    rgb(if dark { 0xff5b48 } else { 0xde2f1c })
+}
+
+pub(super) fn tone(ui: &Ui, dark: bool, tone: view::Tone) -> Color {
+    match tone {
+        view::Tone::Plain => ui.theme.ink,
+        view::Tone::Now => coral(dark),
+        view::Tone::Warn => ui.theme.amber,
+        view::Tone::Good => rgb(if dark { 0x4cc27c } else { 0x247f4f }),
+        view::Tone::Bad => ui.theme.danger_bg,
+        view::Tone::Quiet => ui.theme.muted,
+    }
+}
+
+pub(super) fn mark(ui: &mut Ui, r: Rect, provider: Provider, dark: bool) {
+    let ink = if provider == Provider::Claude {
+        rgb(if dark { 0xef9375 } else { 0xc65c39 })
+    } else {
+        ui.theme.ink
+    };
+    ui.p.icon(Icon::agent(provider), r.center(16., 16.), ink);
+}
+
+pub(super) fn right(
+    ui: &mut Ui,
+    row: &mut Rect,
+    id: Id,
+    text: &str,
+    kind: Kind,
+    enabled: bool,
+) -> bool {
+    let w = look::button_width(ui, text);
+    let at = row.cut_right(w).center_v(28.);
+    row.cut_right(5.);
+    look::button(ui, id, at, text, kind, enabled)
+}
+
+fn entry(
+    ui: &mut Ui,
+    mut r: Rect,
+    head: &Head,
+    shown: Option<&Shown>,
+    w: Words,
+    dark: bool,
+    lit: bool,
+) -> bool {
+    let row = view::row(head, shown, w);
+    let id = Id::of(("conversation", &head.chat));
+    sidebar::highlight(ui, id, r, lit, dark);
+    r = r.pad(8., 0.);
+    mark(ui, r.cut_left(19.), head.provider, dark);
+    r.cut_left(5.);
+    let mut text = r.center_v(35.);
+    let style = ui.style().with_size(12.5).weight(500);
+    let name = cut(ui, &row.title, text.w, style);
+    ui.label(text.cut_top(18.), &name, style, ui.theme.ink);
+    ui.label(
+        text,
+        &row.line,
+        ui.style().with_size(11.5),
+        tone(ui, dark, row.tone),
+    );
+    sidebar::hit(ui, id, r.pad(-8., 0.), &view::detail(&head.title))
+}
+
+impl Desktop {
+    pub(super) fn chat_service(&mut self) {
+        let Some(guests) = &self.local else {
+            return;
+        };
+        let access = guests.access();
+        match (&access, &self.chats.access) {
+            (None, None) => return,
+            (Some(next), Some(old)) if Arc::ptr_eq(next, old) => return,
+            _ => (),
+        }
+        // Sandbox ids can be reused at a different service.
+        if let Some(desk) = self.session.ai.as_mut() {
+            self.chats.screen.disconnect(desk);
+        }
+        if matches!(
+            self.dialog,
+            Some(Dialog::InstallAgent { .. } | Dialog::RemoveScreen(..))
+        ) {
+            self.dialog = None;
+        }
+        self.chats = Chats::default();
+        self.guest.secrets.clear();
+        self.chats.access = access;
+        self.chats.lack = self
+            .session
+            .desktop_ai(self.hints.store(), "window", self.chats.access.clone())
+            .err();
+    }
+
+    pub fn advance_chats(&mut self, now: Instant) -> bool {
+        let (draw, news) = self.session.ai_frame(now);
+        let paste_done = self.chats.screen.advance(now);
+        if !news.is_empty() {
+            self.hear(news);
+        }
+        if draw {
+            self.show_tray();
+        }
+        draw || paste_done
+    }
+
+    pub(super) fn tell(&mut self, action: impl FnOnce(&mut Desk) -> Vec<ai::News>) {
+        if let Some(d) = &mut self.session.ai {
+            for event in action(d) {
+                self.chat_news(event);
+            }
+            self.show_tray();
+        }
+    }
+
+    pub(super) fn chat_news(&mut self, event: ai::News) {
+        use ai::News::*;
+        match event {
+            AiNeedsOn { vm } => self.act(Action::Start(vm)),
+            AiRights { .. } => (),
+            Problem(key) => self.messages.push(self.words.t(key).into(), true),
+            Program(text) => self.messages.push(text, true),
+            AiAsks { vm, .. } => self.chat_notice(&vm, "ai.notice.ask"),
+            AiEnded { vm, how, .. } => {
+                self.chat_notice(
+                    &vm,
+                    if how == ai::EndOf::Done {
+                        "ai.notice.done"
+                    } else {
+                        "ai.notice.stop"
+                    },
+                );
+            }
+            Login {
+                vm,
+                provider,
+                url,
+                code,
+            } => {
+                self.chats
+                    .setup
+                    .insert((vm, provider), Setup::Login(url, code));
+            }
+            LoginFailed {
+                vm,
+                provider,
+                reason,
+            } => {
+                self.chats
+                    .setup
+                    .insert((vm, provider), Setup::Failed(reason));
+            }
+            LoggedIn { vm, provider } => {
+                self.chats.setup.remove(&(vm, provider));
+            }
+            Prepared { vm, provider, step } => {
+                if matches!(step.what, ai::What::Setup(ai::SetupPhase::Install))
+                    && step.state == ai::StepState::Done
+                {
+                    self.chats.setup.remove(&(vm, provider));
+                    return;
+                }
+                let state = self
+                    .chats
+                    .setup
+                    .entry((vm, provider))
+                    .or_insert_with(|| Setup::Installing(Vec::new()));
+                if let Setup::Installing(steps) = state {
+                    steps.retain(|s| s.id != step.id);
+                    steps.push(step);
+                }
+            }
+            Terminal { vm, command } => {
+                if let menu::Opener::Background(open) = &self.open
+                    && let Some(vm) = self.session.vm(&vm)
+                {
+                    let _ = open.send(menu::Open::Login(vm.into(), command, self.words));
+                }
+            }
+        }
+    }
+
+    fn chat_notice(&mut self, vm: &str, key: Text) {
+        #[cfg(target_os = "macos")]
+        if !self.hidden
+            && matches!(self.open, menu::Opener::Background(_))
+            && let Some(main) = objc2::MainThreadMarker::new()
+            && objc2_app_kit::NSApplication::sharedApplication(main).isActive()
+        {
+            return;
+        }
+        if let Some(vm) = self.session.vm(vm)
+            && let menu::Opener::Background(open) = &self.open
+        {
+            let text = self.words.fill(key, &[("vm", &vm.short_name())]);
+            let _ = open.send(menu::Open::Notice(text, self.hidden));
+        }
+    }
+
+    pub(super) fn chat_open(&self) -> bool {
+        self.nav.page() == &Page::Sandbox
+            && self
+                .session
+                .chosen()
+                .and_then(|v| self.chats.rooms.get(&v.id))
+                .is_some_and(|r| r.open)
+    }
+
+    pub(super) fn selected_chat(&self, vm: &str) -> Option<&Head> {
+        let heads = self.session.ai.as_ref()?.chats(vm);
+        self.chats
+            .rooms
+            .get(vm)
+            .and_then(|r| r.selected.as_ref())
+            .and_then(|id| heads.iter().find(|h| h.chat == *id))
+            .or_else(|| heads.first())
+    }
+
+    pub(super) fn toggle_chat(&mut self, ui: &mut Ui) {
+        let Some(vm) = self.session.chosen().map(|v| v.id.clone()) else {
+            return;
+        };
+        if self.chat_open() {
+            self.chats.rooms.entry(vm).or_default().open = false;
+            self.chats.focus = false;
+            ui.focus(None);
+            ui.open_popup(None);
+            ui.repaint();
+        } else {
+            let id = self.selected_chat(&vm).map(|h| h.chat.clone());
+            let new = self.chats.rooms.get(&vm).is_some_and(|r| r.new);
+            self.open_chat(ui, &vm, if new { None } else { id });
+        }
+    }
+
+    pub(super) fn open_chat(&mut self, ui: &mut Ui, vm: &str, id: Option<ChatId>) {
+        self.choose(vm.into());
+        let room = self.chats.rooms.entry(vm.into()).or_default();
+        room.open = true;
+        room.list = false;
+        room.new = id.is_none();
+        room.work |= id.is_some();
+        if let Some(id) = id {
+            if room.selected.as_ref() != Some(&id) {
+                room.activity = work::Activity::default();
+            }
+            room.selected = Some(id.clone());
+            self.tell(|desk| desk.open(vm, &id));
+        }
+        self.chats.focus = true;
+        ui.open_popup(None);
+        ui.focus(None);
+        ui.repaint();
+    }
+
+    pub(super) fn recent_chats(
+        &self,
+        ui: &mut Ui,
+        list: &mut Rect,
+        vm: &Vm,
+    ) -> Option<Option<ChatId>> {
+        let d = self.session.ai.as_ref()?;
+        let heads = d.chats(&vm.id);
+        let now = SystemTime::now();
+        let mut count = 0;
+        for h in heads
+            .iter()
+            .filter(|h| {
+                d.shown(&h.chat).is_some()
+                    || now.duration_since(h.changed).unwrap_or_default()
+                        <= Duration::from_secs(7 * 86400)
+            })
+            .take(5)
+        {
+            let lit = self.chat_open()
+                && self.is_chosen(vm)
+                && self
+                    .chats
+                    .rooms
+                    .get(&vm.id)
+                    .is_some_and(|r| !r.new && r.selected.as_ref() == Some(&h.chat));
+            let at = list.with_h(42.).inset(29., 0., 10., 0.);
+            if entry(ui, at, h, d.shown(&h.chat), self.words, self.dark(ui), lit) {
+                return Some(Some(h.chat.clone()));
+            }
+            list.y += 43.;
+            count += 1;
+        }
+        if heads.len() > count {
+            let at = list.with_h(26.).inset(30., 0., 10., 0.);
+            list.y += 27.;
+            if look::button(
+                ui,
+                Id::of(("more-chats", &vm.id)),
+                at,
+                self.words.t("ai.more_chats"),
+                Kind::Quiet,
+                true,
+            ) {
+                return Some(None);
+            }
+        }
+        None
+    }
+
+    pub(super) fn with_chat(&mut self, ui: &mut Ui, mut r: Rect) {
+        let vm = self.session.chosen().cloned();
+        let overlay = r.w < WIDTH + crate::nav::PAGE_MIN;
+        if self.chat_open()
+            && self.dialog.is_none()
+            && !self.quitting
+            && !self.chats.screen.focused(ui)
+            && !self.chats.screen.editing(ui)
+            && ui.key_pressed(NamedKey::Escape).is_some()
+        {
+            if let Some(room) = vm.as_ref().and_then(|v| self.chats.rooms.get_mut(&v.id))
+                && room.list
+            {
+                room.list = false;
+                ui.repaint();
+            } else {
+                self.toggle_chat(ui);
+            }
+        }
+        let Some(vm) = vm.filter(|_| self.chat_open()) else {
+            self.chat_banner(ui, &mut r, None);
+            self.paint_page(ui, r);
+            return;
+        };
+        let new = self
+            .chats
+            .rooms
+            .get(&vm.id)
+            .is_some_and(|room| room.new && !room.list);
+        if new {
+            self.chat_banner(ui, &mut r, None);
+            self.new_chat(ui, r, &vm);
+            return;
+        }
+        let current = self.selected_chat(&vm.id).map(|h| h.chat.clone());
+        if overlay {
+            self.chats.covered = true;
+            self.paint_page(ui, r);
+            self.chats.covered = false;
+            ui.on_layer(layer::POPUP, |ui| {
+                let shade = Id::of("chat-shade");
+                ui.p.fill(r, rgb(0x17160f).with_alpha(0.27));
+                ui.p.hitbox(r, shade, CursorIcon::Default);
+                if ui.clicked(shade) {
+                    self.toggle_chat(ui);
+                }
+                self.chat_column(ui, r.cut_left(WIDTH), &vm);
+            });
+        } else {
+            self.chat_column(ui, r.cut_left(WIDTH), &vm);
+            self.chat_banner(ui, &mut r, current.as_ref());
+            self.paint_page(ui, r);
+        }
+    }
+
+    fn chat_banner(&mut self, ui: &mut Ui, r: &mut Rect, current: Option<&ChatId>) {
+        let Some(d) = &self.session.ai else { return };
+        if d.waiting() == 0 || self.agent_page() == Some("ai.all") {
+            return;
+        }
+        let Some((vm, h, ask)) = self
+            .session
+            .snapshot()
+            .into_iter()
+            .flat_map(|s| &s.vms)
+            .find_map(|vm| {
+                d.chats(&vm.id).iter().find_map(|h| {
+                    if h.asks == 0 || current == Some(&h.chat) {
+                        return None;
+                    }
+                    Some((vm, h, d.shown(&h.chat)?.asks().next()?))
+                })
+            })
+        else {
+            return;
+        };
+        let title = view::card(ask, &vm.name, self.words).title;
+        let mut at = r.cut_top(36.);
+        if at.y == 0.
+            && let WindowFrame::Client { maximized } = ui.p.window_frame()
+        {
+            self.paint_caption(ui, at.cut_right(CAPTION * 3.), maximized);
+        }
+        let id = Id::of(("chat-banner", &h.chat, &ask.id));
+        let t = ui.theme;
+        ui.p.fill(
+            at,
+            t.amber.with_alpha(if ui.hovered(id) { 0.18 } else { 0.12 }),
+        );
+        let mut row = at.pad(12., 0.);
+        let open = self.words.t("word.open");
+        let button = row.cut_right(look::button_width(ui, open)).center_v(25.);
+        ui.p.bordered(button, 6., t.surface, 1., t.line);
+        ui.label(
+            button.pad(11., 0.),
+            open,
+            ui.style().with_size(12.).weight(500),
+            t.ink,
+        );
+        row.cut_right(8.);
+        mark(ui, row.cut_left(16.), h.provider, self.dark(ui));
+        row.cut_left(7.);
+        let style = ui.style().weight(600);
+        let name = cut(ui, &vm.short_name(), row.w * 0.33, style);
+        let width = ui.text(&name, style).width.ceil() + 1.;
+        ui.label(row.cut_left(width), &name, style, t.ink);
+        row.cut_left(8.);
+        ui.label(row, &title, ui.style().with_size(12.5), t.ink);
+        if sidebar::hit(ui, id, at, &format!("{}  {title}", vm.name)) {
+            let vm = vm.id.clone();
+            let chat = h.chat.clone();
+            self.open_chat(ui, &vm, Some(chat));
+        }
+    }
+
+    fn chat_column(&mut self, ui: &mut Ui, mut r: Rect, vm: &Vm) {
+        let t = ui.theme;
+        ui.p.fill(r, t.page);
+        ui.p.fill(r.with_w(1.).translate(r.w - 1., 0.), t.line);
+        let mut head = r.cut_top(TABS);
+        let bar = head;
+        ui.p.hitbox(head, TITLEBAR, CursorIcon::Default);
+        let title = Id::of("chat-title");
+        let mut tools = head.cut_right(70.);
+        let plus = tools.cut_left(32.).center(28., 28.);
+        let close = tools.center(28., 28.);
+        let w = self.words;
+        let selected = self.selected_chat(&vm.id).cloned();
+        let list = self.chats.rooms.get(&vm.id).is_some_and(|room| room.list);
+        let text = if list {
+            w.t("ai.chat").into()
+        } else if let Some(h) = &selected {
+            view::name(&h.title, w)
+        } else {
+            w.t("ai.new_chat").into()
+        };
+        if sidebar::hit(ui, title, head, &text) {
+            self.chats.rooms.entry(vm.id.clone()).or_default().list = !list;
+            ui.repaint();
+        }
+        head.cut_left(12.);
+        if let Some(h) = &selected {
+            mark(ui, head.cut_left(23.), h.provider, self.dark(ui));
+        }
+        ui.p.icon(
+            Icon::Down.id(),
+            head.cut_right(17.).center(13., 13.),
+            t.muted,
+        );
+        ui.label(head, &text, ui.style().weight(600), t.ink);
+        if look::icon_button(
+            ui,
+            Id::of("chat-new"),
+            plus,
+            Icon::Plus,
+            w.t("ai.new_chat"),
+            false,
+            true,
+        ) {
+            self.open_chat(ui, &vm.id, None);
+        }
+        if look::icon_button(
+            ui,
+            Id::of("chat-close"),
+            close,
+            Icon::Close,
+            w.t("word.close"),
+            false,
+            true,
+        ) {
+            self.toggle_chat(ui);
+        }
+        if list {
+            let Some(d) = &self.session.ai else { return };
+            let mut chosen = None;
+            let dark = self.dark(ui);
+            scroll_view(
+                ui,
+                Id::of("chat-list"),
+                r,
+                &mut self.chats.list,
+                |ui, mut at| {
+                    let y = at.y;
+                    for h in d.chats(&vm.id) {
+                        if entry(
+                            ui,
+                            at.with_h(42.).pad(8., 0.),
+                            h,
+                            d.shown(&h.chat),
+                            w,
+                            dark,
+                            selected.as_ref().is_some_and(|s| s.chat == h.chat),
+                        ) {
+                            chosen = Some(h.chat.clone());
+                        }
+                        at.y += 43.;
+                    }
+                    at.y - y
+                },
+            );
+            if let Some(id) = chosen {
+                self.open_chat(ui, &vm.id, Some(id));
+            }
+        } else if let Some(h) = selected {
+            self.conversation(ui, r, &h, vm);
+        } else {
+            self.open_chat(ui, &vm.id, None);
+        }
+        ui.p.fill(bar.with_h(1.).translate(0., bar.h - 1.), t.line);
+    }
+
+    fn conversation(&mut self, ui: &mut Ui, mut r: Rect, h: &Head, vm: &Vm) {
+        let w = self.words;
+        let key = (vm.id.clone(), Some(h.chat.clone()));
+        let Some(shown) = self.session.ai.as_ref().and_then(|d| d.shown(&h.chat)) else {
+            ui.label(
+                r.pad(14., 0.),
+                w.t("guest.checking"),
+                ui.style(),
+                ui.theme.muted,
+            );
+            return;
+        };
+        let follows = shown.following.is_some();
+        let running = shown.phase.running();
+        if follows {
+            ui.label(
+                r.cut_bottom(38.).pad(12., 0.),
+                &view::row(h, Some(shown), w).line,
+                ui.style(),
+                ui.theme.muted,
+            );
+        } else {
+            let mut draft = self
+                .chats
+                .drafts
+                .remove(&key)
+                .unwrap_or_else(|| compose::Draft::new(ui, vm, Some(h), w));
+            let box_area = r.cut_bottom(draft.height(ui) + 20.).pad(10., 10.);
+            self.composer(ui, box_area, vm, &mut draft, Some(h), running);
+            self.chats.drafts.insert(key, draft);
+        }
+        let Some(d) = &self.session.ai else { return };
+        let Some(shown) = d.shown(&h.chat) else {
+            return;
+        };
+        let mut display = h.clone();
+        display.vm.clone_from(&vm.name);
+        let hist = self.chats.history.entry(h.chat.clone()).or_default();
+        let action = hist.paint(ui, r, &display, shown, &mut self.chats.questions, w);
+        if let Some(action) = action {
+            self.chat_action(ui, h, action);
+        }
+    }
+}

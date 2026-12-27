@@ -1,0 +1,130 @@
+use ratatui::style::Color;
+
+use super::super::logos::Colors;
+use crate::distro::Logo;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::tui) enum Picture {
+    Logo(Logo, bool),
+    Tab(Logo, bool),
+    Crab,
+}
+
+impl Picture {
+    pub fn cells(self) -> (u16, u16) {
+        match self {
+            Self::Logo(..) => (18, 9),
+            Self::Tab(..) => (2, 1),
+            Self::Crab => (24, 10),
+        }
+    }
+
+    pub fn id(self) -> u8 {
+        match self {
+            Self::Logo(logo, on) => 32 + 2 * logo as u8 + u8::from(on),
+            Self::Tab(logo, on) => 64 + 2 * logo as u8 + u8::from(on),
+            Self::Crab => 96,
+        }
+    }
+
+    fn source(self) -> &'static [u8] {
+        use Logo::*;
+        macro_rules! png {
+            ($name:literal) => {
+                include_bytes!(concat!("../../../assets/terminal/", $name, ".png"))
+            };
+        }
+        match self {
+            Self::Crab => png!("crab"),
+            Self::Logo(Alpine, _) => png!("alpine"),
+            Self::Logo(Debian, _) => png!("debian"),
+            Self::Logo(Fedora, _) => png!("fedora"),
+            Self::Logo(Rocky, _) => png!("rocky"),
+            Self::Logo(Ubuntu, _) => png!("ubuntu"),
+            Self::Logo(Alma, _) => png!("almalinux"),
+            Self::Logo(Suse, _) => png!("opensuse"),
+            Self::Logo(Arch, _) => png!("archlinux"),
+            Self::Logo(Amazon, _) => png!("amazonlinux"),
+            Self::Logo(Oracle, _) => png!("oraclelinux"),
+            Self::Logo(Kali, _) => png!("kalilinux"),
+            Self::Logo(Linux, _) => png!("linux"),
+            Self::Tab(Alpine, _) => png!("alpine-tab"),
+            Self::Tab(Debian, _) => png!("debian-tab"),
+            Self::Tab(Fedora, _) => png!("fedora-tab"),
+            Self::Tab(Rocky, _) => png!("rocky-tab"),
+            Self::Tab(Ubuntu, _) => png!("ubuntu-tab"),
+            Self::Tab(Alma, _) => png!("almalinux-tab"),
+            Self::Tab(Suse, _) => png!("opensuse-tab"),
+            Self::Tab(Arch, _) => png!("archlinux-tab"),
+            Self::Tab(Amazon, _) => png!("amazonlinux-tab"),
+            Self::Tab(Oracle, _) => png!("oraclelinux-tab"),
+            Self::Tab(Kali, _) => png!("kalilinux-tab"),
+            Self::Tab(Linux, _) => png!("linux-tab"),
+        }
+    }
+
+    fn ink(self) -> [u8; 3] {
+        if let Self::Logo(logo, true) | Self::Tab(logo, true) = self
+            && let Some(Color::Rgb(r, g, b)) = Colors::True.distro(logo).fg
+        {
+            return [r, g, b];
+        }
+        [0x8a, 0x87, 0x7c]
+    }
+
+    pub fn png(self) -> Vec<u8> {
+        let mut data = self.source().to_vec();
+        if self != Self::Crab {
+            // IHDR comes first, then the palette. Each level of opacity has the same ink.
+            let end = 41 + number(&data[33..]);
+            for entry in data[44..end].as_chunks_mut::<3>().0 {
+                entry.copy_from_slice(&self.ink());
+            }
+            let crc = crc32(&data[37..end]);
+            data[end..end + 4].copy_from_slice(&crc.to_be_bytes());
+        }
+        data
+    }
+
+    pub fn raster(self) -> (usize, usize, Vec<[u8; 3]>, Vec<u8>) {
+        let data = self.source();
+        let palette = if self == Self::Crab {
+            data[44..41 + number(&data[33..])]
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .map(|rgb| [rgb[0], rgb[1], rgb[2]])
+                .collect()
+        } else {
+            vec![self.ink()]
+        };
+        // The private fcRA chunk holds (run length, ink) pairs, with 0 for transparent.
+        // Sixel can read this mask without an image decoder.
+        let mut rest = &data[33..];
+        while &rest[4..8] != b"fcRA" {
+            rest = &rest[number(rest) + 12..];
+        }
+        let pixels = rest[8..8 + number(rest)]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|pair| std::iter::repeat_n(pair[1], pair[0] as usize))
+            .collect();
+        (number(&data[16..]), number(&data[20..]), palette, pixels)
+    }
+}
+
+fn number(bytes: &[u8]) -> usize {
+    u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ if crc & 1 == 0 { 0 } else { 0xedb88320 };
+        }
+    }
+    !crc
+}

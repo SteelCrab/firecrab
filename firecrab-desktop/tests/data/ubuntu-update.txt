@@ -1,0 +1,14 @@
+# Recorded on Ubuntu 26.04.1 arm64. dpkg architecture and package records.
+arm64
+libpcre2-8-0:arm64	10.46-1build1	668	ii 
+libzstd1:arm64	1.5.7+dfsg-3ubuntu0.1	663	ii 
+---
+1 upgraded, 0 newly installed, 0 to remove and 21 not upgraded.
+Inst libpcre2-8-0 [10.46-1build1] (10.46-1ubuntu0.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
+Conf libpcre2-8-0 (10.46-1ubuntu0.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
+---
+Package: libpcre2-8-0
+Installed-Size: 669
+Architecture: arm64
+Version: 10.46-1ubuntu0.1
+Size: 237450

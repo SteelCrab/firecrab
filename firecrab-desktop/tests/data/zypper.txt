@@ -1,0 +1,14 @@
+# Written from zypper command formats in the package manager sources and manuals.
+/usr/share/applications/draw.desktop	draw
+---
+draw	1	20480
+---
+<stream><search-result><solvable-list><solvable name="draw" edition="2" type="package"/></solvable-list></search-result></stream>
+---
+<stream><install-summary packages-to-change="2" space-usage-diff="-21504" space-usage-removed="21504"><to-remove><solvable name="draw" edition="1"/><solvable name="libdraw" edition="1"/></to-remove></install-summary></stream>
+---
+
+---
+<stream><update name="draw" edition="2" edition-old="1"/></stream>
+---
+<stream><install-summary packages-to-change="1" space-usage-diff="24576" download-size="3000"><to-install><solvable name="draw" edition="2"/></to-install></install-summary></stream>

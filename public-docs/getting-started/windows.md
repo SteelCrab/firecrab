@@ -6,6 +6,8 @@ The dashboard and API are available at `http://127.0.0.1:5523/`.
 Change CPU, RAM, disk, or networking through the [resource CLI or Host screen](../guides/micromanager-resources.md).
 CPU, RAM, and networking settings affect all WSL2 distributions.
 
+For a window that guides you through setup, see [Firecrab Desktop](desktop.md).
+
 ## Requirements
 
 - x86_64 or ARM64 Windows with Microsoft Store WSL2; `wsl --version` must work.

@@ -8,6 +8,8 @@ Linux runs the services directly; macOS and Windows use managed Debian.
 
 ## Get started
 
+For local sandboxes, [install Firecrab Desktop](getting-started/desktop.md) and open your first terminal.
+
 1. [Install Firecrab](getting-started/installation.md) for your platform.
 2. Open the [dashboard](guides/dashboard.md) at `http://127.0.0.1:5523/`.
 3. Create a network, install an image, then create and start a VM.

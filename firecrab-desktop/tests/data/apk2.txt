@@ -1,0 +1,20 @@
+# Written from apk2 command formats in the package manager sources and manuals.
+/usr/share/applications/draw.desktop is owned by draw-1-r0
+---
+P:draw
+V:1-r0
+I:20480
+T:Paint
+---
+draw-2-r0 - Paint
+---
+(1/2) Purging draw (1-r0)
+(2/2) Purging libdraw (1-r0)
+OK: 8 MiB in 10 packages
+---
+
+---
+draw-1-r0      < 2-r0
+---
+(1/1) Installing draw (2-r0)
+OK: 9 MiB in 12 packages

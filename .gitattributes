@@ -1,0 +1,7 @@
+# These files are embedded as bytes and can be executed on a different host.
+*.sh text eol=lf
+*.awk text eol=lf
+*.ps1 text eol=lf
+*.png binary
+*.ico binary
+*.bin binary

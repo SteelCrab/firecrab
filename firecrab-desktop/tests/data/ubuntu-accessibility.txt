@@ -1,0 +1,4 @@
+# Recorded on Ubuntu 26.04.1 arm64. GTK stderr excerpts and the dbus service path from dpkg-query -L at-spi2-core.
+Unable to acquire the address of the accessibility bus
+AT-SPI: Error retrieving accessibility bus address
+/usr/share/dbus-1/services/org.a11y.Bus.service

@@ -1,0 +1,572 @@
+//! What changes while the browser is open. A revision is shared by all tabs.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::create::free_name;
+use crate::distro::Distro;
+use crate::guest::access::Access;
+use crate::hints::Hints;
+use crate::host::{
+    Action, Choices, Folder, Host, SandboxImage, Snapshot, Trouble, Vm, VmState, short_path,
+};
+use crate::session::{CREATE, Jobs, Msg, News, SERVICE, Session, key_of};
+use crate::settings::Store;
+use crate::tips::{Face, Place};
+use crate::words::{Words, label};
+
+pub(super) struct State {
+    pub session: Session,
+    pub screen: super::screen::Portal,
+    pub chat: super::chat::Chats,
+    access: Option<Arc<Access>>,
+    pub host: Arc<dyn Host>,
+    pub commands: super::commands::Commands,
+    pub hints: Hints,
+    pub film_accounts: crate::scene::Accounts,
+    pub inside: super::inside::Inside,
+    pub tabs: super::navigation::Tabs,
+    pub choices: Option<Result<Choices, String>>,
+    pub loading: bool,
+    pub messages: VecDeque<Message>,
+    pub version: u64,
+    pub(super) around: u64,
+    pub quitting: Option<u64>,
+    pub quit: bool,
+    pub view: Value,
+    // A name can be tried again in another tab after a failed creation.
+    pub creations: u64,
+    created: Option<String>,
+    serial: u64,
+}
+
+#[derive(Serialize)]
+pub(super) struct Message {
+    pub id: u64,
+    text: String,
+    failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<&'static str>,
+    #[serde(skip)]
+    expires: Option<Instant>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Controls {
+    pub start: bool,
+    pub stop: bool,
+    pub terminal: bool,
+    pub delete: bool,
+}
+
+impl State {
+    pub fn new(host: Arc<dyn Host>, jobs: Jobs, store: Store, words: Words) -> Self {
+        let store = store.for_jobs(&jobs);
+        let mut session = Session::new(host.clone(), jobs, words);
+        session.restore_selection(&store);
+        if host.sample_data() {
+            session.attach_ai(crate::mock::Mock::chats(words));
+        }
+        let _ = session.refresh();
+        let mut state = Self {
+            session,
+            chat: Default::default(),
+            access: None,
+            screen: Default::default(),
+            host,
+            commands: Default::default(),
+            hints: Hints::new(store),
+            film_accounts: crate::scene::Accounts::None,
+            inside: Default::default(),
+            tabs: Default::default(),
+            choices: None,
+            loading: false,
+            messages: VecDeque::new(),
+            version: 0,
+            around: 0,
+            quitting: None,
+            quit: false,
+            view: Value::Null,
+            creations: 0,
+            created: None,
+            serial: 0,
+        };
+        state.service(state.host.guests().access());
+        state.publish();
+        state
+    }
+
+    fn service(&mut self, access: Option<Arc<Access>>) {
+        match (&self.access, &access) {
+            (None, None) => return,
+            (Some(old), Some(new)) if Arc::ptr_eq(old, new) => return,
+            _ => {}
+        }
+        self.film_accounts = crate::scene::Accounts::None;
+        self.chat = Default::default();
+        self.screen = Default::default();
+        self.access = access;
+        let _ = self
+            .session
+            .desktop_ai(self.hints.store(), "browser", self.access.clone());
+    }
+
+    pub fn ask_quit(&mut self) -> String {
+        self.quitting = Some(self.version + 1);
+        self.publish();
+        self.view["unfinished"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    pub fn hear(&mut self, msg: Msg) {
+        let changed = match &msg {
+            Msg::Snapshot(next) | Msg::Refreshed(_, next) => {
+                next.as_ref().ok() != self.session.snapshot()
+            }
+            Msg::Around(_) => true,
+            Msg::Commands(reply) => matches!(reply.as_ref(), crate::session::Reply::Table(..)),
+            _ => false,
+        };
+        if changed {
+            self.around += 1;
+        }
+        let change = match &msg {
+            Msg::Commands(reply) => self.changed_run(reply),
+            _ => None,
+        };
+        if let Msg::Done {
+            action: Action::Create(new),
+            result,
+            ..
+        } = &msg
+        {
+            if matches!(new.image, Some(SandboxImage::Download(..))) {
+                self.choices = None;
+                self.loading = true;
+            }
+            self.creations += 1;
+            self.created = result.is_ok().then(|| new.name.clone());
+        }
+        let catalog = matches!(&msg, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Catalog(..)));
+        if matches!(&msg, Msg::Commands(reply) if matches!(reply.as_ref(), crate::session::Reply::Opened(_, Ok(()))))
+        {
+            self.say(
+                self.session
+                    .words
+                    .of(crate::words::label::TERMINAL_OPENED)
+                    .into(),
+                false,
+            );
+        }
+        let news = self.session.apply(msg);
+        self.service(self.host.guests().access());
+        if catalog && let Some(catalog) = self.session.commands.catalog() {
+            self.tabs.keep(catalog);
+        }
+        for news in news {
+            match news {
+                News::Read => {
+                    if let Some(snapshot) = self.session.snapshot() {
+                        self.hints.read(snapshot);
+                        if let Some(previous) = self.view["vms"].as_array() {
+                            for id in previous.iter().filter_map(|row| row["id"].as_str()) {
+                                if self.session.vm(id).is_none() {
+                                    self.tabs.forget(id);
+                                }
+                            }
+                        }
+                    }
+                }
+                News::Choices(choices) => {
+                    self.loading = false;
+                    self.choices = Some(choices);
+                }
+                News::Said(text, failed) => self.say(text, failed),
+                News::Picked { .. } => {}
+                News::Ai(news) => self.chat_news(news),
+            }
+        }
+        if let Some(path) = change {
+            self.run_news(&path);
+            if self.quitting.is_some() {
+                self.publish();
+                return;
+            }
+            self.view["runs"] = self.runs();
+            self.version += 1;
+            return;
+        }
+        self.publish();
+    }
+
+    pub fn expire(&mut self, now: Instant) {
+        let before = self.messages.len();
+        self.messages
+            .retain(|message| message.expires.is_none_or(|end| now < end));
+        if self.inside.tick(&mut self.session, now) || self.messages.len() != before {
+            self.publish();
+        }
+    }
+
+    pub(super) fn say(&mut self, text: String, failed: bool) {
+        self.serial += 1;
+        if self.messages.len() == 32 {
+            self.messages.pop_front();
+        }
+        let older = failed && crate::host::older_service(&text);
+        self.messages.push_back(Message {
+            id: self.serial,
+            text: if older {
+                self.session.words.t("guest.needs_update").into()
+            } else {
+                text
+            },
+            failed,
+            update: older.then(|| self.session.words.t("group.update.name")),
+            expires: (!failed).then(|| Instant::now() + Duration::from_secs(60)),
+        });
+    }
+
+    pub fn place(&self) -> Option<Place> {
+        Some(Place {
+            abilities: self.session.snapshot()?.abilities,
+            face: Face::Browser,
+            tray: false,
+        })
+    }
+
+    pub(super) fn films(&self) -> crate::scene::Films {
+        crate::scene::Films {
+            accounts: self.film_accounts,
+            folder: self.session.snapshot().is_some_and(|s| s.abilities.folder),
+        }
+    }
+
+    pub fn publish(&mut self) {
+        self.forget_cancelled_runs();
+        if self.session.ai.is_some() {
+            self.film_accounts = self.session.film_accounts();
+        }
+        let inside = self.inside.view(&mut self.session);
+        let ai = self.chat.view(&mut self.session);
+        let s = &self.session;
+        let w = s.words;
+        let snapshot = s.snapshot();
+        let tip = self.place().and_then(|place| self.hints.tip(&place));
+        let vms = snapshot.map(|snap| {
+            snap.vms
+                .iter()
+                .map(|vm| self.vm(snap, vm))
+                .collect::<Vec<_>>()
+        });
+        let choices = match &self.choices {
+            Some(Ok(choices)) => json!({
+                "images": choices.linuxes().into_iter().map(|row| {
+                    let source = row.source;
+                    let min = source.min_disk_gb();
+                    json!({
+                        "key": source.key(), "name": source.label(w), "hint": source.hint(w),
+                        "title": row.title(), "reference":row.reference, "size":row.size,
+                        "untested":row.tried == crate::create::Tried::Unknown,
+                        "warning":row.needs_update.then(||w.t("guest.needs_update")),
+                        "more": row.more, "logo": row.logo, "installed": row.installed,
+                        "min": min, "problem": w.disk_problem(min)
+                    })
+                }).collect::<Vec<_>>(),
+                "showNetwork": choices.show_network(),
+                "networks": choices.networks.iter().map(|row| (&row.id, &row.name, row.note(w))).collect::<Vec<_>>(),
+            }),
+            Some(Err(error)) => json!({"error": error}),
+            None => Value::Null,
+        };
+        let unfinished = self.quitting.and_then(|_| self.session.unfinished());
+        if unfinished.is_none() {
+            self.quitting = None;
+        }
+        let making = s.making();
+        let store = self.hints.store();
+        let settings = store.get();
+        let sidebar = settings.sidebar;
+        let films = settings.films;
+        let view = json!({
+            "servicePanel": s.panel("service"),
+            "updatePanel": s.panel("update"), "hasUpdate": s.has_update(),
+            "ai": ai, "inside": inside, "around": self.around,
+            "sidebar": sidebar, "films": films,
+            "folded_films":settings.folded_films,
+            "seen_films": settings.seen_films, "films_rev": self.films().revision(),
+            "notice": self.notice(),
+            "commands": self.has_commands(),
+            "runs": self.runs(),
+            "stopPrompt":s.stop_prompt(),
+            "quitting":self.quitting,
+            "unfinished":unfinished,
+            "vms": vms,
+            "chosen": self.session.chosen().map(|vm| &vm.id),
+            "sample": s.sample_label(),
+            "lang": w.lang.tag(), "language": self.hints.store().language().tag(),
+            "folders": snapshot.is_some_and(|snap| snap.abilities.folder),
+            "folderError": snapshot.filter(|s| s.abilities.folder).and_then(|snap| snap.folder_error.as_ref()),
+            "name": free_name(|name| s.is_taken(name)),
+            "creating": s.is_busy(CREATE),
+            "creation": self.creations, "created": self.created,
+            "making": making.map(|name| s.making_text(name)),
+            "makingWords": making.map(|_| s.making_text("")),
+            "loading": self.loading,
+            "choices": choices,
+            "messages": self.messages,
+            "guide": self.hints.guide().is_some(),
+            "tips": self.hints.tips_at_start(),
+            "tip": tip.map(|text| w.tip(text,false)),
+        });
+        if self.view != view {
+            self.version += 1;
+            self.view = view;
+        }
+    }
+
+    fn notice(&self) -> Value {
+        if let Some(view) = self.session.setup() {
+            return json!({"title": view.title, "text": view.about, "setup":view});
+        }
+        let s = &self.session;
+        let w = s.words;
+        let trouble = match s.state() {
+            Some(Ok(snap)) if !snap.vms.is_empty() => return Value::Null,
+            Some(Ok(_)) => {
+                let (title, first) = w.first();
+                let text = s
+                    .making()
+                    .map_or_else(|| first.to_owned(), |name| s.making_notice(name));
+                let busy = s.is_busy(CREATE);
+                let button = w.of(if busy { label::CREATING } else { label::NEW });
+                return json!({"title": title, "text": text, "action": "new", "button": button, "busy": busy});
+            }
+            Some(Err(error)) => Some(error),
+            None => None,
+        };
+        let (title, text) = w.notice(trouble);
+        let mut notice = json!({"title": title, "text": text});
+        match trouble {
+            Some(Trouble::ServiceOff) => {
+                let busy = s.is_busy(SERVICE);
+                notice["action"] = "service".into();
+                notice["busy"] = busy.into();
+                notice["button"] = w
+                    .of(if busy {
+                        label::STARTING_SERVICE
+                    } else {
+                        label::START_SERVICE
+                    })
+                    .into();
+            }
+            Some(Trouble::Other(_)) => {
+                notice["action"] = "retry".into();
+                notice["button"] = w.of(label::TRY_AGAIN).into();
+            }
+            _ => {}
+        }
+        notice
+    }
+
+    pub fn controls(&self, vm: &Vm) -> Controls {
+        let s = &self.session;
+        let free = !s.is_busy(&vm.id) && !s.opening(&vm.id) && !vm.state.moving();
+        let start = free && vm.state.can_start();
+        Controls {
+            start,
+            stop: free && matches!(vm.state, VmState::Running | VmState::Paused),
+            terminal: free && (vm.state == VmState::Running || start),
+            delete: start,
+        }
+    }
+
+    fn vm(&self, snap: &Snapshot, vm: &Vm) -> Value {
+        use VmState::{Paused, Pausing, Resuming, Running, Stopping};
+        let s = &self.session;
+        let w = s.words;
+        let on = matches!(vm.state, Running | Pausing | Paused | Resuming | Stopping);
+        let distro = Distro::of(&vm.template);
+        let working = s.is_busy(&vm.id);
+        let rows = snap
+            .folders
+            .iter()
+            .filter(|row| snap.abilities.folder && row.vm_id == vm.id);
+        let mut folders: Vec<Value> = rows.clone().map(|row| self.folder(row)).collect();
+        let connecting = s.doing(&format!("connect {}", vm.id));
+        if let Some(Action::Connect { folder, .. }) = connecting
+            && !rows.into_iter().any(|row| row.folder == *folder)
+        {
+            folders.push(json!({"path": short_path(folder), "state": w.of(label::COPYING)}));
+        }
+        json!({
+            "id": vm.id, "name": vm.name, "shortName":vm.short_name(), "logo": distro.logo.key(),
+            "more": w.fill("word.more_for", &[("item", &vm.name)]),
+            "opening": (vm.state.can_start() && s.opening(&vm.id)) || vm.state == VmState::Starting || matches!(s.doing(&vm.id), Some(Action::Start(_))),
+            "on": on, "off": vm.state.can_start(), "error": vm.state == VmState::Error,
+            "running": vm.state == Running && !working, "prompt": vm.state == Running && !working, "busy": working,
+            "state": s.state_text(vm), "facts": w.facts(vm),
+            "can": self.controls(vm), "folders": folders, "connecting": connecting.is_some(),
+            "delete": s.delete_question(&vm.id, &vm.name), "connect": w.connect(&vm.name),
+            "stopQuestion": s.stop_question(&vm.id), "notices": s.notices(vm),
+        })
+    }
+
+    fn folder(&self, row: &Folder) -> Value {
+        let s = &self.session;
+        let w = s.words;
+        let disconnect = Action::Disconnect {
+            vm: row.vm_id.clone(),
+            folder: row.folder.clone(),
+        };
+        let (state, attention) = w.folder(row);
+        let conflict = row.conflicts.first().map(|file| {
+            let (title, text) = w.conflict(row.conflicts.len() as u64 + row.more_conflicts);
+            json!({"file": file.path, "title": title, "text": text})
+        });
+        json!({
+            "folder": row.folder.to_string_lossy(), "path": short_path(&row.folder),
+            "state": state, "attention": attention, "conflict": conflict,
+            "busy": s.is_busy(&key_of(&disconnect)),
+            "resolving": s.is_busy(&format!("resolve {}", row.vm_id)),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::Mock;
+
+    #[test]
+    fn navigating_publishes_the_panel_without_waiting_for_another_event() {
+        use crate::web::navigation::Destination;
+        let mut state = State::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let _ = state.session.refresh();
+        state.session.load_catalog();
+        state.publish();
+        for key in ["service", "update"] {
+            state
+                .navigate("tab".into(), Destination::Manage { key: key.into() })
+                .unwrap();
+            let panel = &state.view[format!("{key}Panel")];
+            assert!(panel["detail"].as_str().is_some_and(|s| !s.is_empty()));
+        }
+        assert_eq!(state.view["hasUpdate"], true);
+    }
+
+    #[test]
+    fn changing_to_a_remote_service_clears_local_chats_and_their_guide() {
+        let mut state = State::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        state.session.attach_ai(Mock::chats(Words::EN));
+        state.publish();
+        assert!(state.view["ai"].is_object());
+        let access = Access::at(std::env::current_dir().unwrap(), "http://127.0.0.1:5523").unwrap();
+        state.access = Some(Arc::new(access));
+        state.service(None);
+        state.publish();
+        assert!(state.session.ai.is_none());
+        assert!(state.view["ai"].is_null());
+        assert!(matches!(state.film_accounts, crate::scene::Accounts::None));
+    }
+
+    #[test]
+    fn the_account_guide_follows_the_agents_that_can_sign_in() {
+        use crate::ai::{Agent, Availability, Provider};
+        use crate::scene::Accounts;
+
+        let mut state = State::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        state.session.attach_ai(Mock::chats(Words::EN));
+        let vm = state.session.chosen().unwrap().id.clone();
+        for (status, expected) in [
+            (Availability::Missing, Accounts::None),
+            (Availability::NoLogin, Accounts::One),
+            (Availability::Ready("1".into()), Accounts::One),
+            (Availability::Missing, Accounts::None),
+        ] {
+            state.hear(Msg::Ai(crate::ai::Msg::Agents {
+                vm: vm.clone(),
+                agents: vec![Agent {
+                    known: std::time::UNIX_EPOCH,
+                    provider: Provider::Codex,
+                    state: status,
+                    path: None,
+                    email: None,
+                }],
+            }));
+            assert_eq!(state.view["films_rev"], expected as u8);
+        }
+    }
+
+    #[test]
+    fn the_quit_question_closes_as_soon_as_creation_ends() {
+        let (send, replies) = std::sync::mpsc::channel();
+        let jobs = Jobs::Threads {
+            send: Arc::new(move |message| {
+                let _ = send.send(message);
+            }),
+            refresh: std::sync::mpsc::channel().0,
+        };
+        let mut state = State::new(Arc::new(Mock::sample()), jobs, Store::sample(), Words::EN);
+        let _ = state.session.act(Action::Create(crate::host::NewSandbox {
+            name: "work".into(),
+            cpu: 2,
+            ram_mib: 4096,
+            disk_gb: 16,
+            image: Some(SandboxImage::Installed("ubuntu-26.04".into())),
+            network: None,
+        }));
+        assert!(
+            state
+                .ask_quit()
+                .contains("The sandbox work is still being made.")
+        );
+        assert!(state.view["quitting"].is_number());
+        state.hear(replies.recv().unwrap());
+        assert!(state.view["quitting"].is_null());
+        assert!(state.view["unfinished"].is_null());
+    }
+
+    #[test]
+    fn after_a_minute_only_failures_still_show() {
+        let words = Words::EN;
+        let mut state = State::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            words,
+        );
+        state.say("done".into(), false);
+        state.say("disk full".into(), true);
+        state.publish();
+        let now = Instant::now();
+        state.expire(now);
+        assert_eq!(state.view["messages"].as_array().unwrap().len(), 2);
+        let before = state.version;
+        state.expire(now + Duration::from_secs(60));
+        assert!(state.version > before);
+        assert_eq!(state.view["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(state.view["messages"][0]["text"], "disk full");
+    }
+}

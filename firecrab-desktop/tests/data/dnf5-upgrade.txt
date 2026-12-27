@@ -1,0 +1,26 @@
+# Written from dnf5-transaction_table.cpp (transaction rows and summary).
+Upgrading:
+ draw aarch64 0:2-1 updates 24 KiB
+   replacing draw aarch64 0:1-1 @System 20 KiB
+Transaction Summary:
+ Upgrading: 1 package
+ Replacing: 1 package
+Total size of inbound packages is 3 KiB. Need to download 3 KiB.
+After this operation, 4 KiB extra will be used.
+---
+Upgrading:
+ draw aarch64 0:2-1 updates 24 KiB
+   replacing draw aarch64 0:1-1 @System 20 KiB
+Installing dependencies:
+ libdraw aarch64 0:2-1 updates 4 KiB
+Transaction Summary:
+ Installing: 1 package
+ Upgrading: 1 package
+ Replacing: 1 package
+---
+Installing:
+ draw aarch64 0:2-1 updates 24 KiB
+   replacing paint aarch64 0:1-1 @System 20 KiB
+Transaction Summary:
+ Installing: 1 package
+ Replacing: 1 package

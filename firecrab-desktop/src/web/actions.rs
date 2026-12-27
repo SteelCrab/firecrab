@@ -1,0 +1,495 @@
+//! Requests that may touch the disk. Only the session starts commands.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::create::{CPUS, DISKS, MEMORY, Source};
+use crate::folders;
+use crate::host::{Action, Folder, Keep, NewSandbox, Trouble, short_path, valid_name};
+use crate::session::key_of;
+
+use super::{State, lock};
+
+// Downloads use static references. Keep the exact versions from the offline index.
+pub(super) fn download(reference: &str) -> Option<Source<'static>> {
+    static LINUX: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
+        let mut entries = BTreeMap::new();
+        for image in crate::images::all() {
+            if image.kind != crate::images::Kind::Linux || !image.fits(std::env::consts::ARCH) {
+                continue;
+            }
+            entries.insert(image.reference.to_owned(), image.name);
+            let repo = image
+                .reference
+                .rsplit_once(':')
+                .map_or(image.reference, |(repo, _)| repo);
+            for tag in &image.tags {
+                entries.insert(format!("{repo}:{tag}"), image.name);
+            }
+        }
+        entries
+    });
+    let (reference, name) = LINUX.get_key_value(reference)?;
+    Some(Source::Download(name, reference))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Ask {
+    Service {},
+    SetupStart {},
+    SetupStop {},
+    SetupFix {},
+    Guest {
+        #[serde(skip)]
+        tab: String,
+        vm: String,
+        task: super::inside::Task,
+    },
+    Sidebar {
+        width: u16,
+        narrow: bool,
+    },
+    Films {
+        on: bool,
+    },
+    Retry {},
+    Language {
+        tag: String,
+    },
+    Start {
+        vm: String,
+    },
+    AnswerStop {
+        number: u64,
+        yes: bool,
+    },
+    Stop {
+        vm: String,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    Delete {
+        vm: String,
+    },
+    Terminal {
+        vm: String,
+        folder: Option<String>,
+    },
+    Connect {
+        vm: String,
+        path: String,
+    },
+    Disconnect {
+        vm: String,
+        folder: String,
+    },
+    Resolve {
+        vm: String,
+        folder: String,
+        file: String,
+        sandbox: bool,
+    },
+    Choices {},
+    Create {
+        name: String,
+        cpu: u32,
+        memory: u32,
+        disk: u32,
+        image: Option<String>,
+        #[serde(default, deserialize_with = "network_id")]
+        network: Option<String>,
+    },
+    Folders {
+        path: String,
+    },
+    Dismiss {
+        id: u64,
+    },
+    Guided {},
+    Seen {
+        key: String,
+    },
+    Fold {
+        key: String,
+        folded: bool,
+    },
+    Quit {
+        id: u64,
+        quit: bool,
+    },
+    Tips {
+        on: bool,
+    },
+    ShowTip {
+        open: bool,
+    },
+    Tip {
+        back: bool,
+    },
+}
+
+fn directory(path: &str) -> Option<PathBuf> {
+    let folder = folders::typed(path);
+    (!path.trim().is_empty()
+        && folder.is_absolute()
+        && !folder.components().any(|part| part == Component::ParentDir)
+        && folder.is_dir())
+    .then_some(folder)
+}
+
+// Settings changes are serialized on the action worker, including played films.
+pub(super) fn settings(
+    state: &Mutex<State>,
+    until: Instant,
+    change: impl FnOnce(&mut crate::settings::Settings),
+) -> Result<Value, u16> {
+    let mut state = lock(state);
+    if Instant::now() >= until {
+        return Err(503);
+    }
+    state.hints.store_mut().change(change);
+    state.publish();
+    Ok(Value::Null)
+}
+
+fn network_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+impl Ask {
+    pub fn reads_folders(&self) -> bool {
+        matches!(self, Self::Folders { .. } | Self::Connect { .. })
+    }
+
+    pub fn run(self, state: &Mutex<State>, until: Instant) -> Result<Value, u16> {
+        match self {
+            Self::Sidebar { width, narrow } => {
+                use crate::nav::{Sidebar, WIDTH_MAX, WIDTH_MIN};
+                if !(WIDTH_MIN..=WIDTH_MAX).contains(&width) {
+                    return Err(400);
+                }
+                return settings(state, until, |now| now.sidebar = Sidebar { width, narrow });
+            }
+            Self::Films { on } => return settings(state, until, |now| now.films = on),
+            Self::Fold { key, folded } => {
+                if !super::scene::can_fold(&key) {
+                    return Err(400);
+                }
+                return settings(state, until, |s| s.fold(key, folded));
+            }
+            Self::Seen { key } => {
+                if !super::scene::known(&key) {
+                    return Err(400);
+                }
+                if lock(state)
+                    .hints
+                    .store_mut()
+                    .get()
+                    .seen_films
+                    .contains(&key)
+                {
+                    return Ok(Value::Null);
+                }
+                return settings(state, until, |now| {
+                    now.seen_films.insert(key);
+                });
+            }
+            _ => {}
+        }
+        if self.reads_folders()
+            && lock(state)
+                .session
+                .snapshot()
+                .is_none_or(|snap| !snap.abilities.folder)
+        {
+            return Err(400);
+        }
+        let folder = match &self {
+            Self::Folders { path } => {
+                let names = folders::inside(path);
+                let folder = directory(path).as_deref().map(short_path);
+                return Ok(json!({"names": names, "folder": folder}));
+            }
+            Self::Connect { path, .. } => directory(path),
+            _ => None,
+        };
+        let mut state = lock(state);
+        // The wait for a directory or the session may have used up the request.
+        if Instant::now() >= until {
+            return Err(503);
+        }
+        match self {
+            Self::Connect { vm, .. } => state.connect(vm, folder),
+            action => state.ask(action),
+        }
+    }
+}
+
+impl State {
+    fn connect(&mut self, vm: String, folder: Option<PathBuf>) -> Result<Value, u16> {
+        let folder = folder.ok_or(400_u16)?;
+        let snap = self.session.snapshot().ok_or(409_u16)?;
+        if !snap.abilities.folder
+            || self.session.vm(&vm).is_none()
+            || snap
+                .folders
+                .iter()
+                .any(|row| row.vm_id == vm && row.folder == folder)
+        {
+            return Err(400);
+        }
+        self.act(Action::Connect { vm, folder })
+    }
+
+    fn ask(&mut self, ask: Ask) -> Result<Value, u16> {
+        if let Ask::Stop {
+            vm,
+            confirmed: false,
+        } = &ask
+            && let Some((title, text)) = self.session.stop_question(vm)
+        {
+            // The message list also reaches tabs that cannot ask the question.
+            self.say(format!("{title} {text}"), true);
+            self.publish();
+            return Err(428);
+        }
+        let s = &mut self.session;
+        match ask {
+            Ask::AnswerStop { number, yes } => {
+                if s.stop_prompt().is_none_or(|(n, ..)| n != number) {
+                    return Err(409);
+                }
+                for news in s.answer_stop(number, yes) {
+                    if let crate::session::News::Said(text, failed) = news {
+                        self.say(text, failed);
+                    }
+                }
+            }
+            Ask::Stop {
+                vm,
+                confirmed: true,
+            } if s.writing_packages(&vm) => {
+                if !self.controls(self.session.vm(&vm).ok_or(400_u16)?).stop {
+                    return Err(400);
+                }
+                let _ = self.session.confirmed_stop(&vm);
+            }
+            Ask::Guest { tab, vm, task } => return self.guest(&tab, &vm, task),
+            Ask::Language { tag } => {
+                let choice = crate::lang::Choice::available()
+                    .find(|choice| choice.tag() == tag)
+                    .ok_or(400_u16)?;
+                self.hints.store_mut().set_language(choice);
+                s.set_words(crate::words::Words {
+                    lang: choice.lang(),
+                });
+            }
+            Ask::SetupStart {} | Ask::SetupStop {} | Ask::SetupFix {} => {
+                let view = s.setup().ok_or(400_u16)?;
+                match ask {
+                    Ask::SetupStart {} if !view.running && view.button.is_some() => {
+                        s.start_setup(false, false)
+                    }
+                    Ask::SetupStop {} if view.running => s.stop_setup(),
+                    Ask::SetupFix {} if view.fix.is_some() => s.start_setup(false, true),
+                    _ => return Err(400),
+                }
+            }
+            Ask::Retry {} => {
+                let _ = s.refresh();
+            }
+            Ask::Dismiss { id } => self.messages.retain(|message| message.id != id),
+            Ask::Guided {} => self.hints.end_guide(),
+            Ask::Quit { id, quit } => {
+                if self.quitting != Some(id) {
+                    return Err(409);
+                }
+                self.quitting = None;
+                self.quit = quit;
+            }
+            Ask::Tips { on } => self.hints.set_tips_at_start(on),
+            Ask::ShowTip { open } => self.hints.show_tips(open),
+            Ask::Tip { back } => {
+                let place = self.place().ok_or(409_u16)?;
+                self.hints.next_tip(&place, back);
+            }
+            Ask::Choices {} => {
+                if s.snapshot().is_none() {
+                    return Err(400);
+                }
+                if !self.loading {
+                    self.loading = true;
+                    let _ = s.load_choices();
+                }
+            }
+            other => return self.act(self.command(other).ok_or(400_u16)?),
+        }
+        self.publish();
+        Ok(Value::Null)
+    }
+
+    fn act(&mut self, action: Action) -> Result<Value, u16> {
+        if self.session.is_busy(&key_of(&action)) {
+            return Err(409);
+        }
+        let creation = matches!(action, Action::Create(_)).then_some(self.creations + 1);
+        let _ = self.session.act(action);
+        self.publish();
+        Ok(json!(creation))
+    }
+
+    fn connected(&self, vm: &str, folder: &str) -> Option<&Folder> {
+        let snap = self.session.snapshot()?;
+        if !snap.abilities.folder || self.session.vm(vm).is_none() {
+            return None;
+        }
+        let row = snap
+            .folders
+            .iter()
+            .find(|row| row.vm_id == vm && row.folder.to_str() == Some(folder))?;
+        let action = Action::Disconnect {
+            vm: vm.into(),
+            folder: row.folder.clone(),
+        };
+        (!self.session.is_busy(&key_of(&action))).then_some(row)
+    }
+
+    fn command(&self, ask: Ask) -> Option<Action> {
+        let s = &self.session;
+        let can = |id: &str| s.vm(id).map(|vm| self.controls(vm));
+        match ask {
+            Ask::Service {} if matches!(s.state(), Some(Err(Trouble::ServiceOff))) => {
+                Some(Action::StartService)
+            }
+            Ask::Start { vm } if can(&vm)?.start => Some(Action::Start(vm)),
+            Ask::Stop { vm, .. } if can(&vm)?.stop => Some(Action::Stop(vm)),
+            Ask::Delete { vm } if can(&vm)?.delete => Some(Action::Delete(vm)),
+            Ask::Terminal { vm, folder } if can(&vm)?.terminal => {
+                let folder = match folder {
+                    Some(path) => Some(self.connected(&vm, &path)?.folder.clone()),
+                    None => None,
+                };
+                Some(Action::Terminal { vm, folder })
+            }
+            Ask::Disconnect { vm, folder } => {
+                let folder = self.connected(&vm, &folder)?.folder.clone();
+                Some(Action::Disconnect { vm, folder })
+            }
+            Ask::Resolve {
+                vm,
+                folder,
+                file,
+                sandbox,
+            } => {
+                let row = self.connected(&vm, &folder)?;
+                let path = &row.conflicts.first()?.path;
+                if path != &file
+                    || path.is_empty()
+                    || !Path::new(path)
+                        .components()
+                        .all(|c| matches!(c, Component::Normal(_)))
+                {
+                    return None;
+                }
+                let keep = if sandbox {
+                    Keep::Sandbox
+                } else {
+                    Keep::Computer
+                };
+                Some(Action::Resolve {
+                    vm,
+                    file: row.folder.join(path),
+                    keep,
+                })
+            }
+            Ask::Create {
+                name,
+                cpu,
+                memory,
+                disk,
+                image,
+                network,
+            } => {
+                if !valid_name(&name)
+                    || s.is_taken(&name)
+                    || !CPUS.contains(&cpu)
+                    || !MEMORY.contains(&memory)
+                    || !DISKS.contains(&disk)
+                {
+                    return None;
+                }
+                s.snapshot()?;
+                let choices = self.choices.as_ref()?.as_ref().ok()?;
+                let key = image.as_deref()?;
+                let source = match key.strip_prefix("catalog:") {
+                    Some(reference) => download(reference)?,
+                    None => Source::find(&choices.images, key)?,
+                };
+                if disk < source.min_disk_gb() {
+                    return None;
+                }
+                let network = match network {
+                    Some(id) => {
+                        choices.network(choices.networks.iter().position(|net| net.id == id)?)
+                    }
+                    None => None,
+                };
+                let image = Some(source.image());
+                Some(Action::Create(NewSandbox {
+                    name,
+                    cpu,
+                    ram_mib: memory * 1024,
+                    disk_gb: disk,
+                    image,
+                    network,
+                }))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn confirming_a_changed_sandbox_reports_the_error_and_clears_the_card() {
+    use crate::session::{Jobs, Msg};
+    use crate::words::Words;
+    let mut state = State::new(
+        std::sync::Arc::new(crate::mock::Mock::sample()),
+        Jobs::Inline,
+        crate::settings::Store::sample(),
+        Words::KO,
+    );
+    let _ = state.session.refresh();
+    let _ = state.session.load_catalog();
+    let path = "vm stop";
+    let mut form = crate::commands::Form::new(
+        state
+            .session
+            .commands
+            .catalog()
+            .unwrap()
+            .command(path)
+            .unwrap(),
+    );
+    form.set("<VM>", "1");
+    state.session.foreign_write("1", Some(form.line()));
+    let (number, ..) = state.session.stop_prompt().unwrap();
+    let mut snapshot = state.session.snapshot().unwrap().clone();
+    snapshot.vms.retain(|vm| vm.id != "1");
+    state.hear(Msg::Snapshot(Ok(snapshot)));
+    state.ask(Ask::AnswerStop { number, yes: true }).unwrap();
+    assert_eq!(
+        state.view["messages"][0]["text"],
+        Words::KO.fill("stop.changed", &[("sandbox", "dev")])
+    );
+    assert_eq!(state.view["messages"][0]["failed"], true);
+    assert!(state.view["runs"][path].is_null());
+    assert!(state.session.commands.can_run(path));
+}

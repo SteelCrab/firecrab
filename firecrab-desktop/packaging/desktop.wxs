@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Firecrab Desktop" Manufacturer="SteelCrab" Version="$(var.Version)"
+           UpgradeCode="AB1A46DE-356E-46EF-8183-A5DBEE5DD346" Scope="perMachine" Language="1033">
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" IgnoreLanguage="yes"
+                  DowngradeErrorMessage="A newer version of Firecrab Desktop is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="Firecrab.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Firecrab.ico" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="Firecrab Desktop">
+        <Component Id="App">
+          <File Id="NoticeIcon" Source="$(var.Icon)" Name="Firecrab.ico" />
+          <File Id="Window" Source="$(var.Bin)\firecrab-desktop.exe" KeyPath="yes" Checksum="yes" />
+        </Component>
+        <Component Id="Terminal">
+          <File Id="TerminalExe" Source="$(var.Bin)\firecrab-ui.exe" KeyPath="yes" Checksum="yes" />
+        </Component>
+        <Component Id="License">
+          <File Id="AppLicense" Source="$(var.Notices)\LICENSE" KeyPath="yes" />
+        </Component>
+        <Component Id="Notices">
+          <File Id="AppNotices" Source="$(var.Notices)\THIRD_PARTY_NOTICES" KeyPath="yes" />
+        </Component>
+        <Directory Id="Helper" Name="fc-screen">
+          <Component Id="GuestLicense">
+            <File Id="ScreenLicense" Source="$(var.Notices)\fc-screen\LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="GuestNotices">
+            <File Id="ScreenNotices" Source="$(var.Notices)\fc-screen\THIRD_PARTY_NOTICES" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MenuFolder" Name="Firecrab Desktop">
+        <Component Id="StartShortcut" Guid="C42159A9-54C7-43BD-867C-41DA218383BD">
+          <Shortcut Id="Start" Name="Firecrab" Target="[#Window]"
+                    Icon="Firecrab.ico" WorkingDirectory="INSTALLDIR">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="SteelCrab.Firecrab" />
+          </Shortcut>
+          <RemoveRegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\SteelCrab.Firecrab"
+                             Action="removeOnUninstall" />
+          <RemoveFolder Id="RemoveMenuFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\SteelCrab\Firecrab Desktop"
+                         Name="Start Menu Shortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Desktop" Title="Firecrab Desktop" Level="1">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="StartShortcut" />
+      <ComponentRef Id="Terminal" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="Notices" />
+      <ComponentRef Id="GuestLicense" />
+      <ComponentRef Id="GuestNotices" />
+    </Feature>
+  </Package>
+</Wix>

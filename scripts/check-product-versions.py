@@ -18,7 +18,9 @@ def main():
         if actual != version:
             problems.append(f"{path}: {actual!r}, expected {version}")
 
-    for path in ["Cargo.lock"]:
+    desktop = "firecrab-desktop/Cargo.toml"
+    expect(desktop, tomllib.loads((ROOT / desktop).read_text())["package"]["version"])
+    for path in ["Cargo.lock", "firecrab-desktop/Cargo.lock"]:
         lock = tomllib.loads((ROOT / path).read_text())
         for package in lock["package"]:
             if package["name"].startswith("firecrab-"):

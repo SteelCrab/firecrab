@@ -1,0 +1,555 @@
+import { act, attr, button, closeMenu, element, enabled, failure, iconButton, mark, move,
+  newSandbox, request, rows, state, stopSandbox, svg, text, visible, words } from './app.js'
+import { agents, chats, chatRow, pages, touching } from './ai.js'
+import { edge } from './edge.js'
+import { commandPage } from './commands.js'
+import { inside, count } from './inside.js'
+import { scene } from './scenes.js'
+
+const signs = {
+  chat: 'M3 4h18v13H9l-6 4zM7 9h10M7 13h6',
+  'ai/all': 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  'ai/ctl': 'M12 3 4 6v5q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
+  'ai/acct': 'M14 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM3 20q0-5 7-5t7 5M17 5q5 3 0 6m1 4q3 1 3 5',
+  toggle: 'M3 5h18v14H3zM9 5v14',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
+  containers: 'M3 6h18v12H3zM8 9v6m4-6v6m4-6v6',
+  apps: 'M3 4h18v16H3zM3 9h18M6 6.5h.1M9 6.5h.1',
+  image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
+  network: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
+  volume: 'M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0',
+  pool: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  schedule: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+  host: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h.1M7 17h.1',
+  service: 'M3 7h11m4 0h3M16 4v6M3 17h3m4 0h11M8 14v6',
+  check: 'M4 12l5 5L20 6',
+  update: 'M12 20V4M6 10l6-6 6 6',
+}
+
+export function sign(key) {
+  const node = svg('svg', { width: 15, height: 15, viewBox: '0 0 24 24', 'aria-hidden': true })
+  node.append(svg('path', { d: signs[key], 'stroke-width': 1.6 }))
+  return node
+}
+
+function resize(desk, side, toggle, phone, signal) {
+  const rules = words.edge
+  const { dragged, shown, step } = edge(rules)
+  const handle = element('div', 'handle')
+  handle.tabIndex = 0
+  handle.title = words.text['sidebar.handle']
+  attr(handle, 'role', 'separator')
+  attr(handle, 'aria-label', handle.title)
+  attr(handle, 'aria-orientation', 'vertical')
+  attr(handle, 'aria-valuemin', rules.strip)
+  attr(handle, 'aria-valuemax', rules.max)
+  attr(handle, 'aria-controls', side.id)
+  const ground = element('div', 'ground')
+  side.after(handle, ground)
+  const page = desk.querySelector('#page')
+  let wish = state.sidebar, saved = wish, drag, animation, pending
+  const rtl = document.documentElement.dir === 'rtl'
+  const fromStart = x => rtl ? innerWidth - x : x
+
+  function drawer(open) {
+    desk.classList.toggle('drawer', open)
+    page.inert = open
+    attr(phone, 'aria-expanded', open)
+    if (open) toggle.focus()
+    else if (side.contains(document.activeElement)) phone.focus()
+  }
+  let chat
+  function paint(animate = false) {
+    const mobile = innerWidth < rules.phone
+    if (!mobile && desk.classList.contains('drawer')) drawer(false)
+    chat = desk.classList.contains('has-chat')
+    const overlay = chat && innerWidth < rules.strip + 304 + rules.page
+    desk.classList.toggle('chat-over', overlay)
+    const fit = shown(wish, innerWidth)
+    if (chat && innerWidth < fit.width + 304 + rules.page) fit.narrow = true
+    const width = fit.narrow ? rules.strip : fit.width
+    clearTimeout(animation)
+    desk.classList.toggle('slide', animate)
+    if (animate) animation = setTimeout(() => desk.classList.remove('slide'), 150)
+    desk.style.setProperty('--side', (mobile ? 0 : width) + 'px')
+    desk.classList.toggle('strip', fit.narrow && !mobile)
+    desk.classList.toggle('phone', mobile)
+    attr(handle, 'aria-valuenow', width)
+    attr(toggle, 'aria-expanded', !fit.narrow || mobile)
+  }
+
+  async function save(next, animate = false) {
+    wish = next
+    paint(animate)
+    const change = pending = act('sidebar', wish)
+    const answer = await change
+    if (pending !== change) return
+    pending = null
+    if (answer === undefined) wish = state.sidebar
+    else saved = wish
+    paint(animate)
+  }
+
+  function flip(byKey) {
+    if (desk.classList.contains('phone')) return drawer(!page.inert)
+    save({ ...wish, narrow: !wish.narrow }, !byKey)
+  }
+  ground.onclick = () => drawer(false)
+  handle.ondblclick = () => flip(false)
+  handle.onkeydown = event => {
+    let next
+    switch (event.key) {
+      case 'Home': next = { ...wish, narrow: true }; break
+      case 'End': next = { width: rules.max, narrow: false }; break
+      case 'Enter': next = { ...wish, narrow: !wish.narrow }; break
+      case 'ArrowLeft':
+      case 'ArrowRight': next = step(wish, (event.key === 'ArrowRight') !== rtl ? rules.step : -rules.step); break
+      default: return
+    }
+    event.preventDefault()
+    save(next)
+  }
+  handle.onpointerdown = event => {
+    if (event.button || !event.isPrimary) return
+    const box = handle.getBoundingClientRect()
+    drag = { id: event.pointerId, start: event.clientX, offset: fromStart(event.clientX) - fromStart(box.left + box.width / 2), before: wish }
+    handle.setPointerCapture(drag.id)
+    desk.classList.add('dragging')
+    desk.classList.remove('slide')
+  }
+  handle.onpointermove = event => {
+    if (drag?.id !== event.pointerId || (event.clientX === drag.start && !drag.moved)) return
+    drag.moved = true
+    wish = dragged(wish, fromStart(event.clientX) - drag.offset, innerWidth)
+    paint()
+  }
+  handle.onlostpointercapture = event => {
+    if (drag?.id !== event.pointerId) return
+    const { moved, before } = drag
+    drag = null
+    desk.classList.remove('dragging')
+    if (moved && event.type !== 'pointercancel') save(wish)
+    else { wish = before; paint() }
+  }
+  handle.onpointercancel = handle.onlostpointercapture
+  window.addEventListener('resize', () => paint(), { signal })
+  paint()
+  return {
+    flip,
+    close() {
+      if (!page.inert) return false
+      drawer(false)
+      return true
+    },
+    update() {
+      if (chat !== desk.classList.contains('has-chat')) paint()
+      const latest = state.sidebar
+      if (pending || drag || (latest.width === saved.width && latest.narrow === saved.narrow)) return
+      saved = wish = latest
+      paint()
+    },
+    dispose() {
+      clearTimeout(animation)
+      page.inert = false
+      handle.remove()
+      ground.remove()
+    },
+  }
+}
+
+function statusOf(vm) {
+  if (vm.error) return words.text['sidebar.error']
+  return vm.running ? words.text['scene.service.on'] : vm.state
+}
+
+function sandboxRow(id, choose) {
+  const name = element('bdi', 'side-label')
+  const status = element('span', 'side-state')
+  const row = button(name, () => choose(id), 'side-row')
+  row.append(status)
+  row.update = vm => {
+    mark(row, vm, 15)
+    if (name.title !== vm.name) {
+      const letters = Array.from(vm.name)
+      const end = letters.splice(letters.length - Math.min(6, Math.floor(letters.length / 3))).join('')
+      name.title = vm.name
+      name.replaceChildren(element('span', '', letters.join('')), end)
+    }
+    attr(row, 'aria-label', vm.name + ' · ' + vm.state)
+    row.title = vm.name + ' · ' + vm.state
+    status.classList.toggle('running', vm.running && !vm.error)
+    status.classList.toggle('attention', vm.error)
+    text(status, vm.running && !vm.error ? '' : statusOf(vm))
+  }
+  return row
+}
+
+function hasWork(vm) {
+  return Boolean(vm && (vm.on || chats(vm.id).length))
+}
+
+function sections(choose, ai) {
+  const title = element('bdi')
+  const status = element('span')
+  const chat = button(sign('chat'), ai.toggle, 'button show-chat')
+  chat.append(words.text['ai.chat'])
+  const name = element('div', 'sandbox-name', title, status, chat)
+  const list = element('div', 'sections')
+  attr(list, 'role', 'tablist')
+  attr(list, 'aria-label', words.text['sidebar.sections'])
+  let current
+  for (const [key, label] of [['work', 'ai.work'], ['overview', 'sidebar.overview'], ['containers', 'sidebar.containers'],
+    ['images', 'group.image.name'], ['apps', 'sidebar.apps']]) {
+    const tab = button(words.text[label], byKey => choose(current.id, key, !byKey))
+    tab.key = key
+    tab.append(element('small'))
+    attr(tab, 'role', 'tab')
+    attr(tab, 'aria-controls', 'sandbox')
+    list.append(tab)
+  }
+  list.onkeydown = event => {
+    const next = move(event, Array.from(list.children).filter(tab => !tab.hidden), 'ArrowLeft', 'ArrowRight')
+    if (next) { next.click(); next.focus() }
+  }
+  const stop = button(words.TURN_OFF, (byKey, node, clicks) => {
+    if (clicks >= 2) return
+    if (current.stopQuestion) stopSandbox(current, byKey)
+    else act('stop', { vm: current.id }, node)
+  }, 'button')
+  const terminal = button(words.TERMINAL, (_, node, clicks) => {
+    if (clicks < 2) act('terminal', { vm: current.id }, node)
+  }, 'button strong')
+  const controls = element('div', 'sandbox-actions', stop, terminal)
+  const node = element('header', 'sandbox-head', name, element('div', 'section-line', list, controls))
+  return {
+    node,
+    update(vm, active) {
+      visible(node, vm)
+      if (!vm) return
+      current = vm
+      mark(name, vm, 17)
+      text(title, vm.shortName)
+      title.title = vm.name
+      text(status, statusOf(vm))
+      status.classList.toggle('attention', vm.error)
+      attr(chat, 'aria-pressed', ai.openVMs.has(vm.id))
+      for (const tab of list.children) {
+        if (tab.key === 'work') visible(tab, hasWork(vm))
+        const type = { containers: 'Container', apps: 'App' }[tab.key]
+        tab.classList.toggle('agent-here', Boolean(type && touching(vm.id, type)))
+        const selected = tab.key === active
+        attr(tab, 'aria-selected', selected)
+        tab.tabIndex = selected ? 0 : -1
+        const n = ['work', 'overview'].includes(tab.key) ? null : count(vm.id, tab.key)
+        text(tab.lastChild, n == null ? '' : String(n))
+      }
+      visible(controls, active !== 'overview')
+      visible(stop, !vm.off)
+      enabled(stop, vm.can.stop)
+      text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
+      enabled(terminal, vm.can.terminal)
+    },
+  }
+}
+
+const tabId = sessionStorage.getItem('tab') || crypto.randomUUID()
+sessionStorage.setItem('tab', tabId)
+export function tabHeaders() {
+  return { 'X-Firecrab-Tab': tabId }
+}
+
+let queue = Promise.resolve()
+function navigate(page, fields) {
+  const next = queue.then(() => request('nav', { page, ...fields }))
+  queue = next.catch(() => {})
+  return next
+}
+
+export function looked() { return queue }
+
+let looking = {}
+function look(fields, force = false) {
+  if (!force && JSON.stringify(fields) === JSON.stringify(looking)) return
+  looking = fields
+  const body = document.hidden ? {} : fields
+  queue = queue.then(() => request('look', body)).catch(() => {
+    if (looking === fields && !document.hidden) looking = null
+  })
+}
+document.addEventListener('visibilitychange', () => look(looking ?? {}, true))
+window.addEventListener('pagehide', () => { if (!document.hidden) request('look', {}).catch(() => {}) })
+window.addEventListener('pageshow', event => { if (event.persisted) look(looking ?? {}, true) })
+
+export function sidebar({ bar, menu, main, select, render, previous }) {
+  const events = new AbortController()
+  const { signal } = events
+  const desk = document.getElementById('desk')
+  const t = words.text
+  const toggle = button(sign('toggle'), key => size.flip(key), 'icon')
+  toggle.title = t['sidebar.toggle']
+  attr(toggle, 'aria-label', toggle.title)
+  const sample = () => element('small', 'sample', state.sample ?? '')
+  const crab = element('img')
+  crab.src = '/icon.png'
+  crab.alt = ''
+  crab.width = crab.height = 18
+  const top = element('div', 'side-top', crab, element('b', '', 'Firecrab'), sample(), toggle)
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+  const search = button(sign('search'), () => manage('search'), 'side-find')
+  search.append(element('span', '', words.FIND_COMMAND), element('kbd', '', t[mac ? 'sidebar.shortcut_mac' : 'sidebar.shortcut']))
+  attr(search, 'aria-label', words.FIND_COMMAND)
+  search.title = words.FIND_COMMAND
+  const add = iconButton('plus', words.NEW, key => { size.close(); newSandbox(key) })
+  const heading = element('div', 'side-caption', words.tabs, add)
+  const vms = element('div', 'side-vms')
+  let expanded = false
+  const all = button('', () => {
+    expanded = true
+    render()
+  }, 'side-all')
+  const creating = element('span', 'side-making')
+  const groups = element('div', 'side-groups')
+  const aiGroup = element('div', 'side-groups side-ai')
+  const scroll = element('div', 'side-scroll', heading, vms, all, creating,
+    element('div', 'side-caption', t['sidebar.ai']), aiGroup, element('div', 'side-caption', t['sidebar.manage']), groups)
+  function fade() {
+    scroll.classList.toggle('above', scroll.scrollTop > 0)
+    scroll.classList.toggle('below', scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1)
+  }
+  const height = new ResizeObserver(fade)
+  for (const part of [scroll, vms, aiGroup, groups]) height.observe(part)
+  const children = new MutationObserver(fade)
+  children.observe(scroll, { childList: true, subtree: true })
+  scroll.addEventListener('scroll', fade, { signal })
+  menu.firstChild.append(element('span', '', words.MENU))
+  const side = element('aside', '', top, search, scroll, menu)
+  side.id = 'sidebar'
+  const phone = iconButton('menu', words.MENU, key => size.flip(key))
+  phone.classList.add('phone-menu')
+  attr(phone, 'aria-controls', side.id)
+  desk.prepend(side)
+  const size = resize(desk, side, toggle, phone, signal)
+  const ai = agents({ desk, main, choose, manage, render, previous: previous?.ai })
+  const work = previous?.work ?? new Set()
+  const head = sections(choose, ai)
+  main.before(head.node)
+  const guest = inside({ manage, scene, look, section: choose })
+  let active = previous?.active ?? 'sandbox', section = previous?.section ?? 'overview'
+  let commands = previous?.commands, catalog, loading, error, turn = 0
+  const command = () => !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
+  const badge = sample()
+
+  let pointed
+  async function choose(vm, tab, pointer = false) {
+    size.close()
+    closeMenu()
+    const next = ++turn
+    try {
+      const answer = await navigate('sandbox', { vm, tab: tab === 'work' ? undefined : tab })
+      if (next !== turn || signal.aborted) return
+      active = 'sandbox'
+      if (tab === 'work') work.add(vm)
+      else if (tab) work.delete(vm)
+      pointed = pointer && tab === 'work' ? vm : null
+      section = work.has(vm) && hasWork(state.vms?.find(v => v.id === vm)) ? 'work' : answer.tab
+      commands?.dispose()
+      commands = null
+      select(answer.vm)
+      window.scrollTo(0, 0)
+    } catch {
+      if (!signal.aborted) failure(words.changed)
+    }
+  }
+
+  function groupRow(key) {
+    const label = element('span')
+    const row = button(sign(key), () => manage(key), 'side-row')
+    row.append(label)
+    const waiting = element('small', 'side-waiting')
+    if (key === 'ai/all' || key === 'update') row.append(waiting)
+    row.update = item => {
+      text(label, item.name)
+      if (key === 'ai/all') text(waiting, String(state.ai?.waiting || ''))
+      if (key === 'update') text(waiting, state.hasUpdate ? '•' : '')
+      row.title = key === 'update' && state.hasUpdate ? item.name + ' · ' + t['scene.update.new'] : item.name
+      attr(row, 'aria-label', row.title)
+      attr(row, 'aria-current', (commands?.current ?? active) === key)
+    }
+    return row
+  }
+
+  async function read() {
+    if (loading || !state.commands || signal.aborted) return
+    loading = true
+    error = null
+    try {
+      const value = await request('catalog')
+      if (signal.aborted) return
+      if (value.loading) return setTimeout(read, 160)
+      if (value.error) error = value.error
+      else {
+        const translate = !catalog && commands
+        catalog = value
+        if (translate) commands.language(value, changed, ai.open, visit)
+        else commands?.refresh(value)
+      }
+    } catch (reason) {
+      error = reason.status === 503 ? words.busy : words.changed
+    } finally {
+      loading = false
+    }
+    if (!signal.aborted) render()
+  }
+
+  function changed(page, path) {
+    if (signal.aborted) return
+    if (page === 'command') look({ page, tab: path })
+    else if (active === 'search') look({ page: 'search' })
+    else look({ page: 'manage', tab: active })
+    if (page === 'command' || page === 'back') {
+      navigate(page, { path }).catch(() => {})
+      render()
+    }
+  }
+
+  function visit({ vm, page }) {
+    if (vm) return choose(vm)
+    if (page === 'sandbox.new') return newSandbox(true)
+    if (page === 'ai.new_chat') return manage('ai/new')
+    manage(Object.keys(pages).find(key => pages[key] === page) ?? (page === 'ai.scope' ? 'ai/ctl' : page))
+  }
+
+  function manage(key) {
+    ++turn
+    size.close()
+    closeMenu()
+    active = key
+    if (command()) {
+      if (key === 'search') navigate(key).catch(() => {})
+      else navigate('manage', { key }).catch(() => {})
+      if (commands) commands.show(key)
+    } else {
+      commands?.dispose()
+      commands = null
+    }
+    render()
+    window.scrollTo(0, 0)
+  }
+
+  function update(vm, tabs, guide) {
+    if (section === 'work' && (!work.has(vm?.id) || !hasWork(vm))) section = 'overview'
+    ai.update(guide ? 'guide' : active, vm, section, pointed === vm?.id)
+    pointed = null
+    size.update()
+    desk.classList.toggle('plain', guide)
+    if (guide) {
+      head.node.hidden = true
+      guest.hide()
+      look({})
+      return
+    }
+    if (bar.firstChild !== phone) bar.replaceChildren(phone, badge, tabs)
+    if (state.commands && !catalog && !loading && !error) read()
+    if (!state.commands) {
+      catalog = null
+      if (command()) {
+        commands?.dispose()
+        commands = null
+        active = 'sandbox'
+      }
+    }
+    visible(search, state.commands)
+    attr(search, 'aria-current', (commands?.current ?? active) === 'search')
+    visible(add, state.vms)
+    enabled(add, !state.creating)
+    const itemsByVM = []
+    const sandboxes = state.vms ?? []
+    const displayed = expanded ? sandboxes : sandboxes.filter((s, i) => i < 12 || s.running || s.id === vm?.id)
+    visible(all, displayed.length < sandboxes.length)
+    text(all, t['sidebar.show_all'].replace('{count}', sandboxes.length.toLocaleString(words.lang)))
+    for (const sandbox of displayed) {
+      const id = sandbox.id
+      itemsByVM.push(sandbox)
+      const heads = chats(id)
+      const shown = heads.filter(h => h.recent || h.loaded).slice(0, 5)
+      for (const head of shown) itemsByVM.push({ id: 'chat:' + head.id, vm: id, head,
+        selected: active === 'sandbox' && id === vm?.id && (section === 'work' || ai.openVMs.has(id)) && ai.chosen(id) === head.id })
+      if (heads.length > shown.length) itemsByVM.push({ id: 'more:' + id, vm: id })
+    }
+    rows(vms, itemsByVM, item => item.id, id => id.startsWith('chat:') || id.startsWith('more:')
+      ? chatRow(ai.open, ai.list) : sandboxRow(id, choose))
+    for (const item of vms.children) {
+      if (item.classList.contains('side-chat')) continue
+      const selected = active === 'sandbox' && item.key === vm?.id
+      if (selected && item.getAttribute('aria-current') !== 'true') {
+        item.scrollIntoView({ block: 'nearest' })
+      }
+      attr(item, 'aria-current', selected)
+    }
+    text(creating, state.making ?? '')
+    const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] }]
+    for (const key of ['image', 'network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
+      const item = catalog?.groups.find(group => group.key === key)
+      if (item) items.push(item)
+    }
+    rows(aiGroup, Object.entries(pages).map(([key, name]) => ({ key, name: t[name] })), item => item.key, groupRow)
+    rows(groups, items, item => item.key, groupRow)
+    head.update(active === 'sandbox' ? vm : null, section)
+    if (active.startsWith('ai/') || active === 'sandbox' && section === 'work') {
+      guest.hide()
+      look({})
+      main.className = 'agent-page'
+      main.id = active === 'sandbox' ? 'sandbox' : 'ai'
+      if (active === 'sandbox') attr(main, 'role', 'tabpanel')
+      else main.removeAttribute('role')
+      return
+    }
+    if (command()) {
+      guest.hide()
+      main.className = 'commands'
+      main.id = 'commands'
+      main.removeAttribute('role')
+      if (!catalog) {
+        main.replaceChildren(element('p', '', error ?? words.LOADING))
+        if (error) main.append(button(words.TRY_AGAIN, read, 'button'))
+      } else if (!commands) {
+        commands = commandPage(catalog, changed, ai.open, visit)
+        main.replaceChildren(commands.detail)
+        commands.show(active)
+      } else {
+        if (main.firstChild !== commands.detail) main.replaceChildren(commands.detail)
+        commands.update()
+      }
+      return
+    }
+    if (active === 'sandbox' && (!vm || section === 'overview')) {
+      guest.hide()
+      look(vm ? { page: 'sandbox', vm: vm.id, tab: 'overview' } : {})
+      return
+    }
+    main.className = 'guest'
+    main.id = active
+    if (active === 'sandbox') attr(main, 'role', 'tabpanel')
+    else main.removeAttribute('role')
+    if (main.firstChild !== guest.node) main.replaceChildren(guest.node)
+    if (active === 'sandbox') guest.show(active, vm.id, section)
+    else guest.show(active)
+  }
+  return {
+    get active() { return active },
+    get section() { return section },
+    get commands() { return commands },
+    get overview() { return active === 'sandbox' && section === 'overview' },
+    ai, work, choose, manage, update, read, flip: size.flip,
+    close: () => size.close() || desk.classList.contains('chat-over') && ai.close(),
+    dispose() {
+      events.abort()
+      height.disconnect()
+      children.disconnect()
+      ai.dispose()
+      size.dispose()
+      side.remove()
+      head.node.remove()
+    },
+  }
+}

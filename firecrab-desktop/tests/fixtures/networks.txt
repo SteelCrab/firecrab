@@ -1,0 +1,2 @@
+# Written from api/objects.rs network_json, podbag 0.6.1.
+[{"Name":"front","Id":"front-id","IPAM":{"Config":[{"Subnet":"10.78.0.0/24"}]},"Containers":{},"Labels":{"io.podbag.compose.project":"shop"}},{"Name":"back","Id":"back-id","IPAM":{"Config":[{"Subnet":"10.79.0.0/24"}]},"Containers":{}},{"Name":"unused","Id":"net3","IPAM":{"Config":[]},"Containers":{}},{"Name":"bridge","Id":"net4","IPAM":{"Config":[]},"Containers":{}}]

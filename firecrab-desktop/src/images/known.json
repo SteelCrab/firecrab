@@ -1,0 +1,742 @@
+[
+  {
+    "key": "nginx",
+    "name": "NGINX",
+    "reference": "nginx:1.30",
+    "kind": "Web",
+    "logo": "nginx",
+    "search": "엔진엑스 엔진엑쓰 nginx reverse proxy エンジンエックス リバースプロキシ 反向代理 反向代理伺服器",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["1.30", "1.29", "1.28", "1.27", "alpine", "stable"]
+  },
+  {
+    "key": "postgres",
+    "name": "PostgreSQL",
+    "reference": "postgres:17",
+    "kind": "Database",
+    "logo": "postgres",
+    "search": "포스트그레스 포스트그레 포스트그레SQL 포스트그레에스큐엘 postgres pg psql sql relational ポストグレス ポスグレ 关系型 大象数据库 關聯式 大象資料庫",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["17", "18", "16", "15", "17-alpine"]
+  },
+  {
+    "key": "ubuntu",
+    "name": "Ubuntu",
+    "reference": "ubuntu:26.04",
+    "kind": "Linux",
+    "logo": "ubuntu",
+    "search": "우분투 canonical lts ウブントゥ ウブンツ 乌班图 烏班圖",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["26.04", "24.04", "22.04"]
+  },
+  {
+    "key": "redis",
+    "name": "Redis",
+    "reference": "redis:8",
+    "kind": "Database",
+    "logo": "redis",
+    "search": "레디스 캐시 메모리 cache key value レディス キャッシュ 内存缓存 記憶體快取",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["8", "7", "8-alpine", "7-alpine"]
+  },
+  {
+    "key": "mysql",
+    "name": "MySQL",
+    "reference": "mysql:8.4",
+    "kind": "Database",
+    "logo": "mysql",
+    "search": "마이에스큐엘 마이SQL 마이시퀄 sql relational マイエスキューエル マイシーケル 关系型 關聯式",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["8.4", "8.0", "9", "lts"]
+  },
+  {
+    "key": "node",
+    "name": "Node.js",
+    "reference": "node:22",
+    "kind": "Language",
+    "logo": "node",
+    "search": "노드 노드js 노드제이에스 nodejs javascript js npm ノード ノードジェイエス 脚本运行时 腳本執行環境",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le"],
+    "tags": ["22", "24", "26", "22-alpine", "lts"]
+  },
+  {
+    "key": "python",
+    "name": "Python",
+    "reference": "python:3.14",
+    "kind": "Language",
+    "logo": "python",
+    "search": "파이썬 파이선 python3 pip py パイソン 蟒蛇 脚本 腳本",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["3.14", "3.13", "3.12", "3.11", "3.14-slim"]
+  },
+  {
+    "key": "debian",
+    "name": "Debian",
+    "reference": "debian:13",
+    "kind": "Linux",
+    "logo": "debian",
+    "search": "데비안 stable apt デビアン 德比安 稳定版 穩定版",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["13", "12", "trixie", "bookworm", "13-slim"]
+  },
+  {
+    "key": "mongo",
+    "name": "MongoDB",
+    "reference": "mongo:8",
+    "kind": "Database",
+    "logo": "mongo",
+    "search": "몽고 몽고디비 몽고db 문서 mongo nosql document モンゴ モンゴディービー 文档数据库 文件資料庫",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["8", "8.0", "7", "6"]
+  },
+  {
+    "key": "alpine",
+    "name": "Alpine Linux",
+    "reference": "alpine:3.24",
+    "kind": "Linux",
+    "logo": "alpine",
+    "search": "알파인 alpine musl apk lightweight アルパイン 轻量级 輕量級",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["3.24", "3.23", "3.22", "3.21"]
+  },
+  {
+    "key": "mariadb",
+    "name": "MariaDB",
+    "reference": "mariadb:11.4",
+    "kind": "Database",
+    "logo": "mariadb",
+    "search": "마리아디비 마리아DB 마리아 sql relational マリアディービー マリア 关系型 關聯式",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["11.4", "11.8", "12", "lts"]
+  },
+  {
+    "key": "httpd",
+    "name": "Apache HTTP Server",
+    "reference": "httpd:2.4",
+    "kind": "Web",
+    "logo": "httpd",
+    "search": "아파치 아파치서버 apache2 httpd アパッチ 万维网服务器 網頁伺服器",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["2.4", "2.4-alpine"]
+  },
+  {
+    "key": "golang",
+    "name": "Go",
+    "reference": "golang:1.26",
+    "kind": "Language",
+    "logo": "golang",
+    "search": "고 고언어 고랭 고루틴 golang compiler ゴー ゴー言語 谷歌语言 谷歌語言",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["1.26", "1.27", "1.26-alpine"]
+  },
+  {
+    "key": "fedora",
+    "name": "Fedora",
+    "reference": "fedora:44",
+    "kind": "Linux",
+    "logo": "fedora",
+    "search": "페도라 redhat dnf フェドラ 费多拉 費多拉",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["44", "45", "43"]
+  },
+  {
+    "key": "wordpress",
+    "name": "WordPress",
+    "reference": "wordpress:7",
+    "kind": "App",
+    "logo": "wordpress",
+    "search": "워드프레스 블로그 blog cms ワードプレス ブログ 博客 网站 部落格 網站",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["7", "6", "7-apache", "php8.4-apache"]
+  },
+  {
+    "key": "eclipse-temurin",
+    "name": "Eclipse Temurin",
+    "reference": "eclipse-temurin:21-jdk",
+    "kind": "Language",
+    "logo": "eclipse-temurin",
+    "search": "자바 테무린 이클립스 java jvm jdk openjdk ジャバ テムリン 爪哇 开发工具包 開發工具包",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["21-jdk", "25-jdk", "17-jdk", "21-jre"]
+  },
+  {
+    "key": "busybox",
+    "name": "BusyBox",
+    "reference": "busybox:1.37",
+    "kind": "Tool",
+    "logo": "busybox",
+    "search": "비지박스 셸 shell sh unix ビジーボックス シェル 命令行工具 命令列工具",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["1.37", "1.36", "stable", "musl"]
+  },
+  {
+    "key": "caddy",
+    "name": "Caddy",
+    "reference": "caddy:2",
+    "kind": "Web",
+    "logo": "caddy",
+    "search": "캐디 카디 https tls automatic キャディ 自動証明書 自动证书 自動憑證",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["2", "2-alpine", "2.10"]
+  },
+  {
+    "key": "rust",
+    "name": "Rust",
+    "reference": "rust:1",
+    "kind": "Language",
+    "logo": "rust",
+    "search": "러스트 카고 cargo rustc ラスト カーゴ 系统编程 系統程式設計",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["1", "1.92", "1.91", "1-slim"]
+  },
+  {
+    "key": "php",
+    "name": "PHP",
+    "reference": "php:8.4",
+    "kind": "Language",
+    "logo": "php",
+    "search": "피에이치피 웹개발 composer laravel ピーエイチピー ウェブ開発 网站开发 網站開發",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["8.4", "8.5", "8.6", "8.4-apache", "8.4-fpm"]
+  },
+  {
+    "key": "grafana",
+    "name": "Grafana",
+    "reference": "grafana/grafana:13.4",
+    "kind": "Tool",
+    "logo": "grafana",
+    "search": "그라파나 그래프 대시보드 dashboard charts グラファナ ダッシュボード 仪表盘 儀表板",
+    "architectures": ["amd64", "arm", "arm64"],
+    "tags": ["13.4", "13.0", "12.3"]
+  },
+  {
+    "key": "prometheus",
+    "name": "Prometheus",
+    "reference": "prom/prometheus:v3",
+    "kind": "Tool",
+    "logo": "prometheus",
+    "search": "프로메테우스 지표 모니터링 monitoring metrics プロメテウス 監視 监控指标 監控指標",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["v3", "v3.17.0", "v3.13.7"]
+  },
+  {
+    "key": "rabbitmq",
+    "name": "RabbitMQ",
+    "reference": "rabbitmq:4-management",
+    "kind": "Database",
+    "logo": "rabbitmq",
+    "search": "래빗엠큐 래빗 메시지큐 queue amqp broker ラビットエムキュー メッセージ 消息队列 訊息佇列",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "s390x"],
+    "tags": ["4-management", "4", "4-alpine", "3-management"]
+  },
+  {
+    "key": "traefik",
+    "name": "Traefik",
+    "reference": "traefik:v3",
+    "kind": "Web",
+    "logo": "traefik",
+    "search": "트래픽 트래픽프록시 트래피크 ingress router トラフィック ルーター 容器路由 容器路由器",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["v3", "v3.6", "v3.5", "v2"]
+  },
+  {
+    "key": "rockylinux",
+    "name": "Rocky Linux",
+    "reference": "rockylinux/rockylinux:9",
+    "kind": "Linux",
+    "logo": "rockylinux",
+    "search": "로키 리눅스 로키리눅스 rocky centos rhel ロッキー 洛基 企业版 企業版",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["9", "10", "8"]
+  },
+  {
+    "key": "almalinux",
+    "name": "AlmaLinux",
+    "reference": "almalinux:9",
+    "kind": "Linux",
+    "logo": "almalinux",
+    "search": "알마 리눅스 알마리눅스 alma centos rhel アルマ 阿尔玛 阿爾瑪",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["9", "10", "8"]
+  },
+  {
+    "key": "opensuse",
+    "name": "openSUSE Leap",
+    "reference": "opensuse/leap:16.0",
+    "kind": "Linux",
+    "logo": "opensuse",
+    "search": "오픈수세 수세 suse zypper オープンスーゼ 变色龙 變色龍",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["16.0", "15.6", "15.5"]
+  },
+  {
+    "key": "amazonlinux",
+    "name": "Amazon Linux",
+    "reference": "amazonlinux:2023",
+    "kind": "Linux",
+    "logo": "amazonlinux",
+    "search": "아마존 리눅스 아마존리눅스 aws ec2 アマゾン 亚马逊 亞馬遜",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["2023", "2"]
+  },
+  {
+    "key": "oraclelinux",
+    "name": "Oracle Linux",
+    "reference": "oraclelinux:9",
+    "kind": "Linux",
+    "logo": "oraclelinux",
+    "search": "오라클 리눅스 오라클리눅스 oracle rhel オラクル 甲骨文",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["9", "10", "8"]
+  },
+  {
+    "key": "kalilinux",
+    "name": "Kali Linux",
+    "reference": "kalilinux/kali-rolling:latest",
+    "kind": "Linux",
+    "logo": "kalilinux",
+    "search": "칼리 리눅스 칼리리눅스 security カリ セキュリティ 安全测试 安全測試",
+    "architectures": ["386", "amd64", "arm", "arm64"],
+    "tags": ["latest"]
+  },
+  {
+    "key": "archlinux",
+    "name": "Arch Linux",
+    "reference": "archlinux:base",
+    "kind": "Linux",
+    "logo": "archlinux",
+    "search": "아치 리눅스 아치리눅스 pacman rolling アーチ ローリング 滚动发行 滾動發行",
+    "architectures": ["amd64"],
+    "tags": ["base", "base-devel", "latest"]
+  },
+  {
+    "key": "haproxy",
+    "name": "HAProxy",
+    "reference": "haproxy:3.2",
+    "kind": "Web",
+    "logo": "haproxy",
+    "search": "에이치에이프록시 부하분산 load balancer ロードバランサー 負荷分散 负载均衡 負載平衡",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["3.2", "3.1", "3.0", "3.2-alpine"]
+  },
+  {
+    "key": "varnish",
+    "name": "Varnish",
+    "reference": "varnish:7",
+    "kind": "Web",
+    "logo": "varnish",
+    "search": "바니시 바니쉬 캐시 cache accelerator バーニッシュ キャッシュ 网页缓存 網頁快取",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "s390x"],
+    "tags": ["7", "7.7", "6.0", "stable"]
+  },
+  {
+    "key": "valkey",
+    "name": "Valkey",
+    "reference": "valkey/valkey:8",
+    "kind": "Database",
+    "logo": "valkey",
+    "search": "발키 밸키 캐시 cache key value バルキー ヴァルキー 键值缓存 鍵值快取",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le"],
+    "tags": ["8", "9", "8-alpine"]
+  },
+  {
+    "key": "memcached",
+    "name": "Memcached",
+    "reference": "memcached:1.6",
+    "kind": "Database",
+    "logo": "memcached",
+    "search": "멤캐시드 멤캐시 캐시 cache memory メムキャッシュ メムキャッシュド 分布式缓存 分散式快取",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["1.6", "1.6-alpine"]
+  },
+  {
+    "key": "influxdb",
+    "name": "InfluxDB",
+    "reference": "influxdb:2",
+    "kind": "Database",
+    "logo": "influxdb",
+    "search": "인플럭스디비 인플럭스 시계열 timeseries metrics インフラックス 時系列 时序数据库 時序資料庫",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["2", "3-core", "2.7"]
+  },
+  {
+    "key": "elasticsearch",
+    "name": "Elasticsearch",
+    "reference": "elasticsearch:9.6.0",
+    "kind": "Database",
+    "logo": "elasticsearch",
+    "search": "엘라스틱서치 엘라스틱 검색 elastic search text logs エラスティックサーチ 全文検索 全文搜索 全文搜尋",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["9.6.0", "9.5.8", "8.19.26"]
+  },
+  {
+    "key": "opensearch",
+    "name": "OpenSearch",
+    "reference": "opensearchproject/opensearch:3",
+    "kind": "Database",
+    "logo": "opensearch",
+    "search": "오픈서치 검색 search logs analytics オープンサーチ ログ検索 日志搜索 日誌搜尋",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["3", "3.2.0", "2"]
+  },
+  {
+    "key": "clickhouse",
+    "name": "ClickHouse",
+    "reference": "clickhouse/clickhouse-server:26.8",
+    "kind": "Database",
+    "logo": "clickhouse",
+    "search": "클릭하우스 분석 olap analytics columnar クリックハウス 列指向 列式数据库 欄式資料庫",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["26.8", "26.12", "25.8"]
+  },
+  {
+    "key": "neo4j",
+    "name": "Neo4j",
+    "reference": "neo4j:5",
+    "kind": "Database",
+    "logo": "neo4j",
+    "search": "네오포제이 네오4j 그래프 graph relationships ネオフォージェイ グラフ 图数据库 圖形資料庫",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["5", "5.26", "5-community"]
+  },
+  {
+    "key": "cassandra",
+    "name": "Apache Cassandra",
+    "reference": "cassandra:5",
+    "kind": "Database",
+    "logo": "cassandra",
+    "search": "카산드라 분산 distributed nosql カサンドラ 分散 分布式数据库 分散式資料庫",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "s390x"],
+    "tags": ["5", "5.0", "4.1"]
+  },
+  {
+    "key": "couchdb",
+    "name": "Apache CouchDB",
+    "reference": "couchdb:3",
+    "kind": "Database",
+    "logo": "couchdb",
+    "search": "카우치디비 카우치db json document nosql カウチディービー ドキュメント 文档同步 文件同步",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["3", "3.4", "3.3"]
+  },
+  {
+    "key": "nats",
+    "name": "NATS",
+    "reference": "nats:2",
+    "kind": "Database",
+    "logo": "nats",
+    "search": "나츠 낫츠 메시지 messaging pubsub ナッツ メッセージング 消息传递 訊息傳遞",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "s390x"],
+    "tags": ["2", "2-alpine", "2.11"]
+  },
+  {
+    "key": "kafka",
+    "name": "Apache Kafka",
+    "reference": "apache/kafka:4.4.0",
+    "kind": "Database",
+    "logo": "kafka",
+    "search": "카프카 스트림 이벤트 streaming events カフカ ストリーム 事件流 事件串流",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["4.4.0", "4.3.2", "4.2.2"]
+  },
+  {
+    "key": "ruby",
+    "name": "Ruby",
+    "reference": "ruby:3.4",
+    "kind": "Language",
+    "logo": "ruby",
+    "search": "루비 레일즈 rails gem ルビー レールズ 红宝石 紅寶石",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["3.4", "4.0", "3.3", "3.4-alpine"]
+  },
+  {
+    "key": "deno",
+    "name": "Deno",
+    "reference": "denoland/deno:2.9.10",
+    "kind": "Language",
+    "logo": "deno",
+    "search": "디노 데노 typescript javascript js ts デノ ディーノ 脚本运行时 腳本執行環境",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["2.9.10", "2.9.9", "alpine"]
+  },
+  {
+    "key": "bun",
+    "name": "Bun",
+    "reference": "oven/bun:1",
+    "kind": "Language",
+    "logo": "bun",
+    "search": "번 자바스크립트 typescript javascript js ts バン パッケージ 包管理 套件管理",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["1", "1-alpine", "1-slim"]
+  },
+  {
+    "key": "dotnet",
+    "name": ".NET SDK",
+    "reference": "mcr.microsoft.com/dotnet/sdk:10.0",
+    "kind": "Language",
+    "logo": "dotnet",
+    "search": "닷넷 씨샵 닷넷코어 dotnet c# csharp microsoft ドットネット シーシャープ 微软开发 微軟開發",
+    "architectures": ["amd64", "arm", "arm64"],
+    "tags": ["10.0", "11.0", "8.0"]
+  },
+  {
+    "key": "elixir",
+    "name": "Elixir",
+    "reference": "elixir:1.19",
+    "kind": "Language",
+    "logo": "elixir",
+    "search": "엘릭서 엘릭시르 erlang phoenix beam エリクサー 並行処理 并发编程 並行程式設計",
+    "architectures": ["386", "amd64", "arm", "arm64"],
+    "tags": ["1.19", "1.18", "1.17"]
+  },
+  {
+    "key": "perl",
+    "name": "Perl",
+    "reference": "perl:5",
+    "kind": "Language",
+    "logo": "perl",
+    "search": "펄 텍스트 text scripts cpan パール テキスト 文本处理 文字處理",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["5", "5.42", "5.40"]
+  },
+  {
+    "key": "gcc",
+    "name": "GCC",
+    "reference": "gcc:15",
+    "kind": "Language",
+    "logo": "gcc",
+    "search": "컴파일러 지씨씨 씨언어 c c++ cpp compiler gnu コンパイラ ジーシーシー 编译器 編譯器",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "s390x"],
+    "tags": ["15", "14", "13"]
+  },
+  {
+    "key": "julia",
+    "name": "Julia",
+    "reference": "julia:1.12",
+    "kind": "Language",
+    "logo": "julia",
+    "search": "줄리아 수치계산 science math ジュリア 数値計算 科学计算 科學計算",
+    "architectures": ["386", "amd64", "arm64"],
+    "tags": ["1.12", "1.11", "1.10"]
+  },
+  {
+    "key": "r-base",
+    "name": "R",
+    "reference": "r-base:4.6.2",
+    "kind": "Language",
+    "logo": "r-base",
+    "search": "알 통계 통계분석 rstats statistics アール 統計 统计分析 統計分析",
+    "architectures": ["amd64", "arm64", "ppc64le", "s390x"],
+    "tags": ["4.6.2", "4.5.3", "4.4.3"]
+  },
+  {
+    "key": "registry",
+    "name": "Registry",
+    "reference": "registry:3",
+    "kind": "Tool",
+    "logo": "registry",
+    "search": "레지스트리 이미지저장소 distribution docker oci レジストリ コンテナ 镜像仓库 映像檔倉庫",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["3", "3.0", "2"]
+  },
+  {
+    "key": "hello-world",
+    "name": "Hello World",
+    "reference": "hello-world:linux",
+    "kind": "Tool",
+    "logo": "hello-world",
+    "search": "헬로월드 안녕하세요 테스트 hello-world test ハローワールド テスト 你好世界 测试容器 測試容器",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["linux", "latest"]
+  },
+  {
+    "key": "adminer",
+    "name": "Adminer",
+    "reference": "adminer:5",
+    "kind": "Tool",
+    "logo": "adminer",
+    "search": "어드미너 어드마이너 디비관리 sql database admin アドミナー データベース管理 数据库管理 資料庫管理",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["5", "4", "standalone"]
+  },
+  {
+    "key": "phpmyadmin",
+    "name": "phpMyAdmin",
+    "reference": "phpmyadmin:5",
+    "kind": "Tool",
+    "logo": "phpmyadmin",
+    "search": "피에이치피마이어드민 마이어드민 mysql admin ピーエイチピーマイアドミン データベース管理 数据库管理 資料庫管理",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["5", "5.2", "apache"]
+  },
+  {
+    "key": "pgadmin4",
+    "name": "pgAdmin 4",
+    "reference": "dpage/pgadmin4:9",
+    "kind": "Tool",
+    "logo": "pgadmin4",
+    "search": "피지어드민 피지어드민4 postgresql sql admin ピージーアドミン 管理ツール 数据库管理 資料庫管理",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["9", "9.20", "9.19"]
+  },
+  {
+    "key": "mailpit",
+    "name": "Mailpit",
+    "reference": "axllent/mailpit:v1.35",
+    "kind": "Tool",
+    "logo": "mailpit",
+    "search": "메일핏 메일피트 이메일 email smtp mail メールピット メールテスト 邮件测试 郵件測試",
+    "architectures": ["386", "amd64", "arm64"],
+    "tags": ["v1.35", "v1.34", "v1"]
+  },
+  {
+    "key": "jupyter",
+    "name": "Jupyter",
+    "reference": "quay.io/jupyter/base-notebook:python-3.13",
+    "kind": "Tool",
+    "logo": "jupyter",
+    "search": "주피터 노트북 파이썬 notebook python lab ジュピター ノートブック 交互式笔记本 互動式筆記本",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["python-3.13", "python-3.12", "python-3.11"]
+  },
+  {
+    "key": "sonarqube",
+    "name": "SonarQube",
+    "reference": "sonarqube:community",
+    "kind": "Tool",
+    "logo": "sonarqube",
+    "search": "소나큐브 코드품질 sonar code quality ソナーキューブ コード解析 代码分析 程式碼分析",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["community", "lts-community", "lts"]
+  },
+  {
+    "key": "jenkins",
+    "name": "Jenkins",
+    "reference": "jenkins/jenkins:lts-jdk21",
+    "kind": "Tool",
+    "logo": "jenkins",
+    "search": "젠킨스 자동빌드 build ci cd ジェンキンス 自動ビルド 自动构建 自動建置",
+    "architectures": ["amd64", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["lts-jdk21", "lts", "jdk21"]
+  },
+  {
+    "key": "gitlab-ce",
+    "name": "GitLab CE",
+    "reference": "gitlab/gitlab-ce:19.7.0-ce.0",
+    "kind": "Tool",
+    "logo": "gitlab-ce",
+    "search": "깃랩 깃랩커뮤니티 git hosting ci cd ギットラボ ソース管理 代码托管 程式碼託管",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["19.7.0-ce.0", "19.6.4-ce.0", "19.5.11-ce.0"]
+  },
+  {
+    "key": "gitea",
+    "name": "Gitea",
+    "reference": "gitea/gitea:28",
+    "kind": "Tool",
+    "logo": "gitea",
+    "search": "기티 깃티 기테아 깃티아 git hosting repo ギティア ギット リポジトリ 代码仓库 程式碼倉庫",
+    "architectures": ["amd64", "arm64", "riscv64"],
+    "tags": ["28", "1.27", "1.25"]
+  },
+  {
+    "key": "portainer",
+    "name": "Portainer CE",
+    "reference": "portainer/portainer-ce:lts",
+    "kind": "Tool",
+    "logo": "portainer",
+    "search": "포테이너 포테이너CE docker containers ポーテイナー コンテナ管理 容器管理",
+    "architectures": ["amd64", "arm", "arm64", "ppc64le"],
+    "tags": ["lts", "2.33.3", "2.27.9"]
+  },
+  {
+    "key": "ghost",
+    "name": "Ghost",
+    "reference": "ghost:6",
+    "kind": "App",
+    "logo": "ghost",
+    "search": "고스트 블로그 뉴스레터 blog newsletter ゴースト ブログ 博客 新闻简报 部落格 電子報",
+    "architectures": ["amd64", "arm", "arm64"],
+    "tags": ["6", "5", "6-alpine"]
+  },
+  {
+    "key": "nextcloud",
+    "name": "Nextcloud",
+    "reference": "nextcloud:34",
+    "kind": "App",
+    "logo": "nextcloud",
+    "search": "넥스트클라우드 파일공유 cloud files sync ネクストクラウド ファイル共有 网盘 文件共享 雲端硬碟 檔案分享",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["34", "35", "33", "34-apache"]
+  },
+  {
+    "key": "n8n",
+    "name": "n8n",
+    "reference": "n8nio/n8n:2",
+    "kind": "App",
+    "logo": "n8n",
+    "search": "엔에잇엔 엔팔엔 자동화 workflow automation エヌエイトエヌ ワークフロー 工作流自动化 工作流程自動化",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["2", "3.7.6", "stable"]
+  },
+  {
+    "key": "uptime-kuma",
+    "name": "Uptime Kuma",
+    "reference": "louislam/uptime-kuma:2",
+    "kind": "App",
+    "logo": "uptime-kuma",
+    "search": "업타임쿠마 업타임 쿠마 상태 monitoring status アップタイムクマ 稼働監視 可用性监控 可用性監控",
+    "architectures": ["amd64", "arm", "arm64"],
+    "tags": ["2", "1", "2-slim"]
+  },
+  {
+    "key": "vaultwarden",
+    "name": "Vaultwarden",
+    "reference": "vaultwarden/server:1.38.0",
+    "kind": "App",
+    "logo": "vaultwarden",
+    "search": "볼트워든 비밀번호 password manager bitwarden ボルトウォーデン パスワード 密码管理 密碼管理",
+    "architectures": ["amd64", "arm", "arm64"],
+    "tags": ["1.38.0", "1.38.0-alpine", "alpine"]
+  },
+  {
+    "key": "jellyfin",
+    "name": "Jellyfin",
+    "reference": "jellyfin/jellyfin:12",
+    "kind": "App",
+    "logo": "jellyfin",
+    "search": "젤리핀 영화 음악 media movies music ジェリーフィン 動画 媒体服务器 媒體伺服器",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["12", "12.4", "10.11"]
+  },
+  {
+    "key": "home-assistant",
+    "name": "Home Assistant",
+    "reference": "homeassistant/home-assistant:2026.12",
+    "kind": "App",
+    "logo": "home-assistant",
+    "search": "홈어시스턴트 홈 자동화 smart home automation iot ホームアシスタント スマートホーム 智能家居 智慧家庭",
+    "architectures": ["amd64", "arm64"],
+    "tags": ["2026.12", "2026.11", "stable"]
+  },
+  {
+    "key": "mediawiki",
+    "name": "MediaWiki",
+    "reference": "mediawiki:1.43",
+    "kind": "App",
+    "logo": "mediawiki",
+    "search": "미디어위키 위키 백과사전 wiki encyclopedia メディアウィキ ウィキ 维基百科 維基百科",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le"],
+    "tags": ["1.43", "1.47", "lts"]
+  },
+  {
+    "key": "matomo",
+    "name": "Matomo",
+    "reference": "matomo:5",
+    "kind": "App",
+    "logo": "matomo",
+    "search": "마토모 방문자분석 analytics traffic piwik マトモ アクセス解析 网站分析 網站分析",
+    "architectures": ["386", "amd64", "arm", "arm64", "ppc64le", "riscv64", "s390x"],
+    "tags": ["5", "5-apache", "5-fpm"]
+  }
+]

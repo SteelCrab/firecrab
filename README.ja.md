@@ -28,6 +28,8 @@
 
 ## 概要
 
+[Firecrab Desktop](public-docs/getting-started/desktop.md) で、ウィンドウ、ターミナル、ブラウザーからローカルの Linux サンドボックスを管理できます。
+
 <details>
 <summary>目的</summary>
 

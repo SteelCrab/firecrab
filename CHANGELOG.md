@@ -82,6 +82,12 @@ Entries land here as work merges, and move under the next version heading when t
   its own reasoning effort, starts a new conversation after a VM restart, and
   shows no board preview. It needs an xAI subscription that includes Grok Build.
   See [#576](https://github.com/SteelCrab/firecrab/issues/576).
+- [Firecrab Desktop](public-docs/getting-started/desktop.md) manages local
+  Linux sandboxes from a window, a terminal or a browser. Open terminals,
+  run Linux apps and containers, manage images and work with AI agents
+  in a sandbox. A disk image is available for Apple silicon. Preview packages
+  include Debian and RPM packages for both Linux architectures and an
+  installer for Windows x64.
 
 ### Changed
 

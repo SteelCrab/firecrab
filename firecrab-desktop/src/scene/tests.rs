@@ -1,0 +1,378 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+#[test]
+fn sleeping_and_covering_the_window_do_not_skip_steps() {
+    let mut player = Player::new(Scene::new("network").unwrap());
+    let start = Instant::now();
+    assert!(player.frame(start, true, false, false));
+    let mut now = start + Duration::from_millis(100);
+    assert!(player.frame(now, true, false, false));
+    let t = player.time;
+    now += Duration::from_secs(3600);
+    assert!(player.frame(now, true, false, false));
+    assert_eq!(player.time, t);
+    assert!(!player.frame(now, false, false, false));
+    assert!(player.frame(now + Duration::from_millis(120), true, false, false));
+    assert_eq!(player.time, t);
+    player.time = player.scene.length;
+    assert!(!player.frame(now, true, false, false));
+}
+
+#[test]
+fn reduced_motion_shows_only_the_still_chosen_by_the_reader() {
+    let mut player = Player::new(Scene::new("network").unwrap());
+    let now = Instant::now();
+    assert!(!player.frame(now, true, true, false));
+    assert_eq!(player.time, player.scene.still(0));
+    player.seek(2);
+    assert!(!player.frame(now + Duration::from_millis(150), true, true, false));
+    assert_eq!(player.time, player.scene.still(2));
+    assert_eq!(player.progress(2), 1.);
+    assert_eq!(player.progress(3), 0.);
+}
+
+#[test]
+fn unusual_times_show_the_first_or_the_last_picture() {
+    for key in KEYS {
+        let scene = Scene::new(key).unwrap();
+        for (time, expected) in [
+            (-1., 0.),
+            (f64::NEG_INFINITY, 0.),
+            (f64::NAN, 0.),
+            (f64::INFINITY, scene.length),
+            (scene.length + 100., scene.length),
+        ] {
+            assert_eq!(
+                serde_json::to_value(scene.at(time)).unwrap(),
+                serde_json::to_value(scene.at(expected)).unwrap(),
+                "{key}"
+            )
+        }
+    }
+}
+
+#[test]
+fn every_step_has_a_picture_and_wires_only_turn_at_right_angles() {
+    for key in KEYS {
+        let scene = Scene::new(key).unwrap();
+        for step in 0..scene.steps.len() {
+            let t = scene.still(step);
+            assert_eq!(scene.step(t), step);
+            let shapes = scene.at(t);
+            assert!(shapes.iter().any(|s| s.main));
+            for s in shapes {
+                assert!(s.x.is_finite() && s.y.is_finite() && (0.0..=1.).contains(&s.opacity));
+                match s.kind {
+                    Kind::Line { points, .. } => assert!(
+                        points
+                            .windows(2)
+                            .all(|p| p[0][0] == p[1][0] || p[0][1] == p[1][1])
+                    ),
+                    Kind::Text { room, .. } => assert!(room > 0.),
+                    Kind::Group { .. } => panic!("group in flat picture"),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_label_keeps_whole_letters_and_stays_in_its_box() {
+    let measure = |s: &str, size| s.graphemes(true).count() as f64 * size;
+    let (value, size) = fit("a\u{301}bc def", 11., 32., measure);
+    assert_eq!(size, 9.5);
+    assert_eq!(value, "a\u{301}b…");
+    assert!(measure(&value, size) <= 32.);
+    assert_eq!(fit("short", 16., 70., measure), ("short".to_owned(), 14.));
+}
+
+#[test]
+fn one_account_never_offers_to_switch_to_another() {
+    for (key, count) in [("ai/acct", 2), ("use/acct", 3)] {
+        assert!(Scene::with_accounts(key, Accounts::None, false).is_none());
+        let one = Scene::with_accounts(key, Accounts::One, false).unwrap();
+        assert_eq!(one.steps.len(), count);
+        for i in 0..=100 {
+            let t = one.length * f64::from(i) / 100.;
+            let visible = one.at(t);
+            let labels = visible
+                .iter()
+                .filter_map(|s| match s.kind {
+                    Kind::Text { value, .. }
+                        if value == "scene.acct.personal" || value == "scene.acct.work" =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            assert!(labels.len() <= 1);
+        }
+        let several = Scene::with_accounts(key, Accounts::Several, false).unwrap();
+        assert_eq!(several.steps.len(), 4);
+        assert_eq!(
+            several.json().unwrap(),
+            Scene::new(key).unwrap().json().unwrap()
+        );
+    }
+}
+
+#[test]
+fn rounded_font_metrics_get_the_full_allowed_shrink_before_an_ellipsis() {
+    let (text, size) = fit("This computer", 12.5, 81., |s, px| {
+        s.len() as f64 * (px * 0.5 + 0.5)
+    });
+    assert_eq!(text, "This computer");
+    assert_eq!(size, 12.5 * 0.85);
+}
+
+#[test]
+fn the_control_range_without_folder_support_has_no_link_even_in_the_still() {
+    let scene = Scene::with_accounts("ai/ctl", Accounts::None, false).unwrap();
+    assert_eq!(scene.steps[4].1, "scene.ctl.step5_plain");
+    for t in [11.8, 12.1, 12.6, scene.still(4)] {
+        let shapes = scene.at(t);
+        assert!(!shapes.iter().any(|s| matches!(
+            s.kind,
+            Kind::Text {
+                value: "scene.ctl.folder" | "~/work/shop",
+                ..
+            } | Kind::Sign { name: "folder", .. }
+        )));
+        assert!(!shapes.iter().any(|s| matches!(&s.kind,
+            Kind::Line {points, ..} if points.as_slice() == [[518., 200.], [518., 226.]]
+        )));
+        assert!(!shapes.iter().any(|s| matches!(s.kind, Kind::Dot { .. })
+            && s.x == 518.
+            && (200.0..=226.0).contains(&s.y)));
+    }
+}
+
+#[test]
+fn a_flat_frame_has_no_group_layers() {
+    let scene = Scene::new("ai/ctl").unwrap();
+    let frame = serde_json::to_value(scene.at(7.26)).unwrap();
+    for shape in frame.as_array().unwrap() {
+        assert!(shape.get("layers").is_none());
+    }
+}
+
+#[test]
+fn slow_frames_reach_the_end_but_sleep_does_not_advance_the_film() {
+    let mut player = Player::new(Scene::new("network").unwrap());
+    player.scene.length = 14.;
+    let mut now = Instant::now();
+    player.frame(now, true, false, false);
+    now += Duration::from_secs(5);
+    player.frame(now, true, false, false);
+    assert_eq!(player.time, 0.);
+    for _ in 0..100 {
+        now += Duration::from_millis(300);
+        player.frame(now, true, false, false);
+    }
+    assert!(player.finished());
+    player.seek(0);
+    player.frame(now, true, false, false);
+    player.frame(now + Duration::from_secs(1), true, false, false);
+    assert_eq!(player.time, 0.25);
+}
+
+#[test]
+fn the_permission_choice_applies_to_dev_and_leaves_build_unchanged() {
+    let scene = Scene::new("use/ctl").unwrap();
+    let dialog = scene.at(6.5);
+    for key in ["scene.ctl.once", "scene.ctl.always", "scene.ctl.deny"] {
+        assert!(
+            dialog
+                .iter()
+                .any(|s| matches!(s.kind, Kind::Text { value, .. } if value == key)),
+            "{key}"
+        );
+    }
+    for (t, sandbox, choice) in [
+        (5., "dev", "scene.ctl.ask"),
+        (scene.still(2), "dev", "scene.ctl.allow"),
+        (8.2, "dev", "scene.ctl.allow"),
+        (scene.still(3), "build", "scene.ctl.ask"),
+    ] {
+        let frame = scene.at(t);
+        assert!(
+            frame
+                .iter()
+                .any(|s| matches!(s.kind, Kind::Text { value, .. } if value == sandbox))
+        );
+        let row = frame
+            .iter()
+            .find(|s| {
+                matches!(
+                    s.kind,
+                    Kind::Text {
+                        value: "scene.ctl.container",
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(
+            frame.iter().any(|s| {
+                (s.y - row.y).abs() < 1.
+                    && matches!(s.kind, Kind::Text { value, colour: "ink", .. } if value == choice)
+            }),
+            "{sandbox} at {t}"
+        );
+    }
+}
+
+#[test]
+fn the_sidebar_shows_only_available_pages_without_a_gap() {
+    for key in ["use/all", "use/ctl", "use/acct", "use/work"] {
+        let scene = Scene::new(key).unwrap();
+        assert!(!scene.labels().contains(&"scene.auto.title"), "{key}");
+        if matches!(key, "use/ctl" | "use/acct") {
+            let rows = scene
+                .at(0.)
+                .into_iter()
+                .filter_map(|s| match s.kind {
+                    Kind::Text { value, style, .. } if s.x == 52. => Some((value, s.y, style)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                rows,
+                [
+                    ("scene.all.overview", 74.5, "n"),
+                    (
+                        "scene.ctl.title",
+                        104.5,
+                        if key == "use/ctl" { "b" } else { "n" }
+                    ),
+                    (
+                        "scene.acct.title",
+                        134.5,
+                        if key == "use/acct" { "b" } else { "n" }
+                    ),
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn work_guides_wait_for_the_screen_view_even_with_accounts() {
+    for accounts in [Accounts::None, Accounts::One, Accounts::Several] {
+        for key in ["ai/work", "use/work"] {
+            assert!(
+                Scene::with_accounts(key, accounts, false).is_none(),
+                "{key}"
+            );
+            assert!(Scene::with_accounts(key, accounts, true).is_some(), "{key}");
+        }
+        for key in ["ai/auto", "use/auto"] {
+            assert!(Scene::with_accounts(key, accounts, true).is_none(), "{key}");
+        }
+    }
+}
+
+#[test]
+fn the_update_guide_identifies_versions_without_inventing_numbers() {
+    let scene = Scene::new("update").unwrap();
+    let has = |at, label| {
+        scene
+            .at(at)
+            .iter()
+            .any(|part| matches!(part.kind, Kind::Text {value,..} if value == label))
+    };
+    assert!(has(1., "scene.update.current"));
+    assert!(has(1., "scene.update.new"));
+    assert!(has(8., "scene.update.new"));
+}
+#[test]
+fn the_account_guide_shows_the_program_and_its_weekly_usage() {
+    let scene = Scene::with_accounts("ai/acct", Accounts::One, false).unwrap();
+    let labels = scene
+        .at(5.)
+        .iter()
+        .filter_map(|part| match part.kind {
+            Kind::Text { value, .. } => Some(value),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"Codex"));
+    assert!(labels.contains(&"ai.gauge.week"));
+    assert!(!labels.contains(&"scene.acct.personal"));
+}
+
+#[test]
+fn image_layers_leave_the_registry_label_uncovered() {
+    let film = Scene::new("container").unwrap();
+    let mut seen = 0;
+    for i in 250..450 {
+        for shape in film.at(f64::from(i) / 100.) {
+            if let Kind::Rect {
+                fill: "wire", w, ..
+            } = shape.kind
+                && w == 44.
+                && shape.opacity > 0.
+            {
+                seen += 1;
+                assert!(shape.x >= 136.);
+            }
+        }
+    }
+    assert!(seen > 0);
+}
+
+#[test]
+fn translated_labels_fit_the_narrowest_stage() {
+    for (key, time, label, needed) in [
+        ("ai/auto", 2., "scene.auto.check", 118.),
+        ("ai/auto", 9., "scene.ctl.once", 61.),
+        ("use/auto", 1., "scene.auto.fresh", 108.),
+        ("ai/ctl", 2., "scene.ctl.shutdown", 116.),
+        ("ai/ctl", 6., "scene.ctl.once", 61.),
+        ("ai/all", 10., "scene.ctl.once", 61.),
+        ("use/all", 10., "scene.ctl.once", 61.),
+        ("use/all", 10., "scene.all.changed", 156.),
+        ("ai/acct", 5., "scene.acct.one", 59.),
+        ("ai/acct", 5., "scene.acct.fix", 66.),
+        ("use/acct", 1., "scene.acct.add", 82.),
+        ("ai/work", 9., "scene.work.take", 91.),
+        ("use/work", 1., "scene.work.take", 91.),
+        ("use/all", 8., "scene.work.signin", 61.),
+        ("use/work", 1., "scene.work.signin", 61.),
+        ("network", 9., "scene.network.local", 111.),
+        ("host", 1., "scene.network.local", 111.),
+        ("schedule", 2., "scene.schedule.days", 115.),
+        ("schedule", 2., "scene.schedule.start", 92.),
+        ("schedule", 2., "scene.schedule.stop", 92.),
+    ] {
+        let frame = Scene::new(key).unwrap().at(time);
+        assert!(
+            frame.iter().any(|shape| {
+                shape.opacity > 0.9
+                    && matches!(shape.kind, Kind::Text { value, room, .. }
+                        if value == label && room >= needed)
+            }),
+            "{key} needs {needed} points for {label}"
+        );
+    }
+}
+#[test]
+fn the_moving_clock_leaves_the_hour_and_status_labels_clear() {
+    let scene = Scene::new("schedule").unwrap();
+    for (time, baseline) in [(3.8, 152.), (3.4, 214.)] {
+        for shape in scene.at(time) {
+            if let Kind::Line { points, .. } = shape.kind {
+                for pair in points.windows(2) {
+                    let [x, y] = pair[0];
+                    let [end, bottom] = pair[1];
+                    if x == end {
+                        assert!(y.min(bottom) >= baseline || y.max(bottom) <= baseline);
+                    }
+                }
+            }
+        }
+    }
+}

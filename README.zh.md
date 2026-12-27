@@ -28,6 +28,8 @@
 
 ## 概述
 
+使用 [Firecrab Desktop](public-docs/getting-started/desktop.md) 在窗口、终端或浏览器中管理本机的 Linux 沙盒。
+
 <details>
 <summary>目标</summary>
 

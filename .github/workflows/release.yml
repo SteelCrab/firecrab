@@ -540,6 +540,13 @@ jobs:
           src/scripts/smoke-release-exec.sh -- \
             docker run --rm -v "$PWD/unpacked:/b:ro" alpine:3.21 /b/firecrab-api
 
+  desktop:
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+
   create-release:
     name: Publish GitHub Release
     needs:
@@ -549,6 +556,7 @@ jobs:
       - smoke-host-x86_64-gnu
       - smoke-host-aarch64
       - smoke-host-alpine
+      - desktop
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -575,6 +583,8 @@ jobs:
           cp licenses/GPL-2.0-only.txt dist/GPL-2.0-only.txt
           cp install-cli.sh install-cli.ps1 dist/
           ./scripts/bake-install-sh.sh "${GITHUB_REF_NAME}" dist/install.sh
+          cp artifacts/desktop-package-*/* dist/
+          python3 firecrab-desktop/packaging/check-assets.py dist
           (cd dist && sha256sum ./* > SHA256SUMS)
           ls -l dist
           cat dist/SHA256SUMS

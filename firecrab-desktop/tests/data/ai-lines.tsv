@@ -1,0 +1,58 @@
+# Each action has the same words in every state. Only the mark changes.
+# Step	Waiting	Running	Done	Failed	Refused	Unknown
+# Tone	Warn	Now	Good	Bad	Warn	Quiet
+# Ask	Open	Allowed	Refused	Answered	Withdrawn	Unanswered
+# EN	-	Allowed	Denied	Answered	Question withdrawn	Not answered
+# KO	-	허용함	거절함	답함	질문이 취소됨	답하지 않음
+What	English label	English question	English risk	Korean label	Korean question	Korean risk
+command	Run a command	Run this command in dev?	-	명령 실행	dev에서 이 명령을 실행할까요?	-
+port	Run a command	Run this command in dev?	This computer can connect to the port.	명령 실행	dev에서 이 명령을 실행할까요?	이 컴퓨터에서 이 포트로 들어올 수 있습니다.
+file.add	Create main.rs	Create the file main.rs?	-	main.rs 만들기	main.rs 파일을 만들까요?	-
+file.change	Edit main.rs	Edit the file main.rs?	-	main.rs 고치기	main.rs 파일을 고칠까요?	-
+file.remove	Delete main.rs	Delete the file main.rs?	-	main.rs 삭제	main.rs 파일을 삭제할까요?	-
+files	Edit 2 files	Edit 2 files?	-	파일 2개 고치기	파일 2개를 고칠까요?	-
+container.start	Start the api container	Start the api container?	-	api 컨테이너 켜기	api 컨테이너를 켤까요?	-
+container.stop	Stop the api container	Stop the api container?	-	api 컨테이너 끄기	api 컨테이너를 끌까요?	-
+container.restart	Restart the api container	Restart the api container?	-	api 컨테이너 다시 시작	api 컨테이너를 다시 시작할까요?	-
+container.create	Create the api container	Create the api container?	-	api 컨테이너 만들기	api 컨테이너를 만들까요?	-
+container.run	Create the api container	Create the api container?	-	api 컨테이너 만들기	api 컨테이너를 만들까요?	-
+container.remove	Delete the api container	Delete the api container in dev?	-	api 컨테이너 삭제	dev에서 api 컨테이너를 삭제할까요?	-
+container.rm	Delete the api container	Delete the api container in dev?	-	api 컨테이너 삭제	dev에서 api 컨테이너를 삭제할까요?	-
+container.exec	Run a command in api	Run this command in api?	-	api 안에서 명령 실행	api 안에서 이 명령을 실행할까요?	-
+image.pull	Download the api image	Download the api image?	-	api 이미지 내려받기	api 이미지를 내려받을까요?	-
+image.build	Build the api image	Build the api image?	-	api 이미지 만들기	api 이미지를 만들까요?	-
+image.remove	Delete the api image	Delete the api image?	-	api 이미지 삭제	api 이미지를 삭제할까요?	-
+image.rm	Delete the api image	Delete the api image?	-	api 이미지 삭제	api 이미지를 삭제할까요?	-
+image.rmi	Delete the api image	Delete the api image?	-	api 이미지 삭제	api 이미지를 삭제할까요?	-
+volume.create	Create the api volume	Create the api volume?	-	api 볼륨 만들기	api 볼륨을 만들까요?	-
+volume.remove	Delete the api volume	Delete the api volume?	The data in it is deleted too.	api 볼륨 삭제	api 볼륨을 삭제할까요?	안에 있는 데이터도 삭제됩니다.
+volume.rm	Delete the api volume	Delete the api volume?	The data in it is deleted too.	api 볼륨 삭제	api 볼륨을 삭제할까요?	안에 있는 데이터도 삭제됩니다.
+network.create	Create the api network	Create the api network?	-	api 네트워크 만들기	api 네트워크를 만들까요?	-
+network.remove	Delete the api network	Delete the api network?	-	api 네트워크 삭제	api 네트워크를 삭제할까요?	-
+network.rm	Delete the api network	Delete the api network?	-	api 네트워크 삭제	api 네트워크를 삭제할까요?	-
+container.prune	Delete unused containers	Delete unused containers?	-	쓰지 않는 컨테이너 삭제	쓰지 않는 컨테이너를 삭제할까요?	-
+image.prune	Delete unused images	Delete unused images?	-	쓰지 않는 이미지 삭제	쓰지 않는 이미지를 삭제할까요?	-
+volume.prune	Delete unused volumes	Delete unused volumes?	The data in it is deleted too.	쓰지 않는 볼륨 삭제	쓰지 않는 볼륨을 삭제할까요?	안에 있는 데이터도 삭제됩니다.
+network.prune	Delete unused networks	Delete unused networks?	-	쓰지 않는 네트워크 삭제	쓰지 않는 네트워크를 삭제할까요?	-
+container.other	Run a container command	Run this container command in dev?	-	컨테이너 명령 실행	dev에서 이 컨테이너 명령을 실행할까요?	-
+image.other	Run a container command	Run this container command in dev?	-	컨테이너 명령 실행	dev에서 이 컨테이너 명령을 실행할까요?	-
+volume.other	Run a container command	Run this container command in dev?	-	컨테이너 명령 실행	dev에서 이 컨테이너 명령을 실행할까요?	-
+network.other	Run a container command	Run this container command in dev?	-	컨테이너 명령 실행	dev에서 이 컨테이너 명령을 실행할까요?	-
+app	Open api	Open the api app?	-	api 열기	api 앱을 열까요?	-
+search	Search the web	Search the web?	-	웹에서 찾기	웹에서 찾을까요?	-
+fetch	Open docs.example	Open docs.example?	-	docs.example 열기	docs.example 주소를 열까요?	-
+tool	Use api on team	Use the api tool on team?	-	team의 api 쓰기	team의 api 도구를 쓸까요?	-
+screen.see	View the screen	View the screen of dev?	-	화면 보기	dev의 화면을 볼까요?	-
+screen.click	Click the screen	Click the screen of dev?	-	화면 누르기	dev의 화면을 누를까요?	-
+screen.type	Type on the screen	Type on the screen of dev?	-	화면에 쓰기	dev의 화면에 쓸까요?	-
+screen.scroll	Scroll the screen	Scroll the screen of dev?	-	화면 넘기기	dev의 화면을 넘길까요?	-
+screen.drag	Drag on the screen	Drag on the screen of dev?	-	화면에서 끌기	dev의 화면에서 끌까요?	-
+screen.key	Press keys	Press these keys on the screen of dev?	-	키 누르기	dev의 화면에서 이 키를 누를까요?	-
+screen.open	Open on the screen	Open this on the screen of dev?	-	화면에서 열기	dev의 화면에서 이것을 열까요?	-
+screen.windows	List the windows	List the windows of dev?	-	창 목록 보기	dev의 창 목록을 볼까요?	-
+screen.windows_show	Bring a window to the front	Bring this window of dev to the front?	-	창 앞으로 가져오기	dev의 창을 앞으로 가져올까요?	-
+screen.windows_close	Close a window	Close this window of dev?	-	창 닫기	dev의 창을 닫을까요?	-
+screen.wait	Wait for the screen	Wait for the screen of dev?	-	화면 기다리기	dev의 화면을 기다릴까요?	-
+power	Turn off the sandbox	Turn off the dev sandbox?	Everything that runs in it stops.	샌드박스 끄기	dev 샌드박스를 끌까요?	안에서 실행 중인 것이 모두 멈춥니다.
+question	Question	Which one?	-	질문	Which one?	-
+plan	Plan	Apply the plan?	-	계획	Apply the plan?	-

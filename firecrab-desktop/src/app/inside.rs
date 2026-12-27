@@ -1,0 +1,825 @@
+//! One set of rows for the sandbox sections and the two management pages.
+
+use super::*;
+#[cfg(test)]
+mod tests;
+use crate::guest::{Lack, apps, podbag};
+use crate::nav::{Shelf, Tab};
+use crate::session::inside::{Key, News, Plan, Secret, View, What};
+use podbag_ui::widgets::logs::LogView;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(super) struct State {
+    pub scroll: ScrollState,
+    pub log: LogView,
+    log_id: Option<Id>,
+    log_count: u64,
+    log_error: bool,
+    off: Option<bool>,
+    pub deleting: HashMap<Key, Vec<String>>,
+    pub detail: usize,
+    pub selected: Option<(String, String)>,
+    pub fields: HashMap<Id, TextInput>,
+    pub icons: HashMap<String, Option<Image>>,
+    pub results: HashMap<String, Vec<apps::Found>>,
+    pub picker: HashMap<String, images::Picker>,
+    pub last: Option<String>,
+    pub secrets: Vec<(String, String, Secret)>,
+    pub checks: Vec<Key>,
+    kernel: Vec<Key>,
+    positions: HashMap<String, f32>,
+    plans: VecDeque<(Key, Plan)>,
+    loading: HashMap<String, Instant>,
+    pub containers: Option<scene::Card>,
+    pub apps: Option<scene::Card>,
+    here: Option<(What, Option<String>)>,
+}
+
+pub(super) fn input(id: Id, hint: &str) -> TextInput {
+    TextInput::new(
+        id,
+        hint,
+        TextStyle::new(13.).line_height(19.),
+        look::window(false).ink,
+    )
+}
+
+pub(super) fn size(w: Words, n: u64) -> String {
+    let (key, value) = if n >= 1_000_000_000 {
+        (
+            "unit.gb",
+            format!("{:.1}", n as f64 / 1e9).replace('.', w.t("number.decimal")),
+        )
+    } else {
+        ("unit.mb", n.div_ceil(1_000_000).to_string())
+    };
+    w.amount(key, &value)
+}
+
+pub(super) use crate::session::inside::progress;
+
+pub(super) fn pair(ui: &mut Ui, mut at: Rect, name: &str, detail: &str) {
+    let t = ui.theme;
+    let style = ui.style().weight(600);
+    let shown = cut(ui, name, at.w, style);
+    if detail.is_empty() {
+        ui.label(at, &shown, style, t.ink);
+    } else {
+        at = at.center_v(36.);
+        ui.label(at.cut_top(19.), &shown, style, t.ink);
+        ui.label(at, detail, ui.style().with_size(12.), t.muted);
+    }
+}
+
+impl Desktop {
+    pub(super) fn inside_news(&mut self, ui: &mut Ui) {
+        self.guest.kernel.retain(|key| {
+            self.session
+                .inside
+                .error(&key.vm, &key.name)
+                .is_some_and(|(current, _)| current == key)
+        });
+        for news in self.session.inside.news() {
+            match news {
+                News::Plan { key, plan } => {
+                    self.guest.deleting.remove(&key);
+                    self.guest.plans.push_back((key, plan));
+                }
+                News::Secret {
+                    vm,
+                    container,
+                    value,
+                    ..
+                } => self.guest.remember(vm, container, value),
+                News::Address {
+                    address, browser, ..
+                } => {
+                    if browser {
+                        if let menu::Opener::Background(open) = &self.open {
+                            let _ = open.send(menu::Open::Page(address, self.words));
+                        }
+                    } else {
+                        ui.p.clipboard().write(address);
+                    }
+                }
+                News::Shell {
+                    command, container, ..
+                } => {
+                    if let menu::Opener::Background(open) = &self.open {
+                        let _ = open.send(menu::Open::Shell(command, container, self.words));
+                    }
+                }
+                News::Found { key, rows } => {
+                    self.messages.clear_guest(&key.vm);
+                    self.guest.results.insert(key.vm, rows);
+                }
+                News::Failed { key, text, lack } => {
+                    if self.chats.repair.as_ref() == Some(&key) {
+                        self.chats.repair = None;
+                    }
+                    self.guest.deleting.remove(&key);
+                    self.guest.checks.retain(|k| k != &key);
+                    if matches!(lack, Some(Lack::Kernel(_))) {
+                        self.guest.kernel.push(key);
+                    } else {
+                        self.messages.guest_error(key.vm, text);
+                    }
+                }
+                News::Done { key, notice, .. } => {
+                    self.messages.clear_guest(&key.vm);
+                    if self.chats.repair.as_ref() == Some(&key) {
+                        self.chats.repair = None;
+                        if let Some(desk) = self.session.ai.as_mut()
+                            && !desk.screens.check(&key.vm)
+                        {
+                            let key = desk.screens.problem(&key.vm).unwrap_or("screen.check_busy");
+                            self.messages.push(self.words.t(key).into(), true);
+                        }
+                    }
+                    if let Some(names) = self.guest.deleting.remove(&key) {
+                        self.guest
+                            .secrets
+                            .retain(|(owner, name, _)| *owner != key.vm || !names.contains(name));
+                    }
+                    if let Some(i) = self.guest.checks.iter().position(|k| k == &key) {
+                        self.guest.checks.remove(i);
+                        self.messages
+                            .push(self.words.t("guest.podbag_checked").to_owned(), false);
+                    } else if let Some(label) = notice {
+                        self.messages
+                            .push(self.session.inside.notice(&key, label), false);
+                    }
+                }
+                News::Processes { .. } => {}
+            }
+            ui.repaint();
+        }
+        while self.dialog.is_none()
+            && !self.quitting
+            && let Some((key, plan)) = self.guest.plans.pop_front()
+        {
+            if self.session.inside.question(&key).is_some() {
+                ui.open_popup(None);
+                ui.focus(Some(Id::of(("review", &key)).with("cancel")));
+                self.dialog = Some(Dialog::Review(Box::new(review::Review::new(key, plan))));
+            }
+        }
+    }
+
+    pub(super) fn guest_page(
+        &mut self,
+        ui: &mut Ui,
+        mut area: Rect,
+        vms: &[Vm],
+        what: What,
+        manage: bool,
+    ) {
+        let w = self.words;
+        let dark = self.dark(ui);
+        let here = (
+            what,
+            if manage {
+                self.nav.filter().map(str::to_owned)
+            } else {
+                vms.first().map(|v| v.id.clone())
+            },
+        );
+        if self.guest.here.as_ref() != Some(&here) {
+            self.guest.scroll.to_top();
+            self.guest.here = Some(here);
+            self.guest.off = None;
+            self.guest.log_id = None;
+            self.guest.loading.clear();
+            self.guest.positions.clear();
+            self.guest.selected = None;
+            self.guest.detail = 0;
+        }
+        if manage {
+            self.guest_head(ui, area.cut_top(TABS), what);
+        } else {
+            area.cut_top(18.);
+        }
+        let mut scroll = std::mem::take(&mut self.guest.scroll);
+        let visible = !self.hidden && !self.quitting && self.dialog.is_none();
+        let mut positions = HashMap::new();
+        let mut anchor = None;
+        scroll_view(ui, Id::of("guest-scroll"), area, &mut scroll, |ui, r| {
+            let mut body = column(r);
+            if manage {
+                let (key, state) = match what {
+                    What::Podbag(_) => ("container", &mut self.guest.containers),
+                    What::Apps(_) => ("app", &mut self.guest.apps),
+                };
+                body.y += scene::card(ui, body, key, w, &self.preferences, state, visible);
+                if let Some((key, folded)) = state.as_mut().and_then(|card| card.take_fold()) {
+                    self.save(super::menu::Preference::Fold(key, folded));
+                }
+                self.guest_tabs(ui, &mut body, what, vms);
+            }
+            if vms.is_empty() {
+                let text = w.t("containers.none");
+                ui.label(body.with_h(46.), text, ui.style(), ui.theme.muted);
+                body.y += 46.;
+            }
+            let all = manage && self.nav.filter().is_none();
+            let mut inactive = Vec::new();
+            for vm in vms {
+                if all && vm.state.can_start() {
+                    inactive.push(vm);
+                    continue;
+                }
+                if manage {
+                    let offset = body.y - r.y;
+                    positions.insert(vm.id.clone(), offset);
+                    if let Some(&old) = self.guest.positions.get(&vm.id)
+                        && old <= area.y - r.y
+                    {
+                        anchor = Some((offset - old, area.y - r.y));
+                    }
+                    let mut group = body.with_h(42.);
+                    sidebar::logo(ui, group.cut_left(17.).center_v(17.), vm, dark);
+                    group.cut_left(9.);
+                    let detail = format!(
+                        "{}  ·  {} CPU  ·  {}",
+                        Distro::of(&vm.template).name,
+                        vm.cpu,
+                        w.memory(vm.ram)
+                    );
+                    let style = ui.style().weight(600);
+                    let name = cut(ui, &vm.short_name(), group.w * 0.45, style);
+                    let width = ui.text(&name, style).width.ceil() + 12.;
+                    let at = group.cut_left(width);
+                    ui.label(at, &name, style, ui.theme.ink);
+                    if name != vm.name {
+                        ui.tooltip(Id::of(("group-name", &vm.id)), at, &vm.name);
+                    }
+                    ui.label(group, &detail, ui.style().with_size(12.), ui.theme.muted);
+                    body.y += 42.;
+                }
+                self.guest_rows(ui, &mut body, vm, what, manage);
+                body.y += 14.;
+            }
+            if !inactive.is_empty() {
+                self.off_group(ui, &mut body, &inactive, inactive.len() == vms.len());
+            }
+            body.y - r.y + 12.
+        });
+        self.guest.positions = positions;
+        if let Some((dy, top)) = anchor
+            && dy.abs() > 0.5
+            && (scroll.offset - top).abs() < 0.5
+        {
+            scroll.offset = (scroll.offset + dy).max(0.);
+            ui.repaint();
+        }
+        self.guest.scroll = scroll;
+        if visible
+            && matches!(
+                what,
+                What::Podbag(Tab::Containers | Tab::Images) | What::Apps(_)
+            )
+        {
+            ui.repaint_at(ui.now() + Duration::from_secs(3));
+        }
+    }
+
+    fn off_group(&mut self, ui: &mut Ui, r: &mut Rect, vms: &[&Vm], alone: bool) {
+        let w = self.words;
+        let t = ui.theme;
+        let open = self.guest.off.get_or_insert(alone);
+        off_toggle(
+            ui,
+            r,
+            Id::of("manage-off"),
+            w.t("manage.off"),
+            vms.len(),
+            open,
+        );
+        if !*open {
+            return;
+        }
+        let on = w.t(label::TURN_ON);
+        let width = look::button_width(ui, on);
+        for vm in vms {
+            let mut row = r.with_h(30.);
+            r.y += 31.;
+            if !visible(ui, row) {
+                continue;
+            }
+            sidebar::logo(ui, row.cut_left(24.).center(15., 15.), vm, self.dark(ui));
+            let at = row.cut_right(width).center_v(26.);
+            if look::button(
+                ui,
+                Id::of(("off-start", &vm.id)),
+                at,
+                on,
+                Kind::Soft,
+                !self.session.is_busy(&vm.id),
+            ) {
+                self.act(Action::Start(vm.id.clone()));
+            }
+            let name = cut(ui, &vm.short_name(), row.w * 0.55, ui.style());
+            let width = ui.text(&name, ui.style()).width.ceil() + 10.;
+            let at = row.cut_left(width);
+            ui.label(at, &name, ui.style(), t.ink);
+            if name != vm.name {
+                ui.tooltip(Id::of(("off-name", &vm.id)), at, &vm.name);
+            }
+            ui.label(
+                row,
+                &Distro::of(&vm.template).name,
+                ui.style().with_size(12.),
+                t.muted,
+            );
+        }
+    }
+
+    fn guest_head(&mut self, ui: &mut Ui, mut head: Rect, what: What) {
+        let w = self.words;
+        if head.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
+            head.cut_right(3. * CAPTION);
+        }
+        let mut head = column(head);
+        let pod = matches!(what, What::Podbag(_));
+        let name = w.t(if pod {
+            "sidebar.containers"
+        } else {
+            "sidebar.apps"
+        });
+        let style = ui.style().with_size(14.).weight(600);
+        let width = ui.text(name, style).width.ceil() + 12.;
+        ui.label(head.cut_left(width), name, style, ui.theme.ink);
+        let mut tools = Tools {
+            right: head.right(),
+            middle: head.y + 22.,
+        };
+        if pod
+            && tools.button(
+                ui,
+                Id::of("add-container"),
+                w.t("containers.add"),
+                Kind::Strong,
+                self.session.snapshot().is_some_and(|s| {
+                    s.vms.iter().any(|vm| {
+                        vm.state == VmState::Running
+                            && self.nav.filter().is_none_or(|id| id == vm.id)
+                            && !self.session.inside.needs_update(&vm.id)
+                    })
+                }),
+            )
+        {
+            self.open_add(ui, None, "");
+        }
+        if !pod
+            && what != What::Apps(Shelf::Add)
+            && tools.button(
+                ui,
+                Id::of("add-application"),
+                w.t("apps.add"),
+                Kind::Strong,
+                true,
+            )
+        {
+            self.nav.apps(Shelf::Add);
+            ui.repaint();
+        }
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        if snapshot.vms.len() > 1 {
+            let mut items = vec![Item::Option(w.t("containers.all"))];
+            items.extend(snapshot.vms.iter().map(|vm| Item::Option(&vm.name)));
+            let selected = snapshot
+                .vms
+                .iter()
+                .position(|vm| Some(vm.id.as_str()) == self.nav.filter())
+                .map_or(0, |i| i + 1);
+            let at = tools.take((tools.right - head.x).clamp(74., 170.));
+            if let Some(i) = select(ui, Id::of("filter"), at, &items, selected, true) {
+                self.nav.narrow_to(
+                    i.checked_sub(1)
+                        .and_then(|i| snapshot.vms.get(i))
+                        .map(|vm| vm.id.as_str()),
+                );
+                ui.repaint();
+            }
+        }
+        if pod
+            && tools.right - head.x > 105.
+            && let Some(engine) = snapshot
+                .vms
+                .iter()
+                .find_map(|vm| self.session.inside.engine(&vm.id).known())
+        {
+            ui.label(
+                head.with_w(tools.right - head.x),
+                &w.fill("containers.service", &[("version", &engine.version)]),
+                ui.style().mono().with_size(12.),
+                ui.theme.muted,
+            );
+        }
+    }
+
+    fn guest_tabs(&mut self, ui: &mut Ui, r: &mut Rect, what: What, vms: &[Vm]) {
+        let mut line = r.with_h(39.);
+        r.y += 40.;
+        ui.p.fill(line.with_h(1.).translate(0., 39.), ui.theme.line);
+        let tabs: &[(What, &str)] = match what {
+            What::Podbag(_) => &[
+                (What::Podbag(Tab::Containers), "sidebar.containers"),
+                (What::Podbag(Tab::Images), "group.image.name"),
+                (What::Podbag(Tab::Volumes), "group.volume.name"),
+                (What::Podbag(Tab::Networks), "group.network.name"),
+                (What::Podbag(Tab::Projects), "containers.projects"),
+                (What::Podbag(Tab::Engine), "containers.engine"),
+            ],
+            What::Apps(_) => &[
+                (What::Apps(Shelf::Installed), "apps.installed"),
+                (What::Apps(Shelf::Running), "state.running"),
+                (What::Apps(Shelf::Updates), "apps.updates"),
+                (What::Apps(Shelf::Add), "apps.add"),
+            ],
+        };
+        for &(target, label) in tabs {
+            let name = self.words.t(label);
+            let pages = &self.session.inside;
+            let mut total = None;
+            for vm in vms {
+                let id = &vm.id;
+                let count = match target {
+                    What::Podbag(Tab::Containers) => pages.containers(id).known().map(<[_]>::len),
+                    What::Podbag(Tab::Images) => pages.images(id).known().map(<[_]>::len),
+                    What::Podbag(Tab::Volumes) => pages.volumes(id).known().map(<[_]>::len),
+                    What::Podbag(Tab::Networks) => pages.networks(id).known().map(<[_]>::len),
+                    What::Podbag(Tab::Projects) => pages.projects(id).known().map(<[_]>::len),
+                    What::Apps(Shelf::Installed) => pages.apps(id).known().map(<[_]>::len),
+                    What::Apps(Shelf::Running) => pages
+                        .apps(id)
+                        .known()
+                        .map(|apps| apps.iter().filter(|a| a.runs.is_some()).count()),
+                    What::Apps(Shelf::Updates) => pages.updates(id).known().map(<[_]>::len),
+                    _ => None,
+                };
+                if let Some(n) = count {
+                    *total.get_or_insert(0) += n;
+                }
+            }
+            let count = total.map(|n| n.to_string());
+            let width = count
+                .as_deref()
+                .map_or(0., |n| ui.text(n, ui.style()).width.ceil() + 6.);
+            if line.w < ui.text(name, ui.style().weight(600)).width + width + 2. {
+                line = r.with_h(39.);
+                r.y += 40.;
+            }
+            if sections::tab(
+                ui,
+                &mut line,
+                Id::of(("guest-tab", target)),
+                name,
+                count.as_deref(),
+                what == target,
+            ) {
+                match target {
+                    What::Podbag(tab) => self.nav.containers(tab),
+                    What::Apps(shelf) => self.nav.apps(shelf),
+                }
+                ui.repaint();
+            }
+        }
+    }
+
+    fn guest_rows(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, what: What, manage: bool) {
+        let id = &vm.id;
+        if let What::Apps(shelf) = what
+            && let Some(progress) = self.session.inside.installing(id, None)
+        {
+            if !self.install_in_list(id, shelf, manage) {
+                super::apps::meter(ui, r.with_h(30.), &progress);
+                r.y += 42.;
+            }
+        } else if matches!(what, What::Apps(_))
+            && let Some(label) = self.session.inside.activity(id)
+        {
+            ui.label(
+                r.with_h(30.),
+                self.words.t(label),
+                ui.style(),
+                ui.theme.muted,
+            );
+            r.y += 30.;
+        }
+        let view = match what {
+            What::Podbag(tab) => status(self.session.inside.snapshot(id, tab)),
+            What::Apps(shelf) => status(self.session.inside.programs(id, shelf)),
+        };
+        match view {
+            View::Reading => {
+                let due = *self
+                    .guest
+                    .loading
+                    .entry(id.clone())
+                    .or_insert(ui.now() + Duration::from_millis(200));
+                if ui.now() < due {
+                    ui.repaint_at(due);
+                } else {
+                    for i in 0..3 {
+                        ui.p.rounded(
+                            Rect::new(
+                                r.x,
+                                r.y + 12. + i as f32 * 36.,
+                                r.w * (0.8 - 0.13 * i as f32),
+                                10.,
+                            ),
+                            5.,
+                            ui.theme.sunken,
+                        );
+                    }
+                }
+                r.y += 108.;
+            }
+            View::Lack(lack) => self.guest_lack(ui, r, vm, lack.clone()),
+            View::Failed(error) => {
+                let error = error.to_owned();
+                self.guest_lack(ui, r, vm, Lack::NoAnswer(error));
+            }
+            View::Known { .. } => {
+                self.guest.loading.remove(id);
+                match what {
+                    What::Podbag(tab) => {
+                        if let Some(data) = self.session.inside.snapshot(id, tab).known() {
+                            if data.skipped > 0 {
+                                let text = self.words.fill(
+                                    "guest.podbag_skipped",
+                                    &[("count", &data.skipped.to_string())],
+                                );
+                                r.y +=
+                                    ui.paragraph(r.x, r.y, r.w, &text, ui.style(), ui.theme.amber)
+                                        + 8.;
+                            }
+                            match tab {
+                                Tab::Containers => self.containers(ui, r, vm, manage),
+                                Tab::Images => self.images(ui, r, vm),
+                                _ => self.storage(ui, r, vm, tab),
+                            }
+                        }
+                    }
+                    What::Apps(shelf) => self.programs(ui, r, vm, shelf, manage),
+                }
+            }
+        }
+    }
+
+    fn guest_lack(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, lack: Lack) {
+        let w = self.words;
+        let id = &vm.id;
+        let t = ui.theme;
+        let message = lack.message(w);
+        let mut tools = Tools {
+            right: r.right(),
+            middle: r.y + 19.,
+        };
+        let label = match &lack {
+            Lack::Off => Some(label::TURN_ON),
+            Lack::Starting | Lack::Computer(_) => None,
+            Lack::Podbag { .. } | Lack::Windows => Some("guest.prepare"),
+            Lack::Kernel(_) => Some(label::NEW),
+            _ => Some(label::TRY_AGAIN),
+        };
+        if let Some((_, step)) = self
+            .session
+            .inside
+            .busy(id, "@engine")
+            .or_else(|| self.session.inside.busy(id, "app:@packages"))
+        {
+            let text = progress(w, step);
+            let width = ui.text(&text, ui.style()).width.ceil().min(r.w * 0.65);
+            ui.label(tools.take(width), &text, ui.style(), t.muted);
+        } else if let Some(key) = label
+            && tools.button(
+                ui,
+                Id::of(("lack", id, key)),
+                w.t(key),
+                Kind::Soft,
+                !self.session.is_busy(id),
+            )
+        {
+            match &lack {
+                Lack::Off => self.act(Action::Start(id.clone())),
+                Lack::Podbag { .. } => {
+                    self.session.inside.plan(id, podbag::Act::Prepare);
+                }
+                Lack::Windows => {
+                    self.session.inside.plan(id, apps::Act::PrepareWindows);
+                }
+                Lack::Kernel(_) => self.open_new(Default::default()),
+                _ => self.session.inside.refresh(id),
+            }
+            ui.repaint();
+        }
+        let height = ui.paragraph(
+            r.x,
+            r.y + 9.,
+            tools.right - r.x,
+            &message,
+            ui.style(),
+            t.muted,
+        );
+        r.y += (height + 18.).max(38.);
+        if let Some(detail) = lack.kernel_parts() {
+            r.y += ui.paragraph(r.x, r.y, r.w, &detail, ui.style().with_size(12.), t.muted) + 8.;
+        }
+        if let Lack::Computer(tools) = lack {
+            for tool in tools {
+                let mut row = r.with_h(36.);
+                if let Some(args) = tool.command {
+                    let command = args.join(" ");
+                    if look::button(
+                        ui,
+                        Id::of(("tool", id, &tool.name)),
+                        row.cut_right(86.).center_v(28.),
+                        w.of(label::COPY),
+                        Kind::Soft,
+                        true,
+                    ) {
+                        ui.p.clipboard().write(command.clone());
+                    }
+                    ui.label(
+                        row,
+                        &format!("{}   {command}", tool.name),
+                        ui.style().mono(),
+                        t.ink,
+                    );
+                } else {
+                    ui.label(row, &tool.name, ui.style(), t.ink);
+                }
+                r.y += 36.;
+            }
+        } else if matches!(lack, Lack::Starting | Lack::Busy) {
+            ui.repaint_at(ui.now() + Duration::from_secs(1));
+        }
+    }
+
+    pub(super) fn row_error(&mut self, ui: &mut Ui, at: &mut Rect, vm: &str, name: &str) {
+        if let Some((key, text)) = self.session.inside.error(vm, name) {
+            let key = key.clone();
+            let h = ui.paragraph(at.x, at.y, at.w - 36., text, ui.style(), ui.theme.red);
+            let close = Rect::new(at.right() - 28., at.y, 28., 28.);
+            if look::icon_button(
+                ui,
+                Id::of(("dismiss", &key)),
+                close,
+                Icon::Close,
+                self.words.of(label::CLOSE),
+                false,
+                true,
+            ) {
+                self.session.inside.dismiss(&key);
+            }
+            at.y += h.max(28.) + 6.;
+            if self.guest.kernel.contains(&key) {
+                let label = self.words.t(label::NEW);
+                let button = at.with_h(28.).with_w(look::button_width(ui, label));
+                if look::button(
+                    ui,
+                    Id::of(("kernel-new", vm, name)),
+                    button,
+                    label,
+                    Kind::Soft,
+                    true,
+                ) {
+                    self.open_new(Default::default());
+                }
+                at.y += 34.;
+            } else if self
+                .guest
+                .here
+                .as_ref()
+                .is_some_and(|(what, _)| matches!(what, What::Apps(_)))
+            {
+                let text = self.words.of(label::TERMINAL);
+                let button = at.with_h(28.).with_w(look::button_width(ui, text));
+                if look::button(
+                    ui,
+                    Id::of(("package-terminal", key)),
+                    button,
+                    text,
+                    Kind::Soft,
+                    !self.session.opening(vm),
+                ) {
+                    self.act(Action::Terminal {
+                        vm: vm.to_owned(),
+                        folder: None,
+                    });
+                }
+                at.y += 34.;
+            }
+        }
+    }
+}
+
+fn status<T>(view: View<'_, T>) -> View<'_, ()> {
+    match view {
+        View::Known { at, again, .. } => View::Known {
+            what: &(),
+            at,
+            again,
+        },
+        View::Lack(lack) => View::Lack(lack),
+        View::Failed(error) => View::Failed(error),
+        View::Reading => View::Reading,
+    }
+}
+
+pub(super) fn off_toggle(
+    ui: &mut Ui,
+    r: &mut Rect,
+    id: Id,
+    title: &str,
+    count: usize,
+    open: &mut bool,
+) -> bool {
+    let mut bar = r.with_h(36.);
+    r.y += 36.;
+    let clicked = sidebar::hit(ui, id, bar, title);
+    if clicked {
+        *open = !*open;
+        ui.repaint();
+    }
+    let icon = if *open { Icon::Down } else { Icon::Right };
+    ui.p.icon(
+        icon.id(),
+        bar.cut_left(22.).center(14., 14.),
+        ui.theme.muted,
+    );
+    counted_title(ui, bar, title, count);
+    clicked
+}
+
+pub(super) fn counted_title(ui: &mut Ui, mut bar: Rect, title: &str, count: usize) {
+    let style = ui.style().weight(600);
+    let width = ui.text(title, style).width.ceil() + 8.;
+    ui.label(bar.cut_left(width), title, style, ui.theme.ink);
+    if count > 0 {
+        ui.label(
+            bar,
+            &count.to_string(),
+            ui.style().with_size(11.5),
+            ui.theme.muted,
+        );
+    }
+}
+
+pub(super) fn visible(ui: &Ui, rect: Rect) -> bool {
+    ui.p.current_clip().intersect(&rect).h > 0.
+}
+
+impl State {
+    fn remember(&mut self, vm: String, name: String, value: Secret) {
+        self.secrets
+            .retain(|(owner, container, _)| owner != &vm || container != &name);
+        self.secrets.push((vm, name, value));
+    }
+
+    pub(super) fn select_log(&mut self, id: Id) {
+        if self.log_id != Some(id) {
+            self.log_id = Some(id);
+            self.log.clear();
+            self.log.follow = true;
+            self.log_count = 0;
+            self.log_error = false;
+        }
+    }
+
+    pub(super) fn paint_log(&mut self, ui: &mut Ui, id: Id, area: Rect, empty: &str) {
+        // LogView always jumps on push while follow is set, even during a selection.
+        if ui.hovered(id) || ui.selection(id).is_some() {
+            self.log.follow = false;
+        }
+        podbag_ui::widgets::logs::log_view(ui, id, area, &mut self.log, empty);
+    }
+
+    pub(super) fn append_log(
+        &mut self,
+        id: Id,
+        dropped: u64,
+        kept: &VecDeque<String>,
+        error: Option<&str>,
+    ) {
+        self.select_log(id);
+        let arrived = dropped.saturating_add(kept.len() as u64);
+        if arrived > self.log_count {
+            let skip = self.log_count.saturating_sub(dropped) as usize;
+            self.log.push(kept.iter().skip(skip).cloned());
+            self.log_count = arrived;
+        }
+        if let Some(line) = error
+            && !self.log_error
+        {
+            self.log.push([line.to_owned()]);
+            self.log_error = true;
+        }
+    }
+}

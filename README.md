@@ -30,6 +30,8 @@
 
 ## Overview
 
+Use [Firecrab Desktop](public-docs/getting-started/desktop.md) to manage local Linux sandboxes from a window, a terminal or a browser.
+
 <details>
 <summary>Purpose</summary>
 

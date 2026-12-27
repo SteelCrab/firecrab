@@ -1,0 +1,229 @@
+//! The window's icons, in a 24 x 24 box.
+
+use podbag_ui::icons::{self, IconDef};
+
+use crate::distro::Logo;
+
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Plus,
+    More,
+    Left,
+    Right,
+    Folder,
+    Warning,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+    Menu,
+    Check,
+    Prompt,
+    Copy,
+    Down,
+    Side,
+    Search,
+    Box,
+    Win,
+    Image,
+    Net,
+    Disk,
+    Pool,
+    Clock,
+    Host,
+    Gear,
+    Up,
+    Play,
+    Pause,
+    Again,
+    Ext,
+    Doc,
+    Claude,
+    Codex,
+    Dashboard,
+    Shield,
+    Account,
+    Monitor,
+    Globe,
+    Plug,
+    Power,
+    Eye,
+    Hand,
+    Bolt,
+    Sliders,
+    AgentPointer,
+    /// The first of `Logo::ALL`, which follow here.
+    Logos,
+}
+
+impl Icon {
+    pub fn id(self) -> u16 {
+        self as u16
+    }
+
+    pub fn agent(provider: crate::ai::Provider) -> u16 {
+        if provider == crate::ai::Provider::Claude {
+            Self::Claude.id()
+        } else {
+            Self::Codex.id()
+        }
+    }
+
+    pub fn logo(logo: Logo) -> u16 {
+        Self::Logos as u16 + logo as u16
+    }
+}
+
+static IMAGE_BASE: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+pub fn image(key: &str) -> u16 {
+    let Some(&base) = IMAGE_BASE.get() else {
+        return Icon::Box.id();
+    };
+    crate::images::all()
+        .iter()
+        .position(|row| row.logo == key)
+        .map_or(Icon::Box.id(), |i| base + i as u16)
+}
+
+pub fn install() {
+    let line = |stroke, width| IconDef {
+        stroke,
+        fill: "",
+        width,
+    };
+    let solid = |fill| IconDef {
+        stroke: "",
+        fill,
+        width: 0.,
+    };
+    let mut all = vec![
+        line("M12 5.5v13M5.5 12h13", 1.6),
+        solid(
+            "M4.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z\
+             M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z\
+             M16.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z",
+        ),
+        line("M14.5 6.5 9 12l5.5 5.5", 1.6),
+        line("M9.5 6.5 15 12l-5.5 5.5", 1.6),
+        line(
+            "M3.5 7.2c0-1 .7-1.7 1.7-1.7h4l2 2.3h7.6c1 0 1.7.7 1.7 1.7v7.3c0 1-.7 1.7-1.7 1.7\
+             H5.2c-1 0-1.7-.7-1.7-1.7z",
+            1.6,
+        ),
+        line("M12 4 2.8 20h18.4zM12 10v4.5M12 17v.5", 1.8),
+        line("M5 12h14", 1.5),
+        line("M5.5 5.5h13v13h-13z", 1.5),
+        line("M8.5 8.5v-3h10v10h-3M5.5 8.5h10v10h-10z", 1.5),
+        line("M5.5 5.5l13 13M18.5 5.5l-13 13", 1.5),
+        line("M4.5 7.5h15M4.5 12h15M4.5 16.5h15", 1.6),
+        line("M5.5 12.5l4.2 4.2 8.8-9.4", 1.8),
+        line("M5 7.5l5 4.5-5 4.5M12.5 17H19", 1.8),
+        line(
+            "M8.5 8.5V6.2c0-1 .7-1.7 1.7-1.7h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7h-2.3M6.2 8.5h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7H6.2c-1 0-1.7-.7-1.7-1.7v-7.6c0-1 .7-1.7 1.7-1.7z",
+            1.6,
+        ),
+        line("M6.5 9.5 12 15l5.5-5.5", 1.6),
+        line("M4 5.5h16v13H4zM9.5 5.5v13", 1.6),
+        line(
+            "M10.8 17a6.2 6.2 0 1 0 0-12.4 6.2 6.2 0 0 0 0 12.4zM15.5 15.5 20 20",
+            1.6,
+        ),
+        line(
+            "M12 3.500 19.500 7.500v9L12 20.500 4.500 16.500v-9zM4.500 7.500 12 11.500l7.500-4M12 11.500v9",
+            1.6,
+        ),
+        line("M4 5.500h16v13H4zM4 9h16", 1.6),
+        line(
+            "M4.500 5h15v14h-15zM4.500 15.500l4.500-4.500 4 4 2.500-2.500 4 4M15 9h.010",
+            1.6,
+        ),
+        line(
+            "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c2.4 2.3 3.4 5 3.4 8s-1 5.700-3.400 8c-2.4-2.300-3.400-5-3.400-8s1-5.700 3.400-8",
+            1.6,
+        ),
+        line(
+            "M5 7c0-1.400 3.100-2.500 7-2.500s7 1.100 7 2.500-3.100 2.500-7 2.500S5 8.400 5 7zM5 7v10c0 1.400 3.100 2.500 7 2.500s7-1.100 7-2.500V7M5 12c0 1.400 3.100 2.500 7 2.500s7-1.100 7-2.500",
+            1.6,
+        ),
+        line(
+            "M4.500 5h6v6h-6zM13.500 5h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h6v6h-6z",
+            1.6,
+        ),
+        line("M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.500V12l3 2", 1.6),
+        line(
+            "M4 5h16v5.500H4zM4 13.500h16V19H4zM7.500 7.800h.010M7.500 16.200h.010",
+            1.6,
+        ),
+        line(
+            "M4.500 8h9M17.500 8h2M4.500 16h2M10.500 16h9M15.500 6v4M8.500 14v4",
+            1.6,
+        ),
+        line("M12 19V6M6.500 11 12 5.500 17.500 11", 1.6),
+        line("M8 5.500v13l10.500-6.500z", 1.6),
+        line("M8.500 6v12M15.500 6v12", 1.6),
+        line("M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4", 1.6),
+        line("M9 6H6v12h12v-3M13 5h6v6M19 5l-8 8", 1.6),
+        line("M6.500 4h7l4 4v12h-11zM13.500 4v4h4M9 12.500h6M9 16h6", 1.6),
+        line(
+            "M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M3 8l18 8M16 3 8 21",
+            1.8,
+        ),
+        line(
+            "M12 2l9 5v10l-9 5-9-5V7zM7 5v10l9 5M17 19V9L8 4M3 12l9 5 9-5M3 12l9-5 9 5",
+            1.6,
+        ),
+        line("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", 1.6),
+        line("M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6zM9 12l2 2 4-4", 1.6),
+        line(
+            "M16 20v-2a6 6 0 0 0-12 0v2M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4a4 4 0 0 1 0 7M18 14c2 1 3 3 3 6",
+            1.6,
+        ),
+        line("M3 4h18v12H3zM12 16v4M8 20h8", 1.6),
+        line(
+            "M3 12a9 9 0 1 1 18 0 9 9 0 0 1-18 0M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18z",
+            1.6,
+        ),
+        line("M9 3v5M15 3v5M5 8h14M7 8v4a5 5 0 0 0 10 0V8M12 17v4", 1.6),
+        line("M12 2v9M6.6 5.8a8.5 8.5 0 1 0 10.8 0", 1.7),
+        line(
+            "M2 12q10-15 20 0-10 15-20 0zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+            1.6,
+        ),
+        line(
+            "M7 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-1q-4 0-6-4l-3-5q-1-3 2-2z",
+            1.6,
+        ),
+        line("M14 2 3 14h8l-1 8 11-12h-8z", 1.6),
+        line(
+            "M3 5h6m3 0h9M3 12h11m3 0h4M3 19h4m3 0h11M9 3v4h3V3zM14 10v4h3v-4zM7 17v4h3v-4z",
+            1.6,
+        ),
+        solid("M2 1 21 15H13L9 23Z"),
+    ];
+    all.extend(Logo::ALL.map(|logo| solid(logo.outline())));
+    crate::app::scene::marks::install(&mut all);
+    crate::app::scene::install();
+    let _ = IMAGE_BASE.set(all.len() as u16);
+    for image in crate::images::all() {
+        if let Some(path) = crate::images::logo(image.logo) {
+            all.push(solid(path));
+        } else {
+            all.push(line("M12 4 20 8v8L12 20 4 16V8zM4 8l8 4 8-4M12 12v8", 1.6));
+        }
+    }
+    icons::register(all);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logos_are_in_the_order_of_their_ids() {
+        for (place, logo) in Logo::ALL.into_iter().enumerate() {
+            assert_eq!(Icon::logo(logo), Icon::Logos.id() + place as u16);
+        }
+    }
+}

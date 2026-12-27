@@ -1,0 +1,1495 @@
+{
+ "groups": [
+  {
+   "key": "sandbox",
+   "commands": [
+    "vm"
+   ],
+   "title": "group.sandbox.name",
+   "about": "group.sandbox.about"
+  },
+  {
+   "key": "terminal",
+   "commands": [
+    "shell"
+   ],
+   "title": "group.terminal.name",
+   "about": "group.terminal.about"
+  },
+  {
+   "key": "folder",
+   "commands": [
+    "folder"
+   ],
+   "title": "group.folder.name",
+   "about": "group.folder.about"
+  },
+  {
+   "key": "network",
+   "commands": [
+    "network"
+   ],
+   "title": "group.network.name",
+   "about": "group.network.about"
+  },
+  {
+   "key": "image",
+   "commands": [
+    "image"
+   ],
+   "title": "sidebar.linux_images",
+   "about": "group.image.about"
+  },
+  {
+   "key": "volume",
+   "commands": [
+    "volume"
+   ],
+   "title": "group.volume.name",
+   "about": "group.volume.about"
+  },
+  {
+   "key": "pool",
+   "commands": [
+    "pool"
+   ],
+   "title": "group.pool.name",
+   "about": "group.pool.about"
+  },
+  {
+   "key": "schedule",
+   "commands": [
+    "schedule"
+   ],
+   "title": "group.schedule.name",
+   "about": "group.schedule.about"
+  },
+  {
+   "key": "host",
+   "commands": [
+    "host"
+   ],
+   "title": "group.host.name",
+   "about": "group.host.about"
+  },
+  {
+   "key": "service",
+   "commands": [
+    "service"
+   ],
+   "title": "group.service.name",
+   "about": "group.service.about"
+  },
+  {
+   "key": "check",
+   "commands": [
+    "status",
+    "doctor",
+    "info"
+   ],
+   "title": "group.check.name",
+   "about": "group.check.about"
+  },
+  {
+   "key": "update",
+   "commands": [
+    "update"
+   ],
+   "title": "group.update.name",
+   "about": "group.update.about"
+  }
+ ],
+ "commands": [
+  {
+   "path": "vm list",
+   "kind": "read",
+   "title": "command.vm list.name",
+   "about": "command.vm list.about"
+  },
+  {
+   "path": "vm create",
+   "kind": "change",
+   "title": "command.vm create.name",
+   "about": "command.vm create.about"
+  },
+  {
+   "path": "vm run",
+   "kind": "change",
+   "title": "command.vm run.name",
+   "about": "command.vm run.about"
+  },
+  {
+   "path": "vm start",
+   "kind": "change",
+   "title": "command.vm start.name",
+   "about": "command.vm start.about"
+  },
+  {
+   "path": "vm pause",
+   "kind": "change",
+   "title": "command.vm pause.name",
+   "about": "command.vm pause.about"
+  },
+  {
+   "path": "vm resume",
+   "kind": "change",
+   "title": "command.vm resume.name",
+   "about": "command.vm resume.about"
+  },
+  {
+   "path": "vm stop",
+   "kind": "change",
+   "title": "command.vm stop.name",
+   "about": "command.vm stop.about"
+  },
+  {
+   "path": "vm delete",
+   "kind": "danger",
+   "title": "command.vm delete.name",
+   "about": "command.vm delete.about",
+   "warning": "command.vm delete.warning"
+  },
+  {
+   "path": "vm logs",
+   "kind": "read",
+   "title": "command.vm logs.name",
+   "about": "command.vm logs.about"
+  },
+  {
+   "path": "vm console",
+   "kind": "terminal",
+   "title": "command.vm console.name",
+   "about": "command.vm console.about"
+  },
+  {
+   "path": "shell",
+   "kind": "terminal",
+   "title": "command.shell.name",
+   "about": "command.shell.about"
+  },
+  {
+   "path": "folder list",
+   "kind": "read",
+   "title": "command.folder list.name",
+   "about": "command.folder list.about"
+  },
+  {
+   "path": "folder add",
+   "kind": "danger",
+   "title": "command.folder add.name",
+   "about": "command.folder add.about",
+   "warning": "command.folder add.warning"
+  },
+  {
+   "path": "folder remove",
+   "kind": "change",
+   "title": "command.folder remove.name",
+   "about": "command.folder remove.about"
+  },
+  {
+   "path": "folder resolve",
+   "kind": "change",
+   "title": "command.folder resolve.name",
+   "about": "command.folder resolve.about"
+  },
+  {
+   "path": "network list",
+   "kind": "read",
+   "title": "command.network list.name",
+   "about": "command.network list.about"
+  },
+  {
+   "path": "network create",
+   "kind": "change",
+   "title": "command.network create.name",
+   "about": "command.network create.about"
+  },
+  {
+   "path": "network delete",
+   "kind": "danger",
+   "title": "command.network delete.name",
+   "about": "command.network delete.about",
+   "warning": "command.network delete.warning"
+  },
+  {
+   "path": "image list",
+   "kind": "read",
+   "title": "command.image list.name",
+   "about": "command.image list.about"
+  },
+  {
+   "path": "image inspect",
+   "kind": "read",
+   "title": "command.image inspect.name",
+   "about": "command.image inspect.about"
+  },
+  {
+   "path": "image import",
+   "kind": "change",
+   "title": "command.image import.name",
+   "about": "command.image import.about"
+  },
+  {
+   "path": "image import-status",
+   "kind": "read",
+   "title": "command.image import-status.name",
+   "about": "command.image import-status.about"
+  },
+  {
+   "path": "image delete",
+   "kind": "danger",
+   "title": "command.image delete.name",
+   "about": "command.image delete.about",
+   "warning": "command.image delete.warning"
+  },
+  {
+   "path": "volume list",
+   "kind": "read",
+   "title": "command.volume list.name",
+   "about": "command.volume list.about"
+  },
+  {
+   "path": "volume create",
+   "kind": "change",
+   "title": "command.volume create.name",
+   "about": "command.volume create.about"
+  },
+  {
+   "path": "volume inspect",
+   "kind": "read",
+   "title": "command.volume inspect.name",
+   "about": "command.volume inspect.about"
+  },
+  {
+   "path": "volume attach",
+   "kind": "change",
+   "title": "command.volume attach.name",
+   "about": "command.volume attach.about"
+  },
+  {
+   "path": "volume detach",
+   "kind": "change",
+   "title": "command.volume detach.name",
+   "about": "command.volume detach.about"
+  },
+  {
+   "path": "volume delete",
+   "kind": "danger",
+   "title": "command.volume delete.name",
+   "about": "command.volume delete.about",
+   "warning": "command.volume delete.warning"
+  },
+  {
+   "path": "pool list",
+   "kind": "read",
+   "title": "command.pool list.name",
+   "about": "command.pool list.about"
+  },
+  {
+   "path": "pool create",
+   "kind": "change",
+   "title": "command.pool create.name",
+   "about": "command.pool create.about"
+  },
+  {
+   "path": "pool show",
+   "kind": "read",
+   "title": "command.pool show.name",
+   "about": "command.pool show.about"
+  },
+  {
+   "path": "pool update",
+   "kind": "change",
+   "title": "command.pool update.name",
+   "about": "command.pool update.about"
+  },
+  {
+   "path": "pool delete",
+   "kind": "danger",
+   "title": "command.pool delete.name",
+   "about": "command.pool delete.about",
+   "warning": "command.pool delete.warning"
+  },
+  {
+   "path": "pool acquire",
+   "kind": "change",
+   "title": "command.pool acquire.name",
+   "about": "command.pool acquire.about"
+  },
+  {
+   "path": "pool leases",
+   "kind": "read",
+   "title": "command.pool leases.name",
+   "about": "command.pool leases.about"
+  },
+  {
+   "path": "pool release",
+   "kind": "danger",
+   "title": "command.pool release.name",
+   "about": "command.pool release.about",
+   "warning": "command.pool release.warning"
+  },
+  {
+   "path": "schedule list",
+   "kind": "read",
+   "title": "command.schedule list.name",
+   "about": "command.schedule list.about"
+  },
+  {
+   "path": "schedule get",
+   "kind": "read",
+   "title": "command.schedule get.name",
+   "about": "command.schedule get.about"
+  },
+  {
+   "path": "schedule create",
+   "kind": "change",
+   "title": "command.schedule create.name",
+   "about": "command.schedule create.about"
+  },
+  {
+   "path": "schedule update",
+   "kind": "change",
+   "title": "command.schedule update.name",
+   "about": "command.schedule update.about"
+  },
+  {
+   "path": "schedule enable",
+   "kind": "change",
+   "title": "command.schedule enable.name",
+   "about": "command.schedule enable.about"
+  },
+  {
+   "path": "schedule disable",
+   "kind": "change",
+   "title": "command.schedule disable.name",
+   "about": "command.schedule disable.about"
+  },
+  {
+   "path": "schedule runs",
+   "kind": "read",
+   "title": "command.schedule runs.name",
+   "about": "command.schedule runs.about"
+  },
+  {
+   "path": "schedule delete",
+   "kind": "danger",
+   "title": "command.schedule delete.name",
+   "about": "command.schedule delete.about",
+   "warning": "command.schedule delete.warning"
+  },
+  {
+   "path": "host add",
+   "kind": "change",
+   "title": "command.host add.name",
+   "about": "command.host add.about"
+  },
+  {
+   "path": "host list",
+   "kind": "read",
+   "title": "command.host list.name",
+   "about": "command.host list.about"
+  },
+  {
+   "path": "host use",
+   "kind": "change",
+   "title": "command.host use.name",
+   "about": "command.host use.about"
+  },
+  {
+   "path": "host show",
+   "kind": "read",
+   "title": "command.host show.name",
+   "about": "command.host show.about"
+  },
+  {
+   "path": "host remove",
+   "kind": "danger",
+   "title": "command.host remove.name",
+   "about": "command.host remove.about",
+   "warning": "command.host remove.warning"
+  },
+  {
+   "path": "service resorce",
+   "kind": "change",
+   "title": "command.service resorce.name",
+   "about": "command.service resorce.about"
+  },
+  {
+   "path": "service install",
+   "kind": "change",
+   "title": "command.service install.name",
+   "about": "command.service install.about"
+  },
+  {
+   "path": "service reinstall",
+   "kind": "danger",
+   "title": "command.service reinstall.name",
+   "about": "command.service reinstall.about",
+   "warning": "command.service reinstall.warning"
+  },
+  {
+   "path": "service repair",
+   "kind": "danger",
+   "title": "command.service repair.name",
+   "about": "command.service repair.about",
+   "warning": "command.service repair.warning"
+  },
+  {
+   "path": "service uninstall",
+   "kind": "danger",
+   "title": "command.service uninstall.name",
+   "about": "command.service uninstall.about",
+   "warning": "command.service uninstall.warning"
+  },
+  {
+   "path": "service start",
+   "kind": "change",
+   "title": "command.service start.name",
+   "about": "command.service start.about"
+  },
+  {
+   "path": "service stop",
+   "kind": "danger",
+   "title": "command.service stop.name",
+   "about": "command.service stop.about",
+   "warning": "command.service stop.warning"
+  },
+  {
+   "path": "service restart",
+   "kind": "danger",
+   "title": "command.service restart.name",
+   "about": "command.service restart.about",
+   "warning": "command.service restart.warning"
+  },
+  {
+   "path": "service status",
+   "kind": "read",
+   "title": "command.service status.name",
+   "about": "command.service status.about"
+  },
+  {
+   "path": "service doctor",
+   "kind": "read",
+   "title": "command.service doctor.name",
+   "about": "command.service doctor.about"
+  },
+  {
+   "path": "service validate",
+   "kind": "read",
+   "title": "command.service validate.name",
+   "about": "command.service validate.about"
+  },
+  {
+   "path": "service settings",
+   "kind": "terminal",
+   "title": "command.service settings.name",
+   "about": "command.service settings.about"
+  },
+  {
+   "path": "service debug",
+   "kind": "read",
+   "title": "command.service debug.name",
+   "about": "command.service debug.about"
+  },
+  {
+   "path": "service shell",
+   "kind": "terminal",
+   "title": "command.service shell.name",
+   "about": "command.service shell.about"
+  },
+  {
+   "path": "service dev",
+   "kind": "terminal",
+   "title": "command.service dev.name",
+   "about": "command.service dev.about"
+  },
+  {
+   "path": "service dev start",
+   "kind": "change",
+   "title": "command.service dev start.name",
+   "about": "command.service dev start.about"
+  },
+  {
+   "path": "service dev stop",
+   "kind": "change",
+   "title": "command.service dev stop.name",
+   "about": "command.service dev stop.about"
+  },
+  {
+   "path": "service dev restart",
+   "kind": "change",
+   "title": "command.service dev restart.name",
+   "about": "command.service dev restart.about"
+  },
+  {
+   "path": "service dev clean",
+   "kind": "danger",
+   "title": "command.service dev clean.name",
+   "about": "command.service dev clean.about",
+   "warning": "command.service dev clean.warning"
+  },
+  {
+   "path": "status",
+   "kind": "read",
+   "title": "command.status.name",
+   "about": "command.status.about"
+  },
+  {
+   "path": "doctor",
+   "kind": "read",
+   "title": "command.doctor.name",
+   "about": "command.doctor.about"
+  },
+  {
+   "path": "info",
+   "kind": "read",
+   "title": "command.info.name",
+   "about": "command.info.about"
+  },
+  {
+   "path": "update",
+   "kind": "change",
+   "title": "command.update.name",
+   "about": "command.update.about"
+  },
+  {
+   "path": "service enable",
+   "kind": "terminal",
+   "title": "command.service enable.name",
+   "about": "command.service enable.about"
+  },
+  {
+   "path": "service disable",
+   "kind": "terminal",
+   "title": "command.service disable.name",
+   "about": "command.service disable.about"
+  },
+  {
+   "path": "linux:service install",
+   "kind": "terminal",
+   "title": "command.linux:service install.name",
+   "about": "command.linux:service install.about"
+  },
+  {
+   "path": "linux:service reinstall",
+   "kind": "terminal",
+   "title": "command.linux:service reinstall.name",
+   "about": "command.linux:service reinstall.about",
+   "warning": "command.linux:service reinstall.warning"
+  },
+  {
+   "path": "linux:service uninstall",
+   "kind": "terminal",
+   "title": "command.linux:service uninstall.name",
+   "about": "command.linux:service uninstall.about",
+   "warning": "command.linux:service uninstall.warning"
+  },
+  {
+   "path": "linux:service start",
+   "kind": "terminal",
+   "title": "command.linux:service start.name",
+   "about": "command.linux:service start.about"
+  },
+  {
+   "path": "linux:service stop",
+   "kind": "terminal",
+   "title": "command.linux:service stop.name",
+   "about": "command.linux:service stop.about"
+  },
+  {
+   "path": "linux:service restart",
+   "kind": "terminal",
+   "title": "command.linux:service restart.name",
+   "about": "command.linux:service restart.about"
+  },
+  {
+   "path": "linux:service dev",
+   "kind": "terminal",
+   "title": "command.linux:service dev.name",
+   "about": "command.linux:service dev.about"
+  },
+  {
+   "path": "macos:service start",
+   "kind": "danger",
+   "title": "command.macos:service start.name",
+   "about": "command.macos:service start.about",
+   "warning": "command.macos:service start.warning"
+  },
+  {
+   "path": "windows:service repair",
+   "kind": "danger",
+   "title": "command.windows:service repair.name",
+   "about": "command.windows:service repair.about",
+   "warning": "command.windows:service repair.warning"
+  },
+  {
+   "path": "macos:service uninstall",
+   "kind": "danger",
+   "title": "command.macos:service uninstall.name",
+   "about": "command.macos:service uninstall.about",
+   "warning": "command.macos:service uninstall.warning"
+  }
+ ],
+ "options": [
+  {
+   "name": "--name",
+   "kind": "text",
+   "required": false,
+   "title": "option.--name.label"
+  },
+  {
+   "name": "--template",
+   "kind": "image",
+   "required": false,
+   "title": "option.--template.label"
+  },
+  {
+   "name": "--cpu",
+   "kind": "number",
+   "required": false,
+   "title": "option.--cpu.label",
+   "help": "option.--cpu.help"
+  },
+  {
+   "name": "--ram",
+   "kind": "number",
+   "required": false,
+   "title": "option.--ram.label",
+   "help": "option.--ram.help"
+  },
+  {
+   "name": "--disk-gb",
+   "kind": "number",
+   "required": false,
+   "title": "option.--disk-gb.label"
+  },
+  {
+   "name": "--network",
+   "kind": "network",
+   "required": false,
+   "title": "option.--network.label"
+  },
+  {
+   "name": "service resorce:--network",
+   "kind": "choice",
+   "required": false,
+   "title": "option.service resorce:--network.label",
+   "help": "option.service resorce:--network.help"
+  },
+  {
+   "name": "--egress",
+   "kind": "choice",
+   "required": false,
+   "title": "option.--egress.label",
+   "help": "option.--egress.help"
+  },
+  {
+   "name": "--storage-root",
+   "kind": "text",
+   "required": false,
+   "title": "option.--storage-root.label",
+   "help": "option.--storage-root.help"
+  },
+  {
+   "name": "--volume",
+   "kind": "list",
+   "required": false,
+   "title": "option.--volume.label",
+   "help": "option.--volume.help"
+  },
+  {
+   "name": "--publish",
+   "kind": "list",
+   "required": false,
+   "title": "option.--publish.label",
+   "help": "option.--publish.help"
+  },
+  {
+   "name": "--env",
+   "kind": "list",
+   "required": false,
+   "title": "option.--env.label",
+   "help": "option.--env.help"
+  },
+  {
+   "name": "--no-wait",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--no-wait.label"
+  },
+  {
+   "name": "--timeout",
+   "kind": "number",
+   "required": false,
+   "title": "option.--timeout.label",
+   "help": "option.--timeout.help"
+  },
+  {
+   "name": "vm:<ID>",
+   "kind": "vm",
+   "required": false,
+   "title": "option.vm:<ID>.label"
+  },
+  {
+   "name": "vm:<VM>",
+   "kind": "vm",
+   "required": false,
+   "title": "option.vm:<VM>.label"
+  },
+  {
+   "name": "vm console:<TARGET>",
+   "kind": "vm",
+   "required": false,
+   "title": "option.vm console:<TARGET>.label"
+  },
+  {
+   "name": "vm logs:--tail",
+   "kind": "number",
+   "required": false,
+   "title": "option.vm logs:--tail.label",
+   "help": "option.vm logs:--tail.help"
+  },
+  {
+   "name": "shell:[NAME]",
+   "kind": "vm or text",
+   "required": false,
+   "title": "option.shell:[NAME].label",
+   "help": "option.shell:[NAME].help"
+  },
+  {
+   "name": "shell:[COMMAND]",
+   "kind": "words",
+   "required": false,
+   "title": "option.shell:[COMMAND].label",
+   "help": "option.shell:[COMMAND].help"
+  },
+  {
+   "name": "--distro",
+   "kind": "choice",
+   "required": false,
+   "title": "option.--distro.label",
+   "help": "option.--distro.help"
+  },
+  {
+   "name": "--yes",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--yes.label"
+  },
+  {
+   "name": "--no-folder",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--no-folder.label"
+  },
+  {
+   "name": "folder:<PATH>",
+   "kind": "connected folder",
+   "required": false,
+   "title": "option.folder:<PATH>.label"
+  },
+  {
+   "name": "folder add:[PATH]",
+   "kind": "folder",
+   "required": true,
+   "title": "option.folder add:[PATH].label"
+  },
+  {
+   "name": "folder resolve:[PATHS]",
+   "kind": "list",
+   "required": true,
+   "title": "option.folder resolve:[PATHS].label",
+   "help": "option.folder resolve:[PATHS].help"
+  },
+  {
+   "name": "--sandbox",
+   "kind": "vm",
+   "required": false,
+   "title": "option.--sandbox.label"
+  },
+  {
+   "name": "--keep",
+   "kind": "choice",
+   "required": false,
+   "title": "option.--keep.label",
+   "help": "option.--keep.help"
+  },
+  {
+   "name": "folder resolve:--all",
+   "kind": "flag",
+   "required": false,
+   "title": "option.folder resolve:--all.label"
+  },
+  {
+   "name": "--subnet-cidr",
+   "kind": "text",
+   "required": false,
+   "title": "option.--subnet-cidr.label",
+   "help": "option.--subnet-cidr.help"
+  },
+  {
+   "name": "network delete:<ID>",
+   "kind": "network",
+   "required": false,
+   "title": "option.network delete:<ID>.label"
+  },
+  {
+   "name": "<REFERENCE>",
+   "kind": "text",
+   "required": false,
+   "title": "option.<REFERENCE>.label",
+   "help": "option.<REFERENCE>.help"
+  },
+  {
+   "name": "image import-status:<ALIAS>",
+   "kind": "text",
+   "required": false,
+   "title": "option.image import-status:<ALIAS>.label"
+  },
+  {
+   "name": "<ALIAS>",
+   "kind": "image",
+   "required": false,
+   "title": "option.<ALIAS>.label"
+  },
+  {
+   "name": "volume create:<NAME>",
+   "kind": "text",
+   "required": false,
+   "title": "option.volume create:<NAME>.label"
+  },
+  {
+   "name": "--size",
+   "kind": "number",
+   "required": false,
+   "title": "option.--size.label"
+  },
+  {
+   "name": "volume:<TARGET>",
+   "kind": "volume",
+   "required": false,
+   "title": "option.volume:<TARGET>.label"
+  },
+  {
+   "name": "--vm",
+   "kind": "vm",
+   "required": false,
+   "title": "option.--vm.label"
+  },
+  {
+   "name": "--mount-path",
+   "kind": "text",
+   "required": false,
+   "title": "option.--mount-path.label",
+   "help": "option.--mount-path.help"
+  },
+  {
+   "name": "--min-ready",
+   "kind": "number",
+   "required": false,
+   "title": "option.--min-ready.label",
+   "help": "option.--min-ready.help"
+  },
+  {
+   "name": "--max-size",
+   "kind": "number",
+   "required": false,
+   "title": "option.--max-size.label",
+   "help": "option.--max-size.help"
+  },
+  {
+   "name": "--lease-ttl",
+   "kind": "number",
+   "required": false,
+   "title": "option.--lease-ttl.label",
+   "help": "option.--lease-ttl.help"
+  },
+  {
+   "name": "<POOL>",
+   "kind": "pool",
+   "required": false,
+   "title": "option.<POOL>.label"
+  },
+  {
+   "name": "<LEASE>",
+   "kind": "lease",
+   "required": false,
+   "title": "option.<LEASE>.label"
+  },
+  {
+   "name": "--idempotency-key",
+   "kind": "text",
+   "required": false,
+   "title": "option.--idempotency-key.label",
+   "help": "option.--idempotency-key.help"
+  },
+  {
+   "name": "schedule:<ID>",
+   "kind": "schedule",
+   "required": false,
+   "title": "option.schedule:<ID>.label"
+  },
+  {
+   "name": "--action",
+   "kind": "choice",
+   "required": false,
+   "title": "option.--action.label",
+   "help": "option.--action.help"
+  },
+  {
+   "name": "--at",
+   "kind": "text",
+   "required": false,
+   "title": "option.--at.label",
+   "help": "option.--at.help"
+  },
+  {
+   "name": "--cron",
+   "kind": "text",
+   "required": false,
+   "title": "option.--cron.label",
+   "help": "option.--cron.help"
+  },
+  {
+   "name": "--time-zone",
+   "kind": "text",
+   "required": false,
+   "title": "option.--time-zone.label",
+   "help": "option.--time-zone.help"
+  },
+  {
+   "name": "--disabled",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--disabled.label"
+  },
+  {
+   "name": "host:<NAME>",
+   "kind": "host",
+   "required": false,
+   "title": "option.host:<NAME>.label"
+  },
+  {
+   "name": "host:[NAME]",
+   "kind": "host",
+   "required": false,
+   "title": "option.host:[NAME].label",
+   "help": "option.host:[NAME].help"
+  },
+  {
+   "name": "host add:<NAME>",
+   "kind": "text",
+   "required": false,
+   "title": "option.host add:<NAME>.label"
+  },
+  {
+   "name": "<URL>",
+   "kind": "text",
+   "required": false,
+   "title": "option.<URL>.label",
+   "help": "option.<URL>.help"
+  },
+  {
+   "name": "--use",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--use.label"
+  },
+  {
+   "name": "--disk",
+   "kind": "number",
+   "required": false,
+   "title": "option.--disk.label",
+   "help": "option.--disk.help"
+  },
+  {
+   "name": "service resorce:--ram",
+   "kind": "number",
+   "required": false,
+   "title": "option.service resorce:--ram.label",
+   "help": "option.service resorce:--ram.help"
+  },
+  {
+   "name": "--interface",
+   "kind": "text",
+   "required": false,
+   "title": "option.--interface.label",
+   "help": "option.--interface.help"
+  },
+  {
+   "name": "service resorce:--apply",
+   "kind": "danger flag",
+   "required": false,
+   "title": "option.service resorce:--apply.label",
+   "help": "option.service resorce:--apply.help"
+  },
+  {
+   "name": "--purge",
+   "kind": "danger flag",
+   "required": false,
+   "title": "option.--purge.label",
+   "help": "option.--purge.help"
+  },
+  {
+   "name": "--set",
+   "kind": "list",
+   "required": false,
+   "title": "option.--set.label",
+   "help": "option.--set.help"
+  },
+  {
+   "name": "--logs",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--logs.label"
+  },
+  {
+   "name": "service debug:--tail",
+   "kind": "number",
+   "required": false,
+   "title": "option.service debug:--tail.label",
+   "help": "option.service debug:--tail.help"
+  },
+  {
+   "name": "service shell:[COMMAND]",
+   "kind": "words",
+   "required": false,
+   "title": "option.service shell:[COMMAND].label",
+   "help": "option.service shell:[COMMAND].help"
+  },
+  {
+   "name": "--check",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--check.label"
+  },
+  {
+   "name": "update:--apply",
+   "kind": "danger flag",
+   "required": false,
+   "title": "option.update:--apply.label",
+   "help": "option.update:--apply.help"
+  },
+  {
+   "name": "doctor:--digest",
+   "kind": "flag",
+   "required": false,
+   "title": "option.doctor:--digest.label",
+   "help": "option.doctor:--digest.help"
+  },
+  {
+   "name": "service dev:--source",
+   "kind": "folder",
+   "required": false,
+   "title": "option.service dev:--source.label",
+   "help": "option.service dev:--source.help"
+  },
+  {
+   "name": "--dashboard-only",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--dashboard-only.label",
+   "help": "option.--dashboard-only.help"
+  },
+  {
+   "name": "--connect-source",
+   "kind": "folder",
+   "required": false,
+   "title": "option.--connect-source.label",
+   "help": "option.--connect-source.help"
+  },
+  {
+   "name": "--port",
+   "kind": "number",
+   "required": false,
+   "title": "option.--port.label",
+   "help": "option.--port.help"
+  },
+  {
+   "name": "--release",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--release.label",
+   "help": "option.--release.help"
+  },
+  {
+   "name": "service dev:--restore",
+   "kind": "danger flag",
+   "required": false,
+   "title": "option.service dev:--restore.label"
+  },
+  {
+   "name": "service install:--version",
+   "kind": "text",
+   "required": false,
+   "title": "option.service install:--version.label",
+   "help": "option.service install:--version.help"
+  },
+  {
+   "name": "service reinstall:--version",
+   "kind": "text",
+   "required": false,
+   "title": "option.service reinstall:--version.label",
+   "help": "option.service reinstall:--version.help"
+  },
+  {
+   "name": "--libc",
+   "kind": "text",
+   "required": false,
+   "title": "option.--libc.label",
+   "help": "option.--libc.help"
+  },
+  {
+   "name": "--bin-dir",
+   "kind": "folder",
+   "required": false,
+   "title": "option.--bin-dir.label",
+   "help": "option.--bin-dir.help"
+  },
+  {
+   "name": "--dashboard-dir",
+   "kind": "folder",
+   "required": false,
+   "title": "option.--dashboard-dir.label",
+   "help": "option.--dashboard-dir.help"
+  },
+  {
+   "name": "--no-deps",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--no-deps.label",
+   "help": "option.--no-deps.help"
+  },
+  {
+   "name": "--no-frontend",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--no-frontend.label"
+  },
+  {
+   "name": "image import:--json",
+   "kind": "flag",
+   "required": false,
+   "title": "option.image import:--json.label",
+   "help": "option.image import:--json.help"
+  },
+  {
+   "name": "image import-status:--json",
+   "kind": "flag",
+   "required": false,
+   "title": "option.image import-status:--json.label",
+   "help": "option.image import-status:--json.help"
+  },
+  {
+   "name": "vm:--json",
+   "kind": "flag",
+   "required": false,
+   "title": "option.vm:--json.label",
+   "help": "option.vm:--json.help"
+  },
+  {
+   "name": "--json",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--json.label"
+  },
+  {
+   "name": "--host",
+   "kind": "host",
+   "required": false,
+   "title": "option.--host.label",
+   "help": "option.--host.help"
+  },
+  {
+   "name": "--api",
+   "kind": "text",
+   "required": false,
+   "title": "option.--api.label",
+   "help": "option.--api.help"
+  }
+ ],
+ "tables": {
+  "vm list": [
+   {
+    "column": "ID",
+    "kind": "key"
+   },
+   {
+    "column": "NAME",
+    "kind": "",
+    "title": "column.vm list.NAME"
+   },
+   {
+    "column": "STATE",
+    "kind": "state",
+    "title": "column.vm list.STATE"
+   },
+   {
+    "column": "TEMPLATE",
+    "kind": "",
+    "title": "column.vm list.TEMPLATE"
+   },
+   {
+    "column": "VCPU",
+    "kind": "less",
+    "title": "column.vm list.VCPU"
+   },
+   {
+    "column": "RAM_MIB",
+    "kind": "less MiB",
+    "title": "column.vm list.RAM_MIB"
+   },
+   {
+    "column": "DISK_GIB",
+    "kind": "less GiB",
+    "title": "column.vm list.DISK_GIB"
+   },
+   {
+    "column": "IPV4",
+    "kind": "",
+    "title": "column.vm list.IPV4"
+   }
+  ],
+  "folder list": [
+   {
+    "column": "FOLDER",
+    "kind": "path",
+    "title": "column.folder list.FOLDER"
+   },
+   {
+    "column": "SANDBOX",
+    "kind": "",
+    "title": "column.folder list.SANDBOX"
+   },
+   {
+    "column": "STATE",
+    "kind": "",
+    "title": "column.folder list.STATE"
+   }
+  ],
+  "network list": [
+   {
+    "column": "ID",
+    "kind": "key"
+   },
+   {
+    "column": "NAME",
+    "kind": "",
+    "title": "column.network list.NAME"
+   },
+   {
+    "column": "SUBNET",
+    "kind": "code",
+    "title": "column.network list.SUBNET"
+   },
+   {
+    "column": "GATEWAY",
+    "kind": "less code",
+    "title": "column.network list.GATEWAY"
+   },
+   {
+    "column": "INTERNET",
+    "kind": "yes",
+    "title": "column.network list.INTERNET"
+   },
+   {
+    "column": "UPLINK",
+    "kind": "less",
+    "title": "column.network list.UPLINK"
+   }
+  ],
+  "image list": [
+   {
+    "column": "ALIAS",
+    "kind": "",
+    "title": "column.image list.ALIAS"
+   },
+   {
+    "column": "VERSION",
+    "kind": "version",
+    "title": "column.image list.VERSION"
+   },
+   {
+    "column": "MIN_DISK_GIB",
+    "kind": "disk",
+    "title": "column.image list.MIN_DISK_GIB"
+   },
+   {
+    "column": "INSTALLED",
+    "kind": "installed",
+    "title": "column.image list.STATE"
+   }
+  ],
+  "volume list": [
+   {
+    "column": "ID",
+    "kind": "key"
+   },
+   {
+    "column": "NAME",
+    "kind": "",
+    "title": "column.volume list.NAME"
+   },
+   {
+    "column": "SIZE_GIB",
+    "kind": "GiB",
+    "title": "column.volume list.SIZE_GIB"
+   },
+   {
+    "column": "STATE",
+    "kind": "word",
+    "title": "column.volume list.STATE"
+   },
+   {
+    "column": "VM",
+    "kind": "vm",
+    "title": "column.volume list.VM"
+   },
+   {
+    "column": "MOUNT",
+    "kind": "less code",
+    "title": "column.volume list.MOUNT"
+   }
+  ],
+  "pool list": [
+   {
+    "column": "ID",
+    "kind": "key"
+   },
+   {
+    "column": "NAME",
+    "kind": "",
+    "title": "column.pool list.NAME"
+   },
+   {
+    "column": "IMAGE",
+    "kind": "",
+    "title": "column.pool list.IMAGE"
+   },
+   {
+    "column": "READY/MIN",
+    "kind": "",
+    "title": "column.pool list.READY/MIN"
+   },
+   {
+    "column": "LEASED",
+    "kind": "",
+    "title": "column.pool list.LEASED"
+   },
+   {
+    "column": "MEMBERS/MAX",
+    "kind": "less",
+    "title": "column.pool list.MEMBERS/MAX"
+   },
+   {
+    "column": "LEASE_TTL_S",
+    "kind": "less seconds",
+    "title": "column.pool list.LEASE_TTL_S"
+   }
+  ],
+  "pool leases": [
+   {
+    "column": "ID",
+    "kind": "key"
+   },
+   {
+    "column": "STATE",
+    "kind": "word",
+    "title": "column.pool leases.STATE"
+   },
+   {
+    "column": "VM",
+    "kind": "vm",
+    "title": "column.pool leases.VM"
+   },
+   {
+    "column": "IPV4",
+    "kind": "",
+    "title": "column.pool leases.IPV4"
+   },
+   {
+    "column": "EXPIRES_AT_MS",
+    "kind": "key"
+   }
+  ],
+  "schedule list": [
+   {
+    "column": "ID",
+    "kind": "key"
+   },
+   {
+    "column": "NAME",
+    "kind": "",
+    "title": "column.schedule list.NAME"
+   },
+   {
+    "column": "VM",
+    "kind": "vm",
+    "title": "column.schedule list.VM"
+   },
+   {
+    "column": "ACTION",
+    "kind": "word",
+    "title": "column.schedule list.ACTION"
+   },
+   {
+    "column": "ENABLED",
+    "kind": "yes",
+    "title": "column.schedule list.ENABLED"
+   },
+   {
+    "column": "NEXT_RUN_UTC",
+    "kind": "time",
+    "title": "column.schedule list.NEXT_RUN_UTC"
+   },
+   {
+    "column": "LAST_STATUS",
+    "kind": "less word",
+    "title": "column.schedule list.LAST_STATUS"
+   }
+  ],
+  "host list": [
+   {
+    "column": "NAME",
+    "kind": "",
+    "title": "column.host list.NAME"
+   },
+   {
+    "column": "URL",
+    "kind": "code",
+    "title": "column.host list.URL"
+   },
+   {
+    "column": "CURRENT",
+    "kind": "star",
+    "title": "column.host list.CURRENT"
+   }
+  ]
+ },
+ "cells": {
+  "yes": "cell.yes",
+  "no": "cell.no",
+  "true": "cell.true",
+  "false": "cell.false",
+  "available": "cell.available",
+  "attached": "cell.attached",
+  "active": "cell.active",
+  "released": "cell.released",
+  "expired": "cell.expired",
+  "start": "cell.start",
+  "stop": "cell.stop",
+  "running": "cell.running",
+  "succeeded": "cell.succeeded",
+  "failed": "cell.failed",
+  "interrupted": "cell.interrupted"
+ },
+ "alone": [
+  "shell",
+  "folder",
+  "host",
+  "service",
+  "update",
+  "doctor"
+ ]
+}

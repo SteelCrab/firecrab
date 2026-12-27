@@ -1,0 +1,2 @@
+# Written from api/images.rs list, podbag 0.6.1.
+[{"Id":"sha256:aaa","RepoTags":["nginx:1.29","nginx:latest"],"Created":4,"Size":100,"Containers":-1},{"Id":"sha256:bbb","RepoTags":["docker.io/library/postgres:17"],"Created":3,"Size":45,"Containers":-1},{"Id":"sha256:ccc","RepoTags":["old:3"],"Created":3,"Size":40,"Containers":-1}]

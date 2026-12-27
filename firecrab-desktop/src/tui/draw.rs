@@ -1,0 +1,686 @@
+use crate::tui::screen::Width;
+use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Style;
+
+use crate::distro::Distro;
+use crate::host::{Action, Folder, Vm, VmState, short_path};
+use crate::session::CREATE;
+use crate::words::{Words, label};
+
+use super::input::Hit;
+use super::pictures::Picture;
+use super::screen::{
+    BOLD, Button, DIM, NORMAL, REVERSE, Screen, button_rows, buttons_width, prefix, tail, wrap,
+};
+use super::sidebar::{Link, middle};
+use super::{Dialog, Message, Tui};
+
+fn lit(vm: &Vm) -> bool {
+    matches!(
+        vm.state,
+        VmState::Running
+            | VmState::Pausing
+            | VmState::Paused
+            | VmState::Resuming
+            | VmState::Stopping
+    )
+}
+
+impl Tui {
+    pub fn draw(&mut self, frame: &mut Frame<'_>) {
+        self.pending_stop();
+        self.draw_at(frame, std::time::Instant::now());
+    }
+
+    pub fn draw_at(&mut self, frame: &mut Frame<'_>, now: std::time::Instant) {
+        let area = frame.area();
+        let mut s = Screen {
+            left: 0,
+            sample: self.session.sample_label(),
+            w: area.width.into(),
+            h: area.height.into(),
+            buf: frame.buffer_mut(),
+            colors: self.colors,
+            pictures: self.picture_area(area).then(Vec::new),
+            cursor: None,
+            hits: Vec::new(),
+        };
+        self.small = s.w < 40 || s.h < 12;
+        self.now = now;
+        self.chat_tick(now);
+        self.chat.animate = None;
+        if (self.small
+            || !self.chat_open() && self.ai_page() != Some(super::chat::Page::All)
+            || self.covered
+            || self.dialog.is_some()
+            || self.hints.guide().is_some())
+            && let Some(g) = &mut self.chat.gate
+        {
+            g.visible = false;
+        }
+        self.read_guest(self.now);
+        if self.covered || self.small || self.dialog.is_some() || !self.in_form() {
+            self.pause_film();
+        }
+        if (self.small
+            || self.covered
+            || self.dialog.is_some()
+            || !matches!(
+                self.nav.page(),
+                crate::nav::Page::Containers(_)
+                    | crate::nav::Page::Apps(_)
+                    | crate::nav::Page::Manage(_)
+            ))
+            && let Some(card) = &mut self.scene
+        {
+            card.pause();
+        }
+        if self.small {
+            if s.h > 1
+                && let Some(label) = s.sample
+            {
+                s.put(0, 0, label, DIM);
+            }
+            let text = self.words.t("keys.larger");
+            s.put(s.w.saturating_sub(text.width()) / 2, s.h / 2, text, NORMAL);
+        } else if let Some(guide) = self.hints.guide() {
+            self.guide(&mut s, guide);
+        } else {
+            self.sidebar(&mut s);
+            s.left = self.bar.width;
+            s.w -= s.left;
+            let chat_width = self.chat_width(area.width as usize, s.w);
+            if chat_width > 0 {
+                let remaining = s.w - chat_width;
+                s.w = chat_width;
+                self.draw_chat(&mut s, remaining > 0);
+                s.w = remaining;
+                s.left += chat_width;
+            }
+            if s.w > 0 {
+                self.header(&mut s);
+                if self.ai_page().is_some() {
+                    self.draw_ai_page(&mut s);
+                } else if self.work_open() {
+                    self.section_tabs(&mut s);
+                    self.draw_work(&mut s);
+                } else if let Some(what) = self.guest_page() {
+                    if self.nav.page() == &crate::nav::Page::Sandbox {
+                        self.section_tabs(&mut s);
+                    }
+                    self.guest_screen(&mut s, what);
+                } else if self.cmd.active {
+                    self.command_page(&mut s);
+                } else {
+                    let tip = self
+                        .hints
+                        .tip(&self.place())
+                        .filter(|_| {
+                            self.dialog.is_none()
+                                && self.message.is_none()
+                                && self.session.snapshot().is_some()
+                        })
+                        .map(|tip| {
+                            self.words.tip(
+                                if tip == "tip.arrows" {
+                                    "sidebar.tip"
+                                } else {
+                                    tip
+                                },
+                                true,
+                            )
+                        });
+                    if let Some(vm) = self.session.chosen() {
+                        self.section_tabs(&mut s);
+                        if self.section() == crate::nav::Section::Overview
+                            && self.nav.page() == &crate::nav::Page::Sandbox
+                        {
+                            self.sandbox(&mut s, vm, tip.as_deref());
+                        }
+                    } else {
+                        self.notice(&mut s);
+                        if let Some(tip) = tip.filter(|_| s.h >= 18) {
+                            self.tip(&mut s, &tip);
+                        }
+                    }
+                }
+                self.chat_notice(&mut s);
+            }
+            self.sidebar_hint(&mut s);
+            if self.bar.focus.is_some() {
+                s.cursor = None;
+            }
+            if let Some((x, _)) = &mut s.cursor {
+                *x += if chat_width > 0 {
+                    self.bar.width as u16
+                } else {
+                    s.left as u16
+                };
+            }
+            s.left = 0;
+            s.w = area.width.into();
+            self.chat_menu(&mut s);
+        }
+        if !self.small
+            && let Some(dialog) = &self.dialog
+        {
+            s.cursor = None;
+            s.hits.clear();
+            for cell in &mut s.buf.content {
+                if *cell != ratatui::buffer::Cell::EMPTY {
+                    cell.set_style(Style::reset().patch(DIM));
+                }
+            }
+            if self.pictures.graphics()
+                && !self.failed()
+                && matches!(
+                    dialog,
+                    Dialog::Guest(_) | Dialog::New(_) | Dialog::Command(_)
+                )
+            {
+                s.pictures = Some(Vec::new());
+            }
+            self.scroll = self.dialog(&mut s, dialog);
+        }
+        if let Some(message) = &self.message
+            && !self.small
+            && (self.failed()
+                || (self.dialog.is_none()
+                    && self
+                        .hints
+                        .guide()
+                        .is_none_or(|guide| guide.page() == crate::guide::Page::Welcome)))
+        {
+            message.draw(&mut s, self.words);
+        }
+        self.pictures.paint(s.buf, s.pictures);
+        self.hits = s.hits;
+        if let Some(cursor) = s.cursor
+            && !self.failed()
+        {
+            frame.set_cursor_position(cursor);
+        }
+    }
+
+    fn header(&self, s: &mut Screen<'_>) {
+        let w = self.words;
+        s.line(1);
+        let help = Button::new("?", w.t("word.help"));
+        if self.bar.width > 5 {
+            if let Some(name) = self.session.making() {
+                let text = self.session.making_text(&tail(
+                    name,
+                    s.w.saturating_sub(56 + self.session.making_text("").width()),
+                ));
+                let x = s.w.saturating_sub(text.width() + 2);
+                s.put(x, 0, &text, DIM);
+            }
+            return;
+        }
+        let Some(snapshot) = self.session.snapshot() else {
+            s.put(1, 0, "Firecrab", BOLD);
+            s.button(s.w - 1 - help.width(), 0, &help);
+            return;
+        };
+        let vms = &snapshot.vms;
+        let making = self.session.making().filter(|_| !vms.is_empty());
+        let words = making.map_or(0, |_| self.session.making_text("").width());
+        let available = !self.session.is_busy(CREATE);
+        let new = Button::new("n", w.of(label::NEW));
+        let tabs = vms
+            .iter()
+            .map(|vm| vm.name.width().min(28) + 3 + s.mark_width())
+            .sum::<usize>()
+            .max(11);
+        let extra = making.map_or(0, |name| words + name.width() + 2);
+        let sample = s.sample.unwrap_or("");
+        let start = if sample.is_empty() {
+            1
+        } else {
+            s.put(1, 0, sample, DIM) + 2
+        };
+        let tools = help.width() + if available { new.width() + 3 } else { 0 };
+        let mut end = s.w - 1;
+        if start + tabs + extra + tools <= end {
+            end -= help.width();
+            s.button(end, 0, &help);
+            if available {
+                end -= 3 + new.width();
+                s.button(end, 0, &new);
+            }
+        } else {
+            end = s.put_shortcut(end - 1, "?");
+            if available {
+                end = s.put_shortcut(end - 3, "n");
+            }
+        }
+        let room = end.saturating_sub(2);
+        let reserved = extra.min(room.saturating_sub(12));
+        let x = if vms.is_empty() {
+            s.put(start, 0, "Firecrab", BOLD) + 3
+        } else if making.is_some() && words + 16 > end {
+            start
+        } else {
+            let chosen = vms
+                .iter()
+                .position(|vm| {
+                    self.session
+                        .chosen()
+                        .is_some_and(|chosen| chosen.id == vm.id)
+                })
+                .unwrap_or_default();
+            s.tabs(
+                vms,
+                chosen,
+                start,
+                room - reserved,
+                self.session.ai.as_ref(),
+            )
+        };
+        if let Some(name) = making {
+            let x = x.min(end.saturating_sub(words));
+            let name = tail(name, end.saturating_sub(x + 1 + words));
+            s.put(x, 0, &self.session.making_text(&name), DIM);
+        }
+    }
+
+    fn sandbox(&self, s: &mut Screen<'_>, vm: &Vm, tip: Option<&str>) {
+        let facts = self.words.facts(vm);
+        let logo = Distro::of(&vm.template).logo;
+        let on = lit(vm);
+        let wide = s.wide();
+        let info = if wide {
+            3 + usize::from(Picture::Logo(logo, on).cells().1)
+        } else {
+            2 + 1 + facts.len()
+        };
+        let mut actions = if self.dialog.is_none() {
+            self.actions(vm)
+        } else {
+            Vec::new()
+        };
+        if self.dialog.is_none() && self.session.snapshot().is_some_and(|s| s.vms.len() >= 2) {
+            actions.push(Button::new("Tab", self.words.t("tui.hint.sandboxes")));
+        }
+        let installing = self.session.inside.first_start_pending(&vm.id);
+        let notices: Vec<_> = self
+            .session
+            .notices(vm)
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| (i > 0 || !installing, text))
+            .chain((vm.name.width() > 28).then(|| (false, vm.name.clone())))
+            .flat_map(|(alert, text)| {
+                wrap(&text, s.w - 6)
+                    .into_iter()
+                    .enumerate()
+                    .map(move |(index, line)| (alert, index == 0, line))
+            })
+            .collect();
+        let folders: Vec<_> = self.folders().collect();
+        let folder_rows = if self.place().abilities.folder {
+            1 + folders.len().max(1)
+        } else {
+            0
+        };
+        let gaps = 2 + usize::from(!wide) + usize::from(!notices.is_empty());
+        // A dialog hides the actions but leaves their row in place.
+        let action_rows = |actions: &[Button<'_>]| button_rows(actions, s.w - 3).count().max(1);
+        let mut buttons = action_rows(&actions);
+        if buttons > 2 && actions.last().is_some_and(|b| b.key == "Tab") {
+            actions.retain(|b| b.key != "Esc");
+            buttons = action_rows(&actions);
+        }
+        let needed = info + buttons + notices.len() + folder_rows;
+        let tip = tip.filter(|_| needed + gaps + 3 <= s.h);
+        if !actions.iter().any(|a| a.key == "Tab")
+            && tip.is_some_and(|tip| tip.starts_with('C'))
+            && buttons_width(&actions) + 4 > s.w
+        {
+            actions.retain(|a| a.key != "C");
+            buttons = action_rows(&actions);
+        }
+        let bottom = if tip.is_some() || self.message.is_some() {
+            s.h - 3
+        } else {
+            s.h
+        };
+        let room = bottom.saturating_sub(info + buttons + folder_rows);
+        let lines = notices.len().min(room.max(1));
+        let mut spare = room.saturating_sub(lines);
+        let mut gap = || {
+            let rows = spare.min(1);
+            spare -= rows;
+            rows
+        };
+        let top = if wide { 3 } else { 2 + gap() };
+        let x = if wide { 27 } else { 2 };
+        if wide {
+            s.logo(logo, on);
+        }
+        let starting = self.starting_for_terminal(vm);
+        let failed = vm.state == VmState::Error && !self.session.is_busy(&vm.id) && !starting;
+        let mut state = if starting {
+            self.words.vm_state(VmState::Starting)
+        } else {
+            self.session.state_text(vm)
+        }
+        .to_owned();
+        if failed {
+            state.insert_str(0, "! ");
+        }
+        let room = s.w.saturating_sub(x + state.width() + 3).max(3);
+        let end = s.fit(x, top, room, &middle(&vm.name, room.min(28)), BOLD);
+        s.put(
+            end + 2,
+            top,
+            &state,
+            if failed { s.colors.attention() } else { DIM },
+        );
+        let first = top + if wide { 2 } else { 1 };
+        let style = if on { s.colors.distro(logo) } else { DIM };
+        let indent = facts
+            .iter()
+            .map(|(key, _)| key.width() + 2)
+            .max()
+            .unwrap_or_default()
+            .max(10)
+            .min((s.w - x) / 2);
+        for (i, (key, value)) in facts.iter().enumerate() {
+            s.put(x, first + i, &tail(key, indent - 1), style);
+            s.put(x + indent, first + i, value, NORMAL);
+        }
+        if matches!(
+            self.dialog,
+            Some(Dialog::Delete(_) | Dialog::Stop(_) | Dialog::StopJob(_))
+        ) {
+            return;
+        }
+        let mut y = info.max(first + facts.len()) + gap();
+        s.buttons(2, y, s.w - 1, &actions);
+        y += buttons;
+        if lines > 0 {
+            y += gap();
+            s.notices(y, &notices, lines);
+            y += lines;
+        }
+        if buttons == 1 {
+            y += gap();
+        }
+        if y + 1 < bottom {
+            self.draw_folders(s, vm, &folders, y, bottom);
+        }
+        if let Some(tip) = tip {
+            self.tip(s, tip);
+        }
+    }
+
+    fn draw_folders(
+        &self,
+        s: &mut Screen<'_>,
+        vm: &Vm,
+        rows: &[&Folder],
+        top: usize,
+        bottom: usize,
+    ) {
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        if !snapshot.abilities.folder {
+            return;
+        }
+        let w = self.words;
+        s.put(2, top, w.of(label::FOLDERS), DIM);
+        let mut y = top + 1;
+        let chosen = self.folder.as_ref().filter(|_| self.dialog.is_none());
+        let selected = rows.iter().position(|row| Some(&row.folder) == chosen);
+        if let Some(error) = &snapshot.folder_error {
+            let end = bottom.saturating_sub(usize::from(!rows.is_empty()));
+            y = s.folder_notice(y, end, &format!("! {error}"), s.colors.attention());
+        }
+        let connecting = match self.session.doing(&format!("connect {}", vm.id)) {
+            Some(Action::Connect { folder, .. }) if !rows.iter().any(|r| r.folder == *folder) => {
+                Some(folder)
+            }
+            _ => None,
+        };
+        if rows.is_empty() && connecting.is_none() && snapshot.folder_error.is_none() {
+            s.folder_notice(y, bottom, w.of(label::ABOUT_FOLDERS), DIM);
+            return;
+        }
+        let mut detail = Vec::new();
+        if let Some(i) = selected {
+            let (state, warn) = w.folder(rows[i]);
+            if warn && rows[i].conflicts.is_empty() && state.width() + 2 > s.w / 2 {
+                detail = wrap(&state, s.w - 6);
+                detail.truncate((bottom - y).saturating_sub(1));
+            }
+        }
+        let room = (bottom - y).saturating_sub(detail.len());
+        let start = selected.map_or(0, |i| (i + 1).saturating_sub(room));
+        for (i, row) in rows.iter().enumerate().skip(start).take(room) {
+            let active = Some(i) == selected;
+            s.folder(y, row, w, active, active && !detail.is_empty());
+            s.hit(0, y, s.w, Hit::Folder(i));
+            y += 1;
+            if active {
+                for text in &detail {
+                    s.put(4, y, text, s.colors.attention());
+                    y += 1;
+                }
+            }
+        }
+        if let Some(folder) = connecting
+            && y < bottom
+        {
+            let text = w.of(label::COPYING);
+            let x = s.w - 2 - text.width();
+            s.put(4, y, &tail(&short_path(folder), x - 6), NORMAL);
+            s.put(x, y, text, DIM);
+        }
+    }
+
+    fn tip(&self, s: &mut Screen<'_>, tip: &str) {
+        let w = self.words;
+        let y = s.h - 3;
+        s.line(y);
+        let left = s.put(2, y + 1, w.of(label::TIP), BOLD) + 2;
+        s.fit(left, y + 1, s.w - left - 1, tip, NORMAL);
+        let show = w.t(if self.hints.tips_at_start() {
+            "tip.keep_yes"
+        } else {
+            "tip.keep_no"
+        });
+        let mut buttons = vec![
+            Button::new("t", w.of(label::TIP_AFTER)),
+            Button::new("x", w.of(label::CLOSE)),
+            Button::new("T", show),
+        ];
+        if left + buttons_width(&buttons) + 2 > s.w || s.w < 52 {
+            buttons.pop();
+        }
+        s.buttons(left, y + 2, s.w, &buttons);
+    }
+}
+
+impl Screen<'_> {
+    fn put_shortcut(&mut self, x: usize, key: &str) -> usize {
+        self.put(x, 0, key, BOLD);
+        self.hit(
+            x,
+            0,
+            x + 1,
+            Hit::Key(KeyCode::Char(key.chars().next().unwrap_or_default())),
+        );
+        x
+    }
+
+    fn tabs(
+        &mut self,
+        vms: &[Vm],
+        chosen: usize,
+        left: usize,
+        room: usize,
+        desk: Option<&crate::ai::Desk>,
+    ) -> usize {
+        let mark_width = self.mark_width();
+        let width = |vm: &Vm| vm.name.width().min(28) + 3 + mark_width;
+        let mut start = chosen.min(vms.len() - 1);
+        let mut used = width(&vms[start]);
+        let compact = self.w < 52;
+        while !compact && start > 0 && left + used + width(&vms[start - 1]) + 2 <= room {
+            start -= 1;
+            used += width(&vms[start]);
+        }
+        let mut x = left;
+        if start > 0 {
+            self.put(left, 0, "‹", BOLD);
+            self.hit(
+                left,
+                0,
+                left + 2,
+                Hit::Link(Link::Sandbox(vms[start - 1].id.clone())),
+            );
+            x += 2;
+        }
+        for (i, vm) in vms.iter().enumerate().skip(start) {
+            let end = x + width(vm) - 3;
+            if i > chosen && end > room {
+                self.put(room, 0, "›", BOLD);
+                self.hit(room, 0, room + 1, Hit::Link(Link::Sandbox(vm.id.clone())));
+                return room + 2;
+            }
+            let logo = Distro::of(&vm.template).logo;
+            let (mark, style) = match vm.state {
+                VmState::Error => ("! ", self.colors.attention().patch(BOLD)),
+                _ if lit(vm) => ("● ", self.colors.distro(logo)),
+                _ => ("○ ", DIM),
+            };
+            let active = i == chosen;
+            let from = x - 1;
+            let chats = desk.map_or(&[][..], |d| d.chats(&vm.id));
+            if chats.iter().any(|h| h.asks > 0) {
+                self.put(x, 0, "●", self.colors.attention());
+            } else if chats.iter().any(|h| h.phase.running()) {
+                self.put(x, 0, "◉", self.colors.agent());
+            } else if vm.state == VmState::Error || !self.picture(x, 0, Picture::Tab(logo, lit(vm)))
+            {
+                self.put(x, 0, mark, style);
+            }
+            x += mark_width;
+            let max = room.saturating_sub(x);
+            x = self.fit(
+                x,
+                0,
+                max,
+                &middle(&vm.name, max.min(28)),
+                if active { BOLD } else { DIM },
+            );
+            self.hit(from, 0, x + 1, Hit::Link(Link::Sandbox(vm.id.clone())));
+            x += 3;
+        }
+        x
+    }
+
+    fn notices(&mut self, y: usize, lines: &[(bool, bool, String)], limit: usize) {
+        let width = self.w - 6;
+        for (i, (alert, first, line)) in lines.iter().take(limit).enumerate() {
+            let ink = if *alert { self.colors.attention() } else { DIM };
+            if *alert && *first {
+                self.put(2, y + i, "! ", ink);
+            }
+            if i + 1 == limit && limit < lines.len() {
+                self.put(4, y + i, &format!("{}…", prefix(line, width - 1)), ink);
+            } else {
+                self.put(4, y + i, line, ink);
+            }
+        }
+    }
+
+    fn folder_notice(&mut self, mut y: usize, bottom: usize, text: &str, style: Style) -> usize {
+        for line in wrap(text, self.w - 6) {
+            if y >= bottom {
+                break;
+            }
+            self.put(4, y, &line, style);
+            y += 1;
+        }
+        y
+    }
+
+    fn folder(&mut self, y: usize, row: &Folder, words: Words, active: bool, below: bool) {
+        let (mut state, warning) = words.folder(row);
+        if below {
+            state.clear();
+        }
+        if warning {
+            state.insert_str(0, "! ");
+        }
+        if !active && state.width() > self.w / 2 {
+            state.truncate(prefix(&state, self.w / 2 - 1).len());
+            state.push('…');
+        }
+        let x = self.w - 2 - state.width().min(self.w - 8);
+        let room = x.saturating_sub(6).max(1);
+        let path = short_path(&row.folder);
+        let path = if path.width() > room {
+            let end = tail(&path, room);
+            match end.find(std::path::is_separator) {
+                Some(i) => format!("…{}", &end[i..]),
+                None => end,
+            }
+        } else {
+            path
+        };
+        let mut ink = if warning {
+            self.colors.attention()
+        } else {
+            DIM
+        };
+        let mut normal = NORMAL;
+        if active {
+            self.put(0, y, &" ".repeat(self.w), REVERSE);
+            self.put(2, y, "›", REVERSE);
+            normal = REVERSE;
+            ink = REVERSE;
+        }
+        self.put(4, y, &path, normal);
+        self.fit(x, y, self.w - x - 2, &state, ink);
+    }
+}
+
+impl Message {
+    fn draw(&self, s: &mut Screen<'_>, words: Words) {
+        let failed = self.until.is_none();
+        let older = failed && crate::host::older_service(&self.text);
+        let text = if older {
+            format!("! {}", words.t("guest.needs_update"))
+        } else if failed {
+            format!("! {}", self.text)
+        } else {
+            self.text.clone()
+        };
+        let lines = wrap(&text, s.w - 4);
+        let top = s.h.saturating_sub(2 + lines.len());
+        s.line(top);
+        for y in top + 1..s.h {
+            s.put(0, y, &" ".repeat(s.w), NORMAL);
+            if let Some(line) = lines.get(y - top - 1)
+                && (!failed || y < s.h - 1)
+            {
+                s.put(2, y, line, if failed { s.colors.error() } else { NORMAL });
+            }
+        }
+        if older {
+            s.buttons(
+                4,
+                s.h - 1,
+                s.w,
+                &[Button::new("u", words.t("group.update.name"))],
+            );
+        } else if failed {
+            s.put(4, s.h - 1, words.t("keys.any"), DIM);
+        }
+    }
+}

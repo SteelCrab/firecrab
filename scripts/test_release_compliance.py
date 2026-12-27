@@ -107,6 +107,16 @@ class ReleaseComplianceTests(unittest.TestCase):
         self.assertEqual(runtime, {"runtime"})
         self.assertEqual(build, {"dev", "macro"})
 
+    def test_vendored_ui_keeps_one_runtime_license(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            metadata = self.cargo_fixture(Path(tmp))
+            metadata["packages"][0]["name"] = "firecrab-desktop"
+            metadata["packages"][1].update(name="podbag-ui", source=None, license="Apache-2.0")
+            metadata["workspace_members"].append("runtime")
+            runtime, build = rc.cargo_sets(metadata)
+            records, _ = rc.cargo_records([metadata], runtime, build)
+        self.assertEqual([(r["name"], r["license"]) for r in records], [("podbag-ui", "Apache-2.0")])
+
     def test_npm_sets_use_lockfile_dev_flag(self):
         lock = {
             "packages": {
@@ -125,6 +135,17 @@ class ReleaseComplianceTests(unittest.TestCase):
         runtime, build = rc.npm_sets(lock)
         self.assertEqual([item["name"] for item in runtime], ["react"])
         self.assertEqual([item["name"] for item in build], ["vite"])
+
+    def test_only_the_unmodified_option_ext_crate_gets_the_mpl_exception(self):
+        crate = dict(ecosystem="cargo", name="option-ext", version="0.2.0",
+                     license="MPL-2.0", source="registry+https://github.com/rust-lang/crates.io-index")
+        self.assertFalse(rc.license_allowed("MPL-2.0"))
+        self.assertEqual(rc.validate_runtime([crate]), [])
+        for change in [
+            dict(name="other"), dict(license="GPL-3.0-only"), dict(ecosystem="npm"),
+            dict(source="git+https://example.org/fork"), dict(version="0.3.0"),
+        ]:
+            self.assertEqual(len(rc.validate_runtime([{**crate, **change}])), 1)
 
     def test_license_policy_rejects_gpl_only_but_accepts_dual_and_lgpl(self):
         self.assertFalse(rc.license_allowed("GPL-2.0-only"))

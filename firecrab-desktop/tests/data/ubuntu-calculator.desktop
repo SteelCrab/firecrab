@@ -1,0 +1,8 @@
+# Recorded desktop fields from Ubuntu 26.04.1 arm64, gnome-calculator 1:50.0-1ubuntu1.
+[Desktop Entry]
+Name=Calculator
+Comment=Perform arithmetic, scientific or financial calculations
+Exec=gnome-calculator
+Icon=org.gnome.Calculator
+Type=Application
+X-Ubuntu-Gettext-Domain=gnome-calculator

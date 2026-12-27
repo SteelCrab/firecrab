@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Firecrab
+Comment=Linux sandboxes
+Comment[ko]=리눅스 샌드박스
+Exec=firecrab-desktop
+Icon=firecrab-desktop
+Terminal=false
+Categories=Development;System;
+StartupWMClass=firecrab-desktop

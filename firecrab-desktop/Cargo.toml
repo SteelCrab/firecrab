@@ -1,0 +1,109 @@
+# Its own workspace: the window's dependencies (GPU, tray) stay out of the lock file and
+# the builds of the CLI and the services.
+[workspace]
+members = ["podbag-ui"]
+
+[package]
+name = "firecrab-desktop"
+version = "0.4.3"
+edition = "2024"
+rust-version = "1.97.1"
+license = "Apache-2.0"
+description = "Firecrab in a window, a terminal or a browser: Linux sandboxes on macOS, Windows and Linux"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "firecrab-desktop"
+path = "src/main.rs"
+required-features = ["window"]
+
+# The same app in a terminal, or in a browser. Built with `--no-default-features` it needs
+# no GPU and no GTK, for a computer without a desktop.
+[[bin]]
+name = "firecrab-ui"
+path = "src/bin/firecrab-ui.rs"
+
+[[example]]
+name = "pictures"
+required-features = ["window"]
+
+[[test]]
+name = "window"
+required-features = ["window"]
+
+[features]
+default = ["window"]
+window = [
+    "dep:podbag-ui",
+    "dep:rfd",
+    "windows-sys/Win32_Foundation",
+    "windows-sys/Win32_UI_Accessibility",
+    "windows-sys/Win32_Security_Authorization",
+    "windows-sys/Win32_Storage_FileSystem",
+    "windows-sys/Win32_System_IO",
+    "windows-sys/Win32_System_Pipes",
+]
+# Linux: the tray item, through GTK and libayatana-appindicator. GNOME shows none without
+# an extension, so the window never depends on it.
+linux-tray = ["window", "dep:tray-icon", "dep:gtk"]
+
+[dependencies]
+lz4_flex = { version = "0.13.2", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
+# The interface layer of Podbag Desktop: winit, wgpu and glyphon on all three systems.
+podbag-ui = { path = "podbag-ui", optional = true }
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"], optional = true }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sys-locale = "0.3"
+# The terminal and the browser, with the same crates as Podbag.
+base64 = "0.22"
+crossterm = { version = "0.29", default-features = false, features = ["osc52"] }
+getrandom = "0.4"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+quick-xml = "0.38.4"
+sha2 = "0.10"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+regex = "1.13.2"
+subtle = "2.6"
+time = "0.3"
+tiny_http = { version = "0.12", default-features = false }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+url = "2"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+tray-icon = { version = "0.25", default-features = false }
+
+# macOS opens the browser through NSWorkspace, below.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+open = "5"
+
+# The window buttons at the height of the tabs, and the browser. podbag-ui and winit use the same crates.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSToolbar", "NSUserInterfaceLayout", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSArray", "NSNotification", "NSOperation", "NSString"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.25", default-features = false, features = ["libappindicator"], optional = true }
+gtk = { version = "0.18", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["event", "fs", "process", "termios"] }
+signal-hook = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+unicode-normalization = "0.1"
+png = "0.18"

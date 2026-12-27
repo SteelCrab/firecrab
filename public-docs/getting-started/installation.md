@@ -4,6 +4,7 @@ Choose the installation that matches your task.
 
 | Task | Install |
 | --- | --- |
+| Open local sandboxes in a window | [Firecrab Desktop](desktop.md) |
 | Run VMs on Linux | [Full Linux host](#linux-host) |
 | Run VMs on Apple silicon macOS | [CLI](#linux-and-macos), then [microManager](macos.md) |
 | Run VMs on Windows | [CLI](#windows), then [microManager](windows.md) |

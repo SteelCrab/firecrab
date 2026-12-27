@@ -1,0 +1,9 @@
+# Recorded after stopping Ubuntu 26.04.1 during the trial postinst. Sizes from wc -c, identifiers omitted.
+working bytes 0
+current bytes 35
+id bytes 0
+pid bytes 47
+log bytes 0
+work bytes 0
+working links job id 0
+fc-trial-restart half-configured

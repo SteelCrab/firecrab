@@ -5,6 +5,8 @@ The dashboard and API are available at `http://127.0.0.1:5523/`.
 
 Change the management VM's CPU, RAM, disk, or network through the [resource CLI or Host screen](../guides/micromanager-resources.md).
 
+For a window that guides you through setup, see [Firecrab Desktop](desktop.md).
+
 ## Requirements
 
 - Apple silicon, macOS 15 or later, and nested virtualization support.

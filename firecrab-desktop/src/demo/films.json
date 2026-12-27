@@ -1,0 +1,1652 @@
+{
+  "vm list": {
+    "values": {},
+    "out": [
+      "ID\tNAME\tSTATE\tTEMPLATE\tVCPU\tRAM_MIB\tDISK_GIB\tIPV4",
+      "00000001-0000-4000-8000-000000000001\tdev\trunning\tubuntu-26.04\t4\t4096\t16\t172.31.240.10",
+      "00000002-0000-4000-8000-000000000002\tlegacy\tstopped\tdebian-13\t4\t4096\t16\t-"
+    ],
+    "after": {
+      "things": [
+        {"key": "vm list", "kind": "Table", "name": "vm list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "vm create": {
+    "values": {"--template": "ubuntu-26.04", "--name": "dev", "--network": "00000004-0000-4000-8000-000000000004", "--cpu": "2", "--ram": "4096", "--disk-gb": "16"},
+    "out": [
+      "VM 00000001-0000-4000-8000-000000000001",
+      "  name:      dev",
+      "  state:     created",
+      "  template:  ubuntu-26.04@26.04"
+    ],
+    "choices": {"--template": [["ubuntu-26.04", "ubuntu-26.04"], ["debian-13", "debian-13"]], "--network": [["00000004-0000-4000-8000-000000000004", "sandbox"], ["00000005-0000-4000-8000-000000000005", "lab"]]},
+    "before": {
+      "things": [
+        {"key": "Ubuntu 26.04", "kind": "Image", "name": "Ubuntu 26.04", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "Ubuntu 26.04", "kind": "Image", "name": "Ubuntu 26.04", "state": "On", "logo": "ubuntu"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "vm run": {
+    "values": {"--template": "ubuntu-26.04", "--name": "dev", "--network": "00000004-0000-4000-8000-000000000004", "--cpu": "2", "--ram": "4096", "--disk-gb": "16"},
+    "out": [
+      "VM 00000001-0000-4000-8000-000000000001",
+      "  name:      dev",
+      "  state:     running",
+      "  template:  ubuntu-26.04@26.04"
+    ],
+    "choices": {"--template": [["ubuntu-26.04", "ubuntu-26.04"], ["debian-13", "debian-13"]], "--network": [["00000004-0000-4000-8000-000000000004", "sandbox"], ["00000005-0000-4000-8000-000000000005", "lab"]]},
+    "before": {
+      "things": [
+        {"key": "Ubuntu 26.04", "kind": "Image", "name": "Ubuntu 26.04", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "Ubuntu 26.04", "kind": "Image", "name": "Ubuntu 26.04", "state": "On", "logo": "ubuntu"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "vm start": {
+    "values": {"<VM>": "00000002-0000-4000-8000-000000000002"},
+    "out": [
+      "VM 00000002-0000-4000-8000-000000000002",
+      "  name:      legacy",
+      "  state:     running",
+      "  template:  debian-13@13"
+    ],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000002-0000-4000-8000-000000000002", "legacy"]]},
+    "before": {
+      "things": [
+        {"key": "legacy", "kind": "Sandbox", "name": "legacy", "state": "Off", "logo": "debian"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "legacy", "kind": "Sandbox", "name": "legacy", "state": "On", "logo": "debian"}
+      ],
+      "links": []
+    }
+  },
+  "vm pause": {
+    "values": {"<VM>": "00000001-0000-4000-8000-000000000001"},
+    "out": [
+      "VM 00000001-0000-4000-8000-000000000001",
+      "  name:      dev",
+      "  state:     paused",
+      "  template:  ubuntu-26.04@26.04"
+    ],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Busy", "note": "Ⅱ", "logo": "ubuntu"}
+      ],
+      "links": []
+    }
+  },
+  "vm resume": {
+    "values": {"<VM>": "00000001-0000-4000-8000-000000000001"},
+    "out": [
+      "VM 00000001-0000-4000-8000-000000000001",
+      "  name:      dev",
+      "  state:     running",
+      "  template:  ubuntu-26.04@26.04"
+    ],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Busy", "note": "Ⅱ", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    }
+  },
+  "vm stop": {
+    "values": {"<VM>": "00000001-0000-4000-8000-000000000001"},
+    "out": [
+      "VM 00000001-0000-4000-8000-000000000001",
+      "  name:      dev",
+      "  state:     stopped",
+      "  template:  ubuntu-26.04@26.04"
+    ],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": []
+    }
+  },
+  "vm delete": {
+    "values": {"<VM>": "00000002-0000-4000-8000-000000000002"},
+    "out": [
+      "deleted VM 00000002-0000-4000-8000-000000000002"
+    ],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000002-0000-4000-8000-000000000002", "legacy"]]},
+    "before": {
+      "things": [
+        {"key": "legacy", "kind": "Sandbox", "name": "legacy", "state": "Off", "logo": "debian"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "legacy", "kind": "Sandbox", "name": "legacy", "state": "Gone", "logo": "debian"}
+      ],
+      "links": []
+    }
+  },
+  "vm logs": {
+    "values": {"<VM>": "00000001-0000-4000-8000-000000000001", "--tail": "200"},
+    "out": [
+      "Ubuntu 26.04 LTS dev ttyS0",
+      "",
+      "dev login:"
+    ],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "after": {
+      "things": [
+        {"key": "vm logs", "kind": "Table", "name": "vm logs", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "vm console": {
+    "values": {"<TARGET>": "00000001-0000-4000-8000-000000000001"},
+    "out": [
+      "dev login:"
+    ],
+    "choices": {"<TARGET>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"},
+        {"key": "ttyS0", "kind": "Terminal", "name": "ttyS0", "state": "New"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "shell": {
+    "values": {"[NAME]": "dev"},
+    "out": [
+      "dev:~$"
+    ],
+    "choices": {"[NAME]": [["dev", "dev"], ["web-test", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"},
+        {"key": "dev:~$", "kind": "Terminal", "name": "dev:~$", "state": "New"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "folder list": {
+    "values": {},
+    "out": [
+      "/work/hello\tdev\tup to date",
+      "/work/shop-api\tdev\t2 conflicts"
+    ],
+    "after": {
+      "things": [
+        {"key": "folder list", "kind": "Table", "name": "folder list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "folder add": {
+    "values": {"[PATH]": "/work/hello", "--sandbox": "dev"},
+    "out": [
+      "up to date"
+    ],
+    "choices": {"--sandbox": [["dev", "dev"], ["web-test", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "/work/hello", "kind": "Folder", "name": "/work/hello", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "/work/hello", "kind": "Folder", "name": "/work/hello", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "folder remove": {
+    "values": {"<PATH>": "/work/hello"},
+    "out": [
+      "Disconnected /work/hello from dev. The files stay on both sides."
+    ],
+    "choices": {"<PATH>": [["/work/hello", "/work/hello"], ["/work/shop-api", "/work/shop-api"]]},
+    "before": {
+      "things": [
+        {"key": "/work/hello", "kind": "Folder", "name": "/work/hello", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "/work/hello", "kind": "Folder", "name": "/work/hello", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "folder resolve": {
+    "values": {"[PATHS]": "/work/shop-api", "--keep": "mac", "--all": "true"},
+    "out": [
+      "config.toml",
+      "src/main.rs"
+    ],
+    "choices": {"[PATHS]": [["/work/hello", "/work/hello"], ["/work/shop-api", "/work/shop-api"]]},
+    "before": {
+      "things": [
+        {"key": "/work/shop-api", "kind": "Folder", "name": "/work/shop-api", "state": "Busy", "note": "config.toml"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "note": "config.toml", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "/work/shop-api", "kind": "Folder", "name": "/work/shop-api", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "network list": {
+    "values": {},
+    "out": [
+      "ID\tNAME\tSUBNET\tGATEWAY\tINTERNET\tUPLINK",
+      "00000004-0000-4000-8000-000000000004\tsandbox\t172.31.240.0/24\t172.31.240.1\tyes\tauto",
+      "00000005-0000-4000-8000-000000000005\tlab\t172.31.241.0/24\t172.31.241.1\tyes\tauto"
+    ],
+    "after": {
+      "things": [
+        {"key": "network list", "kind": "Table", "name": "network list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "network create": {
+    "values": {"--name": "lab", "--subnet-cidr": "172.31.241.0/24"},
+    "out": [
+      "created network 00000005-0000-4000-8000-000000000005 (lab, 172.31.241.0/24, gateway 172.31.241.1)"
+    ],
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "lab", "kind": "Network", "name": "lab", "state": "New", "note": "172.31.241.0/24"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "network delete": {
+    "values": {"<ID>": "00000005-0000-4000-8000-000000000005"},
+    "out": [
+      "deleted network 00000005-0000-4000-8000-000000000005"
+    ],
+    "choices": {"<ID>": [["00000004-0000-4000-8000-000000000004", "sandbox"], ["00000005-0000-4000-8000-000000000005", "lab"]]},
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "lab", "kind": "Network", "name": "lab", "state": "On", "note": "172.31.241.0/24"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "lab", "kind": "Network", "name": "lab", "state": "Gone", "note": "172.31.241.0/24"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "image list": {
+    "values": {},
+    "out": [
+      "ALIAS\tVERSION\tINSTALLED\tMIN_DISK_GIB\tPACKAGE",
+      "ubuntu-26.04\t26.04\tyes\t2\tstaged",
+      "debian-13\t13\tyes\t2\tstaged"
+    ],
+    "after": {
+      "things": [
+        {"key": "image list", "kind": "Table", "name": "image list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "image inspect": {
+    "values": {"<REFERENCE>": "debian:13"},
+    "out": [
+      "OCI IMAGE debian-13",
+      "  registry:        docker.io",
+      "  repository:      library/debian",
+      "  version:         13"
+    ],
+    "after": {
+      "things": [
+        {"key": "image inspect", "kind": "Table", "name": "image inspect", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "image import": {
+    "values": {"<REFERENCE>": "debian:13"},
+    "out": [
+      "OCI import debian-13: running",
+      "  log:",
+      "    Pulling debian-13",
+      "  poll: firecrab image import-status debian-13"
+    ],
+    "before": {
+      "things": [
+        {"key": "docker.io", "kind": "Internet", "name": "docker.io", "state": "On"},
+        {"key": "Debian 13", "kind": "Image", "name": "Debian 13", "state": "Off", "logo": "debian"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "docker.io", "kind": "Internet", "name": "docker.io", "state": "On"},
+        {"key": "Debian 13", "kind": "Image", "name": "Debian 13", "state": "Busy", "logo": "debian"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "image import-status": {
+    "values": {"<ALIAS>": "debian-13"},
+    "out": [
+      "OCI import debian-13: succeeded",
+      "  log:",
+      "    Pulling debian-13",
+      "    Unpacking layers",
+      "    Installed"
+    ],
+    "choices": {"<ALIAS>": [["ubuntu-26.04", "ubuntu-26.04"], ["debian-13", "debian-13"]]},
+    "after": {
+      "things": [
+        {"key": "image import-status", "kind": "Table", "name": "image import-status", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "image delete": {
+    "values": {"<ALIAS>": "debian-13"},
+    "out": [
+      "deleted image debian-13"
+    ],
+    "choices": {"<ALIAS>": [["ubuntu-26.04", "ubuntu-26.04"], ["debian-13", "debian-13"]]},
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "Debian 13", "kind": "Image", "name": "Debian 13", "state": "On", "logo": "debian"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "Debian 13", "kind": "Image", "name": "Debian 13", "state": "Gone", "logo": "debian"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "volume list": {
+    "values": {},
+    "out": [
+      "ID\tNAME\tSIZE_GIB\tSTATE\tVM\tMOUNT",
+      "00000006-0000-4000-8000-000000000006\tdata\t20\tattached\t00000001-0000-4000-8000-000000000001\t/data"
+    ],
+    "after": {
+      "things": [
+        {"key": "volume list", "kind": "Table", "name": "volume list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "volume create": {
+    "values": {"<NAME>": "data", "--size": "20"},
+    "out": [
+      "00000006-0000-4000-8000-000000000006\tdata\t20\tavailable\t-\t-"
+    ],
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "data", "kind": "Volume", "name": "data", "state": "New", "note": "20 GB"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "volume inspect": {
+    "values": {"<TARGET>": "data"},
+    "out": [
+      "00000006-0000-4000-8000-000000000006\tdata\t20\tattached\t00000001-0000-4000-8000-000000000001\t/data"
+    ],
+    "choices": {"<TARGET>": [["data", "data"], ["cache", "cache"]]},
+    "after": {
+      "things": [
+        {"key": "volume inspect", "kind": "Table", "name": "volume inspect", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "volume attach": {
+    "values": {"<TARGET>": "data", "--vm": "00000001-0000-4000-8000-000000000001", "--mount-path": "/data"},
+    "out": [
+      "00000006-0000-4000-8000-000000000006\tdata\t20\tattached\t00000001-0000-4000-8000-000000000001\t/data"
+    ],
+    "choices": {"<TARGET>": [["data", "data"], ["cache", "cache"]], "--vm": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000002-0000-4000-8000-000000000002", "legacy"]]},
+    "before": {
+      "things": [
+        {"key": "data", "kind": "Volume", "name": "data", "state": "On", "note": "20 GB"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "data", "kind": "Volume", "name": "data", "state": "On", "note": "/data"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "volume detach": {
+    "values": {"<TARGET>": "data"},
+    "out": [
+      "00000006-0000-4000-8000-000000000006\tdata\t20\tavailable\t-\t-"
+    ],
+    "choices": {"<TARGET>": [["data", "data"], ["cache", "cache"]]},
+    "before": {
+      "things": [
+        {"key": "data", "kind": "Volume", "name": "data", "state": "On", "note": "/data"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "data", "kind": "Volume", "name": "data", "state": "On", "note": "20 GB"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "volume delete": {
+    "values": {"<TARGET>": "data"},
+    "out": [
+      "deleted volume 00000006-0000-4000-8000-000000000006"
+    ],
+    "choices": {"<TARGET>": [["data", "data"], ["cache", "cache"]]},
+    "before": {
+      "things": [
+        {"key": "data", "kind": "Volume", "name": "data", "state": "On", "note": "20 GB"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "data", "kind": "Volume", "name": "data", "state": "Gone", "note": "20 GB"}
+      ],
+      "links": []
+    }
+  },
+  "pool list": {
+    "values": {},
+    "out": [
+      "ID\tNAME\tIMAGE\tREADY/MIN\tLEASED\tMEMBERS/MAX\tLEASE_TTL_S",
+      "00000007-0000-4000-8000-000000000007\tworkers\t26.04\t2/2\t1\t3/4\t600"
+    ],
+    "after": {
+      "things": [
+        {"key": "pool list", "kind": "Table", "name": "pool list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "pool create": {
+    "values": {"--template": "ubuntu-26.04", "--name": "workers", "--network": "00000004-0000-4000-8000-000000000004", "--cpu": "2", "--ram": "4096", "--disk-gb": "16", "--min-ready": "2", "--max-size": "4"},
+    "out": [
+      "pool 00000007-0000-4000-8000-000000000007",
+      "  name:      workers",
+      "  image:     ubuntu-26.04@26.04",
+      "  resources: 2 vCPU, 4096 MiB RAM, 16 GiB disk",
+      "  network:   00000004-0000-4000-8000-000000000004",
+      "  sizing:    2 ready minimum, 4 members maximum"
+    ],
+    "choices": {"--template": [["ubuntu-26.04", "ubuntu-26.04"], ["debian-13", "debian-13"]], "--network": [["00000004-0000-4000-8000-000000000004", "sandbox"], ["00000005-0000-4000-8000-000000000005", "lab"]]},
+    "before": {
+      "things": [
+        {"key": "Ubuntu 26.04", "kind": "Image", "name": "Ubuntu 26.04", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "Ubuntu 26.04", "kind": "Image", "name": "Ubuntu 26.04", "state": "On", "logo": "ubuntu"},
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "New", "note": "2 / 4"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "pool show": {
+    "values": {"<POOL>": "workers"},
+    "out": [
+      "pool 00000007-0000-4000-8000-000000000007",
+      "  name:      workers",
+      "  image:     ubuntu-26.04@26.04",
+      "  resources: 2 vCPU, 4096 MiB RAM, 16 GiB disk",
+      "  network:   00000004-0000-4000-8000-000000000004",
+      "  sizing:    2 ready minimum, 4 members maximum"
+    ],
+    "choices": {"<POOL>": [["workers", "workers"], ["build", "build"]]},
+    "after": {
+      "things": [
+        {"key": "pool show", "kind": "Table", "name": "pool show", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "pool update": {
+    "values": {"<POOL>": "workers", "--min-ready": "3", "--max-size": "6"},
+    "out": [
+      "pool 00000007-0000-4000-8000-000000000007",
+      "  name:      workers",
+      "  image:     ubuntu-26.04@26.04",
+      "  resources: 2 vCPU, 4096 MiB RAM, 16 GiB disk",
+      "  network:   00000004-0000-4000-8000-000000000004",
+      "  sizing:    3 ready minimum, 6 members maximum"
+    ],
+    "choices": {"<POOL>": [["workers", "workers"], ["build", "build"]]},
+    "before": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "2 / 4"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "3 / 6"}
+      ],
+      "links": []
+    }
+  },
+  "pool delete": {
+    "values": {"<POOL>": "workers"},
+    "out": [
+      "deleting pool 00000007-0000-4000-8000-000000000007; its members are being removed"
+    ],
+    "choices": {"<POOL>": [["workers", "workers"], ["build", "build"]]},
+    "before": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "2 / 4"},
+        {"key": "worker-1", "kind": "Sandbox", "name": "worker-1", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "Gone", "note": "2 / 4"},
+        {"key": "worker-1", "kind": "Sandbox", "name": "worker-1", "state": "Gone", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "pool acquire": {
+    "values": {"<POOL>": "workers"},
+    "out": [
+      "lease 00000008-0000-4000-8000-000000000008",
+      "  state:   active",
+      "  vm:      00000009-0000-4000-8000-000000000009",
+      "  ipv4:    172.31.240.12"
+    ],
+    "choices": {"<POOL>": [["workers", "workers"], ["build", "build"]]},
+    "before": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "2 / 4"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "2 / 4"},
+        {"key": "worker-1", "kind": "Sandbox", "name": "worker-1", "state": "New", "note": "172.31.240.12", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "pool leases": {
+    "values": {"<POOL>": "workers"},
+    "out": [
+      "ID\tSTATE\tVM\tIPV4\tEXPIRES_AT_MS",
+      "00000008-0000-4000-8000-000000000008\tactive\t00000009-0000-4000-8000-000000000009\t172.31.240.12\t1798416000000"
+    ],
+    "choices": {"<POOL>": [["workers", "workers"], ["build", "build"]]},
+    "after": {
+      "things": [
+        {"key": "pool leases", "kind": "Table", "name": "pool leases", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "pool release": {
+    "values": {"<POOL>": "workers", "<LEASE>": "00000008-0000-4000-8000-000000000008"},
+    "out": [
+      "lease 00000008-0000-4000-8000-000000000008",
+      "  state:   released",
+      "  vm:      00000009-0000-4000-8000-000000000009",
+      "  ipv4:    172.31.240.12"
+    ],
+    "choices": {"<POOL>": [["workers", "workers"], ["build", "build"]], "<LEASE>": [["00000008-0000-4000-8000-000000000008", "worker-1"], ["0000000c-0000-4000-8000-00000000000c", "worker-2"]]},
+    "before": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "2 / 4"},
+        {"key": "worker-1", "kind": "Sandbox", "name": "worker-1", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "workers", "kind": "Pool", "name": "workers", "state": "On", "note": "2 / 4"},
+        {"key": "worker-1", "kind": "Sandbox", "name": "worker-1", "state": "Gone", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "schedule list": {
+    "values": {},
+    "out": [
+      "ID\tNAME\tVM\tACTION\tENABLED\tNEXT_RUN_UTC\tLAST_STATUS",
+      "0000000a-0000-4000-8000-00000000000a\tmorning\t00000001-0000-4000-8000-000000000001\tStart\ttrue\t2026-12-28T00:00:00+00:00\tSucceeded"
+    ],
+    "after": {
+      "things": [
+        {"key": "schedule list", "kind": "Table", "name": "schedule list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "schedule get": {
+    "values": {"<ID>": "0000000a-0000-4000-8000-00000000000a"},
+    "out": [
+      "{",
+      "  \"id\": \"0000000a-0000-4000-8000-00000000000a\",",
+      "  \"name\": \"morning\",",
+      "  \"vmId\": \"00000001-0000-4000-8000-000000000001\",",
+      "  \"action\": \"start\",",
+      "  \"timing\": {",
+      "    \"kind\": \"cron\",",
+      "    \"expression\": \"0 9 * * Mon-Fri\",",
+      "    \"timeZone\": \"Asia/Seoul\"",
+      "  },",
+      "  \"enabled\": true,"
+    ],
+    "choices": {"<ID>": [["0000000a-0000-4000-8000-00000000000a", "morning"], ["0000000d-0000-4000-8000-00000000000d", "evening"]]},
+    "after": {
+      "things": [
+        {"key": "schedule get", "kind": "Table", "name": "schedule get", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "schedule create": {
+    "values": {"--name": "morning", "--vm": "00000001-0000-4000-8000-000000000001", "--action": "start", "--cron": "0 9 * * Mon-Fri", "--time-zone": "Asia/Seoul"},
+    "out": [
+      "{",
+      "  \"id\": \"0000000a-0000-4000-8000-00000000000a\",",
+      "  \"name\": \"morning\",",
+      "  \"vmId\": \"00000001-0000-4000-8000-000000000001\",",
+      "  \"action\": \"start\",",
+      "  \"timing\": {",
+      "    \"kind\": \"cron\",",
+      "    \"expression\": \"0 9 * * Mon-Fri\",",
+      "    \"timeZone\": \"Asia/Seoul\"",
+      "  },",
+      "  \"enabled\": true,"
+    ],
+    "choices": {"--vm": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "New", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "schedule update": {
+    "values": {"<ID>": "0000000a-0000-4000-8000-00000000000a", "--name": "morning", "--vm": "00000001-0000-4000-8000-000000000001", "--action": "start", "--cron": "0 8 * * Mon-Fri", "--time-zone": "Asia/Seoul"},
+    "out": [
+      "{",
+      "  \"id\": \"0000000a-0000-4000-8000-00000000000a\",",
+      "  \"name\": \"morning\",",
+      "  \"vmId\": \"00000001-0000-4000-8000-000000000001\",",
+      "  \"action\": \"start\",",
+      "  \"timing\": {",
+      "    \"kind\": \"cron\",",
+      "    \"expression\": \"0 8 * * Mon-Fri\",",
+      "    \"timeZone\": \"Asia/Seoul\"",
+      "  },",
+      "  \"enabled\": true,"
+    ],
+    "choices": {"<ID>": [["0000000a-0000-4000-8000-00000000000a", "morning"], ["0000000d-0000-4000-8000-00000000000d", "evening"]], "--vm": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000003-0000-4000-8000-000000000003", "web-test"]]},
+    "before": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "On", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "On", "note": "08:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "schedule enable": {
+    "values": {"<ID>": "0000000a-0000-4000-8000-00000000000a"},
+    "out": [
+      "{",
+      "  \"id\": \"0000000a-0000-4000-8000-00000000000a\",",
+      "  \"name\": \"morning\",",
+      "  \"vmId\": \"00000001-0000-4000-8000-000000000001\",",
+      "  \"action\": \"start\",",
+      "  \"timing\": {",
+      "    \"kind\": \"cron\",",
+      "    \"expression\": \"0 9 * * Mon-Fri\",",
+      "    \"timeZone\": \"Asia/Seoul\"",
+      "  },",
+      "  \"enabled\": true,"
+    ],
+    "choices": {"<ID>": [["0000000a-0000-4000-8000-00000000000a", "morning"], ["0000000d-0000-4000-8000-00000000000d", "evening"]]},
+    "before": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "Off", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "On", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "schedule disable": {
+    "values": {"<ID>": "0000000a-0000-4000-8000-00000000000a"},
+    "out": [
+      "{",
+      "  \"id\": \"0000000a-0000-4000-8000-00000000000a\",",
+      "  \"name\": \"morning\",",
+      "  \"vmId\": \"00000001-0000-4000-8000-000000000001\",",
+      "  \"action\": \"start\",",
+      "  \"timing\": {",
+      "    \"kind\": \"cron\",",
+      "    \"expression\": \"0 9 * * Mon-Fri\",",
+      "    \"timeZone\": \"Asia/Seoul\"",
+      "  },",
+      "  \"enabled\": false,"
+    ],
+    "choices": {"<ID>": [["0000000a-0000-4000-8000-00000000000a", "morning"], ["0000000d-0000-4000-8000-00000000000d", "evening"]]},
+    "before": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "On", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "Off", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    }
+  },
+  "schedule runs": {
+    "values": {"<ID>": "0000000a-0000-4000-8000-00000000000a"},
+    "out": [
+      "[]"
+    ],
+    "choices": {"<ID>": [["0000000a-0000-4000-8000-00000000000a", "morning"], ["0000000d-0000-4000-8000-00000000000d", "evening"]]},
+    "after": {
+      "things": [
+        {"key": "schedule runs", "kind": "Table", "name": "schedule runs", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "schedule delete": {
+    "values": {"<ID>": "0000000a-0000-4000-8000-00000000000a"},
+    "out": [
+      "{",
+      "  \"deleted\": \"0000000a-0000-4000-8000-00000000000a\"",
+      "}"
+    ],
+    "choices": {"<ID>": [["0000000a-0000-4000-8000-00000000000a", "morning"], ["0000000d-0000-4000-8000-00000000000d", "evening"]]},
+    "before": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "On", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "morning", "kind": "Clock", "name": "morning", "state": "Gone", "note": "09:00"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "host list": {
+    "values": {},
+    "out": [
+      "NAME\tURL\tCURRENT",
+      "office\thttps://office.example.com:5523\t*"
+    ],
+    "after": {
+      "things": [
+        {"key": "host list", "kind": "Table", "name": "host list", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "host add": {
+    "values": {"<NAME>": "office", "<URL>": "https://office.example.com:5523"},
+    "out": [
+      "added office -> https://office.example.com:5523"
+    ],
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "office", "kind": "Host", "name": "office", "state": "Off", "note": "office.example.com"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "office", "kind": "Host", "name": "office", "state": "New", "note": "office.example.com"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    }
+  },
+  "host use": {
+    "values": {"<NAME>": "office"},
+    "out": [
+      "current host is now office"
+    ],
+    "choices": {"<NAME>": [["office", "office"], ["lab", "lab"]]},
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "office", "kind": "Host", "name": "office", "state": "On", "note": "office.example.com"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "office", "kind": "Host", "name": "office", "state": "On", "note": "office.example.com"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "host show": {
+    "values": {"[NAME]": "office"},
+    "out": [
+      "office\thttps://office.example.com:5523\treachable\tload 0.22\tmemory 1024/4096 MiB available\tuptime 120s"
+    ],
+    "choices": {"[NAME]": [["office", "office"], ["lab", "lab"]]},
+    "after": {
+      "things": [
+        {"key": "host show", "kind": "Table", "name": "host show", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "host remove": {
+    "values": {"<NAME>": "office"},
+    "out": [
+      "removed office"
+    ],
+    "choices": {"<NAME>": [["office", "office"], ["lab", "lab"]]},
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "office", "kind": "Host", "name": "office", "state": "On", "note": "office.example.com"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Firecrab", "kind": "Computer", "name": "Firecrab", "state": "On"},
+        {"key": "office", "kind": "Host", "name": "office", "state": "Gone", "note": "office.example.com"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "service resorce": {
+    "values": {"--cpu": "8", "--ram": "16384", "--disk": "64"},
+    "out": [
+      "microManager resources",
+      "  CPU: 8 / 10 vCPU",
+      "  RAM: 16384 / 24576 MiB",
+      "  disk: 64 GiB"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On", "note": "4 CPU · 8 GB"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On", "note": "8 CPU · 16 GB"}
+      ],
+      "links": []
+    }
+  },
+  "service install": {
+    "values": {},
+    "out": [
+      "[PASS] guest: Debian provisioning",
+      "[PASS] guest boot report and local API: ready",
+      "[PASS] API: http://127.0.0.1:5523/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service reinstall": {
+    "values": {},
+    "out": [
+      "[PASS] guest boot report and local API: ready",
+      "[PASS] API: http://127.0.0.1:5523/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Busy"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "service repair": {
+    "values": {},
+    "out": [
+      "[PASS] guest boot report and local API: ready",
+      "[PASS] API: http://127.0.0.1:5523/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Busy"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Off", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service uninstall": {
+    "values": {},
+    "out": [
+      "[PASS] launchd: stopped",
+      "[PASS] binaries: removed"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Gone"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Gone", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "service start": {
+    "values": {},
+    "out": [
+      "[PASS] microManager: running (automatic wake enabled)"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Off", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service stop": {
+    "values": {},
+    "out": [
+      "[PASS] microManager: manually stopped (automatic wake blocked)"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "service restart": {
+    "values": {},
+    "out": [
+      "[PASS] guest boot report and local API: ready",
+      "[PASS] API: http://127.0.0.1:5523/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Busy"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "service status": {
+    "values": {},
+    "out": [
+      "microManager: running"
+    ],
+    "after": {
+      "things": [
+        {"key": "service status", "kind": "Table", "name": "service status", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "service doctor": {
+    "values": {},
+    "out": [
+      "[PASS] host_architecture: arm64",
+      "[PASS] virtualization_framework: available",
+      "[PASS] nested_virtualization: available"
+    ],
+    "after": {
+      "things": [
+        {"key": "service doctor", "kind": "Table", "name": "service doctor", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "service validate": {
+    "values": {},
+    "out": [
+      "[PASS] managed_home: ready",
+      "[PASS] kernel: ready",
+      "[PASS] initrd: ready",
+      "[PASS] data_disk: ready"
+    ],
+    "after": {
+      "things": [
+        {"key": "service validate", "kind": "Table", "name": "service validate", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "service settings": {
+    "values": {},
+    "out": [
+      "microManager settings",
+      "Basic settings"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "settings.json", "kind": "Terminal", "name": "settings.json", "state": "New"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "service debug": {
+    "values": {"--logs": "true", "--tail": "200"},
+    "out": [
+      "microManager debug (macos)",
+      "[PASS] capability: arm64",
+      "[PASS] service: running",
+      "[PASS] guest: running",
+      "[PASS] api: ready"
+    ],
+    "after": {
+      "things": [
+        {"key": "service debug", "kind": "Table", "name": "service debug", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "service shell": {
+    "values": {},
+    "out": [
+      "root@debian:~#"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "root@debian:~#", "kind": "Terminal", "name": "root@debian:~#", "state": "New"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service dev": {
+    "values": {},
+    "out": [
+      "[PASS] Dashboard: http://127.0.0.1:8080/"
+    ],
+    "before": {
+      "things": [
+        {"key": "Firecrab", "kind": "Folder", "name": "Firecrab", "state": "On"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service dev start": {
+    "values": {},
+    "out": [
+      "[PASS] Dashboard: http://127.0.0.1:8080/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "Off"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service dev stop": {
+    "values": {},
+    "out": [
+      "[PASS] development dashboard: stopped"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "Off"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "service dev restart": {
+    "values": {},
+    "out": [
+      "[PASS] Dashboard: http://127.0.0.1:8080/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Busy"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "Busy"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "service dev clean": {
+    "values": {},
+    "out": [
+      "[PASS] installed release API: http://127.0.0.1:5523/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "Gone"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "status": {
+    "values": {},
+    "out": [
+      "firecrab-api.service:        active",
+      "firecrab-helper.service: active",
+      "host:",
+      "  load average (1m): 0.42"
+    ],
+    "after": {
+      "things": [
+        {"key": "status", "kind": "Table", "name": "status", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "doctor": {
+    "values": {},
+    "out": [
+      "doctor: all checks passed (1 ok)"
+    ],
+    "after": {
+      "things": [
+        {"key": "doctor", "kind": "Table", "name": "doctor", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "info": {
+    "values": {},
+    "out": [
+      "firecrab 0.4.3",
+      "  prefix:  /usr/local",
+      "  datadir: /var/lib/firecrab",
+      "  confdir: /etc/firecrab"
+    ],
+    "after": {
+      "things": [
+        {"key": "info", "kind": "Table", "name": "info", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "update": {
+    "values": {"--check": "true"},
+    "out": [
+      "firecrab 0.4.3",
+      "  latest: 0.4.3",
+      "  up to date"
+    ],
+    "after": {
+      "things": [
+        {"key": "update", "kind": "Table", "name": "update", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "service enable": {
+    "values": {},
+    "out": [],
+    "before": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"},
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"},
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "service disable": {
+    "values": {},
+    "out": [],
+    "before": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"},
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"},
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "linux:service install": {
+    "values": {},
+    "out": [
+      "==> units installed to /etc/systemd/system"
+    ],
+    "before": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"},
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "New"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "linux:service reinstall": {
+    "values": {},
+    "out": [
+      "==> units removed",
+      "==> binaries and dashboard removed"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "linux:service uninstall": {
+    "values": {},
+    "out": [
+      "==> units removed",
+      "==> binaries and dashboard removed"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Gone"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Gone", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "linux:service start": {
+    "values": {},
+    "out": [
+      "==> firecrab-helper.service is running",
+      "==> firecrab-api.service is running"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Off", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  },
+  "linux:service stop": {
+    "values": {},
+    "out": [],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Off"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "linux:service restart": {
+    "values": {},
+    "out": [
+      "==> firecrab-helper.service is running",
+      "==> firecrab-api.service is running"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Busy"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "linux:service dev": {
+    "values": {},
+    "out": [
+      "[PASS] Dashboard: http://127.0.0.1:8080/"
+    ],
+    "before": {
+      "things": [
+        {"key": "Linux", "kind": "Computer", "name": "Linux", "state": "On"},
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "Docker", "kind": "Container", "name": "Docker", "state": "New"},
+        {"key": "localhost:8080", "kind": "Service", "name": "localhost:8080", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Dashed"}, {"from": 1, "to": 2, "state": "Flow"}]
+    }
+  },
+  "macos:service start": {
+    "values": {},
+    "out": [
+      "[PASS] microManager: running (automatic wake enabled)"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "Off", "logo": "ubuntu"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "macos:service uninstall": {
+    "values": {},
+    "out": [
+      "[PASS] launchd: stopped",
+      "[PASS] binaries: removed"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Gone"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Gone", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "windows:service repair": {
+    "values": {},
+    "out": [
+      "[PASS] API: http://127.0.0.1:5523/"
+    ],
+    "before": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "Busy"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "Off", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    },
+    "after": {
+      "things": [
+        {"key": "service", "kind": "Service", "name": "Firecrab", "state": "On"},
+        {"key": "API", "kind": "Service", "name": "API", "state": "On", "note": "127.0.0.1:5523"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Flow"}]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+#include <winver.h>
+1 ICON "@ICON@"
+1 VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "SteelCrab"
+      VALUE "FileDescription", "@DESCRIPTION@"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "@PROGRAM@"
+      VALUE "LegalCopyright", "Licensed under the Apache License, Version 2.0"
+      VALUE "OriginalFilename", "@PROGRAM@.exe"
+      VALUE "ProductName", "Firecrab"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

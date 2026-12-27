@@ -1,0 +1,203 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+    paths: &desktop-paths
+      - "firecrab-desktop/**"
+      - ".gitattributes"
+      - ".github/workflows/desktop.yml"
+      - "scripts/*release_compliance.py"
+      - "scripts/check-product-versions.py"
+      - "rust-toolchain.toml"
+      - "LICENSE"
+  pull_request:
+    paths: *desktop-paths
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  screen:
+    name: Static guest tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: firecrab-desktop/fc-screen
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            firecrab-desktop/fc-screen/target
+          key: desktop-screen-${{ hashFiles('rust-toolchain.toml', 'firecrab-desktop/fc-screen/Cargo.lock') }}
+      - name: Set up both musl targets
+        run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+      - name: Test both targets
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64
+        run: |
+          set -e
+          cargo fmt -- --check
+          for arch in x86_64 aarch64; do
+            cargo clippy --locked --target "$arch-unknown-linux-musl" --all-targets -- -D warnings
+            cargo test --locked --target "$arch-unknown-linux-musl"
+          done
+      - run: ../packaging/screen.sh ../guest-tools
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-guest-tools
+          path: firecrab-desktop/guest-tools/
+          if-no-files-found: error
+
+  app:
+    name: Package (${{ matrix.name }})
+    needs: screen
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, runner: macos-15 }
+          - { name: windows, runner: windows-2025 }
+          - { name: amd64, runner: ubuntu-24.04, container: "rust:1-bookworm", features: "--features linux-tray" }
+          - { name: arm64, runner: ubuntu-24.04-arm, container: "rust:1-bookworm", features: "--features linux-tray" }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    env:
+      FC_SCREEN_DIR: ${{ github.workspace }}/guest-tools
+    defaults:
+      run:
+        shell: bash
+        working-directory: firecrab-desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-guest-tools
+          path: guest-tools
+      - name: Install build tools on Debian 12
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            python3 python-is-python3 pkg-config libgtk-3-dev libayatana-appindicator3-dev rpm dpkg-dev
+      - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Verify inputs
+        run: |
+          python packaging/screen.py ../guest-tools
+          python ../scripts/check-product-versions.py
+          python ../scripts/test_release_compliance.py
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            firecrab-desktop/target
+          key: desktop-${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', 'firecrab-desktop/Cargo.lock') }}
+      - run: rustup show
+      - run: cargo fmt -- --check
+      - run: cargo clippy --locked --all-targets ${{ matrix.features }} -- -D warnings
+      - run: cargo clippy --locked --no-default-features --bin firecrab-ui -- -D warnings
+      - run: cargo test --locked --workspace ${{ matrix.features }}
+      - run: node --test tests/web/input.cjs
+      - name: Check package file lists with fixtures
+        if: matrix.name == 'amd64'
+        run: python packaging/test-recipes.py
+      - name: Check shipping licenses and build
+        run: python packaging/build.py
+      - name: Build and check disk image
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          APPLE_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_APP_PASSWORD || '' }}
+        run: |
+          python packaging/dmg.py dist
+          packaging/check-dmg.sh dist/firecrab-desktop-aarch64-macos.dmg
+      - name: Build, install, open and uninstall MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/build-msi.ps1 -Out dist
+          ./packaging/test-installed.ps1 -Msi dist/firecrab-desktop-x86_64-windows.msi
+      - name: Build Debian and RPM packages
+        if: runner.os == 'Linux'
+        run: packaging/linux.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-package-${{ matrix.name }}
+          path: firecrab-desktop/dist/
+          if-no-files-found: error
+
+  linux-install:
+    name: Install and start (${{ matrix.system }}, ${{ matrix.arch }})
+    needs: app
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        system: ['debian:12', 'ubuntu:24.04', 'fedora:44']
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    container: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-package-${{ matrix.arch }}
+          path: dist
+      - name: Install package and software renderer
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./dist/*.deb \
+              xvfb xauth xdotool imagemagick dbus-daemon desktop-file-utils util-linux fonts-dejavu-core \
+              libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers
+          else
+            dnf install -y ./dist/*.rpm xorg-x11-server-Xvfb xorg-x11-xauth xdotool ImageMagick dbus-daemon \
+              desktop-file-utils util-linux shadow-utils mesa-dri-drivers mesa-libEGL mesa-vulkan-drivers
+          fi
+      - name: Check the installed window and uninstall the package
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          useradd --create-home desktop-test
+          sh firecrab-desktop/packaging/test-installed.sh
+
+  assets:
+    name: Check download names
+    needs: [app, linux-install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-package-*
+          merge-multiple: true
+          path: dist
+      - run: python3 firecrab-desktop/packaging/check-assets.py dist

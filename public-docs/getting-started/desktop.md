@@ -1,0 +1,165 @@
+# Firecrab Desktop
+
+A sandbox is a small Linux computer that runs on your computer.
+Use Firecrab Desktop to create one and open a terminal in it.
+
+## Download and install
+
+Choose a file from [Firecrab releases](https://github.com/SteelCrab/firecrab/releases).
+Check the file against the release's `SHA256SUMS`.
+
+| Computer | Download | Install |
+| --- | --- | --- |
+| [Apple silicon Mac](macos.md) | `firecrab-desktop-aarch64-macos.dmg` | Open the image. Drag Firecrab to Applications and eject the image. |
+| [Linux](installation.md#linux-host) with apt (preview) | `.deb` for amd64 or arm64 | Open the file with your software installer. |
+| Linux with dnf (preview) | `.rpm` for x86_64 or aarch64 | Open the file with your software installer. |
+| [Windows x64](windows.md) preview | `firecrab-desktop-x86_64-windows.msi` | Run the installer. Open Firecrab from Start. |
+
+On Linux, `uname -m` reports the processor. Choose amd64 for x86_64 and
+arm64 for aarch64. Use Debian 12, Ubuntu 24.04, Fedora 40 or later.
+Other Linux systems need glibc 2.36 or later.
+
+For a build without a verified signature, check the download before you continue.
+
+- On macOS, try to open Firecrab. In **System Settings** > **Privacy & Security**, choose **Open Anyway**.
+- On Windows, choose **More info** > **Run anyway**.
+
+## Open your first terminal
+
+1. Open **Firecrab**. On the **Set up Firecrab** page, choose **Start setup**.
+   The app checks your computer. It downloads the `firecrab` command and
+   installs the service if needed. It reuses an existing installation.
+2. Follow the steps on the screen. On Linux, finish the service installation
+   in the terminal that opens. If the service is installed but stopped,
+   choose **Start service**.
+3. Choose **+** beside **Sandboxes**. Pick a Linux distribution.
+   Check the name and size. Choose **Create and start**.
+4. Select your sandbox and choose **Open terminal**. Run `uname -a` to see
+   the Linux system. Type `exit` to leave the shell.
+
+If a check fails, read the message on that row. Follow the suggested fix
+and try again. Choose **Show commands** to see what setup runs.
+
+### Manual installation
+
+To install the downloaded Linux package from a terminal, run
+`sudo apt install ./filename.deb` or `sudo dnf install ./filename.rpm`.
+Use the name of the file you downloaded.
+
+To set up the command and service yourself, follow the
+[Linux host instructions](installation.md#linux-host). On macOS or Windows,
+install the [command](installation.md#cli-only-installation) first.
+Run `firecrab service doctor`. When the checks pass, run
+`firecrab service install` and `firecrab service status`.
+See the [macOS](macos.md) or [Windows](windows.md) guide for details.
+
+## Linux apps
+
+Linux apps open on the computer running the desktop session.
+Check what your computer needs first.
+
+- On macOS, install Homebrew. Use the tap shown in the app to install
+  `cocoa-way` and `waypipe-darwin`.
+- On Linux, use a Wayland session and install `waypipe`.
+- On Windows, use WSLg and install `waypipe`.
+
+Select **Linux apps** in a running sandbox. Choose an installed app to open
+its window. To add an app, choose one from the list and review the download
+and changes. Programs that need X11 cannot open yet.
+
+## Containers
+
+Open **Containers**. Choose **Set up** if the sandbox needs Podbag.
+Choose **Add container**, enter an image name and review the name, ports
+and storage. Select **Add and start**. Select the new row to see its log.
+Open a published port at the local address shown in the container row.
+Other people who are signed in to this computer can open these addresses too.
+
+## Images
+
+A sandbox's **Images** tab lists container images. Download an image by
+name or use one to create a container. Images in use cannot be deleted.
+Under **Manage**, **Linux images** lists systems for creating sandboxes.
+
+## AI in a sandbox
+
+An agent runs as root in the sandbox. It can read everything there,
+including saved sign-ins. Use a test account.
+Keep secrets out of this sandbox.
+
+Open **AI accounts**. Choose a running sandbox and an agent. Installation
+needs 1.5 GB of free disk space and 700 MB of available memory.
+Review the installation and sign in. Check **Permissions** before you
+start a **New chat**. Codex runs read-only commands without asking.
+With **Allow all**, commands and file changes need no approval.
+The app still asks before turning off the sandbox.
+If you allow every action individually, no action needs your approval.
+
+Up to six chats can run at once. Signing out stops that account's chats.
+Quitting Firecrab Desktop stops all running chats.
+
+## Terminal and browser
+
+Choose **Menu** > **Open in a terminal** or **Menu** > **Open in a browser**.
+You can also run the commands below. Use the first command for the terminal
+or the second for the browser.
+
+On macOS, run these commands in Terminal.
+
+```sh
+/Applications/Firecrab.app/Contents/MacOS/firecrab-ui
+/Applications/Firecrab.app/Contents/MacOS/firecrab-ui --web
+```
+
+On Windows, run these commands in PowerShell.
+
+```powershell
+& "$env:ProgramFiles\Firecrab Desktop\firecrab-ui.exe"
+& "$env:ProgramFiles\Firecrab Desktop\firecrab-ui.exe" --web
+```
+
+On Linux, run `firecrab-ui` or `firecrab-ui --web`.
+
+In the terminal, press `Tab` to move between the sidebar and the page.
+Use the arrow keys and `Enter` to choose an item. For the browser, keep the
+terminal open. Use `--web --no-open` to print the address without opening it.
+Press `Ctrl+C` in the terminal to stop the browser service.
+
+## Languages
+
+Choose **Menu** and **Language** to change the interface language.
+For a single launch, use a language tag such as `firecrab-ui --lang en`.
+
+## Updates
+
+Install a newer desktop package over the one you have. Your settings stay
+in place. To update the command and service, choose **Find a command**.
+Open **Update**. Select **Install the new version** and choose **Run**.
+The service restarts during the update.
+
+## Close or remove the app
+
+If the tray or menu bar icon is visible, closing the window leaves Firecrab
+there. Choose **Quit** to exit. Without a tray, closing the window exits
+the app. It asks first if work is unfinished. The window has all tray actions.
+
+Remove Linux app launchers first. Open **Linux apps** and choose
+**Remove launcher** for each app that has one. On macOS, launchers appear
+in Launchpad and your home folder's `Applications` folder. On Windows,
+look under **Firecrab** in the Start menu. On Linux, look in the
+Applications menu.
+
+Quit the app before removing it. On macOS move Firecrab from Applications
+to the Trash. On Windows use **Installed apps**. On Linux use your software
+manager to remove `firecrab-desktop`. This leaves your settings, the Firecrab
+command, the service and your sandboxes in place.
+
+## Known limits
+
+- The Mac package requires Apple silicon, macOS 15 or later and nested
+  virtualization support. The Linux host needs access to `/dev/kvm`.
+- The Windows preview requires WSL2 and hardware virtualization.
+  The Windows desktop app and the Linux window have not been tested on
+  physical computers in this release cycle.
+- The Linux preview packages include tray support. Some desktops need an extension
+  to show a tray. Use the same actions in the window when no icon appears.

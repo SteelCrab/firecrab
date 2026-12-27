@@ -1,0 +1,16 @@
+Artwork and lettering
+=====================
+
+The distribution logos and image and program marks in the app, including
+the terminal artwork derived from them, use Simple Icons (CC0 1.0).
+https://simpleicons.org/
+https://creativecommons.org/publicdomain/zero/1.0/
+Names and marks belong to their respective owners. They identify products
+and do not imply endorsement.
+
+The sample page includes rendered glyphs from NanumGothic Bold by NHN
+Corporation (SIL Open Font License 1.1) and DejaVu Sans (Bitstream Vera
+license, with DejaVu changes in the public domain).
+https://github.com/google/fonts/tree/main/ofl/nanumgothic
+https://dejavu-fonts.github.io/License.html
+The interface uses the system's fonts. This package includes no font files.

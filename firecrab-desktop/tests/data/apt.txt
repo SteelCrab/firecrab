@@ -1,0 +1,26 @@
+# Written from apt command formats in the package manager sources and manuals.
+draw: /usr/share/applications/draw.desktop
+---
+draw	1	20	ii 	Paint
+---
+Package: draw
+Version: 2
+Installed-Size: 24
+Size: 3000
+Description: Paint
+---
+0 upgraded, 0 newly installed, 3 to remove and 1 not upgraded.
+Remv orphan [1]
+Remv draw [1]
+Remv libdraw [1]
+---
+0 upgraded, 0 newly installed, 1 to remove and 1 not upgraded.
+Remv orphan [1]
+---
+1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+Inst draw [1] (2 Ubuntu [arm64])
+Conf draw (2 Ubuntu [arm64])
+---
+0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.
+Inst draw (2 Ubuntu [arm64])
+Conf draw (2 Ubuntu [arm64])
