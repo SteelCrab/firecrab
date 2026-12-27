@@ -74,6 +74,7 @@ async fn authenticates_ca_peer_and_ignores_claimed_http_identity() {
         .unwrap();
     let response = client
         .get(url)
+        .header("host", "peer.example")
         .header("x-firecrab-host-id", Uuid::new_v4().to_string())
         .send()
         .await

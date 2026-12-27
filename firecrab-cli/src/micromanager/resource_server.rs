@@ -28,13 +28,6 @@ struct Controller {
     skill_registry: Registry,
 }
 
-const ORIGINS: [&str; 4] = [
-    "http://localhost:5523",
-    "http://127.0.0.1:5523",
-    "http://localhost:8080",
-    "http://127.0.0.1:8080",
-];
-
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = if matches!(self, Error::Busy) {
@@ -46,30 +39,38 @@ impl IntoResponse for Error {
     }
 }
 
-fn allowed(headers: &HeaderMap, home: &Path) -> bool {
+async fn allowed(headers: &HeaderMap, home: &Path) -> bool {
     let Ok(instance) = super::dev::instance::load(home) else {
         return false;
     };
     let port = instance.as_ref().map_or(5524, |state| state.resource_port);
-    let host = headers.get("host").and_then(|value| value.to_str().ok());
-    let good_host = host.is_some_and(|host| {
-        host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
-    });
-    let good_origin = headers.get("origin").is_none_or(|value| {
-        value.to_str().is_ok_and(|origin| {
-            (instance.is_none() && ORIGINS.contains(&origin))
-                || instance.as_ref().is_some_and(|state| {
-                    origin == format!("http://localhost:{}", state.api_port)
-                        || origin == format!("http://127.0.0.1:{}", state.api_port)
-                })
-                || (home.join("runtime/dev-dashboard.json").is_file()
-                    && super::dev::dashboard::port(home).is_ok_and(|port| {
-                        origin == format!("http://localhost:{port}")
-                            || origin == format!("http://127.0.0.1:{port}")
-                    }))
-        })
-    });
-    good_host && good_origin
+    let mut hosts = headers.get_all("host").iter();
+    let Some(host) = hosts.next().and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    if hosts.next().is_some()
+        || (host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}"))
+    {
+        return false;
+    }
+    let mut origins = headers.get_all("origin").iter();
+    let Some(value) = origins.next() else {
+        return !headers
+            .get_all("sec-fetch-site")
+            .iter()
+            .any(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"));
+    };
+    let Ok(origin) = value.to_str() else {
+        return false;
+    };
+    if origins.next().is_some() {
+        return false;
+    }
+    let api = instance.as_ref().map_or(5523, |state| state.api_port);
+    origin == format!("http://localhost:{api}")
+        || origin == format!("http://127.0.0.1:{api}")
+        || origin == format!("http://[::1]:{api}")
+        || super::dev::dashboard::serves_origin(home, instance.as_ref(), origin).await
 }
 
 async fn guard(
@@ -77,7 +78,7 @@ async fn guard(
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    if !allowed(request.headers(), &controller.home) {
+    if !allowed(request.headers(), &controller.home).await {
         return StatusCode::FORBIDDEN.into_response();
     }
     // WSL settings affect every distribution, so Docker instances expose no native VM mutations.

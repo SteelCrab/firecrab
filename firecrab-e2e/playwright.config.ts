@@ -43,7 +43,7 @@ const baseURL = (
  * /run/firecrab/net-helper.sock). Skip guest boot only via
  * FIRECRAB_E2E_SKIP_GUEST_BOOT=1 — the suite does not infer /dev/kvm.
  *
- * The dashboard origin must be http://localhost:8080 (exact CORS allow-list).
+ * The API launcher uses the dashboard origin for cross-origin requests.
  */
 export default defineConfig({
   testDir: "tests",

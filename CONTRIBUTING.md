@@ -64,7 +64,7 @@ cargo build -p firecrab-api -p firecrab-helper
 ./scripts/dev-net-helper.sh
 
 # Terminal 2: API
-cargo run -p firecrab-api
+FIRECRAB_ALLOWED_ORIGINS=http://localhost:8080 cargo run -p firecrab-api
 
 # Terminal 3: React dashboard
 npm ci --prefix firecrab-frontend

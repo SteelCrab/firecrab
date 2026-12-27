@@ -143,6 +143,7 @@ Entries land here as work merges, and move under the next version heading when t
 - An orderly stop of a VM no longer loses files that the guest wrote shortly
   before. Firecracker was ended without telling the guest, so everything that
   was not on the disk yet was gone. A stop by force can still lose them.
+- The service on this computer now refuses requests for other host names. Put the name of your own proxy into FIRECRAB_ALLOWED_ORIGINS.
 - A VM that writes much data to its disk is no longer killed by its memory limit
   or made very slow. Its systemd unit now has `MemoryHigh` below `MemoryMax`,
   so the kernel frees disk cache earlier. A VM gets it at its next start; hosts

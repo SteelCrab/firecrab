@@ -234,7 +234,7 @@ Playwright:
 - Starts `firecrab-api` on `:5523` and Vite on `:8080` if needed
 - Reuses existing servers outside CI; inside CI, reuse requires `FIRECRAB_E2E_REUSE_SERVER=1`
 - Dashboard origin: `http://localhost:8080`
-- `127.0.0.1:8080` is a different CORS origin and fails
+- The launcher sets `FIRECRAB_ALLOWED_ORIGINS` on its own API. For a separately started API, allow the exact dashboard origin if the browser calls it directly.
 - `ensure-api.mjs` copies the Ubuntu catalog kernel into `images/kernel/` as a regular file (`O_NOFOLLOW`)
 - Static busybox on disk: sets `FIRECRAB_OCI_TOOLBOX_PATH` so toolbox install does not reach a public registry
 

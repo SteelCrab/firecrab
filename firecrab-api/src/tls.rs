@@ -63,7 +63,7 @@ pub async fn serve(
         None => {
             axum::serve(
                 listener,
-                app.layer(axum::Extension(crate::ai_sandbox::access::LocalOperator)),
+                app.layer(axum::Extension(crate::server::local::PlainListener)),
             )
             .await
         }

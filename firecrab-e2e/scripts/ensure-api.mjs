@@ -84,6 +84,9 @@ function isStaticBusybox(file) {
 ensureKernel();
 
 const env = { ...process.env };
+env.FIRECRAB_ALLOWED_ORIGINS ??= new URL(
+  env.FIRECRAB_E2E_BASE_URL ?? "http://localhost:8080",
+).origin;
 if (!env.FIRECRAB_OCI_TOOLBOX_PATH && isStaticBusybox("/usr/bin/busybox")) {
   env.FIRECRAB_OCI_TOOLBOX_PATH = "/usr/bin/busybox";
 }

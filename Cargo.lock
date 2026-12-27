@@ -1198,6 +1198,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "hex",
+ "hmac 0.13.0",
  "nix 0.31.3",
  "reflink-copy",
  "reqwest",

@@ -194,6 +194,62 @@ fn read_session(home: &Path) -> Result<Option<Session>, Error> {
     Ok(Some(state))
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+pub async fn serves_origin(
+    home: &Path,
+    instance: Option<&super::instance::Instance>,
+    origin: &str,
+) -> bool {
+    if let Some(instance) = instance
+        && let Ok(Some(connected)) = connected_session(instance)
+        && answers(&connected, origin).await
+    {
+        return true;
+    }
+    let Ok(Some(state)) = read_session(home) else {
+        return false;
+    };
+    answers(&state, origin).await
+}
+
+/// A stopped dashboard leaves its settings behind. Check the current listener
+/// without giving the session credential to whichever process owns the port.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+async fn answers(state: &Session, origin: &str) -> bool {
+    use hmac::{Hmac, KeyInit, Mac};
+    if origin != state.url() && origin != format!("http://localhost:{}", state.port) {
+        return false;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(1))
+        .build()
+    else {
+        return false;
+    };
+    let challenge = Uuid::new_v4().to_string();
+    let Ok(response) = client
+        .get(format!("{}{CONTROL}ready/{challenge}", state.url()))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    let Some(proof) = response
+        .headers()
+        .get("x-firecrab-ready")
+        .and_then(|v| hex::decode(v.as_bytes()).ok())
+    else {
+        return false;
+    };
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(state.session.to_string().as_bytes()) else {
+        return false;
+    };
+    mac.update(challenge.as_bytes());
+    response.status().is_success() && mac.verify_slice(&proof).is_ok()
+}
+
 /// Check both session and source so another server cannot be mistaken for our dashboard.
 fn running(client: &Client, expected: &Session, url: &str) -> bool {
     client

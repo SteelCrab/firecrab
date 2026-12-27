@@ -12,6 +12,12 @@ browser tests cover resource editing, database maintenance, service releases,
 Sandbox resources and Pipe workflows using local fixtures. The live private
 instance is checked read-only to keep its existing VMs and configuration intact.
 
+The source dashboard, including Docker and micromanager development, proxies
+API and WebSocket requests on the dashboard origin. Keep the installed API's
+origin list empty for this setup. If the browser calls a development API
+directly from another origin, start that API with
+`FIRECRAB_ALLOWED_ORIGINS=http://localhost:8080` or the actual dashboard origin.
+
 To keep an existing development instance and its VMs, run from this checkout:
 
 ```sh

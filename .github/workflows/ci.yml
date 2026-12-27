@@ -899,7 +899,7 @@ jobs:
           # Reuse the installed API; its OCI toolbox comes from the local
           # static binary so the fixture does not pull a Docker Hub image.
           sudo mkdir -p /run/systemd/system/firecrab-api.service.d
-          printf '[Service]\nEnvironment=FIRECRAB_OCI_TOOLBOX_PATH=/usr/bin/busybox\n' \
+          printf '[Service]\nEnvironment=FIRECRAB_OCI_TOOLBOX_PATH=/usr/bin/busybox\nEnvironment=FIRECRAB_ALLOWED_ORIGINS=http://localhost:8080\n' \
             | sudo tee /run/systemd/system/firecrab-api.service.d/90-ci-e2e.conf
           sudo systemctl daemon-reload
           sudo systemctl restart firecrab-api

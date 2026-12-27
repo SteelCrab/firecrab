@@ -2,6 +2,11 @@
 
 Open `http://127.0.0.1:5523/` after installation.
 
+The local service accepts IP addresses, `localhost` and names ending in `.localhost`.
+For a proxy, set `FIRECRAB_ALLOWED_ORIGINS=https://dashboard.example.org` in `api.env`
+using the proxy's public scheme, name and port. Restart the API after changing it.
+The list is empty by default. Separate multiple origins with commas.
+
 ## VM workflow
 
 1. Create a MicroNetwork on **Networks**.

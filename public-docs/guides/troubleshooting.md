@@ -42,8 +42,9 @@ Check the API directly.
 curl -i http://127.0.0.1:5523/api/vms
 ```
 
-Use `http://localhost:8080` for Vite development — `127.0.0.1:8080` is a
-different browser origin. Check for old processes on ports `5523` and `8080`.
+Vite forwards dashboard requests to the selected API. For a separate browser
+origin, set `FIRECRAB_ALLOWED_ORIGINS=http://localhost:8080` on the development
+API. Use the exact scheme, host and port of the dashboard.
 
 ## Data appears empty
 

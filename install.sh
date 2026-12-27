@@ -834,7 +834,8 @@ install_config() {
 # FIRECRAB_BIND_ADDR=127.0.0.1:5523
 # A non-loopback address requires authentication AND TLS to be enabled.
 # FIRECRAB_ALLOWED_ORIGINS=
-# Empty is correct while the dashboard is served from this same origin.
+# Empty by default. For a proxy or a separate dashboard, list its full origin.
+# Separate multiple origins with commas. Example: https://dashboard.example.org
 # FIRECRAB_FIRECRACKER_BIN=firecracker
 #
 # M2Image install (Images page / POST /api/images/{alias}/install).

@@ -22,6 +22,8 @@ use crate::error::AppError;
 use crate::handlers;
 use crate::state::AppState;
 
+pub(crate) mod local;
+
 const MAX_REQUEST_BODY: usize = 64 * 1024;
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -29,8 +31,6 @@ const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 pub enum ConfigError {
     #[error("invalid FIRECRAB_BIND_ADDR: {0}")]
     InvalidBindAddress(String),
-    #[error("invalid FIRECRAB_ALLOWED_ORIGINS value: {0}")]
-    InvalidOrigin(String),
 }
 
 #[derive(Debug, Clone)]
@@ -50,14 +50,7 @@ pub struct HttpConfig {
 impl HttpConfig {
     pub fn load() -> Result<Self, ConfigError> {
         let bind = bind_addr_or_default(env::var("FIRECRAB_BIND_ADDR").ok());
-        let production = env::var("FIRECRAB_ENV").is_ok_and(|value| value == "production");
-        let origins = env::var("FIRECRAB_ALLOWED_ORIGINS").unwrap_or_else(|_| {
-            if production {
-                String::new()
-            } else {
-                "http://localhost:8080".to_owned()
-            }
-        });
+        let origins = env::var("FIRECRAB_ALLOWED_ORIGINS").unwrap_or_default();
 
         let mut config = Self::from_values(&bind, &origins)?;
         config.static_root = resolve_static_root(env::var("FIRECRAB_STATIC_ROOT").ok());
@@ -72,11 +65,24 @@ impl HttpConfig {
             .split(',')
             .map(str::trim)
             .filter(|origin| !origin.is_empty())
-            .map(|origin| {
-                HeaderValue::from_str(origin)
-                    .map_err(|_| ConfigError::InvalidOrigin(origin.to_owned()))
+            .filter_map(|origin| {
+                if let Ok(value) = HeaderValue::from_str(origin)
+                    && local::origin_host(origin).is_some()
+                {
+                    return Some(value);
+                }
+                let entry = if origin.contains(['@', '?', '#']) {
+                    "[redacted]"
+                } else {
+                    origin
+                };
+                tracing::warn!(
+                    ?entry,
+                    "Ignoring FIRECRAB_ALLOWED_ORIGINS entry without a usable HTTP or HTTPS host"
+                );
+                None
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect();
 
         Ok(Self {
             bind_addr,
@@ -110,6 +116,7 @@ pub(crate) fn bind_addr_or_default(configured: Option<String>) -> String {
 
 #[derive(Clone)]
 struct HttpPolicy {
+    local_hosts: local::Hosts,
     allowed_origins: HashSet<HeaderValue>,
 }
 
@@ -135,6 +142,7 @@ pub struct RequestId(pub Uuid);
 
 pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
     let policy = HttpPolicy {
+        local_hosts: local::Hosts::new(&config.allowed_origins),
         allowed_origins: config.allowed_origins.iter().cloned().collect(),
     };
     let limits = RequestLimits {
@@ -1161,15 +1169,7 @@ async fn assign_request_id(mut request: Request, next: Next) -> Response {
     response
 }
 
-/// Whether `origin` names the very address this request was sent to.
-///
-/// Browsers attach `Origin` to same-origin state-changing requests as well, so
-/// once the dashboard is served by this API (`static_root`) every POST/DELETE it
-/// makes carries one. Requiring that address to be listed would be a trap: it is
-/// whatever the operator typed — `localhost`, a LAN IP, a proxy's hostname — and
-/// getting it wrong turns every action in the UI into a `403` while GETs keep
-/// working. A request whose `Origin` equals its own authority cannot have been
-/// sent by another site, which is exactly what this check is defending against.
+/// The dashboard can use its own authority without a separate CORS entry.
 fn is_same_origin(origin: &HeaderValue, request: &Request) -> bool {
     let Ok(origin) = origin.to_str() else {
         return false;
@@ -1201,10 +1201,16 @@ fn is_same_origin(origin: &HeaderValue, request: &Request) -> bool {
 
 async fn enforce_origin(
     State(policy): State<HttpPolicy>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, AppError> {
     let id = request_id(&request);
+    if request.extensions().get::<local::PlainListener>().is_some() {
+        policy.local_hosts.check(&request)?;
+        request
+            .extensions_mut()
+            .insert(crate::ai_sandbox::access::LocalOperator);
+    }
     if let Some(origin) = request.headers().get(header::ORIGIN)
         && !policy.allowed_origins.contains(origin)
         && !is_same_origin(origin, &request)
@@ -1248,6 +1254,8 @@ pub fn request_id(request: &Request) -> Uuid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod local;
 
     #[test]
     fn defaults_are_loopback_only() {

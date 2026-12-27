@@ -1,4 +1,5 @@
 // Embedded in the CLI so any checkout with a Vite frontend can be selected.
+import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -32,6 +33,12 @@ const proxy = {
 const csp = `connect-src 'self' ws://localhost:${port} ws://127.0.0.1:${port}`;
 let server;
 const control = (request, response) => {
+  const challenge = /^\/ready\/([0-9a-f-]{36})$/.exec(request.url);
+  if (request.method === "GET" && challenge) {
+    response.setHeader("X-Firecrab-Ready", createHmac("sha256", session).update(challenge[1]).digest("hex"));
+    response.writeHead(204).end();
+    return;
+  }
   if (request.headers["x-firecrab-dev-session"] !== session) {
     response.writeHead(403).end();
     return;

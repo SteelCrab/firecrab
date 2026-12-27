@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import net from "node:net";
@@ -70,6 +70,12 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.ok(ready, logs);
+    const challenge = randomUUID();
+    const proof = await fetch(`${url}/__firecrab_dev/ready/${challenge}`);
+    assert.ok(
+      proof.headers.get("x-firecrab-ready") ===
+        createHmac("sha256", session).update(challenge).digest("hex"),
+    );
     const html = await (await fetch(url)).text();
     assert.match(html, /src\/main\.tsx/);
     assert.match(html, /firecrab-resource-endpoint/);

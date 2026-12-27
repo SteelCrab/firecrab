@@ -1,21 +1,28 @@
 use super::*;
-#[test]
-fn only_loopback_hosts_and_trusted_browser_origins_are_accepted() {
+
+const DASHBOARD: &str = "http://localhost:5523";
+
+#[tokio::test]
+async fn only_loopback_hosts_and_trusted_browser_origins_are_accepted() {
     let home = tempfile::tempdir().unwrap();
     let mut headers = HeaderMap::new();
     headers.insert("host", HeaderValue::from_static("127.0.0.1:5524"));
-    assert!(allowed(&headers, home.path()));
+    assert!(allowed(&headers, home.path()).await);
     headers.insert("origin", HeaderValue::from_static("http://localhost:5523"));
-    assert!(allowed(&headers, home.path()));
+    assert!(allowed(&headers, home.path()).await);
+    for origin in ["http://localhost:8080", "http://127.0.0.1:8080"] {
+        headers.insert("origin", origin.parse().unwrap());
+        assert!(!allowed(&headers, home.path()).await);
+    }
     headers.insert("origin", HeaderValue::from_static("https://evil.example"));
-    assert!(!allowed(&headers, home.path()));
+    assert!(!allowed(&headers, home.path()).await);
     headers.remove("origin");
     headers.insert("host", HeaderValue::from_static("evil.example:5524"));
-    assert!(!allowed(&headers, home.path()));
+    assert!(!allowed(&headers, home.path()).await);
 }
 
-#[test]
-fn private_resource_control_accepts_only_its_own_host_and_browser_ports() {
+#[tokio::test]
+async fn private_resource_control_accepts_only_its_own_host_and_browser_ports() {
     let directory = tempfile::tempdir().unwrap();
     let instance = super::super::dev::instance::test_instance(
         directory.path(),
@@ -27,7 +34,7 @@ fn private_resource_control_accepts_only_its_own_host_and_browser_ports() {
     headers.insert("host", "127.0.0.1:45122".parse().unwrap());
     for origin in ["http://localhost:45121", "http://127.0.0.1:45121"] {
         headers.insert("origin", origin.parse().unwrap());
-        assert!(allowed(&headers, &instance.managed_home));
+        assert!(allowed(&headers, &instance.managed_home).await);
     }
     for origin in [
         "http://localhost:8080",
@@ -36,23 +43,35 @@ fn private_resource_control_accepts_only_its_own_host_and_browser_ports() {
         "http://localhost:45123",
     ] {
         headers.insert("origin", origin.parse().unwrap());
-        assert!(!allowed(&headers, &instance.managed_home));
+        assert!(!allowed(&headers, &instance.managed_home).await);
     }
+    let (port, session, server) = dashboard().await;
     fs::create_dir_all(instance.managed_home.join("runtime")).unwrap();
     fs::write(
         instance.managed_home.join("runtime/dev-dashboard.json"),
         json!({
-            "source": instance.source, "session": uuid::Uuid::new_v4(), "port": 8098,
+            "source": instance.source, "session": session, "port": port,
             "api_port": instance.api_port, "resource_port": instance.resource_port,
             "isolated": true
         })
         .to_string(),
     )
     .unwrap();
-    headers.insert("origin", "http://localhost:8098".parse().unwrap());
-    assert!(allowed(&headers, &instance.managed_home));
+    headers.insert(
+        "origin",
+        format!("http://localhost:{port}").parse().unwrap(),
+    );
+    assert!(allowed(&headers, &instance.managed_home).await);
+    let runtime = instance.managed_home.join("runtime");
+    fs::rename(
+        runtime.join("dev-dashboard.json"),
+        runtime.join("dev-dashboard-connected.json"),
+    )
+    .unwrap();
+    assert!(allowed(&headers, &instance.managed_home).await);
+    server.abort();
     headers.insert("host", "127.0.0.1:5524".parse().unwrap());
-    assert!(!allowed(&headers, &instance.managed_home));
+    assert!(!allowed(&headers, &instance.managed_home).await);
 }
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
@@ -316,7 +335,7 @@ async fn agent_terminal_upgrade_requires_the_origin_controller_and_bounded_size(
     for (controller, origin, cols, expected) in [
         (
             "wrong-controller",
-            Some(ORIGINS[0]),
+            Some(DASHBOARD),
             100,
             StatusCode::CONFLICT,
         ),
@@ -327,8 +346,8 @@ async fn agent_terminal_upgrade_requires_the_origin_controller_and_bounded_size(
             100,
             StatusCode::FORBIDDEN,
         ),
-        (id.as_str(), Some(ORIGINS[0]), 0, StatusCode::BAD_REQUEST),
-        (id.as_str(), Some(ORIGINS[0]), 401, StatusCode::BAD_REQUEST),
+        (id.as_str(), Some(DASHBOARD), 0, StatusCode::BAD_REQUEST),
+        (id.as_str(), Some(DASHBOARD), 401, StatusCode::BAD_REQUEST),
     ] {
         let mut request = format!("ws://127.0.0.1:{port}/api/service/agents/microvms/{vm}/{agent}/terminal?controller={controller}&cols={cols}&rows=24").into_client_request().unwrap();
         request
@@ -352,7 +371,7 @@ fn request(method: &str, path: &str, id: Option<&str>, body: &str) -> Request<Bo
         .method(method)
         .uri(path)
         .header("host", "127.0.0.1:5524")
-        .header("origin", ORIGINS[0])
+        .header("origin", DASHBOARD)
         .header("content-type", "application/json");
     if let Some(id) = id {
         builder = builder.header("x-firecrab-controller-id", id);
@@ -391,7 +410,7 @@ async fn local_requests_read_save_and_validate_the_same_managed_home() {
     let path = "/api/service/resources";
     let (status, headers, current) = response(app.clone(), request("GET", path, None, "")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["access-control-allow-origin"], ORIGINS[0]);
+    assert_eq!(headers["access-control-allow-origin"], DASHBOARD);
     assert_eq!(headers["cache-control"], "no-store");
     let id = current["controllerId"].as_str().unwrap();
     let mut settings = current["settings"].clone();
@@ -476,30 +495,47 @@ async fn untrusted_hosts_origins_and_controller_ids_cannot_mutate_settings() {
     );
 }
 
+async fn dashboard() -> (u16, uuid::Uuid, tokio::task::JoinHandle<()>) {
+    use hmac::{Hmac, KeyInit, Mac};
+    let session = uuid::Uuid::new_v4();
+    let app = Router::new().route(
+        "/__firecrab_dev/ready/{challenge}",
+        get(move |RoutePath(challenge): RoutePath<String>| async move {
+            let mut mac =
+                Hmac::<sha2::Sha256>::new_from_slice(session.to_string().as_bytes()).unwrap();
+            mac.update(challenge.as_bytes());
+            [("x-firecrab-ready", hex::encode(mac.finalize().into_bytes()))]
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, session, task)
+}
+
 #[tokio::test]
-async fn saved_dashboard_port_allows_only_its_loopback_browser_origins() {
+async fn only_the_running_dashboard_can_use_its_saved_port() {
     let dir = tempfile::tempdir().unwrap();
     let app = router_for(dir.path().to_owned(), resource::tests::platform());
     let path = "/api/service/resources";
     let runtime = dir.path().join("runtime");
     fs::create_dir_all(&runtime).unwrap();
     let state = runtime.join("dev-dashboard.json");
-    fs::write(
-        &state,
-        json!({
-            "source": dir.path(), "session": uuid::Uuid::new_v4(),
-            "dependencies": "fixture", "port": 8098
-        })
-        .to_string(),
-    )
-    .unwrap();
-    for (origin, expected) in [
-        ("http://localhost:8098", StatusCode::NO_CONTENT),
-        ("http://127.0.0.1:8098", StatusCode::NO_CONTENT),
-        ("http://localhost:8099", StatusCode::FORBIDDEN),
-        ("http://evil.example:8098", StatusCode::FORBIDDEN),
-        ("https://localhost:8098", StatusCode::FORBIDDEN),
+    let (port, session, server) = dashboard().await;
+    let save =
+        |session: uuid::Uuid| {
+            fs::write(&state, json!({
+        "source": dir.path(), "session": session, "dependencies": "fixture", "port": port
+    }).to_string()).unwrap()
+        };
+    save(session);
+    for (host, expected) in [
+        ("http://localhost", StatusCode::NO_CONTENT),
+        ("http://127.0.0.1", StatusCode::NO_CONTENT),
+        ("http://evil.example", StatusCode::FORBIDDEN),
+        ("https://localhost", StatusCode::FORBIDDEN),
     ] {
+        let origin = format!("{host}:{port}");
         let mut req = request("OPTIONS", path, None, "");
         req.headers_mut().insert("origin", origin.parse().unwrap());
         let (status, headers, _) = response(app.clone(), req).await;
@@ -508,14 +544,28 @@ async fn saved_dashboard_port_allows_only_its_loopback_browser_origins() {
             assert_eq!(headers["access-control-allow-origin"], origin);
         }
     }
+    save(uuid::Uuid::new_v4());
+    let mut headers = HeaderMap::new();
+    headers.insert("host", "localhost:5524".parse().unwrap());
+    headers.insert(
+        "origin",
+        format!("http://localhost:{port}").parse().unwrap(),
+    );
+    assert!(!allowed(&headers, dir.path()).await);
+    save(session);
+    server.abort();
+    let _ = server.await;
+    assert!(!allowed(&headers, dir.path()).await);
     for invalid in [Some("invalid session"), None] {
         match invalid {
             Some(value) => fs::write(&state, value).unwrap(),
             None => fs::remove_file(&state).unwrap(),
         }
         let mut req = request("OPTIONS", path, None, "");
-        req.headers_mut()
-            .insert("origin", "http://localhost:8098".parse().unwrap());
+        req.headers_mut().insert(
+            "origin",
+            format!("http://localhost:{port}").parse().unwrap(),
+        );
         assert_eq!(response(app.clone(), req).await.0, StatusCode::FORBIDDEN);
     }
 }

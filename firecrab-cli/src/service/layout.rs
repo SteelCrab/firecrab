@@ -18,7 +18,8 @@ pub const API_ENV_TEMPLATE: &str = "\
 # FIRECRAB_BIND_ADDR=127.0.0.1:5523
 # A non-loopback address requires valid FIRECRAB_TLS_CERT, FIRECRAB_TLS_KEY, and FIRECRAB_TLS_CA files (mode 0600).
 # FIRECRAB_ALLOWED_ORIGINS=
-# Empty is correct while the dashboard is served from this same origin.
+# Empty by default. For a proxy or a separate dashboard, list its full origin.
+# Separate multiple origins with commas. Example: https://dashboard.example.org
 # FIRECRAB_FIRECRACKER_BIN=firecracker
 #
 # M2Image install (Images page / POST /api/images/{alias}/install).
