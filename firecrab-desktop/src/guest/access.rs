@@ -337,7 +337,16 @@ impl Access {
             .is_ok_and(|s| s.get(&vm.id).is_some_and(|end| *end > Instant::now()))
     }
 
-    fn connect(&self, vm: &Place, shared: bool, end: Instant) -> Result<Command, Lack> {
+    /// `waits`: the caller asks again until its own deadline, so a sandbox without its address or
+    /// SSH key yet is one that starts. Others hear that only inside the window of a start.
+    fn connect(
+        &self,
+        vm: &Place,
+        shared: bool,
+        end: Instant,
+        waits: bool,
+    ) -> Result<Command, Lack> {
+        let starting = || waits || self.starting(vm);
         if self.retired.load(Ordering::Acquire) {
             return Err(Lack::Elsewhere);
         }
@@ -352,14 +361,14 @@ impl Access {
             self.wait_for_master(vm);
         }
         vm.address.parse::<IpAddr>().map_err(|_| {
-            if self.starting(vm) {
+            if starting() {
                 Lack::Starting
             } else {
                 Lack::Invalid
             }
         })?;
         let host = match get(self.service, &vm.id, "ssh-host-key", end) {
-            Err(Lack::Starting) if !self.starting(vm) => return Err(Lack::Invalid),
+            Err(Lack::Starting) if !starting() => return Err(Lack::Invalid),
             other => other?,
         };
         let host: serde_json::Value = serde_json::from_slice(&host).map_err(|_| Lack::Invalid)?;
@@ -474,11 +483,40 @@ impl Access {
 
     /// Options before the login, for a caller with its own socket forwarding.
     pub fn ssh(&self, vm: &Place) -> Result<Command, Lack> {
-        self.connect(vm, false, Instant::now() + Limit::READ.time)
+        self.connect(vm, false, Instant::now() + Limit::READ.time, false)
     }
 
-    fn job(&self, vm: &Place, args: &[&str], end: Instant) -> Result<Command, Lack> {
-        let mut cmd = self.connect(vm, true, end)?;
+    fn run_for(
+        &self,
+        vm: &Place,
+        script: &str,
+        args: &[&str],
+        mut limit: Limit,
+        waits: bool,
+    ) -> Result<Output, Lack> {
+        let end = Instant::now()
+            .checked_add(limit.time)
+            .ok_or(Lack::Invalid)?;
+        let mut cmd = self.job(vm, args, end.min(Instant::now() + Limit::READ.time), waits)?;
+        let read = limit.time <= Limit::READ.time;
+        limit.time = left(end)?;
+        let script = remote_script(script, read, Some(limit.time))?;
+        let output = collect(&mut cmd, &script, limit, false)?;
+        if read && output.code == 124 {
+            return Err(Lack::Timeout);
+        }
+        if output.code != 255 {
+            if let Ok(mut starts) = self.starts.lock() {
+                starts.remove(&vm.id);
+            }
+            return Ok(output);
+        }
+        let error = String::from_utf8_lossy(&output.err);
+        Err(failed(waits || self.starting(vm), &error))
+    }
+
+    fn job(&self, vm: &Place, args: &[&str], end: Instant, waits: bool) -> Result<Command, Lack> {
+        let mut cmd = self.connect(vm, true, end, waits)?;
         cmd.args(["-T", "-o", "ClearAllForwardings=yes"])
             .arg(format!("root@{}", vm.address))
             .arg(remote(&["sh", "-s", "--"], args));
@@ -524,7 +562,7 @@ impl Access {
             return Err(Lack::Invalid);
         }
         let end = Instant::now() + Limit::READ.time;
-        let mut cmd = self.connect(vm, false, end)?;
+        let mut cmd = self.connect(vm, false, end, false)?;
         let local = self.local_port(vm, port)?;
         let ready = nonce()?;
         cmd.args([
@@ -647,6 +685,36 @@ fn register(list: &Forwards, child: &Arc<Mutex<Child>>) -> Result<(), Lack> {
     Ok(())
 }
 
+/// What ssh says when nothing listens yet. On macOS the relay of the manager just closes, so
+/// ssh says nothing at all. A refused key or a changed host is never this.
+pub(crate) fn not_listening(error: &str) -> bool {
+    let error = error.trim();
+    if ["Permission denied", "Host key verification failed"]
+        .iter()
+        .any(|s| error.contains(s))
+    {
+        return false;
+    }
+    error.is_empty()
+        || [
+            "Connection refused",
+            "Connection timed out",
+            "No route to host",
+            "Connection closed",
+            "Connection reset",
+        ]
+        .iter()
+        .any(|s| error.contains(s))
+}
+
+/// The failure of a job that ended with 255: a sandbox that is still starting waits.
+fn failed(starting: bool, error: &str) -> Lack {
+    if starting && not_listening(error) {
+        return Lack::Starting;
+    }
+    Lack::NoAnswer(clean(error))
+}
+
 pub fn end_all_forwards() {
     end_forwards(&FORWARDS);
 }
@@ -666,7 +734,7 @@ fn end_forward(child: &Mutex<Child>) {
 
 impl Shell for Access {
     fn command(&self, vm: &Place, args: &[&str], terminal: bool) -> Result<Command, Lack> {
-        let mut cmd = self.connect(vm, !terminal, Instant::now() + Limit::READ.time)?;
+        let mut cmd = self.connect(vm, !terminal, Instant::now() + Limit::READ.time, false)?;
         #[cfg(windows)]
         if terminal {
             use std::os::windows::process::CommandExt;
@@ -684,44 +752,18 @@ impl Shell for Access {
         Ok(cmd)
     }
 
-    fn run(
+    fn run(&self, vm: &Place, script: &str, args: &[&str], limit: Limit) -> Result<Output, Lack> {
+        self.run_for(vm, script, args, limit, false)
+    }
+
+    fn run_waiting(
         &self,
         vm: &Place,
         script: &str,
         args: &[&str],
-        mut limit: Limit,
+        limit: Limit,
     ) -> Result<Output, Lack> {
-        let end = Instant::now()
-            .checked_add(limit.time)
-            .ok_or(Lack::Invalid)?;
-        let mut cmd = self.job(vm, args, end.min(Instant::now() + Limit::READ.time))?;
-        let read = limit.time <= Limit::READ.time;
-        limit.time = left(end)?;
-        let script = remote_script(script, read, Some(limit.time))?;
-        let output = collect(&mut cmd, &script, limit, false)?;
-        if read && output.code == 124 {
-            return Err(Lack::Timeout);
-        }
-        if output.code != 255 {
-            if let Ok(mut starts) = self.starts.lock() {
-                starts.remove(&vm.id);
-            }
-            return Ok(output);
-        }
-        let error = String::from_utf8_lossy(&output.err);
-        if self.starting(vm)
-            && [
-                "Connection refused",
-                "Connection timed out",
-                "No route to host",
-                "Connection closed",
-            ]
-            .iter()
-            .any(|s| error.contains(s))
-        {
-            return Err(Lack::Starting);
-        }
-        Err(Lack::NoAnswer(clean(&error)))
+        self.run_for(vm, script, args, limit, true)
     }
 
     fn follow(
@@ -739,7 +781,7 @@ impl Shell for Access {
             Ok(script) => script,
             Err(e) => return End::Failed(e),
         };
-        match self.job(vm, args, Instant::now() + Limit::READ.time) {
+        match self.job(vm, args, Instant::now() + Limit::READ.time, false) {
             Ok(mut cmd) => stream(&mut cmd, &script, stop, line, false),
             Err(e) => End::Failed(e),
         }
@@ -967,6 +1009,63 @@ mod master;
 
 #[cfg(all(test, unix))]
 mod cleanup;
+
+#[test]
+fn silence_or_a_closed_connection_means_a_start_but_a_refused_key_never_does() {
+    for error in [
+        "",
+        "  \n",
+        "ssh: connect to host 10.0.0.2 port 22: Connection refused",
+        "kex_exchange_identification: Connection closed by remote host",
+        "Connection reset by 10.0.0.2 port 22",
+        "ssh: connect to host 10.0.0.2 port 22: Connection timed out",
+        "ssh: connect to host 10.0.0.2 port 22: No route to host",
+    ] {
+        assert!(not_listening(error), "{error:?}");
+        assert_eq!(failed(true, error), Lack::Starting);
+    }
+    assert_eq!(failed(false, ""), Lack::NoAnswer(String::new()));
+    for error in [
+        "root@10.0.0.2: Permission denied (publickey).",
+        "Host key verification failed.\nConnection closed",
+        "sh: 1: podbag: not found",
+    ] {
+        assert!(!not_listening(error), "{error:?}");
+        assert!(matches!(failed(true, error), Lack::NoAnswer(_)));
+    }
+}
+
+#[test]
+fn a_terminal_that_waits_on_an_old_sandbox_leaves_the_answers_of_others_alone() {
+    use crate::terminals::{Kind, Size, State, Terminals};
+
+    let dir = tempfile::tempdir().unwrap();
+    let access = Arc::new(Access::at(dir.path(), "http://127.0.0.1:5523").unwrap());
+    // On for hours as far as the app knows, and without an address: no question leaves here.
+    let vm = Place {
+        id: "guest".into(),
+        name: "guest".into(),
+        on: true,
+        ..Place::default()
+    };
+    let shell = access.clone();
+    let mut terminals = Terminals::new(
+        Arc::new(move || Ok(shell.clone() as Arc<dyn Shell>)),
+        Arc::new(|| {}),
+    );
+    let key = terminals
+        .open(&vm, Kind::Shell, Size { rows: 24, cols: 80 })
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while terminals.rows(&vm.id)[0].state != State::Waiting {
+        assert!(Instant::now() < end, "{:?}", terminals.rows(&vm.id));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!access.starting(&vm));
+    let answer = Shell::run(&*access, &vm, "exit 0", &[], Limit::READ);
+    assert!(matches!(answer, Err(Lack::Invalid)), "{:?}", answer.err());
+    terminals.close(key);
+}
 
 #[test]
 fn ssh_can_become_ready_after_three_minutes_on_the_first_boot() {

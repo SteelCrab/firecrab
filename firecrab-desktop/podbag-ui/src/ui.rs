@@ -412,6 +412,12 @@ impl Ui<'_, '_> {
         self.p.set_focus(id);
     }
 
+    /// Focus that a key of the app moved: the ring shows, as after Tab.
+    pub fn focus_visibly(&mut self, id: Id) {
+        self.focus(Some(id));
+        self.mem.focus_visible = true;
+    }
+
     /// The focus came from the keyboard (focus rings show).
     pub fn focus_visible(&self) -> bool {
         self.mem.focus_visible

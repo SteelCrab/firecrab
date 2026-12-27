@@ -19,6 +19,11 @@ pub(super) struct Draft {
 }
 
 impl Draft {
+    /// One of its fields has the keys.
+    pub(super) fn has_keys(&self, ui: &Ui) -> bool {
+        ui.has_focus(self.text.id) || ui.has_focus(self.folder.id)
+    }
+
     pub(super) fn new(ui: &Ui, vm: &Vm, h: Option<&Head>, w: Words) -> Self {
         let mut folder = TextInput::new(
             Id::of(("chat-folder", &vm.id)),

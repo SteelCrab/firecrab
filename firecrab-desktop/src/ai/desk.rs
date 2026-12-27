@@ -1040,7 +1040,8 @@ impl Desk {
                 );
                 vec![News::Terminal {
                     vm: vm.into(),
-                    command: "claude auth login".into(),
+                    provider,
+                    command: setup::login_line(provider).unwrap_or_default().into(),
                 }]
             }
             Provider::Codex => self.setup(vm, setup::Task::Login),

@@ -48,7 +48,7 @@ impl Desktop {
             // The screen offers the installed apps.
             Page::Sandbox if working => Some(What::Apps(Shelf::Installed)),
             Page::Sandbox if !working => match section {
-                Section::Overview => None,
+                Section::Overview | Section::Terminal => None,
                 Section::Containers => Some(What::Podbag(Tab::Containers)),
                 Section::Images => Some(What::Podbag(Tab::Images)),
                 Section::Apps => Some(What::Apps(Shelf::Installed)),
@@ -119,6 +119,10 @@ impl Desktop {
                 } else if section == Section::Overview {
                     self.paint_tip(ui, &mut area);
                     self.paint_main(ui, area);
+                } else if section == Section::Terminal
+                    && let Some(vm) = &chosen
+                {
+                    self.terminal_page(ui, area, vm);
                 } else if let Some(what) = what {
                     self.guest_page(ui, area, &vms, what, false);
                 }
@@ -186,10 +190,7 @@ impl Desktop {
             };
             if clicked {
                 ui.focus(None);
-                self.act(Action::Terminal {
-                    vm: vm.id.clone(),
-                    folder: None,
-                });
+                self.show_terminal(&vm.id, true);
             }
         }
         head.cut_left(INSET);
@@ -231,8 +232,13 @@ impl Desktop {
             .is_some_and(|d| !d.chats(&vm.id).is_empty());
         let has_work = has_chat || vm.state == VmState::Running;
         let pages = &self.session.inside;
-        let tabs = [
+        let mut tabs = vec![
             (Section::Overview, "sidebar.overview", None),
+            (
+                Section::Terminal,
+                "group.terminal.name",
+                self.terminal_count(&vm.id),
+            ),
             (
                 Section::Containers,
                 "sidebar.containers",
@@ -249,6 +255,9 @@ impl Desktop {
                 pages.apps(&vm.id).known().map(<[_]>::len),
             ),
         ];
+        if !self.terminals_here() {
+            tabs.remove(1);
+        }
         // A wide font needs more room: the space between the tabs gives way
         // before the last tab loses a part of its name.
         let mut widths = if has_work {
@@ -256,7 +265,7 @@ impl Desktop {
         } else {
             0.
         };
-        for (section, key, count) in tabs {
+        for &(section, key, count) in &tabs {
             let count = count.map(|n| n.to_string());
             let selected = !working && current == section;
             widths += tab_width(ui, self.words.t(key), count.as_deref(), selected).1;
@@ -294,16 +303,21 @@ impl Desktop {
             }
             if section_tab(ui, &mut row, id, text, count.as_deref(), selected, gap) {
                 self.chats.rooms.entry(vm.id.clone()).or_default().work = false;
+                if section == Section::Terminal && (current != section || working) {
+                    self.show_terminal(&vm.id, false);
+                }
                 self.nav.show(&vm.id, section);
                 self.main.to_top();
                 ui.repaint();
             }
         }
         if current != Section::Overview && !working {
-            if row.w < 224. {
+            // On the terminal tab only the button that turns the sandbox on or off.
+            let terminal = current != Section::Terminal;
+            if row.w < if terminal { 224. } else { 112. } {
                 row = area.cut_top(36.).pad(INSET, 0.);
             }
-            self.sandbox_actions(ui, row, vm);
+            self.sandbox_actions(ui, row, vm, terminal);
         }
     }
 }
@@ -346,7 +360,7 @@ fn section_tab(
     if selected {
         ui.p.fill(at.with_h(2.).translate(0., at.h - 1.), t.ink);
     }
-    let clicked = sidebar::hit(ui, id, at, text);
+    let clicked = sidebar::press(ui, id, at);
     let ink = if selected || ui.hovered(id) {
         t.ink
     } else {

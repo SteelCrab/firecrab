@@ -1,0 +1,74 @@
+#page main.terminal-page:not(.guide, .notice) {
+  display: flex; flex-direction: column; width: auto; min-width: 0; margin: 0; padding: 0 12px 12px;
+}
+.term-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.term-strip { display: flex; align-items: center; gap: 4px; height: 34px; flex: none; min-width: 0; }
+.term-strip .term-chips { flex: 0 1 auto; width: auto; min-width: 0; margin: 0; }
+.term-strip .term-space { flex: 1; }
+.term-strip > .icon[aria-disabled=true] { opacity: .4; cursor: default; }
+/* The strip cuts what lies outside its buttons: the ring stays inside. */
+.term-strip :focus-visible, .term-strip .keyed:focus { outline: 2px solid var(--muted); outline-offset: -2px; }
+.term-chips .term-name { display: flex; min-width: 0; max-width: 200px; }
+.term-chips .term-name .start { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.term-chips .term-name .end { flex: none; max-width: none; overflow: visible; white-space: pre; }
+.term-chips .screen-window.ended .term-name { color: var(--muted); }
+.term-sign { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 40px; padding-block: 4px; }
+.term-sign p { flex: 1 1 240px; min-width: 0; color: var(--ink2); }
+.term-box {
+  position: relative; flex: 1; min-height: 120px; margin-top: 4px; border-radius: 10px;
+  color: var(--screen-ink); background: var(--screen);
+}
+.term-screen {
+  --cell: 7.8px; --wide: 15px; --line: 18px;
+  position: absolute; inset: 10px; overflow: hidden; direction: ltr; cursor: text; user-select: none;
+  font: 13px/var(--line) var(--mono); font-variant-ligatures: none; font-kerning: none; white-space: pre;
+}
+.term-screen.pointing { cursor: pointer; }
+.term-probe { position: absolute; visibility: hidden; }
+.term-row { height: var(--line); overflow: visible; }
+.term-row > span {
+  display: inline-block; vertical-align: top; height: var(--line); width: calc(var(--n) * var(--cell));
+}
+.term-row b, .term-preedit b { display: inline-block; font-weight: inherit; width: var(--cell); }
+.term-row b.t { width: calc(var(--n) * var(--cell)); }
+.term-row b.w, .term-preedit b.w {
+  width: calc(2 * var(--cell)); font-size: var(--wide); line-height: 0; text-align: center; vertical-align: baseline;
+}
+.term-row b.shape {
+  width: calc(var(--cell) + 2px); margin-inline: -1px; height: var(--line); vertical-align: top;
+  background-color: currentColor; -webkit-text-fill-color: transparent;
+  mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat;
+}
+.term-row .ground { color: var(--screen); }
+.term-row .inked { background-color: var(--screen-ink); }
+.term-row .b { font-weight: 700; }
+.term-row .i { font-style: italic; }
+.term-row .d { opacity: .62; }
+.term-row .u { text-decoration-line: underline; }
+.term-row .s { text-decoration-line: line-through; }
+.term-row .u.s { text-decoration-line: underline line-through; }
+.term-row .sel { background-image: linear-gradient(rgb(241 239 232 / .28), rgb(241 239 232 / .28)); }
+.term-cursor, .term-preedit, .term-input, .term-hover i { position: absolute; height: var(--line); }
+.term-cursor { outline: 1px solid var(--screen-ink); outline-offset: -1px; pointer-events: none; }
+.term-cursor.focused { outline: 0; background: var(--screen-ink); mix-blend-mode: difference; }
+.term-screen.over .term-cursor { display: none; }
+.term-preedit {
+  display: block; width: auto; background: var(--screen); box-shadow: inset 0 -1px currentColor;
+  pointer-events: none;
+}
+.term-hover { position: absolute; inset: 0; pointer-events: none; }
+.term-hover i { border-bottom: 1px solid currentColor; height: calc(var(--line) - 2px); }
+.term-input {
+  width: 2px; padding: 0; border: 0; margin: 0; resize: none; overflow: hidden; outline: none;
+  font: inherit; color: transparent; caret-color: transparent; background: transparent; opacity: 0;
+  white-space: pre;
+}
+.term-wait { position: absolute; left: 0; top: 0; color: var(--screen-muted); }
+.term-end { display: flex; align-items: center; gap: 12px; min-height: 44px; padding-top: 8px; }
+.term-end p { color: var(--muted); min-width: 0; }
+.term-empty {
+  display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  min-height: 160px; padding-bottom: 40px; text-align: center;
+}
+.term-empty p { color: var(--muted); }
+.term-hint { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }

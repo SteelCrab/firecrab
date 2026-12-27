@@ -22,6 +22,7 @@ use crate::words::{Words, label};
 pub(super) struct State {
     pub session: Session,
     pub screen: super::screen::Portal,
+    pub terms: super::terminal::Terms,
     pub chat: super::chat::Chats,
     access: Option<Arc<Access>>,
     pub host: Arc<dyn Host>,
@@ -77,6 +78,7 @@ impl State {
             chat: Default::default(),
             access: None,
             screen: Default::default(),
+            terms: Default::default(),
             host,
             commands: Default::default(),
             hints: Hints::new(store),
@@ -172,6 +174,7 @@ impl State {
         for news in news {
             match news {
                 News::Read => {
+                    self.terminals_read();
                     if let Some(snapshot) = self.session.snapshot() {
                         self.hints.read(snapshot);
                         if let Some(previous) = self.view["vms"].as_array() {
@@ -209,7 +212,8 @@ impl State {
         let before = self.messages.len();
         self.messages
             .retain(|message| message.expires.is_none_or(|end| now < end));
-        if self.inside.tick(&mut self.session, now) || self.messages.len() != before {
+        let terminals = self.terminals_tick(now);
+        if self.inside.tick(&mut self.session, now) || self.messages.len() != before || terminals {
             self.publish();
         }
     }
@@ -310,6 +314,7 @@ impl State {
             "vms": vms,
             "chosen": self.session.chosen().map(|vm| &vm.id),
             "sample": s.sample_label(),
+            "terminalsHere": s.terminals.ready(),
             "lang": w.lang.tag(), "language": self.hints.store().language().tag(),
             "folders": snapshot.is_some_and(|snap| snap.abilities.folder),
             "folderError": snapshot.filter(|s| s.abilities.folder).and_then(|snap| snap.folder_error.as_ref()),
@@ -415,6 +420,7 @@ impl State {
             "can": self.controls(vm), "folders": folders, "connecting": connecting.is_some(),
             "delete": s.delete_question(&vm.id, &vm.name), "connect": w.connect(&vm.name),
             "stopQuestion": s.stop_question(&vm.id), "notices": s.notices(vm),
+            "terminals": self.terminal_rows(&vm.id),
         })
     }
 

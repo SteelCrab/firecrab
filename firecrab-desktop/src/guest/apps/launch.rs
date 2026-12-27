@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 use super::super::access::Access;
+use super::super::account::account;
 use super::super::shell::{Lack, Limit, nonce, quote};
 use super::desktop::Entry;
 use super::display::{Bridge, Display};
@@ -246,13 +247,21 @@ impl Apps<'_> {
             .map_err(|_| Problem::Busy)?
             .contains(id);
         let user = if known {
-            Some(self.account().ok_or(Problem::Root(vec![]))?)
+            Some(
+                account(self.shell, &self.vm, &mut || {})
+                    .ok()
+                    .flatten()
+                    .ok_or(Problem::Root(vec![]))?,
+            )
         } else {
             None
         };
         match open(user.as_deref()) {
             Err(Problem::Ended(lines)) if user.is_none() && refuses_root(&lines) => {
-                let user = self.account().ok_or(Problem::Root(lines))?;
+                let user = account(self.shell, &self.vm, &mut || {})
+                    .ok()
+                    .flatten()
+                    .ok_or(Problem::Root(lines))?;
                 self.refuse_root
                     .lock()
                     .map_err(|_| Problem::Busy)?
@@ -261,37 +270,6 @@ impl Apps<'_> {
             }
             result => result,
         }
-    }
-
-    /// Only `ready <name>` is an account. Making it can install packages for minutes.
-    fn account(&self) -> Option<String> {
-        let script = format!(
-            "command -v setpriv >/dev/null || {{ echo no-setpriv; exit 0; }}\n{}",
-            include_str!("../../../../firecrab-cli/src/sandbox_shell/guest/account.sh")
-        );
-        let wanted = wanted_account();
-        for (action, time) in [("check", Limit::READ.time), ("create", CREATE_ACCOUNT)] {
-            let out = self
-                .shell
-                .run(
-                    &self.vm,
-                    &script,
-                    &[action, &wanted],
-                    Limit { time, bytes: 4096 },
-                )
-                .ok()?;
-            let text = String::from_utf8_lossy(&out.out);
-            match text.strip_suffix('\n').unwrap_or(&text) {
-                "missing" if out.code == 0 => continue,
-                answer => {
-                    return answer
-                        .strip_prefix("ready ")
-                        .filter(|name| out.code == 0 && valid_account(name) && *name != "root")
-                        .map(str::to_owned);
-                }
-            }
-        }
-        None
     }
 
     fn window(
@@ -362,9 +340,6 @@ fi"#,
     }
 }
 
-/// As long as `firecrab shell` may take to prepare its account.
-const CREATE_ACCOUNT: Duration = Duration::from_secs(900);
-
 /// An app that ran as another account owns its folder, so the copy reads as that account:
 /// a link the app put there reaches nothing more than the app could read.
 const COPY_BACK: &str = r#"
@@ -376,30 +351,6 @@ case $owner in
 esac
 exec setpriv --reuid="${owner%:*}" --regid="${owner#*:}" --clear-groups cat "$2"
 "#;
-
-/// The rule of `firecrab shell`: the login name on this computer, or `dev`.
-fn wanted_account() -> String {
-    #[cfg(unix)]
-    let name = std::process::Command::new("/usr/bin/id")
-        .arg("-un")
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .unwrap_or_default();
-    #[cfg(windows)]
-    let name = std::env::var("USERNAME").unwrap_or_default();
-    let name = name.trim();
-    if valid_account(name) { name } else { "dev" }.into()
-}
-
-fn valid_account(name: &str) -> bool {
-    name.len() <= 31
-        && name.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
-        && name.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-        })
-}
 
 /// Words that apps use when they refuse to run as root. A path such as `/root/.cache`
 /// is no refusal: a failing app prints it for other reasons too.
@@ -619,6 +570,7 @@ impl Drop for Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::guest::account::{CREATE_ACCOUNT, valid_account};
     use crate::guest::apps::App;
     use crate::guest::shell::{End, Line, Output, Place, Shell, Stop};
     fn example(exec: &str) -> Entry {

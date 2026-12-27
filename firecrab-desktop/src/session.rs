@@ -97,6 +97,8 @@ pub enum Msg {
         result: Result<String, String>,
     },
     Menu(MenuChoice),
+    /// A terminal has something new to show.
+    Terminals,
     #[cfg(feature = "window")]
     Window(crate::app::WindowEvent),
 }
@@ -191,6 +193,7 @@ pub struct Session {
     pub commands: CommandState,
     panel: panel::State,
     pub inside: inside::Pages,
+    pub terminals: crate::terminals::Terminals,
     launchers: Vec<launcher::Pending>,
     around: crate::plans::Around,
     around_id: u64,
@@ -291,7 +294,23 @@ impl Session {
 
     pub fn new(host: Arc<dyn Host>, jobs: Jobs, words: Words) -> Self {
         host.set_words(words);
+        let guests = host.guests();
+        let hub = guests.clone();
+        let source: crate::terminals::Source = Arc::new(move || {
+            guests
+                .access()
+                .map(|access| access as Arc<dyn crate::guest::shell::Shell>)
+                .ok_or(crate::guest::Lack::Elsewhere)
+        });
+        let wake: crate::terminals::Wake = match &jobs {
+            Jobs::Threads { send, .. } => {
+                let send = send.clone();
+                Arc::new(move || send(Msg::Terminals))
+            }
+            Jobs::Inline => Arc::new(|| {}),
+        };
         Self {
+            terminals: crate::terminals::Terminals::join(&hub.terminals, source, wake),
             inside: inside::Pages::new(host.guests(), &jobs, words),
             launchers: Vec::new(),
             around: crate::plans::Around {
@@ -718,7 +737,7 @@ impl Session {
             }
             Msg::Menu(MenuChoice::Stop(vm)) => self.act(Action::Stop(vm)),
             // These need the window.
-            Msg::Menu(MenuChoice::Open | MenuChoice::Quit) => Vec::new(),
+            Msg::Menu(MenuChoice::Open | MenuChoice::Quit) | Msg::Terminals => Vec::new(),
             #[cfg(feature = "window")]
             Msg::Window(_) => Vec::new(),
         }
@@ -761,6 +780,15 @@ impl Session {
         });
         if let Ok(snapshot) = &state {
             self.inside.sync(&snapshot.vms);
+            for vm in self.terminals.sandboxes() {
+                let on = snapshot
+                    .vms
+                    .iter()
+                    .any(|v| v.id == vm && !v.state.can_start() && v.state != VmState::Stopping);
+                if !on {
+                    self.terminals.sandbox_off(&vm);
+                }
+            }
         }
         self.remember_snapshot(state.as_ref().ok());
         self.setup_snapshot(&state);

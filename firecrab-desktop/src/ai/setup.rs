@@ -43,8 +43,17 @@ pub fn install(provider: Provider) -> Option<Install> {
 /// Signs in as root, whose agents the app runs. Their installers use a folder that a login
 /// shell may not search.
 pub fn sign_in(shell: &dyn Shell, vm: &Place, line: &str) -> Result<Command, Lack> {
-    let line = format!("PATH=\"$HOME/.local/bin:$PATH\"; export PATH; {line}");
-    shell.command(vm, &["sh", "-lc", &line], true)
+    shell.command(vm, &["sh", "-lc", &sign_in_line(line)], true)
+}
+pub(crate) fn sign_in_line(line: &str) -> String {
+    format!("PATH=\"$HOME/.local/bin:$PATH\"; export PATH; {line}")
+}
+/// The command that signs in to an agent in a terminal, for the agents that need one.
+pub(crate) fn login_line(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Claude => Some("claude auth login"),
+        _ => None,
+    }
 }
 /// The same in the terminal of this computer.
 pub(crate) fn open_sign_in(

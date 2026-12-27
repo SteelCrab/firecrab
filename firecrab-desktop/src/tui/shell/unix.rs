@@ -58,6 +58,7 @@ impl Listener {
                     let _ = modes.leave_screen();
                     shutdown();
                     crate::guest::access::end_all_forwards();
+                    crate::terminals::end_all();
                     std::process::exit(128 + signal.as_raw());
                 }
                 if signals.is_closed() {

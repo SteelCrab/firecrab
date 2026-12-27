@@ -117,7 +117,8 @@ impl Desktop {
         let blocked = self.dialog.is_some() || self.quitting;
         let toggle = Id::of("sidebar-toggle");
         let key = !blocked
-            && (cfg!(target_os = "macos") || !self.chats.screen.focused(ui))
+            && (cfg!(target_os = "macos")
+                || !(self.chats.screen.focused(ui) || self.terminal_keys(ui)))
             && ui.shortcut('b', false);
         let enter = ui.entered(toggle);
         let click = ui.clicked(toggle);
@@ -463,9 +464,15 @@ pub(super) fn highlight(
 }
 
 pub(super) fn hit(ui: &mut Ui, id: Id, at: Rect, tip: &str) -> bool {
+    let clicked = press(ui, id, at);
+    ui.tooltip(id, at, tip);
+    clicked
+}
+
+/// The same for a thing that shows all its words: no tooltip repeats them.
+pub(super) fn press(ui: &mut Ui, id: Id, at: Rect) -> bool {
     ui.p.hitbox(at, id, CursorIcon::Pointer);
     ui.focusable(id, FocusKind::Activate, at.pad(2., 2.), 6.);
-    ui.tooltip(id, at, tip);
     ui.clicked(id)
 }
 

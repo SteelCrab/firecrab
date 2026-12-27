@@ -10,6 +10,7 @@ impl Drop for Desktop {
         if let Some(browser) = self.browser.get() {
             self.session.shutdown_handle().shutdown_with(Some(browser));
         }
+        self.session.terminals.close_all();
     }
 }
 
@@ -25,6 +26,7 @@ impl Desktop {
             if let Some(signal) = signals.forever().next() {
                 window.shutdown_with(browser.get());
                 crate::guest::access::end_all_forwards();
+                crate::terminals::end_all();
                 std::process::exit(128 + signal);
             }
         });
@@ -77,6 +79,33 @@ mod tests {
         let (window, _web, replies) = busy_window();
         drop(window);
         assert_eq!(replies.try_iter().count(), 2);
+    }
+
+    #[test]
+    fn quitting_the_window_ends_the_terminals_the_browser_shows_too() {
+        use crate::guest::shell::Place;
+        use crate::terminals::{Kind, Size};
+
+        let mut window = Desktop::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            crate::words::Words::EN,
+        );
+        window.set_terminals(crate::mock::terminals("exec cat"));
+        let browser = window.session.terminals.share(Arc::new(|| {}));
+        let vm = Place {
+            id: "vm-1".into(),
+            on: true,
+            ..Place::default()
+        };
+        let size = Size { rows: 24, cols: 80 };
+        window
+            .session
+            .terminals
+            .open(&vm, Kind::Shell, size)
+            .unwrap();
+        drop(window);
+        assert_eq!(browser.count(&vm.id), 0);
     }
 
     #[test]

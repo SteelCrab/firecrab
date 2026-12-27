@@ -40,6 +40,23 @@ For a build without a verified signature, check the download before you continue
 If a check fails, read the message on that row. Follow the suggested fix
 and try again. Choose **Show commands** to see what setup runs.
 
+### Terminals in the app
+
+The terminal opens in the **Terminal** tab of the sandbox. Choose **+** for
+another one, up to eight in each sandbox. Each terminal has a chip; choose
+**×** on it to close the terminal. On macOS, `Cmd+C`, `Cmd+V`, `Cmd+T` and
+`Cmd+W` copy, paste, open and close. On Windows and Linux, use `Ctrl+Shift`
+with the same letters; every other key goes to the program in the sandbox.
+Choose the arrow at the right end to open the terminal app of your computer.
+Terminals end when the sandbox or the app stops. To move the keyboard out of
+the terminal, press `Ctrl+Shift+Esc` on macOS or `Shift+F6` on Windows and
+Linux. The keyboard goes to the chip of the terminal. Press `Enter` there to
+go back.
+
+The browser page has the same tab and the same terminals. There, `Cmd+T`,
+`Cmd+W`, `Ctrl+Shift+T` and `Ctrl+Shift+W` stay with the browser: use **+**
+and **×** instead. The same keys move the keyboard out of the terminal.
+
 ### Manual installation
 
 To install the downloaded Linux package from a terminal, run

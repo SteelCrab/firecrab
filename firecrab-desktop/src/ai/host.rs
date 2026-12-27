@@ -151,6 +151,7 @@ pub enum News {
     },
     Terminal {
         vm: String,
+        provider: Provider,
         command: String,
     },
     Problem(&'static str),

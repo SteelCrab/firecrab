@@ -1,6 +1,7 @@
 import { act, attr, button, element, enabled, icon, mark, menuButton, newSandbox, rows,
   state, text, visible, words } from './app.js'
 import { action, label, providerMark } from './ai.js'
+import { openTerminal } from './terminal.js'
 import { copy, panel } from './guest-actions.js'
 import { sign } from './sidebar.js'
 
@@ -130,6 +131,7 @@ function account(vm, provider, page) {
     pending = false
     if (!node.isConnected) return
     if (result?.needsOn) page.select(vm, provider)
+    if (result?.terminal) openTerminal(result.terminal, true)
   }
   function select() { page.select(vm, provider) }
   function startLogin(_, control, clicks) {

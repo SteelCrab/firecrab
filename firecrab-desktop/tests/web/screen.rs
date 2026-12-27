@@ -17,8 +17,11 @@ fn viewer(page: &Page, tab: &str) -> BufReader<TcpStream> {
     stream
 }
 
+/// The next status. Pictures and heartbeats keep the stream busy, so the time is checked here.
 fn status(stream: &mut BufReader<TcpStream>) -> Value {
+    let start = Instant::now();
     loop {
+        assert!(start.elapsed() < Duration::from_secs(5), "no status");
         let mut head = [0; 4];
         stream.read_exact(&mut head).unwrap();
         let n = u32::from_le_bytes(head) as usize;
@@ -28,6 +31,18 @@ fn status(stream: &mut BufReader<TcpStream>) -> Value {
         if data[0] == 0 {
             return serde_json::from_slice(&data[1..]).unwrap();
         }
+    }
+}
+
+/// The status once the person holds the screen.
+fn held(stream: &mut BufReader<TcpStream>) -> Value {
+    let start = Instant::now();
+    loop {
+        let status = status(stream);
+        if status["holder"] == "Person" {
+            return status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "{status}");
     }
 }
 
@@ -80,14 +95,8 @@ fn both_tabs_see_the_picture_and_only_the_one_that_took_control_can_type() {
     let key = json!([{"type":"key","key":97,"down":true}]);
     assert_eq!(send("first", key.clone()), 409);
     assert_eq!(send("first", json!([{"type":"take"}])), 200);
-    let mut mine = status(&mut one);
-    while mine["holder"] != "Person" {
-        mine = status(&mut one)
-    }
-    let mut other = status(&mut two);
-    while other["holder"] != "Person" {
-        other = status(&mut two)
-    }
+    let mine = held(&mut one);
+    let other = held(&mut two);
     assert!(mine["mine"] == true && other["mine"] == false);
     assert_eq!(send("second", key.clone()), 409);
     assert_eq!(send("second", json!([{"type":"give"}])), 409);
@@ -142,14 +151,8 @@ fn a_hold_in_the_chat_applies_to_the_same_tab_in_the_screen() {
         .status
     };
     assert_eq!(act("first", "take"), 200);
-    let mut a = status(&mut first);
-    while a["holder"] != "Person" {
-        a = status(&mut first);
-    }
-    let mut b = status(&mut second);
-    while b["holder"] != "Person" {
-        b = status(&mut second);
-    }
+    let a = held(&mut first);
+    let b = held(&mut second);
     assert!(a["mine"] == true && b["mine"] == false);
     assert_eq!(act("second", "give"), 409);
     assert_eq!(act("first", "give"), 200);
@@ -189,7 +192,7 @@ fn only_the_controlling_tab_can_release_its_hold_to_remove_the_screen() {
         .json()
     };
     send("first", "take");
-    while status(&mut viewer)["holder"] != "Person" {}
+    held(&mut viewer);
     assert!(send("second", "remove")["problem"].is_string());
     assert!(send("first", "remove")["problem"].is_null());
 }

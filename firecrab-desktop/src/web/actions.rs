@@ -80,6 +80,9 @@ pub(super) enum Ask {
     Terminal {
         vm: String,
         folder: Option<String>,
+        /// The terminal of this computer, also where the app has its own.
+        #[serde(default)]
+        window: bool,
     },
     Connect {
         vm: String,
@@ -259,6 +262,15 @@ impl State {
             self.publish();
             return Err(428);
         }
+        if let Ask::Terminal {
+            vm,
+            folder: None,
+            window: false,
+        } = &ask
+            && self.session.terminals.ready()
+        {
+            return self.show_terminal(&vm.clone());
+        }
         let s = &mut self.session;
         match ask {
             Ask::AnswerStop { number, yes } => {
@@ -370,7 +382,7 @@ impl State {
             Ask::Start { vm } if can(&vm)?.start => Some(Action::Start(vm)),
             Ask::Stop { vm, .. } if can(&vm)?.stop => Some(Action::Stop(vm)),
             Ask::Delete { vm } if can(&vm)?.delete => Some(Action::Delete(vm)),
-            Ask::Terminal { vm, folder } if can(&vm)?.terminal => {
+            Ask::Terminal { vm, folder, .. } if can(&vm)?.terminal => {
                 let folder = match folder {
                     Some(path) => Some(self.connected(&vm, &path)?.folder.clone()),
                     None => None,

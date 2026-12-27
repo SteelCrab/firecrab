@@ -357,7 +357,7 @@ impl Tui {
             .enumerate()
         {
             let count = self.session.chosen().and_then(|vm| match section {
-                Section::Overview => None,
+                Section::Overview | Section::Terminal => None,
                 Section::Containers => self
                     .session
                     .inside

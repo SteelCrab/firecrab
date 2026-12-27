@@ -16,6 +16,7 @@ pub const WINDOW_MIN: f32 = 760.;
 pub enum Section {
     #[default]
     Overview,
+    Terminal,
     Containers,
     Images,
     Apps,

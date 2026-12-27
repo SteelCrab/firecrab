@@ -67,8 +67,7 @@ pub(super) struct Screen {
     details: bool,
     diagnostic: ScrollState,
     still: bool,
-    strip_at: f32,
-    strip_seen: Option<u64>,
+    strip: super::chips::Strip,
     menu: MenuState,
     #[cfg(test)]
     sample: Option<(screen::Windows, Holder)>,

@@ -58,6 +58,9 @@ impl State {
                 match tab.as_deref() {
                     None => nav.open_sandbox(&vm),
                     Some("overview") => nav.show(&vm, Section::Overview),
+                    Some("terminal") if self.session.terminals.ready() => {
+                        nav.show(&vm, Section::Terminal)
+                    }
                     Some("containers") => nav.show(&vm, Section::Containers),
                     Some("images") => nav.show(&vm, Section::Images),
                     Some("apps") => nav.show(&vm, Section::Apps),
@@ -94,12 +97,14 @@ impl State {
             Destination::Back {} => nav.back(),
             _ => return Err(400),
         }
+        let here = self.session.terminals.ready();
         let current = nav.origin().unwrap_or(nav.page());
         Ok(match current {
             Page::Sandbox => {
                 let vm = self.session.chosen().ok_or(409_u16)?;
                 let tab = match nav.section(&vm.id) {
-                    Section::Overview => "overview",
+                    Section::Terminal if here => "terminal",
+                    Section::Overview | Section::Terminal => "overview",
                     Section::Containers => "containers",
                     Section::Images => "images",
                     Section::Apps => "apps",

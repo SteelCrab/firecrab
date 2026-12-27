@@ -453,16 +453,17 @@ impl Session {
     }
 
     pub fn unfinished(&self) -> Option<String> {
-        let commands = self.unfinished_command();
         let count = self.ai.as_ref().map_or(0, |desk| desk.quit().len());
-        if count == 0 {
-            return commands;
-        }
-        let chats = self.words.count("ai.all_quit", count as u64);
-        Some(match commands {
-            Some(text) => format!("{text}\n{chats}"),
-            None => chats,
-        })
+        let terminals = self.terminals.open_count();
+        let lines: Vec<String> = [
+            self.unfinished_command(),
+            (count > 0).then(|| self.words.count("ai.all_quit", count as u64)),
+            (terminals > 0).then(|| self.words.count("term.quit", terminals as u64)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     fn unfinished_command(&self) -> Option<String> {

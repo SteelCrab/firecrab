@@ -110,6 +110,14 @@ impl Desktop {
                     }
                 }
                 News::Shell {
+                    vm,
+                    command,
+                    container,
+                } if self.terminals_here() => {
+                    let _ = command;
+                    self.container_terminal(&vm, &container);
+                }
+                News::Shell {
                     command, container, ..
                 } => {
                     if let menu::Opener::Background(open) = &self.open {
@@ -734,10 +742,7 @@ impl Desktop {
                 Kind::Soft,
                 !self.session.opening(vm),
             ) {
-                self.act(Action::Terminal {
-                    vm: vm.to_owned(),
-                    folder: None,
-                });
+                self.show_terminal(vm, true);
             }
         }
         if line.x > at.x {

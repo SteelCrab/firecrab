@@ -1,5 +1,6 @@
 import { act, announce, attr, button, dialog, element, failure, icon, iconButton, newSandbox, request, state,
   text, words } from './app.js'
+import { openTerminal } from './terminal.js'
 
 export function t(key, fields = {}) {
   return words.text[key].replace(/\{(\w+)\}/g, (all, name) => fields[name] ?? all)
@@ -135,6 +136,7 @@ export function hear() {
     }
     waiting.delete(id)
     if (entry.installed) announce(entry.notice)
+    if (entry.type === 'terminal') openTerminal({ vm: job.vm, id: entry.terminal })
     if (entry.type === 'address') {
       if (entry.browser && /^http:\/\/127\.0\.0\.1:\d+$/.test(entry.address)) {
         window.open(entry.address, '_blank', 'noopener')

@@ -28,6 +28,37 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
 
+### Added
+
+- Firecrab Desktop opens terminals inside the window. A sandbox's new
+  **Terminal** tab holds up to eight of them, each on its own chip, and a
+  container's terminal opens there too. **Open in a new window** still opens
+  the terminal app of the computer.
+- The Claude sign-in opens in such a terminal, with **Sign in with a browser**
+  and **Paste the code** above it. The page from before comes back when the
+  sign-in is done.
+- The browser page of Firecrab Desktop has the same **Terminal** tab. It shows
+  the same terminals as the window, and two pages can show one terminal.
+
+### Changed
+
+- **Open terminal** in Firecrab Desktop shows the terminal inside the window.
+  A sandbox that is off turns on first, and the terminal waits for it, up to
+  five minutes on its first start. The question before quitting counts the
+  open terminals, and quitting ends all of them.
+
+### Deprecated
+
+- None.
+
+### Fixed
+
+- None.
+
+### Improved
+
+- None.
+
 ## [0.5.1] - 2026-12-27
 
 ### Added

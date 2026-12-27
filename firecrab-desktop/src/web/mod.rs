@@ -13,6 +13,7 @@ mod page;
 mod scene;
 mod screen;
 mod state;
+mod terminal;
 mod text;
 
 use std::io::{self, IsTerminal};
@@ -73,6 +74,10 @@ impl Server {
             let jobs = Jobs::Threads {
                 refresh,
                 send: Arc::new(move |msg| {
+                    // A terminal's reader must never wait for the state: its pages have their own bell.
+                    if matches!(msg, session::Msg::Terminals) {
+                        return;
+                    }
                     if let Some(state) = weak.upgrade() {
                         lock(&state).hear(msg);
                     }
@@ -111,6 +116,21 @@ impl Server {
             serve: Some(serve),
             state,
         })
+    }
+
+    /// Terminals for tests and pictures, which bring their own sandbox.
+    #[doc(hidden)]
+    pub fn set_terminals(&self, terminals: crate::terminals::Terminals) {
+        lock(&self.state).session.terminals = terminals;
+    }
+
+    /// A sign-in in a terminal, as the AI accounts page asks for it.
+    #[doc(hidden)]
+    pub fn sign_in(&self, vm: &str, provider: crate::ai::Provider) -> bool {
+        let mut state = lock(&self.state);
+        let done = state.terminal_sign_in(vm, provider);
+        state.publish();
+        done
     }
 
     /// An address that opens the app once. Each call makes a new one.

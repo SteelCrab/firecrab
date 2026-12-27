@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::guest::shell::{Lack, Place, clean};
 
-pub(super) fn name(s: &str) -> bool {
+pub(crate) fn name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 1024
         && s.as_bytes()[0].is_ascii_alphanumeric()

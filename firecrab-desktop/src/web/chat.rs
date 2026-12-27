@@ -83,8 +83,15 @@ pub(super) fn request(
         }
         state.screen.hold(vm, tab, person);
     }
+    state.terms.opened = None;
     for event in news {
         state.chat_news(event);
+    }
+    let mut answer = answer;
+    if let Some((vm, id)) = state.terms.opened.take()
+        && let Some(fields) = answer.as_object_mut()
+    {
+        fields.insert("terminal".into(), json!({"vm":vm,"id":id}));
     }
     state.publish();
     Ok(answer)
@@ -107,6 +114,13 @@ impl State {
     }
 
     pub(super) fn chat_news(&mut self, event: ai::News) {
+        match &event {
+            ai::News::Terminal { vm, provider, .. } if self.terminal_sign_in(vm, *provider) => {
+                return;
+            }
+            ai::News::LoggedIn { vm, provider } => self.terminal_signed_in(vm, *provider),
+            _ => (),
+        }
         let place = match &event {
             ai::News::Terminal { vm, .. } => self.session.vm(vm).map(Into::into),
             _ => None,

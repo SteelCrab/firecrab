@@ -1072,6 +1072,8 @@ mod screen;
 mod inside;
 #[path = "web/sidebar.rs"]
 mod sidebar;
+#[path = "web/terminal.rs"]
+mod terminal;
 
 #[test]
 fn selecting_a_linux_search_result_keeps_its_exact_version() {

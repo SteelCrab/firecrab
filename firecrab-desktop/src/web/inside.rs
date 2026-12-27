@@ -98,6 +98,9 @@ pub(super) struct Inside {
     events: VecDeque<Event>,
     serial: u64,
     shells: Vec<(u64, Receiver<Result<(), String>>)>,
+    /// The app opens its own terminals: a container's shell waits here for one.
+    here: bool,
+    wanted: Vec<(u64, String, String)>,
     sample: bool,
 }
 
@@ -177,7 +180,21 @@ impl Inside {
 
     pub fn view(&mut self, session: &mut Session) -> Value {
         self.frame(session, Instant::now());
+        self.here = session.terminals.ready();
         self.hear(&mut session.inside, session.words);
+        for (id, vm, container) in std::mem::take(&mut self.wanted) {
+            let place = session.vm(&vm).map(crate::guest::shell::Place::from);
+            let kind = crate::terminals::Kind::Container(container);
+            let size = crate::terminals::Size { rows: 24, cols: 80 };
+            let answer = match place.map(|p| session.terminals.open(&p, kind, size)) {
+                Some(Ok(key)) => json!({"type":"terminal","terminal":key}),
+                Some(Err(text)) => json!({"type":"failed","text":session.words.t(text)}),
+                None => json!({"type":"failed","text":session.words.t("guest.failed")}),
+            };
+            if let Some(event) = self.events.iter_mut().find(|e| e.id == id) {
+                event.answer = answer;
+            }
+        }
         // A plan can finish loading after its tab has already gone away.
         self.events.retain_mut(|e| {
             if e.owner

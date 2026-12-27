@@ -91,7 +91,7 @@ impl Setup {
                     _ => reason,
                 });
             }
-            News::Terminal { vm, command } => {
+            News::Terminal { vm, command, .. } => {
                 let account = self.accounts.get_mut(&(vm.clone(), Provider::Claude))?;
                 if !account.signing_in {
                     return None;

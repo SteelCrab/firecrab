@@ -19,6 +19,8 @@ const CLIENTS: usize = 96;
 const HEAD_TIME: Duration = Duration::from_secs(1);
 const HEAD: usize = 16 * 1024;
 const BODY: usize = 64 * 1024;
+/// A paste of a megabyte, with room for its escapes.
+const TERMINAL_BODY: usize = 2 * super::terminal::PASTE + 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -145,6 +147,8 @@ pub(super) struct App {
     reads: SyncSender<Work>,
     forms: SyncSender<Work>,
     runs: SyncSender<Work>,
+    /// Keys stay in order and never wait for a slow action.
+    keys: SyncSender<Work>,
     folders: Folders,
     #[cfg(target_os = "linux")]
     opening: SyncSender<Work>,
@@ -194,6 +198,8 @@ impl App {
             file!("work.css", "text/css; charset=utf-8"),
             file!("screen.js", "text/javascript; charset=utf-8"),
             file!("screen.css", "text/css; charset=utf-8"),
+            file!("terminal.js", "text/javascript; charset=utf-8"),
+            file!("terminal.css", "text/css; charset=utf-8"),
             file!("app.js", "text/javascript; charset=utf-8"),
             file!("commands.js", "text/javascript; charset=utf-8"),
             file!("sidebar.js", "text/javascript; charset=utf-8"),
@@ -227,6 +233,7 @@ impl App {
             reads: worker(),
             forms: worker(),
             runs: worker(),
+            keys: worker(),
             folders: Folders::default(),
             #[cfg(target_os = "linux")]
             opening: worker(),
@@ -273,6 +280,10 @@ impl App {
                 head.method.clone()
             }
             "/api/screen" => return Err(405),
+            "/api/terminal" if matches!(head.method, Method::Get | Method::Post) => {
+                head.method.clone()
+            }
+            "/api/terminal" => return Err(405),
             "/api/open" | "/api/action" | "/api/table" | "/api/choices" | "/api/form"
             | "/api/run" | "/api/stop" | "/api/output" | "/api/find" | "/api/film"
             | "/api/suggest" | "/api/nav" | "/api/chat" | "/api/look" | "/api/draft"
@@ -375,6 +386,22 @@ impl App {
                 let body = body.to_vec();
                 return submit(&self.work, until, move || {
                     super::screen::request(&state, &tab, &body, until)
+                });
+            }
+            "/api/terminal" => {
+                let tab = head.tab()?;
+                if head.method == Method::Get {
+                    let stream = lock(&self.state).terminal_stream(query, tab, &HEADERS)?;
+                    return Ok(Stage::Terminal(Box::new(stream)));
+                }
+                if !query.is_empty() {
+                    return Err(400);
+                }
+                let state = self.state.clone();
+                let tab = tab.to_owned();
+                let body = body.to_vec();
+                return submit(&self.keys, until, move || {
+                    super::terminal::request(&state, &tab, &body, until)
                 });
             }
             "/api/chat" => {
@@ -539,7 +566,13 @@ impl Head {
                 return Err(400);
             }
             head.length = length.parse().map_err(|_| 400_u16)?;
-            if head.length > BODY {
+            // `check` refuses a page without the secret before its body is read.
+            let most = if head.path() == "/api/terminal" {
+                TERMINAL_BODY
+            } else {
+                BODY
+            };
+            if head.length > most {
                 return Err(413);
             }
         }
@@ -595,6 +628,7 @@ impl Incoming {
 
 enum Stage {
     Screen(Box<super::screen::Stream>),
+    Terminal(Box<super::terminal::Stream>),
     Reading(Incoming),
     Waiting(u64, Duration),
     Working(Receiver<Result<Bytes, u16>>),
@@ -615,6 +649,7 @@ impl Client {
     fn advance(&mut self, app: &App, now: Instant) -> io::Result<bool> {
         let bytes = match &mut self.stage {
             Stage::Screen(stream) => return stream.advance(&self.stream, now),
+            Stage::Terminal(stream) => return stream.advance(&self.stream, now),
             Stage::Reading(input) => {
                 let mut buf = [0; 8192];
                 let n = self.stream.read(&mut buf)?;

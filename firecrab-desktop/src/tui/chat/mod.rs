@@ -587,7 +587,7 @@ impl Tui {
                 self.say(text, true);
             }
             News::LoggedIn { vm, provider } => self.clear_login(&vm, provider),
-            News::Terminal { vm, command } => self.login_terminal(vm, command),
+            News::Terminal { vm, command, .. } => self.login_terminal(vm, command),
             News::Prepared { vm, provider, step } => {
                 if step.state == ai::StepState::Running {
                     self.chat.setup.insert(

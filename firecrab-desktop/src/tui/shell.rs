@@ -345,6 +345,7 @@ fn events(
         }
     }
     app.session.shutdown_handle().shutdown_with(web.get());
+    app.session.terminals.close_all();
     Ok(())
 }
 
@@ -359,6 +360,10 @@ fn jobs(host: Arc<dyn Host>, send: Sender<Answer>) -> Jobs {
     Jobs::Threads {
         refresh,
         send: Arc::new(move |msg| {
+            // This face shows no terminals: a reader's wake-up would only flood its channel.
+            if matches!(msg, Msg::Terminals) {
+                return;
+            }
             let _ = send.send(Answer::Session(msg));
         }),
     }
@@ -805,6 +810,20 @@ fn closing_the_terminal_stops_commands_in_both_sessions_before_returning() {
         };
         assert_eq!(end.exit, Exit::Stopped);
     }
+}
+
+#[test]
+fn the_terminal_face_never_wakes_for_terminals_it_does_not_show() {
+    let (tx, rx) = channel();
+    let Jobs::Threads { send, refresh } = jobs(Arc::new(crate::mock::Mock::sample()), tx) else {
+        panic!()
+    };
+    send(Msg::Terminals);
+    drop(refresh);
+    assert!(
+        rx.try_iter()
+            .all(|answer| !matches!(answer, Answer::Session(Msg::Terminals)))
+    );
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ pub mod scene;
 pub mod session;
 pub mod settings;
 pub mod terminal;
+pub mod terminals;
 pub mod tips;
 pub mod tui;
 pub mod web;

@@ -56,6 +56,8 @@ pub struct Guests {
     source: Source,
     busy: Mutex<HashSet<(String, String)>>,
     boots: Mutex<HashMap<String, Weak<Connection>>>,
+    /// The window and the browser of one app show the same terminals.
+    pub(crate) terminals: crate::terminals::Hub,
 }
 
 impl Guests {
@@ -73,6 +75,7 @@ impl Guests {
             source: Source::Local { root, current },
             busy: Mutex::default(),
             boots: Mutex::default(),
+            terminals: Default::default(),
         })
     }
 
@@ -84,6 +87,7 @@ impl Guests {
             },
             busy: Mutex::default(),
             boots: Mutex::default(),
+            terminals: Default::default(),
         })
     }
 

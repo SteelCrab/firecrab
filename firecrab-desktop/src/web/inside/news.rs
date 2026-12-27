@@ -138,6 +138,11 @@ impl Inside {
         }) else {
             return;
         };
+        if self.here {
+            // Answered in `view`, where the terminals are.
+            self.wanted.push((event.id, vm.into(), container.into()));
+            return;
+        }
         if self.sample {
             event.answer = json!({"type":"done"});
             return;

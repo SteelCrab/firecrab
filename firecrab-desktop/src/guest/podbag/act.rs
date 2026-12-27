@@ -39,6 +39,11 @@ pub(super) fn checked(output: Output, hidden: &[(String, String)]) -> Result<Vec
     Err(Error::Program(lines))
 }
 
+/// The shell of a container, as a terminal opens it.
+pub(crate) fn exec(name: &str) -> [&str; 5] {
+    ["podbag", "exec", "-it", name, "/bin/sh"]
+}
+
 impl<S: Shell> Guest<S> {
     pub(super) fn run(&self, vm: &Place, script: &str, args: &[&str]) -> Result<Vec<u8>, Error> {
         checked(self.shell.run(vm, script, args, WRITE)?, &[])
@@ -395,8 +400,6 @@ impl<S: Shell> Podbag for Guest<S> {
         if !plan::name(name) {
             return Err(Error::Invalid);
         }
-        Ok(self
-            .shell
-            .command(vm, &["podbag", "exec", "-it", name, "/bin/sh"], true)?)
+        Ok(self.shell.command(vm, &exec(name), true)?)
     }
 }

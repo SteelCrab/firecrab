@@ -2766,6 +2766,10 @@ mod chats;
 #[path = "window/review.rs"]
 mod review;
 
+#[cfg(unix)]
+#[path = "window/terminal.rs"]
+mod terminal;
+
 #[test]
 fn searching_for_a_page_opens_the_status_and_the_existing_form() {
     for (query, key, label, line) in [

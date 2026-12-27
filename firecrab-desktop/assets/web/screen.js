@@ -60,7 +60,7 @@ export function removeScreen(vm) {
 }
 
 // Packet boundaries are independent of network reads.
-async function packets(reader, receive) {
+export async function packets(reader, receive) {
   const prefix = new Uint8Array(4)
   const length = new DataView(prefix.buffer)
   let part = prefix, at = 0, memory = new Uint8Array(0)

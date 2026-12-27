@@ -5,6 +5,7 @@ import { edge } from './edge.js'
 import { commandPage } from './commands.js'
 import { inside, count } from './inside.js'
 import { scene } from './scenes.js'
+import { terminalPage } from './terminal.js'
 
 const signs = {
   chat: 'M3 4h18v13H9l-6 4zM7 9h10M7 13h6',
@@ -198,7 +199,8 @@ function sections(choose, ai) {
   attr(list, 'role', 'tablist')
   attr(list, 'aria-label', words.text['sidebar.sections'])
   let current
-  for (const [key, label] of [['work', 'ai.work'], ['overview', 'sidebar.overview'], ['containers', 'sidebar.containers'],
+  for (const [key, label] of [['work', 'ai.work'], ['overview', 'sidebar.overview'],
+    ['terminal', 'group.terminal.name'], ['containers', 'sidebar.containers'],
     ['images', 'group.image.name'], ['apps', 'sidebar.apps']]) {
     const tab = button(words.text[label], byKey => choose(current.id, key, !byKey))
     tab.key = key
@@ -235,15 +237,19 @@ function sections(choose, ai) {
       attr(chat, 'aria-pressed', ai.openVMs.has(vm.id))
       for (const tab of list.children) {
         if (tab.key === 'work') visible(tab, hasWork(vm))
+        if (tab.key === 'terminal') visible(tab, state.terminalsHere)
         const type = { containers: 'Container', apps: 'App' }[tab.key]
         tab.classList.toggle('agent-here', Boolean(type && touching(vm.id, type)))
         const selected = tab.key === active
         attr(tab, 'aria-selected', selected)
         tab.tabIndex = selected ? 0 : -1
-        const n = ['work', 'overview'].includes(tab.key) ? null : count(vm.id, tab.key)
+        const n = ['work', 'overview'].includes(tab.key) ? null
+          : tab.key === 'terminal' ? vm.terminals?.rows.length || null : count(vm.id, tab.key)
         text(tab.lastChild, n == null ? '' : String(n))
       }
       visible(controls, active !== 'overview')
+      // On its own tab, "+" opens another terminal.
+      visible(terminal, active !== 'terminal')
       visible(stop, !vm.off)
       enabled(stop, vm.can.stop)
       text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
@@ -334,12 +340,18 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const head = sections(choose, ai)
   main.before(head.node)
   const guest = inside({ manage, scene, look, section: choose })
+  const term = terminalPage({
+    render,
+    go: vm => choose(vm, 'terminal'),
+    where: () => ({ active, section, vm: shown }),
+    back: there => there.active === 'sandbox' ? choose(there.vm, there.section) : manage(there.active),
+  })
   let active = previous?.active ?? 'sandbox', section = previous?.section ?? 'overview'
   let commands = previous?.commands, catalog, loading, error, turn = 0
   const command = () => !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
   const badge = sample()
 
-  let pointed
+  let pointed, shown
   async function choose(vm, tab, pointer = false) {
     size.close()
     closeMenu()
@@ -438,6 +450,10 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
 
   function update(vm, tabs, guide) {
     if (section === 'work' && (!work.has(vm?.id) || !hasWork(vm))) section = 'overview'
+    if (section === 'terminal' && !state.terminalsHere) section = 'overview'
+    shown = vm?.id
+    const terminals = !guide && active === 'sandbox' && vm && section === 'terminal'
+    if (!terminals) term.hide()
     ai.update(guide ? 'guide' : active, vm, section, pointed === vm?.id)
     pointed = null
     size.update()
@@ -523,6 +539,16 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       }
       return
     }
+    if (terminals) {
+      guest.hide()
+      look({ page: 'sandbox', vm: vm.id, tab: 'overview' })
+      main.className = 'terminal-page'
+      main.id = 'sandbox'
+      attr(main, 'role', 'tabpanel')
+      if (main.firstChild !== term.node) main.replaceChildren(term.node)
+      term.show(vm)
+      return
+    }
     if (active === 'sandbox' && (!vm || section === 'overview')) {
       guest.hide()
       look(vm ? { page: 'sandbox', vm: vm.id, tab: 'overview' } : {})
@@ -548,6 +574,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       height.disconnect()
       children.disconnect()
       ai.dispose()
+      term.dispose()
       size.dispose()
       side.remove()
       head.node.remove()

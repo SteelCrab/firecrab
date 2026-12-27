@@ -1,6 +1,7 @@
 import { mixedLabels } from './scene.js'
 import { sidebar, tabHeaders } from './sidebar.js'
 import { createSandbox } from './sandbox.js'
+import { openTerminal } from './terminal.js'
 
 export { attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, enabled, mark, move, newSandbox, request, rows, state, stopSandbox, svg, text, visible, words, films, seenFilm, foldFilm }
@@ -65,6 +66,7 @@ const lines = {
   prompt: 'M5 7.5l5 4.5-5 4.5M12.5 17H19',
   copy: 'M8.5 8.5V6.2c0-1 .7-1.7 1.7-1.7h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7h-2.3M6.2 8.5h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7H6.2c-1 0-1.7-.7-1.7-1.7v-7.6c0-1 .7-1.7 1.7-1.7z',
   plus: 'M12 5.5v13M5.5 12h13',
+  external: 'M13.5 5.5h5v5M18.5 5.5l-7 7M10 6.5H6.2c-1 0-1.7.7-1.7 1.7v9.6c0 1 .7 1.7 1.7 1.7h9.6c1 0 1.7-.7 1.7-1.7V14',
   left: 'M14.5 6.5 9 12l5.5 5.5',
   right: 'M9.5 6.5 15 12l-5.5 5.5',
   folder: 'M3.5 7.2c0-1 .7-1.7 1.7-1.7h4l2 2.3h7.6c1 0 1.7.7 1.7 1.7v7.3c0 1-.7 1.7-1.7 1.7H5.2c-1 0-1.7-.7-1.7-1.7z',
@@ -134,7 +136,7 @@ async function request(path, data, poll) {
   if (poll && !screenActive) headers.Prefer = 'wait=4'
   if (secret && path !== 'open') headers['X-Firecrab'] = secret
   if (data) headers['Content-Type'] = 'application/json'
-  const stream = path.startsWith('screen?')
+  const stream = /^(screen|terminal)\?/.test(path)
   const timeout = AbortSignal.timeout(6000)
   const response = await fetch('/api/' + path, {
     method: data ? 'POST' : 'GET', credentials: 'omit', redirect: 'error', headers,
@@ -162,7 +164,11 @@ function act(action, fields = {}, control) {
     waiting.add(control)
     enabled(control, false)
   }
-  const answer = request('action', body).catch(error => {
+  const answer = request('action', body).then(value => {
+    // The app's own terminal: its page shows it.
+    if (value?.terminal) openTerminal(value.terminal)
+    return value
+  }).catch(error => {
     waiting.delete(control)
     if (action !== 'dismiss' && action !== 'folders' && error.status === 503) failure(words.busy)
     else if (action !== 'dismiss' && (error.status === 400 || error.status === 409)) failure(words.changed)

@@ -139,6 +139,17 @@ pub trait Shell: Send + Sync {
     fn command(&self, _vm: &Place, _args: &[&str], _terminal: bool) -> Result<Command, Lack> {
         Err(Lack::Invalid)
     }
+    /// `run` for a caller that asks again until its own deadline: a sandbox without its address
+    /// or key yet, or whose SSH server does not listen yet, is one that starts.
+    fn run_waiting(
+        &self,
+        vm: &Place,
+        script: &str,
+        args: &[&str],
+        limit: Limit,
+    ) -> Result<Output, Lack> {
+        self.run(vm, script, args, limit)
+    }
 }
 
 /// Plain text. Views must still use text nodes, never HTML.

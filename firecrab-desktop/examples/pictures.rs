@@ -70,6 +70,11 @@ fn main() {
         chats(Path::new(&out), &stage);
         return;
     }
+    #[cfg(unix)]
+    if stage == "terminal" {
+        terminals(Path::new(&out));
+        return;
+    }
     if stage != "legacy" {
         design(Path::new(&out), &stage);
         return;
@@ -224,6 +229,118 @@ fn main() {
             sandboxes(&dir, korean, theme == "dark");
         }
     }
+}
+
+/// The terminal page, with programs on this computer in place of the sandbox's.
+#[cfg(unix)]
+fn terminals(out: &Path) {
+    use firecrab_desktop::ai::Provider;
+    use firecrab_desktop::guest::shell::Lack;
+    use firecrab_desktop::nav::Section;
+
+    const PROMPT: &str = r"printf '\033[01;32mroot@dev\033[00m:\033[01;34m~\033[00m# '";
+    let ls = format!(
+        r"{PROMPT}; printf 'ls --color\r\n'; printf '\033[01;34mbin\033[0m  \033[01;34mprojects\033[0m  \033[01;32mbuild.sh\033[0m  notes.txt  \033[01;36mlatest\033[0m  \033[01;31marchive.tar.gz\033[0m  \033[01;35mlogo.png\033[0m\r\n'; {PROMPT}; printf 'echo $TERM $COLORTERM\r\nxterm-256color truecolor\r\n'; {PROMPT}; exec cat"
+    );
+    let korean = format!(
+        r"{PROMPT}; printf 'cat 안내.txt\r\n안녕하세요. 이 터미널은 샌드박스 안에서 열립니다.\r\n글자 폭: 가나다|abc|漢字|é\r\n\r\n┌──────┬──────┐\r\n│ 이름 │ 상태 │\r\n├──────┼──────┤\r\n│ 웹   │ 켜짐 │\r\n│ 디비 │ 꺼짐 │\r\n└──────┴──────┘\r\n'; {PROMPT}; exec cat"
+    );
+    let lines = format!(
+        r"{PROMPT}; printf 'cat frames.txt\r\n╭─────────────╮  ┏━━━━━━━━━━━━━┓  ╔═════════════╗  ┌┄┄┄┄┄┄┄┄┄┄┄┄┄┐\r\n│ light frame │  ┃ heavy frame ┃  ║ double      ║  ┆ dashes      ┆\r\n├──────┬──────┤  ┣━━━━━━┳━━━━━━┫  ╠══════╦══════╣  ├╌╌╌╌╌╌┼╌╌╌╌╌╌┤\r\n│ a    │ b    │  ┃ a    ┃ b    ┃  ║ a    ║ b    ║  ╎ a    ╎ b    ╎\r\n╰──────┴──────╯  ┗━━━━━━┻━━━━━━┛  ╚══════╩══════╝  └┈┈┈┈┈┈┴┈┈┈┈┈┈┘\r\n\r\n╒════╤════╕ ╓────╥────╖ ┍━━━━┯━━━━┑ ┎────┰────┒\r\n│ ab │ cd │ ║ ab ║ cd ║ │ ab │ cd │ ┃ ab ┃ cd ┃\r\n╞════╪════╡ ╟────╫────╢ ┝━━━━┿━━━━┥ ┠────╂────┨\r\n╘════╧════╛ ╙────╨────╜ ┕━━━━┷━━━━┙ ┖────┸────┚\r\n\r\n▁▂▃▄▅▆▇█ ▏▎▍▌▋▊▉█ ░▒▓█ ▖▗▘▙▚▛▜▝▞▟ ▀▄▐▌\r\n'; printf '\033[1mbold\033[0m \033[2mdim\033[0m \033[3mitalic\033[0m \033[4munderline\033[0m \033[7minverse\033[0m \033[9mstrike\033[0m \033[38;5;208m256 colors\033[0m \033[38;2;120;200;255mtrue color\033[0m \033[41;37m red ground \033[0m\r\n'; for i in 0 1 2 3 4 5 6 7; do printf '\033[4%sm  \033[0m' $i; done; printf ' '; for i in 0 1 2 3 4 5 6 7; do printf '\033[10%sm  \033[0m' $i; done; printf '\r\n'; {PROMPT}; exec cat"
+    );
+    let top = r"printf '\033[?1049h\033[?25l\033[H\033[2J'; printf '    \033[36m0\033[0m[\033[32m||||||||||||\033[31m|||\033[0m                    41.2%%]   \033[36mTasks:\033[0m \033[1m31\033[0m, 2 running\r\n    \033[36m1\033[0m[\033[32m||||||\033[0m                             12.0%%]   \033[36mLoad average:\033[0m 0.42 0.31 0.20\r\n  \033[36mMem\033[0m[\033[32m||||||||||\033[34m||||\033[33m||\033[0m              612M/3.84G]   \033[36mUptime:\033[0m 02:14:09\r\n\r\n\033[30;42m    PID USER       PRI  NI  VIRT   RES   SHR S CPU%% MEM%%   TIME+  Command\033[K\033[0m\r\n\033[30;46m   1412 root        20   0  812M   92M   31M R 38.0  2.4  1:02.11 node server.js\033[K\033[0m\r\n    988 root        20   0  210M   41M   12M S  4.1  1.0  0:12.40 postgres: writer\r\n    977 root        20   0  208M   38M   11M S  1.3  1.0  0:03.02 postgres\r\n      1 root        20   0  164M   12M  8.2M S  0.0  0.3  0:01.90 /sbin/init\r\n    402 root        20   0   18M  6.1M  5.2M S  0.0  0.2  0:00.12 sshd: /usr/sbin/sshd -D\r\n   1530 root        20   0  9.8M  4.4M  3.6M R  0.7  0.1  0:00.04 htop\r\n'; printf '\033[999;1H\033[0mF1\033[30;46mHelp  \033[0mF2\033[30;46mSetup \033[0mF3\033[30;46mSearch\033[0mF4\033[30;46mFilter\033[0mF5\033[30;46mTree  \033[0mF6\033[30;46mSortBy\033[0mF9\033[30;46mKill  \033[0mF10\033[30;46mQuit  \033[K\033[0m'; exec cat";
+    let ended = r"printf 'Building the site\r\nerror: package.json was not found\r\n'; exit 1";
+    let sign_in = r"printf 'Opening the browser to sign in...\r\nIf it does not open, visit:\r\nhttps://claude.ai/oauth/authorize?code=true&client_id=sample&state=sample\r\n\r\nPaste code here if prompted > '; exec cat";
+
+    let titled = format!(r"printf '\033]2;root@dev: ~/projects/site\007'; {PROMPT}; exec cat");
+
+    let dir = out.join("term");
+    std::fs::create_dir_all(&dir).expect("make the folder");
+    let wide = (1280., 800.);
+    let here = firecrab_desktop::mock::terminals;
+    let draw = |name: &str,
+                terminals: firecrab_desktop::terminals::Terminals,
+                (w, h): (f32, f32),
+                dark: bool,
+                act: &dyn Fn(&mut Window)| {
+        let settings = Settings {
+            guided: true,
+            tips: false,
+            ..Settings::default()
+        };
+        let mut desktop = Desktop::with_store(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Words::KO,
+            Store::memory(settings),
+            true,
+        );
+        desktop.set_terminals(terminals);
+        let mut window = Harness::with_fonts(UiView::new(desktop), w, h, load_fonts());
+        window.set_window_frame(WindowFrame::Overlay(Rect::new(60., 16., 12., 12.)));
+        window.set_dark(dark);
+        act(&mut window);
+        // The program answers on its own thread.
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            window.repaint();
+        }
+        window.input(podbag_ui::Synthetic::Move(Point::new(2., 20.)));
+        save(&mut window, &dir, name);
+    };
+    let tab = |w: &mut Window| w.click_id(Id::of(("section", Section::Terminal)));
+    let two = |w: &mut Window| {
+        tab(w);
+        w.click_id(Id::of(("terminal-new", "1")));
+        w.click_id(Id::of(("terminals", "1")).with(1_u64));
+    };
+    draw("light", here(&ls), wide, false, &two);
+    draw("dark", here(&ls), wide, true, &two);
+    draw("korean", here(&korean), wide, false, &tab);
+    draw("lines", here(&lines), wide, true, &tab);
+    draw("top", here(top), wide, true, &tab);
+    draw("ended", here(ended), wide, false, &tab);
+    draw("off", here("exec cat"), wide, false, &|w| {
+        w.click_id(Id::of(("vm", "2")));
+        tab(w);
+    });
+    draw("sign-in", here(sign_in), wide, false, &|w| {
+        w.click_id(Id::of(("ai", "ai.accounts")));
+        w.view_mut().app.sign_in("1", Provider::Claude);
+    });
+    draw("narrow", here(&korean), SMALL, true, &|w| {
+        tab(w);
+        w.repaint();
+        w.input(podbag_ui::Synthetic::Ime(
+            podbag_ui::winit::event::Ime::Preedit("한".into(), None),
+        ));
+    });
+    draw("eight", here(&titled), wide, false, &|w| {
+        tab(w);
+        for _ in 1..8 {
+            w.click_id(Id::of(("terminal-new", "1")));
+        }
+    });
+    let starting = || firecrab_desktop::mock::terminals_lacking(Lack::Starting);
+    draw("waiting", starting(), wide, true, &tab);
+    draw("turning", here("exec cat"), wide, false, &|w| {
+        w.click_id(Id::of(("vm", "2")));
+        tab(w);
+        let mut snapshot = Mock::sample().snapshot().unwrap();
+        snapshot.vms[1].state = VmState::Starting;
+        w.message(Msg::Snapshot(Ok(snapshot)));
+    });
+    draw("leave", here(&ls), wide, false, &|w| {
+        two(w);
+        w.repaint();
+        let leave = if cfg!(target_os = "macos") {
+            KeyPress::named(NamedKey::Escape)
+                .with_mods(ModifiersState::CONTROL | ModifiersState::SHIFT)
+        } else {
+            KeyPress::named(NamedKey::F6).with_mods(ModifiersState::SHIFT)
+        };
+        w.press_key(leave);
+    });
 }
 
 fn save(window: &mut Window, out: &Path, name: &str) {

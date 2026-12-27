@@ -116,6 +116,13 @@ fn entry(
     sidebar::hit(ui, id, r.pad(-8., 0.), &view::detail(&head.title))
 }
 
+impl Chats {
+    /// The person types in a chat: its field or the screen of the sandbox has the keys.
+    pub(super) fn typing(&self, ui: &Ui) -> bool {
+        self.screen.focused(ui) || self.drafts.values().any(|d| d.has_keys(ui))
+    }
+}
+
 impl Desktop {
     pub(super) fn chat_service(&mut self) {
         let Some(guests) = &self.local else {
@@ -205,6 +212,7 @@ impl Desktop {
                     .insert((vm, provider), Setup::Failed(reason));
             }
             LoggedIn { vm, provider } => {
+                self.signed_in(&vm, provider);
                 self.chats.setup.remove(&(vm, provider));
             }
             Prepared { vm, provider, step } => {
@@ -224,8 +232,13 @@ impl Desktop {
                     steps.push(step);
                 }
             }
-            Terminal { vm, command } => {
-                if let menu::Opener::Background(open) = &self.open
+            Terminal {
+                vm,
+                provider,
+                command,
+            } => {
+                if !self.sign_in(&vm, provider)
+                    && let menu::Opener::Background(open) = &self.open
                     && let Some(vm) = self.session.vm(&vm)
                 {
                     let _ = open.send(menu::Open::Login(vm.into(), command, self.words));
@@ -365,6 +378,7 @@ impl Desktop {
             && !self.quitting
             && !self.chats.screen.focused(ui)
             && !self.chats.screen.editing(ui)
+            && !self.terminal_keys(ui)
             && ui.key_pressed(NamedKey::Escape).is_some()
         {
             if let Some(room) = vm.as_ref().and_then(|v| self.chats.rooms.get_mut(&v.id))

@@ -1,9 +1,9 @@
 //! The open windows above the picture, and the installed apps the screen can open.
 use super::*;
+use crate::app::chips::{self, Chip, Picked, paint_mark};
 use crate::look::{Mark, MenuState};
 use podbag_ui::Image;
 
-const CHIP_TITLE: f32 = 160.;
 const TILE: (f32, f32) = (84., 74.);
 
 fn across(width: f32) -> usize {
@@ -41,13 +41,6 @@ impl App<'_> {
     }
 }
 
-fn paint_mark(ui: &mut Ui, mark: Mark, at: Rect) {
-    match mark {
-        Mark::Image(image) => ui.p.image(image, at),
-        Mark::Icon(icon) => ui.p.icon(icon.id(), at, ui.theme.ink2),
-    }
-}
-
 impl Screen {
     /// One chip per window. Only a person who may use the screen can switch or close.
     pub(super) fn strip(
@@ -59,10 +52,6 @@ impl Screen {
         free: bool,
         w: Words,
     ) {
-        let t = ui.theme;
-        let id = frame_id(&self.vm).with("windows");
-        let style = ui.style().with_size(12.5);
-        let close = if free { 22. } else { 0. };
         let chips: Vec<_> = list
             .iter()
             .map(|window| {
@@ -72,82 +61,21 @@ impl Screen {
                     Some(app) => app.name,
                     None => window.app.as_str(),
                 };
-                let title = cut(ui, name, CHIP_TITLE, style);
-                let width = 8. + 16. + 6. + ui.text(&title, style).width.ceil() + 10. + close;
-                let mark = app.map_or(Mark::Icon(Icon::Win), App::mark);
-                (window, name.to_owned(), title, width, mark)
+                Chip {
+                    key: window.id,
+                    name,
+                    mark: app.map_or(Mark::Icon(Icon::Win), App::mark),
+                    chosen: window.focused,
+                    close: w.fill("ai.screen.close_window", &[("name", name)]),
+                }
             })
             .collect();
-        let whole = chips.iter().map(|c| c.3 + 4.).sum::<f32>() - 4.;
-        let most = (whole - row.w).max(0.);
-        if most > 0. {
-            let (dx, dy) = ui.take_scroll_xy(id, 40.);
-            self.strip_at -= if dx.abs() > dy.abs() { dx } else { dy };
-            ui.p.scroll_region(row, id);
+        let id = frame_id(&self.vm).with("windows");
+        match chips::chips(ui, (id, row), &chips, &mut self.strip, free).0 {
+            Some(Picked::Show(window)) => screens.show_window(&self.vm, window),
+            Some(Picked::Close(window)) => screens.close_window(&self.vm, window),
+            None => (),
         }
-        // The window that comes to the front also comes into view.
-        let front = list.iter().position(|w| w.focused);
-        if self.strip_seen != front.map(|i| list[i].id)
-            && let Some(i) = front
-        {
-            let start: f32 = chips[..i].iter().map(|c| c.3 + 4.).sum();
-            self.strip_at = self.strip_at.max(start + chips[i].3 - row.w).min(start);
-        }
-        self.strip_seen = front.map(|i| list[i].id);
-        self.strip_at = self.strip_at.clamp(0., most);
-        ui.clip(row, |ui| {
-            let mut x = row.x - self.strip_at;
-            for (window, name, title, width, mark) in &chips {
-                let chip = Rect::new(x, row.y, *width, row.h);
-                x += width + 4.;
-                let key = id.with(window.id);
-                let shut = key.with("close");
-                let pointed = ui.hovered(key) || ui.hovered(shut);
-                let fill = if window.focused {
-                    t.gray_soft
-                } else if free && pointed {
-                    t.hover
-                } else {
-                    podbag_ui::Color::TRANSPARENT
-                };
-                ui.p.rounded(chip, 7., fill);
-                let mut inner = chip.pad(8., 0.);
-                paint_mark(ui, *mark, inner.cut_left(16.).center_v(16.));
-                inner.cut_left(6.);
-                let button = inner.cut_right(close);
-                let ink = if window.focused { t.ink } else { t.muted };
-                ui.label(inner, title, style, ink);
-                let cursor = if free {
-                    CursorIcon::Pointer
-                } else {
-                    CursorIcon::Default
-                };
-                ui.p.hitbox(chip, key, cursor);
-                ui.tooltip(key, chip, &look::isolate(name));
-                if !free {
-                    continue;
-                }
-                ui.focusable(key, FocusKind::Activate, chip, 7.);
-                if ui.clicked(key) {
-                    screens.show_window(&self.vm, window.id);
-                    ui.repaint();
-                }
-                if window.focused || pointed {
-                    let tip = w.fill("ai.screen.close_window", &[("name", name)]);
-                    let at = button.with_w(20.).center_v(20.);
-                    if look::icon_button(ui, shut, at, Icon::Close, &tip, false, true) {
-                        screens.close_window(&self.vm, window.id);
-                        ui.repaint();
-                    }
-                }
-            }
-            // Windows past an edge fade out there, as the sandbox tabs do.
-            for (hidden, left) in [(self.strip_at, true), (most - self.strip_at, false)] {
-                if hidden > 1. {
-                    fade(ui, row, left, t.page);
-                }
-            }
-        });
     }
 
     /// The installed apps in the menu of `id`, which the button at `at` opens.

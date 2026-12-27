@@ -9,7 +9,12 @@ use std::time::Duration;
 mod answers;
 mod commands;
 mod service;
+#[cfg(unix)]
+mod terminals;
 mod workloads;
+
+#[cfg(unix)]
+pub use terminals::{terminals, terminals_lacking};
 
 use crate::commands::{At, Catalog, End, Line, Output, Stop, Table};
 use crate::host::{

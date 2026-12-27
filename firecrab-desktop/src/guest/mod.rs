@@ -1,6 +1,7 @@
 //! One connection to a sandbox for its containers and Linux apps.
 
 pub mod access;
+pub(crate) mod account;
 pub mod apps;
 pub mod podbag;
 pub mod shell;

@@ -5,6 +5,7 @@ mod apps;
 mod art;
 mod ask;
 mod chat;
+mod chips;
 mod commands;
 mod containers;
 mod exit;
@@ -28,6 +29,7 @@ pub mod scene;
 mod sections;
 mod sidebar;
 mod tabs;
+mod terminal;
 mod work;
 
 use std::collections::VecDeque;
@@ -182,6 +184,7 @@ pub struct Desktop {
     /// How far the tabs are scrolled, and the tab and the room they were last scrolled for.
     tabs_at: f32,
     tabs_seen: (Option<Id>, f32),
+    terms: terminal::Terms,
     logo: Option<Image>,
     tray: Option<Box<dyn TrayView>>,
 }
@@ -358,6 +361,7 @@ impl Desktop {
             main: ScrollState::default(),
             tabs_at: 0.,
             tabs_seen: (None, 0.),
+            terms: terminal::Terms::default(),
             logo: Image::png(include_bytes!("../assets/icon.png")).ok(),
             tray: None,
         };
@@ -458,6 +462,14 @@ impl Desktop {
             self.command_folder(id, &name, folder);
             return;
         }
+        if let Msg::Done {
+            action: Action::Start(vm),
+            result: Err(_),
+            ..
+        } = &message
+        {
+            self.terminal_not_started(vm);
+        }
         if matches!(&message, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Opened(_, Ok(()))))
         {
             self.terminal_opened();
@@ -484,6 +496,7 @@ impl Desktop {
         for one in news {
             match one {
                 News::Read => {
+                    self.terminals_read();
                     self.chat_service();
                     if let Some(snapshot) = self.session.snapshot() {
                         self.hints.read(snapshot);
@@ -615,10 +628,7 @@ impl Desktop {
         );
         if chosen == Some(Id::of("menu-terminal")) {
             ui.focus(None);
-            self.act(Action::Terminal {
-                vm: vm.id.clone(),
-                folder: None,
-            });
+            self.show_terminal(&vm.id, true);
         } else if chosen == Some(Id::of("delete")) {
             self.dialog = Some(Dialog::Delete {
                 vm: vm.id.clone(),
@@ -678,7 +688,7 @@ impl Desktop {
         ui.p.fill(r.with_h(1.), t.line);
         let line = r.inset(32., 1., 12., 0.);
         let working = self.session.is_busy(&vm.id);
-        let right = self.sandbox_actions(ui, line, vm);
+        let right = self.sandbox_actions(ui, line, vm, true);
         let room = line.with_w(right - 8. - line.x);
         if vm.state == VmState::Running && !working {
             let mono = ui.style().mono();
@@ -696,7 +706,8 @@ impl Desktop {
         }
     }
 
-    fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm) -> f32 {
+    /// The terminal page has its own way to a terminal: there only turning on or off.
+    fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm, terminal: bool) -> f32 {
         let mut tools = Tools {
             right: line.right(),
             middle: line.y + line.h / 2.,
@@ -723,18 +734,17 @@ impl Desktop {
             .of(if off { label::TURN_ON } else { label::TURN_OFF });
         let width = look::button_width(ui, label)
             .min((line.w - look::button_width(ui, other) - 56.).max(80.));
-        let at = tools.take(width);
-        if look::button(ui, Id::of("terminal"), at, label, Kind::Strong, can) {
-            ui.focus(None);
-            self.act(Action::Terminal {
-                vm: vm.id.clone(),
-                folder: None,
-            });
-        }
-        if !can {
-            let id = Id::of("terminal-reason");
-            ui.p.hitbox(at, id, CursorIcon::Default);
-            ui.tooltip(id, at, self.session.state_text(vm));
+        if terminal {
+            let at = tools.take(width);
+            if look::button(ui, Id::of("terminal"), at, label, Kind::Strong, can) {
+                ui.focus(None);
+                self.show_terminal(&vm.id, true);
+            }
+            if !can {
+                let id = Id::of("terminal-reason");
+                ui.p.hitbox(at, id, CursorIcon::Default);
+                ui.tooltip(id, at, self.session.state_text(vm));
+            }
         }
         if off {
             if tools.button(ui, Id::of("start"), other, Kind::Soft, free) {
@@ -1329,7 +1339,10 @@ impl UiApp for Desktop {
         let mut r = ui.bounds();
         ui.p.fill(r, ui.theme.page);
         let dark = self.dark(ui);
-        let guest_keyboard = self.chats.screen.focused(ui) && !cfg!(target_os = "macos");
+        // A program in the sandbox gets Ctrl with its letters, and every key without Cmd.
+        let terminal = self.terminal_keys(ui);
+        let guest_keyboard =
+            (self.chats.screen.focused(ui) || terminal) && !cfg!(target_os = "macos");
         if !guest_keyboard && !self.quitting && ui.shortcut('q', false) {
             if self.session.unfinished().is_some() {
                 self.quitting = true;
@@ -1339,7 +1352,7 @@ impl UiApp for Desktop {
                 ui.p.quit();
             }
         }
-        if self.dialog.is_none() && !self.quitting {
+        if self.dialog.is_none() && !self.quitting && !(terminal && guest_keyboard) {
             if self.nav.page() == &Page::Sandbox && ui.shortcut('j', false) {
                 self.toggle_chat(ui);
             } else if ui.shortcut('k', false) {
@@ -1349,6 +1362,7 @@ impl UiApp for Desktop {
                 ui.open_popup(None);
                 ui.focus(None);
             } else if !self.chats.screen.focused(ui)
+                && !terminal
                 && (self.nav.page() != &Page::Sandbox || self.hints.guide().is_none())
             {
                 self.switch_tab(ui);
@@ -1444,6 +1458,10 @@ impl UiApp for Desktop {
             Msg::Window(WindowEvent::Show) => self.reopen(cx),
             Msg::Menu(MenuChoice::Open) => self.show_again(cx),
             Msg::Menu(MenuChoice::Quit) => self.ask_to_quit(cx),
+            Msg::Menu(MenuChoice::Terminal(vm)) if self.terminals_here() => {
+                self.show_terminal(&vm, true);
+                self.show_again(cx);
+            }
             Msg::Window(WindowEvent::Failed(error)) => self.messages.push(error, true),
             Msg::Window(WindowEvent::Appearance(dark)) => self.appearance = dark,
             other => {
