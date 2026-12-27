@@ -8,6 +8,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 | Version | Date | Work |
 | --- | --- | --- |
 | [Unreleased](#unreleased) | — | — |
+| [0.5.1](#051---2026-12-27) | 2026-12-27 | Linux apps open and stay visible, shorter error messages |
 | [0.5.0](#050---2026-12-27) | 2026-12-27 | Firecrab Desktop, Linux shell on macOS, orderly stop and disk repairs |
 | [0.4.4](#044---2026-11-07) | 2026-11-07 | AI Sandbox setup and Firecrab addresses for MicroServices |
 | [0.4.3](#043---2026-11-02) | 2026-11-02 | AI Sandbox, CODE workspaces, registry kernels and inactive VM network changes |
@@ -26,6 +27,8 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 ## [Unreleased]
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
+
+## [0.5.1] - 2026-12-27
 
 ### Added
 
@@ -52,8 +55,8 @@ Entries land here as work merges, and move under the next version heading when t
 - Apps that refuse to run as the root user, such as Files, now open. They run
   as the account that `firecrab shell` uses, which Firecrab creates in the
   sandbox if it is missing.
-- App icons that are SVG drawings now appear in the window, the terminal and
-  the browser. Input methods are no longer listed as apps.
+- App icons that are SVG drawings now appear. Input methods are no longer
+  listed as apps.
 - The live screen no longer stays on an empty workspace while apps are open
   on another one. It returns to the last window after one second.
 
