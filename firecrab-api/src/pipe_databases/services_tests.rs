@@ -490,6 +490,7 @@ async fn database_services_api_real_engines() {
                 Request::builder()
                     .method(method)
                     .uri(path)
+                    .header("host", "localhost:8080")
                     .header("origin", "http://localhost:8080")
                     .header("content-type", "application/json")
                     .body(Body::from(value.to_string()))
@@ -715,6 +716,7 @@ async fn api_call(
             Request::builder()
                 .method(method)
                 .uri(path)
+                .header("host", "localhost")
                 .header("origin", "http://localhost:8080")
                 .header("content-type", "application/json")
                 .body(Body::from(input.to_string()))
@@ -1107,6 +1109,7 @@ async fn database_event_and_maintenance_api_real_engines() {
             .oneshot(
                 Request::builder()
                     .uri(&archive)
+                    .header("host", "localhost")
                     .body(Body::empty())
                     .unwrap(),
             )

@@ -120,7 +120,7 @@ jobs:
       - run: cargo fmt -- --check
       - run: cargo clippy --locked --all-targets ${{ matrix.features }} -- -D warnings
       - run: cargo clippy --locked --no-default-features --bin firecrab-ui -- -D warnings
-      - run: cargo test --locked --workspace ${{ matrix.features }}
+      - run: cargo test --locked --workspace --no-fail-fast ${{ matrix.features }}
       - run: node --test tests/web/input.cjs
       - name: Check package file lists with fixtures
         if: matrix.name == 'amd64'

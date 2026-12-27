@@ -1,4 +1,6 @@
 set -eu
+# The app runs these scripts with this setting too (see `elevated`).
+export LC_ALL=C
 export family="$1" PATH="$root:/usr/bin:/bin:/usr/sbin:/sbin"
 if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256; }; fi
 sync() { :; }

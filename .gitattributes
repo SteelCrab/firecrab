@@ -1,4 +1,5 @@
 # These files are embedded as bytes and can be executed on a different host.
+firecrab-desktop/** text=auto eol=lf
 *.sh text eol=lf
 *.awk text eol=lf
 *.ps1 text eol=lf

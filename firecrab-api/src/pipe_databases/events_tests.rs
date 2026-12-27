@@ -644,6 +644,7 @@ async fn event_mutations_retain_protections_without_the_short_rest_deadline() {
             Request::builder()
                 .method("DELETE")
                 .uri(format!("/api/pipe/database-triggers/{}", trigger.id))
+                .header("host", "localhost")
                 .header("origin", "https://untrusted.example")
                 .body(Body::empty())
                 .unwrap(),

@@ -896,6 +896,9 @@ mod tests {
         assert!(relay(&mut cmd, dir, "ip=192.0.2.1; false").is_err());
         relay(&mut cmd, dir, "ip=192.0.2.1\n").unwrap();
         let args = cmd.get_args().last().unwrap().to_string_lossy();
+        // Windows joins paths with a backslash, which ssh reads as two.
+        #[cfg(windows)]
+        let args = args.replace(r"\\", "/");
         assert!(args.contains("'\\''") && args.contains("%%h") && args.contains("'%h:%p'"));
         assert!(args.contains("StrictHostKeyChecking=yes"));
         for name in [
@@ -940,7 +943,8 @@ mod tests {
         assert!(!first.iter().any(|a| a.contains("fixture-content")));
         let exact = format!(
             r#"IdentityFile="{}""#,
-            dir.join("one/operator")
+            dir.join("one")
+                .join("operator")
                 .to_string_lossy()
                 .replace('\\', "\\\\")
                 .replace('%', "%%")
