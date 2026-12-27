@@ -82,19 +82,6 @@ jobs:
       - name: Deploy QA guards and OCI fixture contract
         run: python3 scripts/test-ci-qa-deploy.py
 
-      - name: Public Tunnel preflight contract
-        run: python3 scripts/test-check-public-tunnel.py
-
-      - name: Public Tunnel app probe contract
-        run: python3 scripts/test-check-public-tunnel-app.py
-
-      - name: Public Tunnel acceptance safety contracts
-        run: |
-          python3 scripts/test_public_tunnel_credentials.py
-          python3 scripts/test_public_tunnel_fixture.py
-          python3 scripts/test_public_tunnel_setup.py
-          python3 scripts/test_public_tunnel_acceptance.py
-
       - name: CI Deploy Action client contract
         run: python3 scripts/test-deploy-ci-client.py
 
@@ -112,7 +99,6 @@ jobs:
           python3 scripts/test-sandbox-environment-seed.py
           python3 scripts/test-sandbox-oci-archive.py
           python3 scripts/test-sandbox-oci-startup.py
-          setpriv --no-new-privs python3 scripts/test-qa-sandbox-http-ws.py
           python3 scripts/test-qa-sandbox-openrc-v1.py
 
       - name: Database QA guards and cleanup contract
@@ -173,7 +159,6 @@ jobs:
           python3 scripts/test-pipe-runtime.py --firecrab "$bin/firecrab" --nginx target/ingress/firecrab-ingress
           python3 scripts/test-deploy-nginx.py --firecrab "$bin/firecrab" --nginx target/ingress/firecrab-ingress
           sudo --preserve-env=LLVM_PROFILE_FILE python3 scripts/test-pipe-cli.py --firecrab "$bin/firecrab" --nginx target/ingress/firecrab-ingress --cloudflared "$cloudflared"
-          sudo --preserve-env=LLVM_PROFILE_FILE python3 scripts/test-firecrab-address.py --firecrab "$bin/firecrab" --nginx target/ingress/firecrab-ingress
           sudo --preserve-env=LLVM_PROFILE_FILE python3 scripts/test-pipe-api.py --api "$bin/firecrab-api" --helper "$bin/firecrab-helper" --ingress target/ingress/firecrab-ingress
           cp "$profiles"/*.profraw "$CARGO_LLVM_COV_TARGET_DIR/"
           # Opt-in, owned-VM QA harnesses are tests, not shipped runtime code.

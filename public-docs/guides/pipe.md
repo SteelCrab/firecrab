@@ -16,8 +16,7 @@ incompatible VM protocol upgrades.
 
 This slice routes to existing reachable app addresses. The MicroService model,
 app deployment automation, secret store, and automatic VM replacement are separate
-#335 work. Firecrab Tunnel uses a dashboard token to connect VM apps
-or saved Nginx domain/path groups to a fixed public address.
+#335 work.
 
 ## Public address connections
 
@@ -25,9 +24,6 @@ An existing public domain or a generated Quick Tunnel URL connects to the local
 Nginx ingress. Nginx applies the saved domain/path routes and app pools.
 [Public address setup](public-addresses.md) covers direct DNS with an existing
 public ingress and real Cloudflare Tunnel setup for the private listener.
-[Firecrab Tunnel](firecrab-tunnel.md) provides fixed `*.firecrab.dev` subdomains
-through its separate registration/forwarding service. It supports both existing
-VM apps and saved Nginx routes. The operator must deploy that service.
 
 ## Requirements
 
@@ -123,8 +119,8 @@ the protected manifest. View saved routes in the Pipe dashboard.
 
 ## Dashboard
 
-Select **Pipe** in the existing dashboard menu. The page lists seven service
-cards. Each card shows a short summary and the service's current state:
+Select **Pipe** in the existing dashboard menu. The page lists service cards.
+Each card shows a short summary and the service's current state:
 
 | Card | Use |
 | --- | --- |
@@ -132,7 +128,6 @@ cards. Each card shows a short summary and the service's current state:
 | **Route** | Nginx service state and domain/path routes to VM apps |
 | **Pipe Registry** | Container registry logins and image pulls |
 | **Database** | Saved database connections and read-only table browsing |
-| **Firecrab Tunnel** | Fixed addresses issued with a dashboard token |
 | **Cloudflare Quick Tunnel** | Temporary public URLs |
 | **Cloudflare Named Tunnel** | Stable public addresses on an owned Cloudflare domain |
 
@@ -175,16 +170,10 @@ Select **Edit** on an existing row to open its editor, or **Cancel** to discard
 the editor's inputs. Removed routes stay in the local draft until **Save**.
 Polling preserves local edits. API connection failure clears stale service badges.
 
-Open [the connection dashboard](https://console.firecrab.dev/) to issue a token.
-Under **Firecrab Tunnel → Add fixed address**, paste it and select
-**VM apps** or saved **Nginx routes** in **Connection target**. There is no
-subdomain input or separate Quick Tunnel input in Firecrab Tunnel. Use the
-**Cloudflare Quick Tunnel** card to create and manage temporary connectors.
-
-The public address is assigned by the token service. Appending a saved path uses
-that route group; if it has `/api` but no `/`, the base address can return 404.
-Saved legacy Quick Tunnels remain available on the Cloudflare Quick Tunnel card. See
-[Firecrab Tunnel](firecrab-tunnel.md) for issuance, revocation and continuity.
+Use the **Cloudflare Quick Tunnel** card to create and manage temporary
+connectors. Saved legacy Quick Tunnels remain available there. Appending a saved
+path uses that route group; if it has `/api` but no `/`, the base address can
+return 404.
 The **Cloudflare Named Tunnel** card connects an owned Cloudflare domain using
 a scoped API token and a saved Nginx route. It creates DNS and retains a stable
 public address. Its connector runs alongside the existing Quick Tunnels.

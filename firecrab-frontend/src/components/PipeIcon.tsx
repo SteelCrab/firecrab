@@ -9,8 +9,6 @@ const paths = {
   registry: "M3 3h18v5H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4",
   database: "M3 3h18v18H3zM3 9h18M3 15h18M9 3v18",
   "quick-tunnel": "m13 2-9 12h7l-1 8 10-12h-7l1-8Z",
-  "firecrab-tunnel":
-    "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20",
   "named-tunnel":
     "M17.5 19H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 11 4 4 0 0 1 17.5 19Z",
 };

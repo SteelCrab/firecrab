@@ -49,12 +49,13 @@ const OPTIONAL_SOURCE_INPUTS: &[&str] = &[
     "packaging/guest-console",
     "scripts/verify-release-binary.sh",
     "packaging/ingress-sources.json",
-    "firecrab-tunnel",
     "firecrab-stack",
     "firecrab-pki",
     "examples/stacks/basic.yaml",
     "packaging/micromanager.toml",
     "packaging/systemd/firecrab-quick-tunnel.service",
+    // Only 0.4 checkouts still have these two; they do not build without them.
+    "firecrab-tunnel",
     "packaging/systemd/firecrab-address-updater.service",
 ];
 
@@ -368,8 +369,6 @@ members = ["firecrab-api", "firecrab-api-types", "firecrab-cli", "firecrab-helpe
             "packaging/systemd/firecrab-ingress.service",
             "packaging/systemd/firecrab-tunnel.service",
             "packaging/systemd/firecrab-quick-tunnel.service",
-            "packaging/systemd/firecrab-address-updater.service",
-            "firecrab-tunnel/Cargo.toml",
             "firecrab-stack/Cargo.toml",
             "firecrab-stack/src/lib.rs",
             "firecrab-pki/Cargo.toml",

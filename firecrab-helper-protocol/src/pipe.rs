@@ -147,7 +147,7 @@ fn path(path: &str) -> bool {
 }
 
 /// Apply the same literal app-address rules to saved routes and anonymous access.
-pub(crate) fn validate_upstreams(
+fn validate_upstreams(
     upstreams: &[SocketAddr],
     listen: Option<SocketAddr>,
     host: &str,
@@ -219,6 +219,14 @@ impl Config {
         }
         config.validate()?;
         Ok(config)
+    }
+
+    /// A full replacement cannot bring retired service connectors back.
+    pub fn validate_for_apply(&self) -> Result<()> {
+        for entry in &self.quick_tunnels {
+            entry.target.ensure_writable()?;
+        }
+        self.validate()
     }
 
     /// Reject unsafe engine syntax, public listeners and ambiguous or invalid routes.
@@ -330,7 +338,11 @@ impl Config {
             "worker_processes auto;\nworker_shutdown_timeout 0;\npid nginx.pid;\nerror_log stderr notice;\nevents {{ worker_connections 1024; }}\nhttp {{\n  server_names_hash_bucket_size 512;\n  access_log off;\n  server_tokens off;\n  client_body_temp_path body;\n  proxy_temp_path proxy;\n  map $http_upgrade $fc_connection {{ default upgrade; '' ''; }}\n  map $http_x_forwarded_proto $fc_proto {{ default $scheme; https https; http http; }}\n  server {{ listen unix:{STATUS_SOCKET}; location / {{ return 200 \"{}\"; }} }}\n",
             self.generation()
         );
-        let has_quick_tunnels = self.quick_tunnel.is_some() || !self.quick_tunnels.is_empty();
+        let has_quick_tunnels = self.quick_tunnel.is_some()
+            || self
+                .quick_tunnels
+                .iter()
+                .any(|entry| !matches!(entry.target, QuickTunnelTarget::Service { .. }));
         if has_quick_tunnels {
             text.push_str("  map $http_x_forwarded_host $fc_quick_host { default $http_x_forwarded_host; '' $host; }\n");
         }
@@ -351,6 +363,7 @@ impl Config {
         for entry in &self.quick_tunnels {
             let host = quick_tunnel_host(entry.id);
             match &entry.target {
+                QuickTunnelTarget::Service { .. } => continue,
                 QuickTunnelTarget::Apps { upstreams } => quick_routes.push(Route {
                     service_port: None,
                     security_group: None,
@@ -528,7 +541,7 @@ pub struct QuickConnectRequest {
 impl QuickConnectRequest {
     /// Require anonymous app targets and bound the complete request before setup.
     pub fn validate(&self) -> Result<()> {
-        self.config.validate()?;
+        self.config.validate_for_apply()?;
         if self.config.quick_tunnel.is_none() {
             return Err("select at least one app for the Quick Tunnel connection".into());
         }
@@ -575,11 +588,6 @@ pub struct ServiceRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Operation {
-    /// Register, retarget or delete one stable Firecrab public address.
-    ManageFirecrabTunnel {
-        /// Non-secret local resource intent.
-        request: crate::firecrab_tunnel::Request,
-    },
     /// Publish or withdraw one deployment-owned domain under the Pipe lock.
     ManageServiceRoute {
         /// Bounded intent; never replaces unrelated routes or connectors.
@@ -587,11 +595,6 @@ pub enum Operation {
     },
     /// Read persisted configuration, engine availability and systemd state.
     Inspect,
-    /// Read one fixed UUID connector unit even when its manifest entry is absent.
-    InspectQuickTunnel {
-        /// Saved connector identity; never an arbitrary systemd unit name.
-        id: Uuid,
-    },
     /// Apply a complete configuration with rollback on verification failure.
     Apply {
         /// Manifest and optional replacement tunnel credentials.
@@ -657,9 +660,6 @@ pub struct Snapshot {
     /// Exact Nginx worker identities. None means this host cannot verify drain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingress_workers: Option<Vec<IngressWorker>>,
-    /// Stable public addresses, with ownership credentials removed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub firecrab_tunnels: Vec<crate::firecrab_tunnel::Address>,
     /// Last installed manifest, absent before the first successful apply.
     pub config: Option<Config>,
     /// Ingress and tunnel unit states, independent of API process lifetime.

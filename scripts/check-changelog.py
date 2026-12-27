@@ -13,6 +13,7 @@ CHANGELOG = REPO / "CHANGELOG.md"
 CARGO_TOML = REPO / "Cargo.toml"
 
 REQUIRED_SECTIONS = ("Added", "Changed", "Deprecated", "Fixed", "Improved")
+OPTIONAL_SECTION = "Removed"
 HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})\s*$")
 WORKSPACE_VERSION_RE = re.compile(
     r"^\[workspace\.package\]\s*$|^version\s*=\s*\"(\d+\.\d+\.\d+)\"\s*$",
@@ -79,7 +80,7 @@ def validate_text(text: str, expected_version: str) -> list[str]:
     headings = [
         line[4:]
         for line in block.splitlines()
-        if line.startswith("### ")
+        if line.startswith("### ") and line[4:] != OPTIONAL_SECTION
     ]
     if tuple(headings) != REQUIRED_SECTIONS:
         problems.append(

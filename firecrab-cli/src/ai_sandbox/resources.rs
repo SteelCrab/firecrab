@@ -1,4 +1,4 @@
-//! Typed adapters. Environment cleanup and Tunnel changes remain separate operations.
+//! Typed adapters for project-owned environments and admitted task guests.
 use super::*;
 
 #[derive(Debug, Subcommand)]
@@ -102,61 +102,6 @@ pub(super) fn guest(
         }
     })
 }
-#[derive(Debug, Subcommand)]
-/// Manage durable preview bindings while keeping helper and public evidence separate.
-pub enum TunnelCommand {
-    /// Operator inventory retains retirement warnings after project deletion.
-    Inventory,
-    /// Retarget the same URL to a new task/runtime using SandboxTunnelRetarget JSON.
-    Retarget {
-        /// Existing binding whose fixed address transfers to a new immutable binding.
-        id: Uuid,
-    },
-    /// List saved Pipe addresses without reading their tokens.
-    Addresses,
-    /// List a project's saved task/attempt/runtime bindings and observed connection state.
-    List {
-        /// Project whose preview inventory is authorized.
-        project: Uuid,
-    },
-    /// Save SandboxTunnelSpec JSON from stdin. Registers no credentials.
-    Save {
-        /// Project that owns the target task and the saved binding.
-        project: Uuid,
-        /// Caller-chosen binding identity; task and address become immutable after saving.
-        id: Uuid,
-    },
-    /// Read helper, HTTPS, WebSocket and retirement evidence for one saved binding.
-    Inspect {
-        /// Binding to inspect, including retained retirement warnings.
-        id: Uuid,
-    },
-    /// Publish or reconnect the ready application through its exclusive saved connector.
-    Publish {
-        /// Authorized binding whose saved address and admitted runtime are rechecked.
-        id: Uuid,
-    },
-    /// Compare saved ownership with actual helper state after restart or uncertainty.
-    Reconcile {
-        /// Binding whose connector and applied target must still match.
-        id: Uuid,
-    },
-    /// Stop the exclusive connector while preserving the saved token and fixed URL.
-    Stop {
-        /// Exclusive binding to stop without revoking the saved registration token.
-        id: Uuid,
-    },
-    /// Remove local binding/connection; remote dashboard retirement remains explicit.
-    Delete {
-        /// Binding whose local connection is removed after ownership verification.
-        id: Uuid,
-    },
-    /// Check public app content/upgrade, or explicit stopped-gateway evidence with mode shutdown.
-    Verify {
-        /// Fixed-URL binding to probe using the path and expectations from stdin.
-        id: Uuid,
-    },
-}
 
 /// Decode versioned manifests and deletion consent, then return the API's typed result.
 pub(super) fn environment(
@@ -215,63 +160,5 @@ pub(super) fn environment(
                 )?)?
             }
         };
-    Ok(value)
-}
-/// Send the selected binding operation without accepting or reading registration secrets.
-pub(super) fn tunnel(
-    client: &ApiClient,
-    command: TunnelCommand,
-    input: impl Read,
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let base = "/api/ai-sandbox";
-    let value = match command {
-        TunnelCommand::Inventory => serde_json::to_value(
-            client.get::<Vec<SandboxTunnelBinding>>(&format!("{base}/tunnels"))?,
-        )?,
-        TunnelCommand::Retarget { id } => {
-            serde_json::to_value(client.post::<_, SandboxTunnelBinding>(
-                &format!("{base}/tunnels/{id}/retarget"),
-                &read_input::<SandboxTunnelRetarget>(input)?,
-            )?)?
-        }
-        TunnelCommand::Addresses => serde_json::to_value(
-            client.get::<Vec<SandboxTunnelAddress>>(&format!("{base}/tunnel-addresses"))?,
-        )?,
-        TunnelCommand::List { project } => serde_json::to_value(client.get::<Vec<
-            SandboxTunnelBinding,
-        >>(&format!(
-            "{base}/projects/{project}/tunnels"
-        ))?)?,
-        TunnelCommand::Save { project, id } => {
-            serde_json::to_value(client.put::<_, SandboxTunnelBinding>(
-                &format!("{base}/projects/{project}/tunnels/{id}"),
-                &read_input::<SandboxTunnelSpec>(input)?,
-            )?)?
-        }
-        TunnelCommand::Inspect { id } => serde_json::to_value(
-            client.get::<SandboxTunnelBinding>(&format!("{base}/tunnels/{id}"))?,
-        )?,
-        TunnelCommand::Delete { id } => serde_json::to_value(
-            client.delete_json::<SandboxTunnelBinding>(&format!("{base}/tunnels/{id}"))?,
-        )?,
-        TunnelCommand::Verify { id } => {
-            serde_json::to_value(client.post::<_, SandboxTunnelBinding>(
-                &format!("{base}/tunnels/{id}/verify"),
-                &read_input::<SandboxTunnelVerify>(input)?,
-            )?)?
-        }
-        command => {
-            let (id, action) = match command {
-                TunnelCommand::Publish { id } => (id, "publish"),
-                TunnelCommand::Reconcile { id } => (id, "reconcile"),
-                TunnelCommand::Stop { id } => (id, "stop"),
-                _ => unreachable!(),
-            };
-            serde_json::to_value(client.post::<_, SandboxTunnelBinding>(
-                &format!("{base}/tunnels/{id}/{action}"),
-                &serde_json::json!({}),
-            )?)?
-        }
-    };
     Ok(value)
 }

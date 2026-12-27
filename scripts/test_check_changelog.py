@@ -111,6 +111,10 @@ class ValidateChangelogTests(unittest.TestCase):
         problems = check_changelog.validate_text(text, "0.1.0")
         self.assertTrue(any("Improved" in problem for problem in problems), problems)
 
+    def test_a_release_may_have_a_removed_section(self) -> None:
+        text = VALID.replace("### Fixed\n", "### Removed\n\n- An old feature.\n\n### Fixed\n")
+        self.assertEqual(check_changelog.validate_text(text, "0.1.0"), [])
+
     def test_version_heading_must_match_workspace(self) -> None:
         problems = check_changelog.validate_text(VALID, "0.2.0")
         self.assertTrue(any("0.2.0" in problem for problem in problems), problems)

@@ -18,18 +18,11 @@ connector service, and its own current URL.
 
 On macOS and Windows, the connector runs inside the managed Linux guest.
 
-## Existing connectors and Firecrab tokens
+## Manage connectors
 
 Use **Pipe → Cloudflare Quick Tunnel** to create, edit and control temporary
-connectors. In **Pipe → Firecrab Tunnel**, paste a token
-from [the Firecrab dashboard](https://console.firecrab.dev/) and select an
-**VM apps** or saved **Nginx routes**. See the
-[Firecrab Tunnel guide](firecrab-tunnel.md) for token issuance and revocation.
-
-VM app selection publishes the chosen running apps and TCP ports. Nginx selection
-publishes every saved path of its selected domain. Firecrab Tunnel manages its
-own connector for either target. Temporary Cloudflare Quick Tunnels remain
-independent of the fixed-address target selection.
+connectors. VM app selection publishes the chosen running apps and TCP ports.
+Nginx selection publishes every saved path of its selected domain.
 
 Use the API below to provision or manage independent Quick Tunnels. Each has a
 name, target, unit and temporary public URL. Saving an existing ID changes only
@@ -38,9 +31,12 @@ saved Nginx hostname. A route group must retain at least one saved path while
 referenced by its connector.
 
 Stop/start/restart operate on one saved connector. Starting it again changes its
-temporary URL. Other connectors and Nginx routes remain. An exclusively owned
-Firecrab Nginx connector is managed through its Firecrab address; user connectors
-referenced by an address cannot be deleted directly.
+temporary URL. Other connectors and Nginx routes remain.
+
+Fixed `*.firecrab.dev` addresses are no longer available. After the update the
+helper deletes the connectors that earlier releases made for them; connectors
+that you made stay. If a `Firecrab: NAME` connector is still in this list, the
+cleanup could not finish. Delete it here.
 
 ## Troubleshooting
 
@@ -57,9 +53,7 @@ referenced by an address cannot be deleted directly.
 
 Failed provisioning retries start after 60 seconds. On systemd 254 or later,
 the delay increases to at most 15 minutes. Older systemd versions use the
-60-second delay. Connector failures also appear on any Firecrab address that
-depends on that connector. Once a URL is issued, the address updater retries
-its registration automatically.
+60-second delay.
 
 ## API
 

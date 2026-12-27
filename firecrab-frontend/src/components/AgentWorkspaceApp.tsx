@@ -17,17 +17,10 @@ import {
   Terminal,
 } from "lucide-react";
 import { agentRequest, type AgentSession } from "../api/agents";
-import {
-  getPipe,
-  saveFirecrabAddress,
-  type FirecrabAddress,
-  type PipeSnapshot,
-} from "../api/pipe";
-import {
-  checkWorkspaceAddress,
-  type AddressProof,
-  type AppConfig,
-  type AppVerification,
+import type {
+  AddressProof,
+  AppConfig,
+  AppVerification,
 } from "../api/workspaces";
 import type { VmResponse } from "../bindings";
 import { useI18n } from "../i18n";
@@ -45,10 +38,9 @@ const localPreview = (url?: string | null) =>
 // The local address works only in a browser on the computer that runs Firecrab.
 const onFirecrabComputer = () =>
   ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-type Proof = AddressProof & { runId: string; origin: string };
+type Proof = AddressProof & { runId: string };
 export type WorkspaceAppProgress = {
   verified: boolean;
-  fixedVerified: boolean;
   previewVerified: boolean;
 };
 
@@ -84,12 +76,9 @@ export default function AgentWorkspaceApp({
   const endpoint = `/${encodeURIComponent(agentId)}/automation`;
   const [status, setStatus] = useState<AppVerification | null>(null);
   const [config, setConfig] = useState<AppConfig>(initialConfig);
-  const [pipe, setPipe] = useState<PipeSnapshot | null>(null);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
     [loadError, setLoadError] = useState("");
-  const [token, setToken] = useState(""),
-    [addressName, setAddressName] = useState("");
   const [proof, setProof] = useState<Proof | null>(null);
   // True while a connect or HTTPS check waits for a new tunnel address.
   const [preparing, setPreparing] = useState(false);
@@ -98,7 +87,6 @@ export default function AgentWorkspaceApp({
     initialized = useRef(false),
     revision = useRef(0);
   const pendingRun = useRef<string | null>(null);
-  const pipeRevision = useRef(0);
   const key = `firecrab.workspaceRun.${controllerId}.${vm.id}.${agentId}`;
   const identity = useRef("");
   useEffect(() => {
@@ -140,36 +128,16 @@ export default function AgentWorkspaceApp({
     "Public access stays on while the app is stopped, and visitors see an error page.",
     "앱이 멈춰도 공개 접속은 켜져 있어요. 방문자에게는 오류 페이지가 보여요.",
   );
-  const addresses = (pipe?.firecrabTunnels || []).filter(
-    (address) =>
-      address.target.type === "preview" && address.target.vm_id === vm.id,
-  );
-  const address =
-    addresses.find((address) => address.subdomain === addressName) ||
-    addresses[0];
-  const currentAddress =
-    address?.target.type === "preview" &&
-    address.target.url === origin &&
-    address.connected &&
-    /^https:\/\/[a-z0-9-]+\.firecrab\.dev$/.test(address.publicUrl)
-      ? address
-      : null;
   const verified =
-    appReady &&
-    proof?.ok &&
-    proof.runId === run?.id &&
-    proof.origin === origin &&
-    (proof.url === origin || proof.url === currentAddress?.publicUrl)
+    appReady && proof?.ok && proof.runId === run?.id && proof.url === origin
       ? proof
       : null;
   const dirty =
-    !!token ||
-    (!!status && JSON.stringify(config) !== JSON.stringify(status.config));
-  const previewVerified = !!verified,
-    fixedVerified = !!verified && verified.url === currentAddress?.publicUrl;
+    !!status && JSON.stringify(config) !== JSON.stringify(status.config);
+  const previewVerified = !!verified;
   useEffect(() => {
-    onProgress({ verified: !!appReady, fixedVerified, previewVerified });
-  }, [appReady, fixedVerified, previewVerified, onProgress]);
+    onProgress({ verified: !!appReady, previewVerified });
+  }, [appReady, previewVerified, onProgress]);
   useEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);
@@ -235,27 +203,6 @@ export default function AgentWorkspaceApp({
       clearTimeout(timer);
     };
   }, [inspect, key]);
-  useEffect(() => {
-    let stopped = false;
-    const refresh = async () => {
-      if (mutating.current) return;
-      const version = ++pipeRevision.current;
-      try {
-        const next = await getPipe();
-        if (!stopped && !mutating.current && version === pipeRevision.current)
-          setPipe(next);
-      } catch {
-        if (!stopped && !mutating.current && version === pipeRevision.current)
-          setPipe(null);
-      }
-    };
-    void refresh();
-    const timer = setInterval(refresh, 5000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [vm.id]);
 
   async function native(
     action: string,
@@ -264,19 +211,17 @@ export default function AgentWorkspaceApp({
     return agentRequest(endpoint, { action, id, config }, controllerId, vm.id);
   }
   async function act(
-    kind: "run" | "stop_app" | "stop_preview" | "temporary" | "fixed" | "check",
+    kind: "run" | "stop_app" | "stop_preview" | "temporary" | "check",
   ) {
     if (
       mutating.current ||
       !ready ||
-      ((kind === "run" || kind === "fixed" || kind === "temporary") &&
-        busyWorkspace)
+      ((kind === "run" || kind === "temporary") && busyWorkspace)
     )
       return;
     const owner = identity.current,
       active = () => alive.current && identity.current === owner;
     mutating.current = true;
-    pipeRevision.current++;
     revision.current++;
     setBusy(kind);
     setError("");
@@ -341,68 +286,15 @@ export default function AgentWorkspaceApp({
         );
       setStatus(next);
       const source = next.preview!.publicUrl!;
-      const sourceProof = await native("check_preview");
-      if (!sourceProof.ok || sourceProof.url !== source)
-        throw Error(
-          t(
-            "The app's HTTPS preview did not pass.",
-            "앱이 HTTPS 요청에 정상적으로 응답하지 않았어요.",
-          ),
-        );
+      const result = await native("check_preview");
       if (!active()) return;
-      let fixed: FirecrabAddress | undefined;
-      if (kind === "fixed") {
-        if (!address && !/^[a-fA-F0-9]{64}$/.test(token.trim()))
-          throw Error(
-            t(
-              "Enter a Firecrab connection token.",
-              "Firecrab에서 발급받은 연결 토큰을 입력해 주세요.",
-            ),
-          );
-        let snapshot = await saveFirecrabAddress(
-          address ? { subdomain: address.subdomain } : { token: token.trim() },
-          { type: "preview", vm_id: vm.id, url: source },
-        );
-        if (!active()) return;
-        setToken("");
-        setPipe(snapshot);
-        const until = Date.now() + 30_000;
-        do {
-          fixed = snapshot.firecrabTunnels?.find(
-            (value) =>
-              value.target.type === "preview" &&
-              value.target.vm_id === vm.id &&
-              value.target.url === source &&
-              (!address || value.subdomain === address.subdomain),
-          );
-          if (fixed?.connected || Date.now() > until) break;
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          if (!active()) return;
-          snapshot = await getPipe();
-          setPipe(snapshot);
-        } while (active());
-        if (!fixed?.connected)
-          throw Error(
-            fixed?.error ||
-              t(
-                "Address registration is pending. Check it again.",
-                "주소 연결을 기다리고 있어요. 잠시 후 다시 확인해 주세요.",
-              ),
-          );
-        setAddressName(fixed.subdomain);
-      } else if (kind === "check" && currentAddress) fixed = currentAddress;
-      const result = fixed
-        ? await checkWorkspaceAddress(fixed.subdomain)
-        : sourceProof;
-      if (!active()) return;
-      if (result.url !== (fixed?.publicUrl || source))
+      if (result.url !== source)
         throw Error(
           t(
             "Preview identity changed.",
             "연결 주소가 바뀌었어요. 다시 확인해 주세요.",
           ),
         );
-      setProof({ ...result, runId: run.id, origin: source });
       if (!result.ok)
         throw Error(
           t(
@@ -410,6 +302,7 @@ export default function AgentWorkspaceApp({
             `앱 주소에서 HTTP ${result.status} 응답을 받았어요.`,
           ),
         );
+      setProof({ ...result, runId: run.id });
     } catch (failure) {
       if (active()) setError((failure as Error).message);
     } finally {
@@ -486,7 +379,7 @@ export default function AgentWorkspaceApp({
           {mode === "verify"
             ? t("Verify and run your app", "검증하고 앱 실행하기")
             : mode === "address"
-              ? t("Connect your app address", "앱 주소 연결")
+              ? t("Get an address for your app", "앱 주소 만들기")
               : t("Your running app", "실행 중인 앱")}
         </h2>
         <p>
@@ -602,7 +495,7 @@ export default function AgentWorkspaceApp({
           <div className="awa-actions">
             {appReady && (
               <button type="button" className="btn primary" onClick={onAddress}>
-                {t("Connect app address", "앱 주소 연결하기")}
+                {t("Get an app address", "앱 주소 만들기")}
                 <Globe />
               </button>
             )}
@@ -689,74 +582,16 @@ export default function AgentWorkspaceApp({
               )}
             </p>
           )}
-          {addresses.length > 1 && (
-            <label>
-              {t("Saved address", "저장된 주소")}
-              <select
-                value={address?.subdomain || ""}
-                disabled={!!busy}
-                onChange={(e) => {
-                  setAddressName(e.target.value);
-                  setProof(null);
-                }}
-              >
-                {addresses.map((value) => (
-                  <option key={value.subdomain} value={value.subdomain}>
-                    {value.publicUrl}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {address ? (
-            <p className="awa-url">{address.publicUrl}</p>
-          ) : (
-            <label>
-              {t("Firecrab connection token", "Firecrab 연결 토큰")}
-              <input
-                aria-label={t(
-                  "Firecrab connection token",
-                  "Firecrab 연결 토큰",
-                )}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={64}
-                value={token}
-                disabled={!!busy}
-                onChange={(e) => setToken(e.target.value)}
-              />
-              <a
-                href="https://console.firecrab.dev/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                {t("Get a connection token", "연결 토큰 발급받기")}
-              </a>
-            </label>
-          )}
           <div className="awa-actions">
             <button
               className="btn primary"
-              disabled={
-                !appReady ||
-                !!busy ||
-                busyWorkspace ||
-                (!address && !/^[a-fA-F0-9]{64}$/.test(token.trim()))
-              }
-              onClick={() => void act("fixed")}
-            >
-              <Globe />
-              {busy === "fixed"
-                ? t("Connecting…", "연결 중…")
-                : t("Connect Firecrab address", "Firecrab 주소 연결")}
-            </button>
-            <button
-              className="btn"
               disabled={!appReady || !!busy || busyWorkspace}
               onClick={() => void act("temporary")}
             >
-              {t("Use a temporary address", "임시 주소로 보기")}
+              <Globe />
+              {busy === "temporary"
+                ? t("Connecting…", "연결 중…")
+                : t("Use a temporary address", "임시 주소로 보기")}
             </button>
             <button
               className="btn"
@@ -769,7 +604,12 @@ export default function AgentWorkspaceApp({
                 : t("View locally", "로컬에서 보기")}
             </button>
           </div>
-          {address?.error && <p className="awc-error">{address.error}</p>}
+          <small>
+            {t(
+              "Anyone can open the temporary address. It changes after you stop public access or restart the VM.",
+              "임시 주소는 누구나 열 수 있어요. 공개 접속을 중지하거나 VM을 다시 시작하면 주소가 바뀌어요.",
+            )}
+          </small>
           {addressPending && (
             <p role="status">
               {t(
@@ -779,7 +619,7 @@ export default function AgentWorkspaceApp({
             </p>
           )}
           {publicWhileStopped && <p>{publicWhileStoppedText}</p>}
-          {(origin || currentAddress || tunnel?.running) && (
+          {(origin || tunnel?.running) && (
             <div className="awa-actions">
               <button
                 className="btn"

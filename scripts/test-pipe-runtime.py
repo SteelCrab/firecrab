@@ -241,7 +241,7 @@ def run(firecrab, nginx, cloudflared=None, cloudflared_timeout=60, doh_url=None)
             wait("three:"); assert process.poll() is None
             print("PASS graceful reload keeps the master and in-flight request", flush=True)
             one.healthy = True
-            public_domain = "my-app.firecrab.dev"
+            public_domain = "my-app.example.com"
             manifest["routes"].extend([
                 {"host": public_domain, "upstreams": [one.address, two.address]},
                 {"host": public_domain, "pathPrefix": "/api", "upstreams": [three.address]},
@@ -252,7 +252,7 @@ def run(firecrab, nginx, cloudflared=None, cloudflared_timeout=60, doh_url=None)
             bodies = {request(port, host=public_domain)[1].split(":")[0] for _ in range(12)}
             assert bodies == {"one", "two"}, bodies
             assert request(port, "/api", host=public_domain) == (200, "three:/api")
-            print("PASS existing public hostname reaches Nginx domain/path routes and both app targets without a registration service", flush=True)
+            print("PASS existing public hostname reaches Nginx domain/path routes and both app targets", flush=True)
             manifest["quickTunnel"] = {"upstreams": [one.address, two.address]}
             render(); assert check().returncode == 0
             process.send_signal(signal.SIGHUP)

@@ -27,12 +27,9 @@ token immediately. To update this host, use **Update credentials** and paste
 the replacement token. Disconnect removes this host's saved account credential;
 revoke it in the console to disable the token itself.
 
-Tunnel connection tokens authorize individual addresses. They cannot link an
-account in Pipe Auth. Firecrab Tunnel keeps its own connection-token flow.
 Existing prototype shared Tunnel credentials are removed when the host starts;
-reconnect with an account integration token. Saved Tunnel bindings and other
-providers are preserved. Firecrab account credentials are never used for image
-registries.
+reconnect with an account integration token. Other providers are preserved.
+Firecrab account credentials are never used for image registries.
 
 GitHub authentication checks the token owner's identity and package scope. If an
 organization requires SSO, authorize the token for that organization. GitHub

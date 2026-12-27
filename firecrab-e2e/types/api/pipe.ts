@@ -10,24 +10,12 @@ export interface PipeConfig {
 }
 
 export interface PipeSnapshot {
-  firecrabTunnels?: FirecrabAddress[];
   config: PipeConfig | null;
   units: { unit: string; loadState: string; activeState: string; subState: string; mainPid: number }[];
   nginxAvailable: boolean;
   cloudflaredAvailable: boolean;
   quickTunnel?: { publicUrl: string | null } | null;
   quickTunnels?: QuickTunnelSnapshot[];
-}
-
-export type FirecrabTarget = { type: "apps"; upstreams: string[] } | { type: "nginx"; host: string };
-
-export interface FirecrabAddress {
-  subdomain: string;
-  publicUrl: string;
-  target: FirecrabTarget | { type: "quick_tunnel"; id: string };
-  connectorId: string;
-  connected: boolean;
-  error: string | null;
 }
 
 export type PipeService = "ingress" | "tunnel";

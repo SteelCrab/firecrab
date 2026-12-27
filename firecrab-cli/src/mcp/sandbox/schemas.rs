@@ -219,41 +219,6 @@ fn environment() -> Value {
         ],
     )
 }
-/// Allow only explicit task-runtime ports, declared environment services or saved Nginx routes.
-pub(super) fn tunnel_spec() -> Value {
-    let target = json!({"oneOf":[schema(json!({"kind":{"const":"vm_app"},"runtime":runtime(),"port":{"type":"integer","minimum":1,"maximum":65535}}),&["kind","runtime","port"]),schema(json!({"kind":{"const":"nginx"},"host":string()}),&["kind","host"]),schema(json!({"kind":{"const":"environment_service"},"environment":environment_ref(),"service":string()}),&["kind","environment","service"])]});
-    schema(
-        json!({"taskId":uuid(),"subdomain":string(),"target":target}),
-        &["taskId", "subdomain", "target"],
-    )
-}
-/// Keep helper connectivity separate from public HTTPS, WebSocket and retirement evidence.
-fn tunnel() -> Value {
-    let verification = json!({"enum":["unverified","verified"]});
-    let shutdown_proof = schema(
-        json!({"path":string(),"status":nullable(integer()),"errorCode":nullable(string()),"checkedAt":integer()}),
-        &["path", "status", "errorCode", "checkedAt"],
-    );
-    record(
-        json!({"id":uuid(),"projectId":uuid(),"taskId":uuid(),"attemptId":uuid(),"runtime":runtime(),"spec":tunnel_spec(),"state":{"enum":["waiting","connecting","connected","stopping","stopped","deleting","deleted","superseded","needs_reconciliation"]},"appReady":boolean(),"connectorId":nullable(uuid()),"publicUrl":nullable(string()),"helperConnected":boolean(),"publicHttps":verification,"webSocketHandshake":verification,"publicShutdown":verification,"shutdownProof":shutdown_proof,"remoteRetirement":{"enum":["not_requested","operator_required"]},"localRemoved":boolean(),"createdAt":integer(),"updatedAt":integer(),"errorCode":nullable(string())}),
-        &[
-            "id",
-            "projectId",
-            "taskId",
-            "attemptId",
-            "runtime",
-            "spec",
-            "state",
-            "appReady",
-            "helperConnected",
-            "publicHttps",
-            "webSocketHandshake",
-            "publicShutdown",
-            "remoteRetirement",
-            "localRemoved",
-        ],
-    )
-}
 /// Require PID, start ticks and guest boot ID together to prevent signaling a reused PID.
 pub(super) fn process() -> Value {
     schema(
@@ -311,19 +276,6 @@ pub(in crate::mcp) fn output_schema(name: &str) -> Value {
             json!({"environment":environment_ref(),"taskIds":array(uuid()),"exportedAt":integer()}),
             &["environment", "taskIds", "exportedAt"],
         ),
-        "sandbox_tunnel_addresses" => items(record(
-            json!({"subdomain":string(),"publicUrl":string(),"connected":boolean(),"claimedBy":nullable(uuid())}),
-            &["subdomain", "publicUrl", "connected", "claimedBy"],
-        )),
-        "sandbox_tunnels_list" | "sandbox_tunnels_inventory" => items(tunnel()),
-        "sandbox_tunnel_retarget"
-        | "sandbox_tunnel_save"
-        | "sandbox_tunnel_get"
-        | "sandbox_tunnel_publish"
-        | "sandbox_tunnel_reconcile"
-        | "sandbox_tunnel_stop"
-        | "sandbox_tunnel_delete"
-        | "sandbox_tunnel_verify" => tunnel(),
         "sandbox_guest_health" => record(
             json!({"version":integer(),"init":string(),"execution":boolean(),"docker":boolean(),"crun":boolean(),"nspawn":boolean(),"unsupported":nullable(string())}),
             &[

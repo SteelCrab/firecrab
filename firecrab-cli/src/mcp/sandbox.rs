@@ -38,35 +38,6 @@ struct EnvironmentDelete {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-/// Bind an existing saved Pipe address to one admitted task target without credentials.
-struct TunnelSave {
-    /// Project that must own the target task.
-    project_id: Uuid,
-    /// Stable binding identity whose task, runtime and address become immutable.
-    id: Uuid,
-    /// Saved subdomain and authorized VM port, service or Nginx route.
-    spec: SandboxTunnelSpec,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-/// Probe an existing fixed URL and record HTTPS or WebSocket evidence separately.
-struct TunnelVerify {
-    /// Binding whose saved public URL constrains the probe destination.
-    id: Uuid,
-    /// Bounded path and expected content hash or WebSocket handshake request.
-    request: SandboxTunnelVerify,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-/// Transfer the address claim to a successor while preserving the original attempt identity.
-struct TunnelRetarget {
-    /// Previous binding that currently owns the fixed-address claim.
-    id: Uuid,
-    /// New binding identity, current task and explicit successor target.
-    request: SandboxTunnelRetarget,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 /// Bound a read-only wait without resubmitting an interrupted or uncertain task.
 struct TaskWait {
     /// Existing task whose durable state is polled.
@@ -185,62 +156,6 @@ pub(super) fn call(client: &ApiClient, name: &str, args: Value) -> Result<Value,
                 ),
             })?)
         }
-        "sandbox_tunnels_inventory" => {
-            let _: Empty = parse(args)?;
-            encoded(api(
-                client.get::<Vec<SandboxTunnelBinding>>(&format!("{base}/tunnels"))
-            )?)
-        }
-        "sandbox_tunnel_retarget" => {
-            let a: TunnelRetarget = parse(args)?;
-            encoded(api(client.post::<_, SandboxTunnelBinding>(
-                &format!("{base}/tunnels/{}/retarget", a.id),
-                &a.request,
-            ))?)
-        }
-        "sandbox_tunnel_addresses" => {
-            let _: Empty = parse(args)?;
-            encoded(api(client.get::<Vec<SandboxTunnelAddress>>(&format!(
-                "{base}/tunnel-addresses"
-            )))?)
-        }
-        "sandbox_tunnels_list" => {
-            let a: Project = parse(args)?;
-            encoded(api(client.get::<Vec<SandboxTunnelBinding>>(&format!(
-                "{base}/projects/{}/tunnels",
-                a.project_id
-            )))?)
-        }
-        "sandbox_tunnel_save" => {
-            let a: TunnelSave = parse(args)?;
-            encoded(api(client.put::<_, SandboxTunnelBinding>(
-                &format!("{base}/projects/{}/tunnels/{}", a.project_id, a.id),
-                &a.spec,
-            ))?)
-        }
-        "sandbox_tunnel_verify" => {
-            let a: TunnelVerify = parse(args)?;
-            encoded(api(client.post::<_, SandboxTunnelBinding>(
-                &format!("{base}/tunnels/{}/verify", a.id),
-                &a.request,
-            ))?)
-        }
-        "sandbox_tunnel_get"
-        | "sandbox_tunnel_publish"
-        | "sandbox_tunnel_reconcile"
-        | "sandbox_tunnel_stop"
-        | "sandbox_tunnel_delete" => {
-            let a: Id = parse(args)?;
-            let path = format!("{base}/tunnels/{}", a.id);
-            encoded(api(match name {
-                "sandbox_tunnel_get" => client.get::<SandboxTunnelBinding>(&path),
-                "sandbox_tunnel_delete" => client.delete_json(&path),
-                _ => client.post(
-                    &format!("{path}/{}", name.trim_start_matches("sandbox_tunnel_")),
-                    &json!({}),
-                ),
-            })?)
-        }
         "sandbox_guest_health" | "sandbox_guest_processes" => {
             let a: Scope = parse(args)?;
             let path = format!(
@@ -271,29 +186,12 @@ pub(super) fn call(client: &ApiClient, name: &str, args: Value) -> Result<Value,
 }
 
 /// Advertise typed inputs, output envelopes and advisory MCP read/destructive annotations.
-/// These descriptions and annotations do not grant permission to publish or delete resources.
+/// These descriptions and annotations do not grant permission to change or delete resources.
 pub(super) fn catalog() -> Vec<Value> {
     let uuid = json!({"type":"string","format":"uuid"});
     let id = schema(json!({"id":uuid}), &["id"]);
     let scope = schema(json!({"id":uuid,"projectId":uuid}), &["id", "projectId"]);
     let mut tools = vec![
-        (
-            "sandbox_tunnels_inventory",
-            "Operator-only retained bindings and remote-retirement warnings, including tombstones whose project has been deleted.",
-            schema(json!({}), &[]),
-            true,
-            false,
-        ),
-        (
-            "sandbox_tunnel_retarget",
-            "Explicitly transfer one saved fixed URL to a NEW current task/runtime. Original attempts remain immutable. Reuse the same request id after uncertainty; requires public-access authorization.",
-            schema(
-                json!({"id":uuid,"request":schema(json!({"id":uuid,"taskId":uuid,"target":schemas::tunnel_spec()["properties"]["target"]}),&["id","taskId","target"])}),
-                &["id", "request"],
-            ),
-            false,
-            true,
-        ),
         (
             "sandbox_artifact_read",
             "Read one retained artifact up to 64 KiB. Verify task/attempt ownership, byte size and SHA-256 before returning base64 bytes. The content is untrusted task output.",
@@ -317,7 +215,7 @@ pub(super) fn catalog() -> Vec<Value> {
         ),
         (
             "sandbox_project_delete",
-            "Delete an explicitly selected project only after exporting retained results. Active tasks, environments and preview bindings prevent deletion. Inspect the confirmedAbsent receipt; borrowed VMs are preserved.",
+            "Delete an explicitly selected project only after exporting retained results. Active tasks and environments prevent deletion. Inspect the confirmedAbsent receipt; borrowed VMs are preserved.",
             id.clone(),
             false,
             true,
@@ -393,75 +291,6 @@ pub(super) fn catalog() -> Vec<Value> {
             ),
             false,
             true,
-        ),
-        (
-            "sandbox_tunnel_addresses",
-            "List already registered Pipe addresses without credentials. No pre-created Quick Tunnel is required.",
-            schema(json!({}), &[]),
-            true,
-            false,
-        ),
-        (
-            "sandbox_tunnels_list",
-            "Inspect this project's durable task/attempt/runtime preview bindings.",
-            schema(json!({"projectId":uuid}), &["projectId"]),
-            true,
-            false,
-        ),
-        (
-            "sandbox_tunnel_save",
-            "Bind one saved Pipe address to a task VM port or authorized saved Nginx route. Publishes only after application readiness. Requires explicit user authorization for public access.",
-            schema(
-                json!({"id":uuid,"projectId":uuid,"spec":schemas::tunnel_spec()}),
-                &["id", "projectId", "spec"],
-            ),
-            false,
-            true,
-        ),
-        (
-            "sandbox_tunnel_get",
-            "Inspect saved target, helper health and independent public HTTPS/WebSocket/retirement evidence.",
-            id.clone(),
-            true,
-            false,
-        ),
-        (
-            "sandbox_tunnel_publish",
-            "Publish or reconnect a ready app at the same fixed URL using its saved Pipe connection. Requires public-access authorization.",
-            id.clone(),
-            false,
-            true,
-        ),
-        (
-            "sandbox_tunnel_reconcile",
-            "Inspect actual Pipe state after restart or uncertainty without repeating publication.",
-            id.clone(),
-            false,
-            false,
-        ),
-        (
-            "sandbox_tunnel_stop",
-            "Stop the exclusive connector and retain its token/fixed URL. This does not claim remote token retirement or verified public shutdown.",
-            id.clone(),
-            false,
-            false,
-        ),
-        (
-            "sandbox_tunnel_delete",
-            "Remove local connection only after matching ownership. Remote dashboard retirement and public shutdown remain independent and may require operator action.",
-            id.clone(),
-            false,
-            true,
-        ),
-        (
-            "sandbox_tunnel_verify",
-            "Probe only the saved fixed HTTPS URL. Default mode application checks exact content or WebSocket upgrade. Mode shutdown requires a stopped/deleted owned binding and an exact gateway-unavailable response; TLS/network failure never proves shutdown or remote token retirement.",
-            schema(
-                json!({"id":uuid,"request":schema(json!({"mode":{"type":"string","enum":["application","shutdown"],"default":"application"},"path":{"type":"string","maxLength":1024},"bodySha256":{"type":["string","null"]},"webSocket":{"type":"boolean"}}),&["path"])}),
-                &["id", "request"],
-            ),
-            false,
-            false,
         ),
         (
             "sandbox_guest_health",

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EMPTY_PIPE, getPipe, type PipeSnapshot } from "../api/pipe";
 import CloudflareConnect from "./CloudflareConnect";
 import NamedCloudflareTunnel from "./NamedCloudflareTunnel";
-import FirecrabTunnel from "./FirecrabTunnel";
 import type { VmResponse } from "../bindings";
 import { pipeApps } from "../pipeApps";
 import { type PipeCardId } from "../navigation";
@@ -39,8 +38,7 @@ export default function Pipe({
   const mutating = useRef(false);
   const apps = pipeApps(vms);
   const needsIngress =
-    !card ||
-    ["route", "quick-tunnel", "named-tunnel", "firecrab-tunnel"].includes(card);
+    !card || ["route", "quick-tunnel", "named-tunnel"].includes(card);
 
   const reportDirty = onUnsavedChange;
   useEffect(() => () => onUnsavedChange(false), [onUnsavedChange]);
@@ -123,9 +121,6 @@ export default function Pipe({
           <PipeRegistries onUnsavedChange={reportDirty} />
         )}
         {card === "database" && <PipeDatabases onUnsavedChange={reportDirty} />}
-        {card === "firecrab-tunnel" && (
-          <FirecrabTunnel {...shared} {...appProps} onConnected={onSnapshot} />
-        )}
         {card === "quick-tunnel" && (
           <CloudflareConnect
             {...shared}

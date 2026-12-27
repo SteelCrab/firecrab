@@ -24,6 +24,8 @@ mod host_acl;
 /// NAT/uplink detection, split out of `firewall`.
 mod nat;
 mod pipe;
+/// Cleanup of the retired fixed addresses.
+mod retired;
 mod security_groups;
 /// Applying a downloaded host bundle (`ApplySelfUpdate`).
 mod self_update;
@@ -299,6 +301,8 @@ async fn run() -> Result<(), StartupError> {
         "[INFO] helper listening on {}",
         config.socket_path.display()
     );
+    // Requests do not wait until the old unit and connectors have stopped.
+    tokio::spawn(retired::remove_fixed_addresses());
 
     serve(listener, Arc::clone(&config), shutdown_signal()).await;
     let _ = fs::remove_file(&config.socket_path);
@@ -673,11 +677,7 @@ async fn dispatch(
 ) -> Result<AfterResponse, HelperFailure> {
     match request {
         NetworkRequest::Pipe { request } => {
-            let changed = !matches!(
-                request,
-                firecrab_helper_protocol::pipe::Operation::Inspect
-                    | firecrab_helper_protocol::pipe::Operation::InspectQuickTunnel { .. }
-            );
+            let changed = !matches!(request, firecrab_helper_protocol::pipe::Operation::Inspect);
             let result = pipe::run(request).await;
             if changed {
                 // A failed Pipe transaction may have rolled back a manifest seen

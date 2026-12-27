@@ -108,12 +108,6 @@ pub(super) fn manage() -> Result<(), Box<dyn std::error::Error>> {
     let request: QuickTunnelRequest = serde_json::from_slice(&bytes)?;
     request.validate()?;
     let _lock = super::host::lock()?;
-    if let QuickTunnelRequest::Delete { id } = &request {
-        super::firecrab::require_unreferenced(*id)?;
-    }
-    if let QuickTunnelRequest::Save { id: Some(id), .. } = &request {
-        super::firecrab::require_editable(*id)?;
-    }
     let manifest = crate::service::env::ServiceEnv::from_process_env()
         .confdir
         .join("pipe/manifest.json");
@@ -153,6 +147,7 @@ fn updated_config(
                 target: target.clone(),
             };
             if let Some(existing) = next.quick_tunnels.iter_mut().find(|entry| entry.id == id) {
+                existing.target.ensure_writable()?;
                 *existing = entry;
             } else if id == LEGACY_QUICK_TUNNEL_ID && next.quick_tunnel.is_some() {
                 next.quick_tunnel = None;

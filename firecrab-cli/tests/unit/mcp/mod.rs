@@ -470,14 +470,6 @@ fn sandbox_catalog_advertises_typed_results_and_rejects_unknown_resource_inputs(
             json!({"projectId":id,"id":id,"force":true}),
         ),
         (
-            "sandbox_tunnel_save",
-            json!({"projectId":id,"id":id,"spec":{"taskId":id,"subdomain":"preview","target":{"kind":"nginx","host":"app.example"},"token":"private"}}),
-        ),
-        (
-            "sandbox_tunnel_verify",
-            json!({"id":id,"request":{"path":"/","endpoint":"https://other.example"}}),
-        ),
-        (
             "sandbox_guest_signal",
             json!({"projectId":id,"id":id,"request":{"process":{"pid":42,"startTicks":1,"bootId":"boot","state":"S"},"signal":"terminate","shell":"private"}}),
         ),

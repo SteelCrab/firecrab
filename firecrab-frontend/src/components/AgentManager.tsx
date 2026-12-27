@@ -226,7 +226,6 @@ function VmAgentWorkspace({
   );
   const [appProgress, setAppProgress] = useState<WorkspaceAppProgress>({
     verified: false,
-    fixedVerified: false,
     previewVerified: false,
   });
   useEffect(() => {
@@ -1209,8 +1208,8 @@ function VmAgentWorkspace({
                 [
                   "address",
                   Globe,
-                  t("App address", "앱 주소 연결"),
-                  appProgress.fixedVerified,
+                  t("App address", "앱 주소"),
+                  appProgress.previewVerified,
                 ],
                 [
                   "preview",

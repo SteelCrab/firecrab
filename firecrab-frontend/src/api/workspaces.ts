@@ -103,11 +103,3 @@ export type AddressProof = {
   ok: boolean;
   latencyMs: number;
 };
-export function checkWorkspaceAddress(
-  subdomain: string,
-): Promise<AddressProof> {
-  return fetchJson(
-    `/api/pipe/firecrab-tunnels/${encodeURIComponent(subdomain)}/check`,
-    { method: "POST" },
-  );
-}

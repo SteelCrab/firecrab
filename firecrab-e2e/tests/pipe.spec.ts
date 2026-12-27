@@ -156,7 +156,6 @@ const groupedRoutes = [
   },
 ];
 
-const CONNECTION_TOKEN = "a".repeat(64);
 async function expectExistingQuickTunnel(page: Page, name: string) {
   const panel = page.getByRole("region", { name: "Quick Tunnel", exact: true });
   await expect(panel.getByRole("cell", { name, exact: true })).toBeVisible();
@@ -170,8 +169,6 @@ async function open(
   options: {
     card?: PipeCardId | null;
     unavailable?: boolean;
-    firecrabFailure?: boolean;
-    firecrabPending?: boolean;
     locale?: string;
     reject?: boolean;
     quickFailure?: string;
@@ -272,12 +269,6 @@ async function open(
   }[] = [];
   const zoneRequests: string[] = [];
   let namedDisconnects = 0;
-  const firecrabSaves: {
-    subdomain?: string;
-    token?: string;
-    target: import("../types/api/pipe").FirecrabTarget;
-  }[] = [];
-  const firecrabDeletes: string[] = [];
   const quickSaves: QuickSave[] = [];
   const quickDeletes: string[] = [];
   const quickActions: { id: string; action: ServiceAction }[] = [];
@@ -345,45 +336,6 @@ async function open(
         subState: "dead",
         mainPid: 0,
       };
-      return route.fulfill({ json: snapshot });
-    }
-    if (path === "/api/pipe/firecrab-tunnels") {
-      const body = route.request().postDataJSON();
-      firecrabSaves.push(body);
-      if (options.firecrabFailure)
-        return route.fulfill({
-          status: 400,
-          json: {
-            error: { message: "Connection token is invalid or revoked" },
-          },
-        });
-      const subdomain = body.subdomain ?? "my-app";
-      snapshot.firecrabTunnels = [
-        ...(snapshot.firecrabTunnels ?? []).filter(
-          (a) => a.subdomain !== subdomain,
-        ),
-        {
-          subdomain,
-          target: body.target,
-          publicUrl: `https://${subdomain}.firecrab.dev`,
-          connectorId:
-            body.target.type === "quick_tunnel"
-              ? body.target.id
-              : SECOND_QUICK_ID,
-          connected: !options.firecrabPending,
-          error: options.firecrabPending
-            ? "Cannot reach the Firecrab connection service"
-            : null,
-        },
-      ];
-      return route.fulfill({ json: snapshot });
-    }
-    if (path.startsWith("/api/pipe/firecrab-tunnels/")) {
-      const name = decodeURIComponent(path.split("/").at(-1)!);
-      firecrabDeletes.push(name);
-      snapshot.firecrabTunnels = snapshot.firecrabTunnels?.filter(
-        (a) => a.subdomain !== name,
-      );
       return route.fulfill({ json: snapshot });
     }
     if (path === "/api/pipe/quick-tunnels") {
@@ -587,8 +539,6 @@ async function open(
     get snapshot() {
       return snapshot;
     },
-    firecrabSaves,
-    firecrabDeletes,
     namedConnections,
     zoneRequests,
     get namedDisconnects() {
@@ -634,31 +584,18 @@ async function editRoutes(page: Page) {
 async function save(page: Page) {
   await page
     .getByRole("button", {
-      name: /^(Save|Create temporary URL|Connect address|Connect and publish)$/,
+      name: /^(Save|Create temporary URL|Connect and publish)$/,
     })
     .click();
 }
 async function openConnector(page: Page) {
-  const url = page.url();
-  if (url.endsWith("named-tunnel")) return;
-  await page
-    .getByRole("button", {
-      name: url.endsWith("firecrab-tunnel")
-        ? "Add fixed address"
-        : "Add tunnel",
-      exact: true,
-    })
-    .click();
+  if (page.url().endsWith("named-tunnel")) return;
+  await page.getByRole("button", { name: "Add tunnel", exact: true }).click();
 }
 const routeHost = (page: Page) =>
-  page.getByLabel(/^(Nginx route domain|Route domain)$/);
+  page.getByLabel("Route domain", { exact: true });
 async function namedTarget(page: Page) {
-  await page
-    .getByLabel(
-      page.url().endsWith("firecrab-tunnel") ? "Connection target" : "Target",
-      { exact: true },
-    )
-    .selectOption(page.url().endsWith("firecrab-tunnel") ? "nginx" : "routes");
+  await page.getByLabel("Target", { exact: true }).selectOption("routes");
   await routeHost(page).selectOption("app.example.com");
 }
 async function selectApps(page: Page, addresses: string[]) {
@@ -694,7 +631,7 @@ test.describe("Pipe cards @dashboard", () => {
         },
       },
     ];
-    await open(page, { savedRoutes, card: "firecrab-tunnel" });
+    await open(page, { savedRoutes, card: "quick-tunnel" });
     await openConnector(page);
     await namedTarget(page);
     await expect(
@@ -703,16 +640,9 @@ test.describe("Pipe cards @dashboard", () => {
     await expect(
       routeHost(page).locator('option[value="app.example.com"]'),
     ).toHaveCount(1);
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.goto("/#/pipe/quick-tunnel");
-    await openConnector(page);
-    await namedTarget(page);
-    await expect(
-      routeHost(page).locator('option[value="orders.internal"]'),
-    ).toHaveCount(0);
   });
 
-  test("opens all nine destinations from their cards", async ({ page }) => {
+  test("opens all eight destinations from their cards", async ({ page }) => {
     await open(page, { card: null });
     const cards = [
       "auth",
@@ -721,7 +651,6 @@ test.describe("Pipe cards @dashboard", () => {
       "route",
       "registry",
       "database",
-      "firecrab-tunnel",
       "quick-tunnel",
       "named-tunnel",
     ];
@@ -958,47 +887,6 @@ test.describe("Pipe cards @dashboard", () => {
       SECOND_QUICK_ID,
     ]);
   });
-  test("registers a Firecrab token and edits its target without resending ownership", async ({
-    page,
-  }) => {
-    const m = await open(page, { card: "firecrab-tunnel" });
-    await openConnector(page);
-    await page
-      .getByLabel("Connection token", { exact: true })
-      .fill(CONNECTION_TOKEN);
-    await selectApps(page, ["172.30.36.2:80"]);
-    await save(page);
-    await expect(editor(page)).toHaveCount(0);
-    expect(m.firecrabSaves[0]).toMatchObject({
-      token: CONNECTION_TOKEN,
-      target: { type: "apps" },
-    });
-    await page
-      .getByRole("button", { name: / actions$/ })
-      .last()
-      .click();
-    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
-    await namedTarget(page);
-    await save(page);
-    await expect.poll(() => m.firecrabSaves.length).toBe(2);
-    expect(m.firecrabSaves[1]).toEqual({
-      subdomain: "my-app",
-      target: { type: "nginx", host: "app.example.com" },
-    });
-  });
-  test("keeps a rejected Firecrab token editable", async ({ page }) => {
-    await open(page, { card: "firecrab-tunnel", firecrabFailure: true });
-    await openConnector(page);
-    await page
-      .getByLabel("Connection token", { exact: true })
-      .fill(CONNECTION_TOKEN);
-    await namedTarget(page);
-    await save(page);
-    await expect(page.getByRole("alert")).toContainText("invalid or revoked");
-    await expect(
-      page.getByLabel("Connection token", { exact: true }),
-    ).toHaveValue(CONNECTION_TOKEN);
-  });
   test("loads Cloudflare zones from an explicit token and connects a saved hostname", async ({
     page,
   }) => {
@@ -1091,7 +979,6 @@ test("Pipe keeps its grouped overview and service navigation after React migrati
   const expected = [
     "auth",
     "ai",
-    "firecrab-tunnel",
     "quick-tunnel",
     "named-tunnel",
     "route",
@@ -1110,7 +997,7 @@ test("Pipe keeps its grouped overview and service navigation after React migrati
     name: "Pipe navigation",
     exact: true,
   });
-  await expect(navigation.getByRole("link")).toHaveCount(10);
+  await expect(navigation.getByRole("link")).toHaveCount(9);
   await expect(navigation.locator('[aria-current="page"]')).toHaveAttribute(
     "href",
     "#/pipe",

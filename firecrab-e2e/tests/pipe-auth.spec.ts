@@ -40,7 +40,6 @@ async function open(
   const deletes: string[] = [];
   const catalogs: string[] = [];
   const transfers: string[] = [];
-  const tunnelSaves: unknown[] = [];
   const snapshot: import("../types/api/pipe").PipeSnapshot = {
     config: {
       listen: "127.0.0.1:8080",
@@ -56,7 +55,6 @@ async function open(
     units: [],
     nginxAvailable: true,
     cloudflaredAvailable: true,
-    firecrabTunnels: [],
   };
   await page.addInitScript(
     (locale) => localStorage.setItem("firecrab.locale", locale),
@@ -162,20 +160,6 @@ async function open(
     if (path === "/api/pipe/registry-images" || path === "/api/vms")
       return route.fulfill({ json: [] });
     if (path === "/api/pipe") return route.fulfill({ json: snapshot });
-    if (path === "/api/pipe/firecrab-tunnels") {
-      tunnelSaves.push(route.request().postDataJSON());
-      snapshot.firecrabTunnels = [
-        {
-          subdomain: "console-app",
-          publicUrl: "https://console-app.firecrab.dev",
-          target: { type: "nginx", host: "app.example.com" },
-          connectorId: "11111111-1111-4111-8111-111111111111",
-          connected: true,
-          error: null,
-        },
-      ];
-      return route.fulfill({ json: snapshot });
-    }
     return route.fulfill({
       json: {
         config: null,
@@ -195,7 +179,6 @@ async function open(
     deletes,
     catalogs,
     transfers,
-    tunnelSaves,
     recover: () => {
       failLoad = false;
     },
@@ -366,7 +349,7 @@ test.describe("Pipe Auth @dashboard", () => {
     ).toBeVisible();
   });
 
-  test("keeps Tunnel tokens separate from the linked account", async ({
+  test("does not send an account token without the fca_ prefix", async ({
     page,
   }) => {
     const mock = await open(page, { connections: [firecrab] });
@@ -378,35 +361,6 @@ test.describe("Pipe Auth @dashboard", () => {
       .getByRole("button", { name: "Verify and connect", exact: true })
       .click();
     expect(mock.writes).toHaveLength(0);
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.goto("/#/pipe/firecrab-tunnel");
-    await page
-      .getByRole("button", { name: "Add fixed address", exact: true })
-      .click();
-    await expect(
-      page.getByLabel("Account integration token", { exact: true }),
-    ).toHaveCount(0);
-    const token = "b".repeat(64);
-    await page.getByLabel("Connection token", { exact: true }).fill(token);
-    await page
-      .getByRole("combobox", { name: "Connection target", exact: true })
-      .selectOption("nginx");
-    await page
-      .getByRole("combobox", { name: "Nginx route domain", exact: true })
-      .selectOption("app.example.com");
-    await page
-      .getByRole("button", { name: "Connect address", exact: true })
-      .click();
-    await expect(
-      page.getByRole("link", {
-        name: "https://console-app.firecrab.dev",
-        exact: true,
-      }),
-    ).toBeVisible();
-    expect(mock.tunnelSaves).toEqual([
-      { token, target: { type: "nginx", host: "app.example.com" } },
-    ]);
   });
 
   test("preserves the linked Firecrab account when its replacement token is rejected", async ({

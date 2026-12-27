@@ -109,6 +109,7 @@ async function setup(
       : null,
   };
   state.previews = [];
+  state.previewStatus = 200;
   state.streams = [];
   state.keys = [];
   state.search = {
@@ -509,8 +510,8 @@ async function setup(
             return route.fulfill({
               json: {
                 url: "https://qa-preview.trycloudflare.com",
-                status: 200,
-                ok: true,
+                status: state.previewStatus,
+                ok: state.previewStatus === 200,
                 latencyMs: 42,
               },
             });
@@ -2912,7 +2913,7 @@ test("a prepared VM with another controller cannot receive automatic CLI install
 });
 
 test(
-  "quick start verifies the app, proves its fixed HTTPS address and returns to real AI work",
+  "quick start verifies the app, proves its temporary HTTPS address and returns to real AI work",
   { timeout: 45000 },
   async (t) => {
     const { page, state, fixture } = await setup(t);
@@ -2953,69 +2954,24 @@ test(
       .getByRole("button", { name: "Refresh app status", exact: true })
       .click();
     await page
-      .getByRole("button", { name: "Connect app address", exact: true })
+      .getByRole("button", { name: "Get an app address", exact: true })
       .click();
-    let proofStatus = 503;
-    let savedTarget;
-    const publicUrl = "https://workspace-demo.firecrab.dev";
-    await page.route("https://workspace-demo.firecrab.dev/**", (route) =>
+    const publicUrl = "https://qa-preview.trycloudflare.com";
+    await page.route(`${publicUrl}/**`, (route) =>
       route.fulfill({
         contentType: "text/html",
         body: "<!doctype html><title>App preview fixture</title><p>Fixture app</p>",
       }),
     );
-    fixture.handlers.set("GET /api/pipe", ({ send }) =>
-      send(200, fixture.state.pipe),
-    );
-    fixture.handlers.set(
-      "POST /api/pipe/firecrab-tunnels",
-      ({ body, send }) => {
-        savedTarget = body.target;
-        fixture.state.pipe.firecrabTunnels = [
-          {
-            subdomain: "workspace-demo",
-            publicUrl,
-            target: body.target,
-            connectorId: "guest-preview",
-            connected: true,
-            error: null,
-          },
-        ];
-        send(200, fixture.state.pipe);
-      },
-    );
-    fixture.handlers.set(
-      "POST /api/pipe/firecrab-tunnels/workspace-demo/check",
-      ({ send }) =>
-        send(200, {
-          url: publicUrl,
-          status: proofStatus,
-          ok: proofStatus === 200,
-          latencyMs: 18,
-        }),
-    );
-    const token = "a".repeat(64);
+    state.previewStatus = 503;
     await page
-      .getByLabel("Firecrab connection token", { exact: true })
-      .fill(token);
-    await page
-      .getByRole("button", { name: "Connect Firecrab address", exact: true })
+      .getByRole("button", { name: "Use a temporary address", exact: true })
       .click();
     await expect(page.getByRole("alert")).toContainText("503");
-    assert.deepEqual(savedTarget, {
-      type: "preview",
-      vm_id: fixture.state.vms[0].id,
-      url: "https://qa-preview.trycloudflare.com",
-    });
-
     await expect(
       page.getByTitle("Running app preview", { exact: true }),
     ).toHaveCount(0);
-    assert.equal(
-      (await page.evaluate(() => JSON.stringify(localStorage))).includes(token),
-      false,
-    );
-    proofStatus = 200;
+    state.previewStatus = 200;
     await page
       .getByRole("button", { name: "Check HTTPS", exact: true })
       .click();

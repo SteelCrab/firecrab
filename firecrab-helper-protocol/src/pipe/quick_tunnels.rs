@@ -36,11 +36,25 @@ pub enum QuickTunnelTarget {
         /// Existing literal hostname whose path rules remain locally managed.
         host: String,
     },
+    /// Firecrab 0.4.4 saved this target for fixed addresses. Nothing creates it now.
+    Service {
+        /// Identity of the service published by the retired connector.
+        service_id: Uuid,
+    },
 }
 
 impl QuickTunnelTarget {
+    /// A service connector may survive an upgrade only until cleanup deletes it.
+    pub fn ensure_writable(&self) -> Result<()> {
+        if matches!(self, Self::Service { .. }) {
+            return Err("A retired service Quick Tunnel can only be deleted".into());
+        }
+        Ok(())
+    }
+
     fn validate(&self, listen: Option<SocketAddr>) -> Result<()> {
         match self {
+            Self::Service { .. } => Ok(()),
             Self::Apps { upstreams } => validate_upstreams(upstreams, listen, "Quick Tunnel"),
             Self::Routes { host } if valid_route_hostname(host) => Ok(()),
             Self::Routes { .. } => {
@@ -160,6 +174,7 @@ impl QuickTunnelRequest {
                     validate_id(*id)?;
                 }
                 validate_name(name)?;
+                target.ensure_writable()?;
                 target.validate(None)
             }
             Self::Delete { id } | Self::Control { id, .. } => validate_id(*id),

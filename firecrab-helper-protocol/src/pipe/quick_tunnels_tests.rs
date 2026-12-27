@@ -1,6 +1,44 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn a_044_manifest_keeps_app_and_route_hosts_but_does_not_serve_the_service() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/v0.4.4-quick-tunnels.json");
+    let config = Config::read(&manifest).unwrap();
+    assert_eq!(config.quick_tunnels.len(), 3);
+    assert!(config.validate_for_apply().is_err());
+    assert_eq!(
+        serde_json::to_vec_pretty(&config).unwrap(),
+        std::fs::read(manifest).unwrap()
+    );
+    let nginx = config.nginx();
+    for entry in &config.quick_tunnels {
+        assert_eq!(
+            nginx.contains(&quick_tunnel_host(entry.id)),
+            entry.name != "Firecrab: shop"
+        );
+    }
+}
+
+#[test]
+fn creating_or_changing_a_tunnel_to_a_retired_service_is_refused() {
+    for id in [None, Some(Uuid::from_u128(2))] {
+        let request: QuickTunnelRequest = serde_json::from_value(json!({
+            "action": "save", "id": id, "name": "Shop",
+            "target": {"type":"service", "service_id":Uuid::from_u128(3)}
+        }))
+        .unwrap();
+        assert!(
+            request
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("can only be deleted")
+        );
+    }
+}
+
 fn config() -> Config {
     serde_json::from_value(json!({
         "routes": [

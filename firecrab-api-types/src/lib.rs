@@ -20,8 +20,6 @@ pub use cluster::*;
 mod cluster_services;
 pub use cluster_services::*;
 mod ai_sandbox;
-mod sandbox_tunnel;
-pub use sandbox_tunnel::*;
 mod sandbox_control;
 pub use sandbox_control::*;
 mod sandbox_canvas;

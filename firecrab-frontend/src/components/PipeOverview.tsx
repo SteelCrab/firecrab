@@ -135,22 +135,6 @@ export default function PipeOverview({ snapshot, error }: Props) {
       ? show(t(`${databases} saved`, `${databases}개 저장됨`), "running")
       : unconfigured;
   }
-  function firecrab() {
-    const addresses = snapshot?.firecrabTunnels ?? [];
-    if (!addresses.length) return unconfigured;
-    const connected = addresses.filter((address) => address.connected).length;
-    return show(
-      t(
-        `${connected}/${addresses.length} connected`,
-        `${connected}/${addresses.length}개 연결됨`,
-      ),
-      addresses.some((address) => address.error)
-        ? "error"
-        : connected === addresses.length
-          ? "running"
-          : "",
-    );
-  }
   function quick() {
     const tunnels = snapshot?.quickTunnels ?? [];
     if (!tunnels.length) return unconfigured;
@@ -184,7 +168,6 @@ export default function PipeOverview({ snapshot, error }: Props) {
     registry: registry(),
     database: database(),
     route: unknown ?? route(),
-    "firecrab-tunnel": unknown ?? firecrab(),
     "quick-tunnel": unknown ?? quick(),
     "named-tunnel": unknown ?? named(),
   };

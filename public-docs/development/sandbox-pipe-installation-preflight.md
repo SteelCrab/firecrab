@@ -259,7 +259,7 @@ Root must confirm the exact owned Backend runtime/port and the authorized fixed
 address. Connect can automatically install/start its private connector and
 updater and begin public routing. It is not a metadata-only preflight.
 
-Use [the bounded fixture recipe](sandbox-preview-qa-recipe.md) for that later
+Use [the bounded fixture recipe](https://github.com/SteelCrab/firecrab/blob/v0.4.0/public-docs/development/sandbox-preview-qa-recipe.md) for that later
 HTTP/WebSocket-only overlay. Record live public HTTP, WebSocket frames, local
 stop and remote retirement separately. This installation receipt does not mark
 any of them complete.

@@ -10,7 +10,6 @@ Public domain ─── DNS / Cloudflare Tunnel ─┐
 Temporary trycloudflare.com URL ──────────┘
 ```
 
-For a fixed `*.firecrab.dev` subdomain, use [Firecrab Tunnel](firecrab-tunnel.md).
 The steps below cover user-owned public domains and temporary Quick Tunnel URLs.
 User-owned domains use the existing Cloudflare Tunnel flow.
 
@@ -35,18 +34,12 @@ real Cloudflare API for domain lookup, tunnel creation and DNS registration.
 Existing DNS records are preserved. A real account token and domain permissions
 are required for that provider-managed setup.
 
-## Connect VM apps to a fixed address
+## Connect VM apps to a temporary address
 
 Create and manage temporary connectors in **Pipe → Cloudflare Quick Tunnel**.
-To give VM apps a fixed address, get a connection token from
-[the dashboard](https://console.firecrab.dev/), then open **Pipe → Firecrab
-Tunnel → Add fixed address**. Paste the token and choose **VM apps**
-in **Connection target**, or choose **Nginx routes** to publish a saved domain/path group through
-an automatically managed connector.
-
-The token supplies the fixed public address; no subdomain input is required.
-See [Firecrab Tunnel](firecrab-tunnel.md) for issuance, connection and revocation,
-and the [Quick Tunnel API](cloudflare-tunnel.md#api) for existing connector controls.
+Choose **VM apps** in **Target**, or **Nginx routes** to publish a saved
+domain/path group. See the [Quick Tunnel API](cloudflare-tunnel.md#api) for
+connector controls.
 
 ## CLI and verification
 

@@ -1305,7 +1305,6 @@ pub(super) async fn domain_helper(
                         cloudflared_available: false,
                         quick_tunnel: None,
                         quick_tunnels: vec![],
-                        firecrab_tunnels: vec![],
                     }
                 };
                 write_frame(
@@ -1554,7 +1553,6 @@ async fn publication_helper(
                         cloudflared_available: false,
                         quick_tunnel: None,
                         quick_tunnels: vec![],
-                        firecrab_tunnels: vec![],
                     }),
                 },
             )

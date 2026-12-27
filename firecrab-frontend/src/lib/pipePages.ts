@@ -4,7 +4,7 @@ export const PIPE_GROUPS = [
   { label: ["Connections", "연결"], pages: ["auth", "ai"] },
   {
     label: ["Public addresses", "공개 주소"],
-    pages: ["firecrab-tunnel", "quick-tunnel", "named-tunnel", "route"],
+    pages: ["quick-tunnel", "named-tunnel", "route"],
   },
   { label: ["Data", "데이터"], pages: ["storage", "registry", "database"] },
 ] as const;
@@ -26,11 +26,6 @@ export const PIPE_PAGES: readonly {
     id: "ai",
     title: ["Pipe AI", "Pipe AI"],
     description: ["Connect and manage AI accounts", "AI 계정 연결 및 관리"],
-  },
-  {
-    id: "firecrab-tunnel",
-    title: ["Firecrab address", "Firecrab 주소"],
-    description: ["Publish an application address", "앱 주소 공개"],
   },
   {
     id: "quick-tunnel",

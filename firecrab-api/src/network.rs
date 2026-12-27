@@ -63,7 +63,6 @@ impl NetworkClient {
         let timeout = if matches!(
             &request,
             firecrab_helper_protocol::pipe::Operation::ConnectCloudflare { .. }
-                | firecrab_helper_protocol::pipe::Operation::ManageFirecrabTunnel { .. }
                 | firecrab_helper_protocol::pipe::Operation::ConnectQuickTunnel { .. }
                 | firecrab_helper_protocol::pipe::Operation::ManageQuickTunnel {
                     request: firecrab_helper_protocol::pipe::QuickTunnelRequest::Save { .. }
@@ -339,7 +338,6 @@ pub(crate) mod test_support {
                         cloudflared_available: false,
                         quick_tunnel: None,
                         quick_tunnels: vec![],
-                        firecrab_tunnels: vec![],
                         ingress_workers: None,
                         ingress_graceful_drain: false,
                     }
@@ -465,7 +463,6 @@ pub(crate) mod test_support {
                         cloudflared_available: false,
                         quick_tunnel: None,
                         quick_tunnels: vec![],
-                        firecrab_tunnels: vec![],
                     }
                 }),
                 version: PROTOCOL_VERSION,
@@ -510,7 +507,6 @@ pub(crate) mod test_support {
                         cloudflared_available: false,
                         quick_tunnel: None,
                         quick_tunnels: vec![],
-                        firecrab_tunnels: vec![],
                     }
                 }),
                 version: PROTOCOL_VERSION,

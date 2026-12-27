@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 mod resources;
-pub use resources::{EnvironmentCommand, TunnelCommand};
+pub use resources::EnvironmentCommand;
 
 /// Thin commands over the shared Sandbox REST lifecycle.
 #[derive(Debug, Subcommand)]
@@ -21,7 +21,7 @@ pub enum Command {
     Projects,
     /// Inspect one project's context, environment and defaults.
     Project { id: Uuid },
-    /// Delete project metadata only after active work and previews are settled.
+    /// Delete project metadata only after active work is settled.
     DeleteProject { id: Uuid },
     /// Export one retained artifact to a new local file, checking its size and SHA-256.
     Artifact {
@@ -40,11 +40,6 @@ pub enum Command {
     Environment {
         #[command(subcommand)]
         command: EnvironmentCommand,
-    },
-    /// Bind a saved Pipe address to a ready task application.
-    Tunnel {
-        #[command(subcommand)]
-        command: TunnelCommand,
     },
     /// Save explicit settings from JSON on stdin. Source paths refer to the API host.
     SaveProject { id: Uuid },
@@ -154,7 +149,6 @@ fn request(
             command,
         } => resources::guest(client, project, id, command, input)?,
         Command::Environment { command } => resources::environment(client, command, input)?,
-        Command::Tunnel { command } => resources::tunnel(client, command, input)?,
         Command::Wait {
             id,
             timeout_seconds,

@@ -53,12 +53,12 @@ Entries land here as work merges, and move under the next version heading when t
   environments, cluster workers, MicroServices or stacks manage.
 - AI Sandbox **App address** has **View locally**. It opens the VM's running
   app at `http://127.0.0.1:<port>/` on the computer that runs Firecrab,
-  through one SSH loopback forward to the VM. It needs no token and publishes
-  nothing to the internet. Firecrab uses the app's own port when that port is
-  free on the computer, else a free port, and checks the address once. The
-  address only opens in a browser on that computer. **Stop local access**,
-  **Stop app**, an app port change, a VM stop and a Firecrab service exit end
-  the forward. It does not count as the HTTPS check for a public address.
+  through one SSH loopback forward to the VM. It publishes nothing to the
+  internet. Firecrab uses the app's own port when that port is free on the
+  computer, else a free port, and checks the address once. The address only
+  opens in a browser on that computer. **Stop local access**, **Stop app**, an
+  app port change, a VM stop and a Firecrab service exit end the forward. It
+  does not count as the HTTPS check for a public address.
   See [#576](https://github.com/SteelCrab/firecrab/issues/576).
 - AI Sandbox asks for GitHub's `workflow` permission when it connects a VM's
   GitHub account, so agents can push GitHub Actions workflow files such as the
@@ -137,6 +137,19 @@ Entries land here as work merges, and move under the next version heading when t
 - Guests accept `sftp` and plain `scp`, so `scp -O` is no longer needed. The
   operator key also works for other users in the guest, and imported images get
   `/dev/shm` when their init does not mount it.
+- Fixed `NAME.firecrab.dev` addresses are gone, and the addresses in use stop
+  working. This removes the **Firecrab address** page in Pipe, its
+  `/api/pipe/firecrab-tunnels` API and the connection token in AI Sandbox
+  **App address**. Use a temporary Quick Tunnel address or a Cloudflare domain
+  that you own instead. AI Sandbox still makes a temporary address for a
+  running app.
+- Sandbox preview bindings are removed because each one needed a fixed address.
+  This covers `/api/ai-sandbox/tunnels`, `firecrab sandbox tunnel` and the
+  `sandbox_tunnel` MCP tools. Tasks, results and environments do not change.
+- After the update the helper deletes `firecrab-address-updater.service`, the
+  saved connection tokens and the Quick Tunnels that Firecrab made for fixed
+  addresses, so those apps are no longer public. Quick Tunnels that you made and
+  temporary addresses in AI Sandbox keep running until you stop them.
 
 ### Fixed
 
@@ -184,15 +197,14 @@ Entries land here as work merges, and move under the next version heading when t
   60 seconds. Firecrab now shows the address only after the tunnel registers
   its connection, and the HTTPS check retries connect, DNS and timeout errors
   for about 90 seconds while App preview shows **Preparing the address**. Any
-  HTTP response ends the wait. The check of a connected Firecrab address
-  retries the same way. See [#576](https://github.com/SteelCrab/firecrab/issues/576).
+  HTTP response ends the wait. See
+  [#576](https://github.com/SteelCrab/firecrab/issues/576).
 - AI Sandbox keeps the temporary public address when the app restarts.
   **Stop app** and a new **Verify and run** with the same app port leave the
-  tunnel and its address on, so a connected Firecrab address keeps working; a
-  new run still needs a new HTTPS check. While the app is stopped, visitors
-  see an error page and App run says so. A new app port, **Stop public
-  access** and a VM restart stop the tunnel. A tunnel that an older build
-  started keeps running and is used the same way.
+  tunnel and its address on; a new run still needs a new HTTPS check. While the
+  app is stopped, visitors see an error page and App run says so. A new app
+  port, **Stop public access** and a VM restart stop the tunnel. A tunnel that
+  an older build started keeps running and is used the same way.
 
 ## [0.4.3] - 2026-11-02
 
@@ -355,7 +367,7 @@ recovery, database and queue integrations, security groups, and a refreshed dash
 - Cloudflare Quick Tunnels provide temporary public URLs for VM apps or saved
   Nginx routes. Firecrab Tunnel can connect fixed `firecrab.dev` addresses to
   Quick Tunnels or Nginx routes. The fixed-address service requires its operator
-  deployment. See [Firecrab Tunnel](public-docs/guides/firecrab-tunnel.md).
+  deployment. See [Firecrab Tunnel](https://github.com/SteelCrab/firecrab/blob/v0.4.0/public-docs/guides/firecrab-tunnel.md).
 
 - MicroService observability exposes application logs, lifecycle events and
   health alerts. Locally managed services can opt into OTLP export. App metrics

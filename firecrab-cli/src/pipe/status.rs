@@ -83,6 +83,19 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_service_tunnel_is_visible_until_cleanup() {
+        let mut saved = serde_json::to_value(snapshot()).unwrap();
+        let config: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../firecrab-helper-protocol/tests/fixtures/v0.4.4-quick-tunnels.json"
+        ))
+        .unwrap();
+        let mut entry = config["quickTunnels"][0].clone();
+        entry["unit"] = saved["units"][0].clone();
+        saved["quickTunnels"] = serde_json::json!([entry]);
+        assert!(format(&serde_json::from_value(saved).unwrap()).contains("Firecrab: shop"));
+    }
+
+    #[test]
     fn an_available_connector_is_not_reported_as_a_configured_tunnel() {
         let output = format(&snapshot());
         let tunnel = output

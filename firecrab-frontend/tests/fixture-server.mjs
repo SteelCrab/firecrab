@@ -161,7 +161,6 @@ export async function createFixtureServer(root, initialRows = 100) {
         pipe: {
           config: { listen: "127.0.0.1:8080", routes: [], tunnel: null },
           units: [],
-          firecrabTunnels: [],
           quickTunnels: [],
           nginxAvailable: true,
           cloudflaredAvailable: true,
@@ -409,7 +408,6 @@ export async function createFixtureServer(root, initialRows = 100) {
           "/api/pipe/cloudflare/disconnect",
           "/api/pipe/disable",
           "/api/pipe/service",
-          "/api/pipe/firecrab-tunnels",
           "/api/pipe/quick-tunnels",
         ].some((base) => path === base || path.startsWith(base + "/"))
       )

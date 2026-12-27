@@ -1280,26 +1280,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "firecrab-tunnel"
-version = "0.4.3"
-dependencies = [
- "axum",
- "clap",
- "firecrab-helper-protocol",
- "futures-util",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "uuid",
-]
-
-[[package]]
 name = "flagset"
 version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

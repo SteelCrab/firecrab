@@ -36,6 +36,24 @@ done
 firecrab status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["netHelperService"] == "active"'
 echo 'PASS helper legacy unit recognized by status'
 
+# Seed the retired fixed-address updater as well. Its command is gone, so a unit
+# that stayed behind would fail and restart forever.
+updater="$units/firecrab-address-updater.service"
+addresses=/etc/firecrab/pipe/firecrab-addresses.json
+cat > "$updater" <<'UNIT'
+[Service]
+ExecStart=/usr/local/bin/firecrab pipe firecrab-sync
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+mkdir -p "$(dirname -- "$addresses")"
+printf '{}\n' > "$addresses"
+systemctl daemon-reload
+systemctl enable --now firecrab-address-updater
+
 ./install.sh --no-deps --bin-dir target/release --dashboard-dir firecrab-frontend/dist
 systemctl is-active --quiet firecrab-helper
 systemctl is-active --quiet firecrab-net-helper
@@ -45,3 +63,13 @@ systemctl is-active --quiet firecrab-net-helper
 systemctl show -p Environment --value firecrab-helper | grep -q 'FIRECRAB_QA_LEGACY_OVERRIDE=retained'
 firecrab status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["netHelperService"] == "active"'
 echo 'PASS helper migration retained executable/unit aliases and legacy drop-in'
+
+# The helper removes the updater after it starts listening; the tokens go last.
+for _ in $(seq 1 30); do
+    if [ ! -e "$addresses" ]; then break; fi
+    sleep 1
+done
+[ ! -e "$addresses" ]
+[ ! -e "$updater" ]
+[ "$(systemctl show -p LoadState --value firecrab-address-updater)" = not-found ]
+echo 'PASS helper removed the retired fixed-address updater and its tokens'

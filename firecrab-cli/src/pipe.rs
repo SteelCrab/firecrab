@@ -5,8 +5,6 @@ mod cloudflare;
 mod config;
 #[cfg(any(target_os = "linux", test))]
 mod engines;
-#[cfg(target_os = "linux")]
-mod firecrab;
 mod guest;
 #[cfg(target_os = "linux")]
 pub(crate) mod host;
@@ -33,23 +31,10 @@ pub enum Command {
         #[command(subcommand)]
         command: crate::pipe_storage::Command,
     },
-    /// Connect or remove a stable *.firecrab.dev address.
-    Address {
-        #[command(subcommand)]
-        command: AddressCommand,
-    },
-    /// Manage a stable Firecrab address from a JSON intent on stdin.
-    #[cfg(target_os = "linux")]
-    #[command(hide = true)]
-    FirecrabManage,
     /// Apply one MicroService domain intent from the privileged helper.
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
     ServiceRoute,
-    /// Refresh stable address targets independently of the API.
-    #[cfg(target_os = "linux")]
-    #[command(hide = true)]
-    FirecrabSync,
     /// Check Nginx and install the verified cloudflared connector on the host or guest.
     Install,
     /// Validate a pipe manifest and print its native Nginx configuration.
@@ -91,10 +76,6 @@ pub enum Command {
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
     QuickManage,
-    /// Read one fixed connector unit from a bounded JSON UUID on stdin.
-    #[cfg(target_os = "linux")]
-    #[command(hide = true)]
-    QuickInspect,
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
     ApplyManaged,
@@ -108,92 +89,11 @@ pub enum Command {
     },
 }
 
-#[derive(Subcommand)]
-pub enum AddressCommand {
-    /// Connect VM app addresses or all saved paths of an Nginx hostname.
-    Connect {
-        #[arg(required_unless_present = "token_file", conflicts_with = "token_file")]
-        subdomain: Option<String>,
-        /// Read a dashboard token from a private file instead of process arguments.
-        #[arg(long, value_name = "FILE")]
-        token_file: Option<PathBuf>,
-        /// VM app IP:port; repeat to distribute requests across apps.
-        #[arg(
-            long,
-            value_name = "IP:PORT",
-            conflicts_with = "nginx",
-            required_unless_present = "nginx"
-        )]
-        app: Vec<std::net::SocketAddr>,
-        #[arg(long, conflicts_with = "app", required_unless_present = "app")]
-        nginx: Option<String>,
-    },
-    /// Remove the owned public address and its exclusively managed connector.
-    Delete { subdomain: String },
-}
-
 pub fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
     match command {
         Command::Storage { .. } => Err("Storage commands must use the selected API host".into()),
-        Command::Address { command } => {
-            use firecrab_helper_protocol::firecrab_tunnel::{Request, Target};
-            let request = match command {
-                AddressCommand::Connect {
-                    subdomain,
-                    token_file,
-                    app,
-                    nginx,
-                } => {
-                    let target = match (app.is_empty(), nginx) {
-                        (false, None) => Target::Apps { upstreams: app },
-                        (true, Some(host)) => Target::Nginx { host },
-                        _ => return Err("Select either --app or --nginx".into()),
-                    };
-                    match (token_file, subdomain) {
-                        (Some(path), None) => {
-                            use std::io::Read;
-                            let mut token = String::new();
-                            std::fs::File::open(path)?
-                                .take(4097)
-                                .read_to_string(&mut token)?;
-                            Request::Connect {
-                                token: firecrab_helper_protocol::firecrab_tunnel::ConnectionToken(
-                                    token.trim().to_owned(),
-                                ),
-                                target,
-                            }
-                        }
-                        (None, Some(subdomain)) => Request::Save { subdomain, target },
-                        _ => {
-                            return Err(
-                                "Provide --token-file to connect, or a saved address to edit"
-                                    .into(),
-                            );
-                        }
-                    }
-                }
-                AddressCommand::Delete { subdomain } => Request::Delete { subdomain },
-            };
-            request.validate()?;
-            #[cfg(target_os = "linux")]
-            {
-                firecrab::manage_request(request)
-            }
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            {
-                use std::io::{Seek, Write};
-                let mut input = tempfile::tempfile()?;
-                input.write_all(&serde_json::to_vec(&request)?)?;
-                input.rewind()?;
-                guest::run(vec!["firecrab-manage".into()], Some(input))
-            }
-        }
-        #[cfg(target_os = "linux")]
-        Command::FirecrabManage => firecrab::manage(),
         #[cfg(target_os = "linux")]
         Command::ServiceRoute => service_routes::manage(),
-        #[cfg(target_os = "linux")]
-        Command::FirecrabSync => firecrab::sync(),
         #[cfg(target_os = "linux")]
         Command::CloudflareConnect => cloudflare::connect(),
         #[cfg(target_os = "linux")]
@@ -202,8 +102,6 @@ pub fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
         Command::QuickConnect => quick::connect(),
         #[cfg(target_os = "linux")]
         Command::QuickManage => quick::manage(),
-        #[cfg(target_os = "linux")]
-        Command::QuickInspect => host::inspect_quick(),
         #[cfg(target_os = "linux")]
         Command::Inspect => host::inspect(),
         #[cfg(target_os = "linux")]

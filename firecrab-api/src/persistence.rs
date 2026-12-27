@@ -38,7 +38,6 @@ mod pipe_databases;
 mod pipe_storage;
 mod registries;
 mod sandbox_environments;
-mod sandbox_tunnels;
 mod schedules;
 mod security_groups;
 pub(crate) mod service_logs;
@@ -808,7 +807,6 @@ impl Store {
         conn.execute(pipe_ai::SETTINGS_SQL, [])?;
         conn.execute(pipe_ai::REGISTRATIONS_SQL, [])?;
         conn.execute_batch(ai_sandbox::SCHEMA)?;
-        conn.execute_batch(sandbox_tunnels::SCHEMA)?;
         conn.execute_batch(sandbox_environments::SCHEMA)?;
         conn.execute_batch(workspace_setups::SCHEMA)?;
         conn.execute(pipe_storage::CREATE_TABLE_SQL, [])?;

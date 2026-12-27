@@ -185,7 +185,6 @@ export const PIPE_CARDS = [
   "route",
   "registry",
   "database",
-  "firecrab-tunnel",
   "quick-tunnel",
   "named-tunnel",
 ] as const;

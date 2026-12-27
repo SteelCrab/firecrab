@@ -153,7 +153,6 @@ pub(in crate::service_runtime) async fn helper(
                 cloudflared_available: false,
                 quick_tunnel: None,
                 quick_tunnels: vec![],
-                firecrab_tunnels: vec![],
             };
             // Drain timeouts can close the client before its reply; keep serving retries.
             let _ = write_frame(

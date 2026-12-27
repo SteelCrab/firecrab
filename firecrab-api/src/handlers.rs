@@ -49,4 +49,3 @@ pub mod pipe_storage;
 mod sandbox_control_tests;
 pub mod sandbox_environments;
 pub mod sandbox_guest;
-pub mod sandbox_tunnels;

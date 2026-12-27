@@ -100,6 +100,7 @@ export default function CloudflareConnect({
   }
 
   function edit(tunnel: QuickTunnelSnapshot) {
+    if (tunnel.target.type === "service") return;
     setError(null);
     setEditor({
       id: tunnel.id,
@@ -341,6 +342,18 @@ export default function CloudflareConnect({
             </thead>
             <tbody>
               {tunnels.map((tunnel) => {
+                const retired = tunnel.target.type === "service";
+                const deleteAction = {
+                  label: t("Delete", "삭제"),
+                  danger: true,
+                  onSelect: () =>
+                    void mutate(
+                      () => deleteQuickTunnel(tunnel.id),
+                      () => {
+                        if (editor?.id === tunnel.id) setEditor(null);
+                      },
+                    ),
+                };
                 const state = tunnel.unit.activeState;
                 const url = state === "active" ? tunnel.publicUrl : null;
                 const changing =
@@ -353,7 +366,9 @@ export default function CloudflareConnect({
                   <tr key={tunnel.id}>
                     <td>{tunnel.name}</td>
                     <td>
-                      {tunnel.target.type === "routes" ? (
+                      {tunnel.target.type === "service" ? (
+                        t("Retired service", "지원이 종료된 서비스")
+                      ) : tunnel.target.type === "routes" ? (
                         <>
                           <div>{t("Nginx routes", "Nginx 라우트")}</div>
                           <div className="quick-tunnel-target">
@@ -427,54 +442,48 @@ export default function CloudflareConnect({
                           tunnel.name + " 작업",
                         )}
                         disabled={busy || changing}
-                        items={[
-                          {
-                            label: t("Edit", "수정"),
-                            disabled: !!editor,
-                            onSelect: () => edit(tunnel),
-                          },
-                          {
-                            label: t("Start", "시작"),
-                            disabled: !available || state === "active",
-                            onSelect: () =>
-                              void mutate(() =>
-                                controlQuickTunnel(tunnel.id, "start"),
-                              ),
-                          },
-                          {
-                            label: t("Stop", "중지"),
-                            disabled:
-                              tunnel.unit.loadState !== "loaded" ||
-                              !(
-                                ["active", "failed"].includes(state) ||
-                                tunnel.unit.subState === "auto-restart"
-                              ),
-                            danger: true,
-                            onSelect: () =>
-                              void mutate(() =>
-                                controlQuickTunnel(tunnel.id, "stop"),
-                              ),
-                          },
-                          {
-                            label: t("Restart", "재시작"),
-                            disabled: !available,
-                            onSelect: () =>
-                              void mutate(() =>
-                                controlQuickTunnel(tunnel.id, "restart"),
-                              ),
-                          },
-                          {
-                            label: t("Delete", "삭제"),
-                            danger: true,
-                            onSelect: () =>
-                              void mutate(
-                                () => deleteQuickTunnel(tunnel.id),
-                                () => {
-                                  if (editor?.id === tunnel.id) setEditor(null);
+                        items={
+                          retired
+                            ? [deleteAction]
+                            : [
+                                {
+                                  label: t("Edit", "수정"),
+                                  disabled: !!editor,
+                                  onSelect: () => edit(tunnel),
                                 },
-                              ),
-                          },
-                        ]}
+                                {
+                                  label: t("Start", "시작"),
+                                  disabled: !available || state === "active",
+                                  onSelect: () =>
+                                    void mutate(() =>
+                                      controlQuickTunnel(tunnel.id, "start"),
+                                    ),
+                                },
+                                {
+                                  label: t("Stop", "중지"),
+                                  disabled:
+                                    tunnel.unit.loadState !== "loaded" ||
+                                    !(
+                                      ["active", "failed"].includes(state) ||
+                                      tunnel.unit.subState === "auto-restart"
+                                    ),
+                                  danger: true,
+                                  onSelect: () =>
+                                    void mutate(() =>
+                                      controlQuickTunnel(tunnel.id, "stop"),
+                                    ),
+                                },
+                                {
+                                  label: t("Restart", "재시작"),
+                                  disabled: !available,
+                                  onSelect: () =>
+                                    void mutate(() =>
+                                      controlQuickTunnel(tunnel.id, "restart"),
+                                    ),
+                                },
+                                deleteAction,
+                              ]
+                        }
                       />
                     </td>
                   </tr>

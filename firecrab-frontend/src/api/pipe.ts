@@ -30,7 +30,6 @@ export const EMPTY_PIPE: PipeConfig = {
   tunnel: null,
 };
 export interface PipeSnapshot {
-  firecrabTunnels?: FirecrabAddress[];
   config: PipeConfig | null;
   units: {
     unit: string;
@@ -45,36 +44,6 @@ export interface PipeSnapshot {
   quickTunnels?: QuickTunnelSnapshot[];
 }
 
-export type FirecrabTarget =
-  | { type: "preview"; vm_id: string; url: string }
-  | { type: "apps"; upstreams: string[] }
-  | { type: "nginx"; host: string };
-export interface FirecrabAddress {
-  subdomain: string;
-  publicUrl: string;
-  target: FirecrabTarget | { type: "quick_tunnel"; id: string };
-  connectorId: string;
-  connected: boolean;
-  error: string | null;
-}
-export function saveFirecrabAddress(
-  ownership: { token: string } | { subdomain: string },
-  target: FirecrabTarget,
-): Promise<PipeSnapshot> {
-  return fetchJson("/api/pipe/firecrab-tunnels", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...ownership, target }),
-  });
-}
-export function deleteFirecrabAddress(
-  subdomain: string,
-): Promise<PipeSnapshot> {
-  return fetchJson(
-    "/api/pipe/firecrab-tunnels/" + encodeURIComponent(subdomain),
-    { method: "DELETE" },
-  );
-}
 export function getPipe(signal?: AbortSignal): Promise<PipeSnapshot> {
   return fetchJson("/api/pipe", { signal });
 }
@@ -119,7 +88,7 @@ export type QuickTunnelTarget =
 export interface QuickTunnelEntry {
   id: string;
   name: string;
-  target: QuickTunnelTarget;
+  target: QuickTunnelTarget | { type: "service"; service_id: string };
 }
 export interface QuickTunnelSnapshot extends QuickTunnelEntry {
   unit: PipeSnapshot["units"][number];
