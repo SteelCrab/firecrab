@@ -115,12 +115,12 @@ impl Page {
 
     fn begin(&self, line: &str, headers: &str, body: &str) -> TcpStream {
         let mut stream = self.socket();
-        write!(
-            stream,
+        // In one write: a body that comes after a refusal resets the connection.
+        let request = format!(
             "{line} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}",
             body.len()
-        )
-        .unwrap();
+        );
+        stream.write_all(request.as_bytes()).unwrap();
         stream
     }
 
@@ -1072,6 +1072,8 @@ mod screen;
 mod inside;
 #[path = "web/sidebar.rs"]
 mod sidebar;
+// Its programs run in the shell of this computer.
+#[cfg(unix)]
 #[path = "web/terminal.rs"]
 mod terminal;
 

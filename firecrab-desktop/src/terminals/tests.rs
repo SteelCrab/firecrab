@@ -156,6 +156,15 @@ fn until(what: impl Fn() -> bool) {
     }
 }
 
+/// A container whose first process collects no children keeps a line of each ended one.
+fn alive(pid: i32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    if stat.rsplit(") ").next().is_some_and(|s| s.starts_with('Z')) {
+        return false;
+    }
+    rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok()
+}
+
 #[test]
 fn code_zero_closes_a_code_keeps_the_picture_and_255_is_a_lost_connection() {
     let sandbox = Sandbox::new(
@@ -382,9 +391,6 @@ fn closing_the_remote_terminal_hangs_up_the_shell_and_its_jobs() {
         .collect();
     child.kill().unwrap();
     child.wait().unwrap();
-    let alive = |pid: i32| {
-        rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok()
-    };
     until(|| !pids.iter().any(|&pid| alive(pid)));
     drop(input);
 }
@@ -446,9 +452,6 @@ fn closing_leaves_no_process_behind() {
         .collect();
     assert_eq!(pids.len(), 2);
     list.close(key);
-    let alive = |pid: i32| {
-        rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok()
-    };
     until(|| !pids.iter().any(|&pid| alive(pid)));
     assert!(list.rows("vm-1").is_empty());
 }

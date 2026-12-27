@@ -81,6 +81,7 @@ mod tests {
         assert_eq!(replies.try_iter().count(), 2);
     }
 
+    #[cfg(unix)]
     #[test]
     fn quitting_the_window_ends_the_terminals_the_browser_shows_too() {
         use crate::guest::shell::Place;

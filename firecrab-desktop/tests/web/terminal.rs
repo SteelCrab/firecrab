@@ -121,10 +121,11 @@ fn two_pages_show_one_terminal_and_a_page_gets_only_the_rows_that_changed() {
     first.until("hello there");
     second.until("hello there");
     assert!(first.frames.last().unwrap().1 <= 2, "{:?}", first.frames);
-    let rows = &page.ready()["state"]["vms"][0]["terminals"]["rows"];
+    // The list follows the terminals a few times a second.
+    let state = page.wait(|s| s["vms"][0]["terminals"]["rows"][0]["state"] == "running");
+    let rows = &state["state"]["vms"][0]["terminals"]["rows"];
     assert_eq!(rows.as_array().unwrap().len(), 1);
     assert_eq!(rows[0]["id"], id);
-    assert_eq!(rows[0]["state"], "running");
 }
 
 #[test]
