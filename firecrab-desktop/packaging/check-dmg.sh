@@ -24,7 +24,7 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$conte
 [ ! -e "$contents/MacOS/firecrab" ]
 for name in firecrab-desktop firecrab-ui; do
     exe="$contents/MacOS/$name"
-    lipo -verify_arch arm64 "$exe"
+    lipo "$exe" -verify_arch arm64
     codesign -dv --verbose=4 "$exe" 2>&1 | grep -Eq 'flags=.*[(,]runtime[,)]'
     [ "$("$exe" --mock --version)" = "$name $version" ]
 done
