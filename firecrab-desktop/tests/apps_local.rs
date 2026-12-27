@@ -507,7 +507,7 @@ fn only_marked_programs_get_signals_and_a_native_close_is_tried_first() {
 
 #[test]
 fn a_native_close_is_sent_by_the_account_that_made_the_bus_link() {
-    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::fs::{MetadataExt, lchown, symlink};
     let vm = Sandbox::apt();
     vm.program("timeout", r#"shift; exec "$@""#);
     vm.program(
@@ -526,6 +526,10 @@ fn a_native_close_is_sent_by_the_account_that_made_the_bus_link() {
     let one = apps_dir.join("fcone");
     fs::write(one.join("id"), "draw\n").unwrap();
     symlink(vm.dir.path().join("bus"), one.join("bus")).unwrap();
+    // Root, as in a container, gives the link to another account. Its own needs no change.
+    if fs::symlink_metadata(one.join("bus")).unwrap().uid() == 0 {
+        lchown(one.join("bus"), Some(1234), Some(5678)).unwrap();
+    }
     // A link in place of the id file is not read.
     let two = apps_dir.join("fctwo");
     symlink(one.join("id"), two.join("id")).unwrap();
