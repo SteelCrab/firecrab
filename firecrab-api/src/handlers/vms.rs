@@ -1243,6 +1243,15 @@ async fn claim_start(
         .get(&id)
         .cloned()
         .ok_or_else(|| AppError::not_found(request_id.0))?;
+    // An unknown root resolves to the default folder, where a start would
+    // make a new empty disk instead of using the VM's own.
+    if !state.storage_root_known(&vm.storage_root) {
+        return Err(AppError::conflict(
+            "storage_missing",
+            "the storage root of this VM is not in the service settings; add it to FIRECRAB_STORAGE_ROOTS and restart the service",
+            request_id.0,
+        ));
+    }
     if !state
         .store
         .vm_block_storages(id)
@@ -5182,6 +5191,40 @@ while True:
 
         assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
         assert_eq!(memory_state(&state, vm.id), Some(VmState::Running));
+    }
+
+    #[tokio::test]
+    async fn start_refuses_a_vm_whose_storage_root_is_gone() {
+        let directory = tempdir().unwrap();
+        let state = test_state(directory.path()).await;
+        let mut vm = record("moved", Uuid::new_v4());
+        vm.state = VmState::Stopped;
+        vm.storage_root = "fast".to_owned();
+        seed_vm(&state, &vm);
+
+        let response = start_vm(
+            State(state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            axum::extract::Path(vm.id.to_string()),
+        )
+        .await
+        .unwrap_err()
+        .into_response();
+
+        // A start would make a new empty disk on the default root.
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("storage_missing"), "{body}");
+        assert_eq!(memory_state(&state, vm.id), Some(VmState::Stopped));
+        assert!(
+            !state
+                .vms_dir_for("default")
+                .join(vm.id.simple().to_string())
+                .exists()
+        );
     }
 
     #[tokio::test]
