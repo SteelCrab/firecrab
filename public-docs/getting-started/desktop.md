@@ -84,9 +84,11 @@ Select **Linux apps** in a running sandbox. Choose an installed app to open
 its window. To add an app, open **Linux apps** under **Manage**, choose one
 and review the download and changes. Programs that need X11 cannot open yet.
 
-Some apps, such as Files, do not run as the root user. Firecrab then opens
-the app as the account that `firecrab shell` uses, and creates that account
-in the sandbox if it is missing.
+Apps open as the account that `firecrab shell` uses. Firecrab creates that
+account in the sandbox if it is missing. An app that needs the root user
+opens as root. On a Linux where Firecrab cannot create the account, every app
+does. Files and settings that apps saved as root in an earlier version stay
+in `/root`.
 
 ## Containers
 

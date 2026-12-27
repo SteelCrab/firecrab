@@ -234,39 +234,35 @@ impl Apps<'_> {
         })
     }
 
-    /// Opens as root, or as the account of `firecrab shell` once the app refuses root.
-    /// The app is remembered, so its next launch goes straight to the account.
+    /// Opens as the account of `firecrab shell`, or as root where the sandbox cannot have
+    /// one. An app that says it needs root opens once more as root and is remembered: the
+    /// account has sudo without a password, so root gives it nothing new.
     fn as_account<W>(
         &self,
         id: &str,
         mut open: impl FnMut(Option<&str>) -> Result<W, Problem>,
     ) -> Result<W, Problem> {
-        let known = self
-            .refuse_root
+        if self
+            .needs_root
             .lock()
             .map_err(|_| Problem::Busy)?
-            .contains(id);
-        let user = if known {
-            Some(
-                account(self.shell, &self.vm, &mut || {})
-                    .ok()
-                    .flatten()
-                    .ok_or(Problem::Root(vec![]))?,
-            )
-        } else {
-            None
+            .contains(id)
+        {
+            return open(None);
+        }
+        let Some(user) = account(self.shell, &self.vm, &mut || {})? else {
+            return match open(None) {
+                Err(Problem::Ended(lines)) if refuses_root(&lines) => Err(Problem::Root(lines)),
+                result => result,
+            };
         };
-        match open(user.as_deref()) {
-            Err(Problem::Ended(lines)) if user.is_none() && refuses_root(&lines) => {
-                let user = account(self.shell, &self.vm, &mut || {})
-                    .ok()
-                    .flatten()
-                    .ok_or(Problem::Root(lines))?;
-                self.refuse_root
+        match open(Some(&user)) {
+            Err(Problem::Ended(lines)) if needs_root(&lines) => {
+                self.needs_root
                     .lock()
                     .map_err(|_| Problem::Busy)?
                     .insert(id.into());
-                open(Some(&user))
+                open(None)
             }
             result => result,
         }
@@ -373,6 +369,31 @@ fn refuses_root(lines: &[String]) -> bool {
             ]
             .iter()
             .any(|s| line.contains(s))
+    })
+}
+
+/// Words that apps such as GParted and Synaptic print when they need root, often through
+/// `pkexec`. Chromium's "chrome-sandbox is owned by root" is about a file, not the account.
+fn needs_root(lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        let line = line.to_ascii_lowercase();
+        [
+            "authentication agent",
+            "error getting authority",
+            "run as root",
+            "run it as root",
+            "be root",
+            "requires root",
+            "require root",
+            "needs root",
+            "root privileges",
+            "root access",
+            "superuser",
+            "super user",
+            "pkexec",
+        ]
+        .iter()
+        .any(|s| line.contains(s))
     })
 }
 
@@ -664,7 +685,7 @@ mod tests {
 
     /// Answers the account script with `answers`, and the family check with apt.
     struct Guest {
-        answers: Mutex<Vec<(&'static str, i32)>>,
+        answers: Mutex<Vec<Result<(&'static str, i32), Lack>>>,
         asked: Mutex<Vec<(String, Duration)>>,
     }
 
@@ -682,7 +703,7 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push((args.join(" "), limit.time));
-                let (out, code) = self.answers.lock().unwrap().remove(0);
+                let (out, code) = self.answers.lock().unwrap().remove(0)?;
                 return Ok(Output {
                     code,
                     out: out.into(),
@@ -705,7 +726,7 @@ mod tests {
 
     fn guest(answers: &[(&'static str, i32)]) -> Guest {
         Guest {
-            answers: Mutex::new(answers.to_vec()),
+            answers: Mutex::new(answers.iter().copied().map(Ok).collect()),
             asked: Mutex::default(),
         }
     }
@@ -729,8 +750,22 @@ mod tests {
     }
 
     #[test]
-    fn every_refusal_of_root_leads_to_the_account_once_and_never_loops() {
-        for sentence in [
+    fn an_app_opens_as_the_account_from_its_first_launch() {
+        let shell = guest(&[("ready pista\n", 0)]);
+        let apps = apps(&shell);
+        let mut runs = vec![];
+        let result = apps.as_account("org.gnome.Nautilus", |user| {
+            runs.push(user.map(str::to_owned));
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(runs, [Some("pista".into())]);
+        assert_eq!(shell.asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn without_an_account_the_app_opens_once_as_root_and_a_refusal_says_root() {
+        let refusals = [
             "Running as root without --no-sandbox is not supported. See https://crbug.com/638180.",
             "VLC is not supposed to be run as root. Sorry.",
             "You are trying to start Visual Studio Code as a super user which isn't recommended.",
@@ -740,34 +775,13 @@ mod tests {
             "Nautilus: ROOT is not allowed",
             "Error: running as user (root) is not allowed",
             "/usr/bin/files: --no-sandbox is required",
-        ] {
-            let shell = guest(&[("ready pista\n", 0)]);
-            let apps = apps(&shell);
-            let (result, runs) = open(&apps, &[sentence]);
-            assert_eq!(runs, [None, Some("pista".into())], "{sentence}");
-            assert_eq!(result, Err(Problem::Ended(vec![sentence.into()])));
-            assert_eq!(shell.asked.lock().unwrap().len(), 1);
-            // Remembered: the next launch goes straight to the account.
-            shell.answers.lock().unwrap().push(("ready pista\n", 0));
-            let (_, runs) = open(&apps, &[sentence]);
-            assert_eq!(runs, [Some("pista".into())]);
-        }
-        for other in [
+        ];
+        let others = [
             "chroot failed",
             "rootless mode",
             "/rootfs missing",
             "broken",
-        ] {
-            let shell = guest(&[]);
-            let (result, runs) = open(&apps(&shell), &[other]);
-            assert_eq!(runs, [None], "{other}");
-            assert_eq!(result, Err(Problem::Ended(vec![other.into()])));
-        }
-    }
-
-    #[test]
-    fn a_refusal_without_an_account_says_root_and_opens_only_once() {
-        let sentence = "Running as root is not supported";
+        ];
         for answers in [
             &[("unsupported\n", 0)][..],
             &[("outdated\n", 0)],
@@ -777,18 +791,82 @@ mod tests {
             &[("ready pista\n", 1)],
             &[("missing\n", 0), ("no-packages\n", 0)],
         ] {
-            let shell = guest(answers);
+            for sentence in refusals.iter().chain(&others) {
+                let shell = guest(answers);
+                let (result, runs) = open(&apps(&shell), &[sentence]);
+                assert_eq!(runs, [None], "{answers:?} {sentence}");
+                let lines = vec![sentence.to_string()];
+                if refusals.contains(sentence) {
+                    assert_eq!(result, Err(Problem::Root(lines)));
+                } else {
+                    assert_eq!(result, Err(Problem::Ended(lines)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_app_that_needs_root_opens_once_more_as_root_and_then_always_does() {
+        for sentence in [
+            "Error executing command as another user: No authentication agent found.",
+            // GParted in a sandbox: pkexec finds no system bus.
+            "Error getting authority: Error initializing authority: Could not connect: No such file or directory",
+            "gparted: must be run as root",
+            "Synaptic needs root privileges to run.",
+            "You must run it as root.",
+            "This tool requires root access",
+            "Superuser rights are needed",
+            "pkexec: not authorized",
+        ] {
+            let shell = guest(&[("ready pista\n", 0)]);
+            let apps = apps(&shell);
+            let (result, runs) = open(&apps, &[sentence]);
+            assert_eq!(runs, [Some("pista".into()), None], "{sentence}");
+            assert_eq!(result, Err(Problem::Ended(vec![sentence.into()])));
+            // Remembered: the next launch goes straight to root without asking for the account.
+            let (result, runs) = open(&apps, &[sentence]);
+            assert_eq!(runs, [None], "{sentence}");
+            assert_eq!(result, Err(Problem::Ended(vec![sentence.into()])));
+            assert_eq!(shell.asked.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn other_failures_of_the_account_open_only_once() {
+        for sentence in [
+            "broken",
+            "cannot load /root/.cache/app",
+            "[1:FATAL:setuid_sandbox_host.cc(163)] The SUID sandbox helper binary was found, but \
+             is not configured correctly. Rather than run without sandboxing I'm aborting now. \
+             You need to make sure that /opt/app/chrome-sandbox is owned by root and has mode 4755.",
+        ] {
+            let shell = guest(&[("ready pista\n", 0)]);
             let (result, runs) = open(&apps(&shell), &[sentence]);
-            assert_eq!(runs, [None], "{answers:?}");
-            assert_eq!(result, Err(Problem::Root(vec![sentence.into()])));
+            assert_eq!(runs, [Some("pista".into())], "{sentence}");
+            assert_eq!(result, Err(Problem::Ended(vec![sentence.into()])));
+        }
+    }
+
+    #[test]
+    fn a_sandbox_that_does_not_answer_opens_nothing() {
+        for (lack, problem) in [
+            (Lack::Timeout, Problem::NoAnswer),
+            (Lack::Off, Problem::Off),
+            (Lack::Asleep, Problem::Access(Lack::Asleep)),
+        ] {
+            let shell = guest(&[]);
+            shell.answers.lock().unwrap().push(Err(lack));
+            let (result, runs) = open(&apps(&shell), &["broken"]);
+            assert_eq!(runs, []);
+            assert_eq!(result, Err(problem));
         }
     }
 
     #[test]
     fn a_missing_account_is_made_with_its_own_longer_limit() {
         let shell = guest(&[("missing\n", 0), ("ready dev\n", 0)]);
-        let (_, runs) = open(&apps(&shell), &["must not run as root"]);
-        assert_eq!(runs, [None, Some("dev".into())]);
+        let (_, runs) = open(&apps(&shell), &["broken"]);
+        assert_eq!(runs, [Some("dev".into())]);
         let asked = shell.asked.lock().unwrap();
         assert!(asked[0].0.starts_with("check ") && asked[0].1 == Limit::READ.time);
         assert!(asked[1].0.starts_with("create ") && asked[1].1 == CREATE_ACCOUNT);

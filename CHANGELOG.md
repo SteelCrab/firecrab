@@ -49,6 +49,10 @@ Entries land here as work merges, and move under the next version heading when t
   A sandbox that is off turns on first, and the terminal waits for it, up to
   five minutes on its first start. The question before quitting counts the
   open terminals, and quitting ends all of them.
+- Linux apps in Firecrab Desktop open as the account that `firecrab shell`
+  uses, not as root. Apps that need root still open as root, and so do all
+  apps in a sandbox that cannot have the account. Files and settings that
+  apps saved as root before stay in `/root`.
 
 ### Deprecated
 

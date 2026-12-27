@@ -121,8 +121,9 @@ pub struct Apps<'s> {
     updating: Mutex<Option<super::Job>>,
     updates: Mutex<Updates>,
     icons: Mutex<BTreeMap<String, Arc<Icon>>>,
-    /// Apps that refused root and open as the account of `firecrab shell`.
-    pub(super) refuse_root: Mutex<BTreeSet<String>>,
+    /// Apps that said they need root, so they no longer open as the account of
+    /// `firecrab shell`.
+    pub(super) needs_root: Mutex<BTreeSet<String>>,
     pub(super) launchers: Option<super::launchers::Launchers>,
 }
 
@@ -149,7 +150,7 @@ impl<'s> Apps<'s> {
             orders: Mutex::default(),
             updates: Mutex::default(),
             icons: Mutex::default(),
-            refuse_root: Mutex::default(),
+            needs_root: Mutex::default(),
             launchers: None,
         })
     }
