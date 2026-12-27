@@ -10,6 +10,8 @@ use firecrab_desktop::words::{Words, label};
 #[cfg(unix)]
 #[path = "commands/process.rs"]
 mod process;
+#[cfg(unix)]
+mod program;
 
 const EN: Words = Words::EN;
 const KO: Words = Words::KO;

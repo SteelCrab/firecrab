@@ -79,7 +79,6 @@ mod fake {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -163,8 +162,7 @@ record()
                 fs::write(source.path().join(file), "fixture\n").unwrap();
             }
             let program = root.path().join("docker");
-            fs::write(&program, PROGRAM).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write_program(&program, PROGRAM);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let api_port = listener.local_addr().unwrap().port();
             listener.set_nonblocking(true).unwrap();

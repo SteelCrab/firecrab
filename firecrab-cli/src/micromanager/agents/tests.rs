@@ -1,12 +1,14 @@
 use super::*;
+use crate::test_program::write_program;
 #[cfg(unix)]
 fn fixture() -> (tempfile::TempDir, Runtime) {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let script = bin.join("herdr");
-    fs::write(&script,r##"#!/usr/bin/env python3
+    write_program(
+        &script,
+        r##"#!/usr/bin/env python3
 import json,sys,pathlib
 p=pathlib.Path(__file__).parent.parent
 args=sys.argv[3:]
@@ -19,8 +21,8 @@ elif args[:2]==['pane','read']:print('retained terminal output',end='');sys.exit
 elif args[:2]==['status','server']:result={'running':True}
 else:result={}
 print(json.dumps({'result':result}))
-"##).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+"##,
+    );
     fs::write(bin.join("codex"), "").unwrap();
     let mut runtime = Runtime::new(root.path());
     runtime.program = Some(script);
@@ -218,7 +220,9 @@ pub(super) fn guest_fixture(authenticated: bool) -> (tempfile::TempDir, Runtime)
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let ssh = root.path().join("ssh");
-    fs::write(&ssh,r##"#!/usr/bin/env python3
+    write_program(
+        &ssh,
+        r##"#!/usr/bin/env python3
 import json,sys,pathlib,shlex
 root=pathlib.Path(__file__).parent
 if '-N' in sys.argv:
@@ -278,8 +282,8 @@ elif args[:2]==['pane','get']:
 elif args[:2]==['pane','read']:print('guest terminal');sys.exit(0)
 else:result={}
 print(json.dumps({'result':result}))
-"##).unwrap();
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+"##,
+    );
     let local = root.path().join("local-herdr");
     fs::write(
         &local,

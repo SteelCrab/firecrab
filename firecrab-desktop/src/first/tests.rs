@@ -75,12 +75,10 @@ fn a_failed_check_offers_only_a_known_terminal_command() {
 
 #[cfg(unix)]
 fn fake(dir: &Path, body: &str) -> Plan {
-    use std::os::unix::fs::PermissionsExt;
     let mut p = Plan::sample();
     p.dir = dir.join("stage");
     p.cli = dir.join("firecrab");
-    fs::write(&p.cli, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&p.cli, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::program::write_program(&p.cli, format!("#!/bin/sh\n{body}\n"));
     p
 }
 

@@ -1,12 +1,13 @@
 //! The local shell runs only the files of this fixture.
 #![cfg(unix)]
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use firecrab_desktop::guest::apps::{Act, Apps, Family, Job, Problem, Status};
 use firecrab_desktop::guest::shell::{End, Lack, Limit, Line, Local, Output, Place, Shell, Stop};
+
+mod program;
 
 struct Sandbox {
     dir: tempfile::TempDir,
@@ -88,15 +89,12 @@ esac"#,
         fs::read_to_string(self.dir.path().join(path)).unwrap()
     }
     fn program(&self, name: &str, body: &str) {
-        self.put(
-            name,
-            &format!("#!/bin/sh\ncd \"$TMPDIR\" || exit 1\nprintf '%s %s\\n' '{name}' \"$*\" >> calls\n{body}\n"),
-        );
-        fs::set_permissions(
+        program::write_program(
             self.dir.path().join(name),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+            format!(
+                "#!/bin/sh\ncd \"$TMPDIR\" || exit 1\nprintf '%s %s\\n' '{name}' \"$*\" >> calls\n{body}\n"
+            ),
+        );
     }
     fn script(&self, s: &str) -> String {
         let path = self.dir.path().to_str().unwrap();

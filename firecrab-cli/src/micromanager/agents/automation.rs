@@ -760,9 +760,7 @@ mod tests {
     }
     #[cfg(unix)]
     fn fake(path: &Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(path, format!("#!/bin/sh\n{body}"));
     }
     #[cfg(unix)]
     fn run_pipeline(test: &str) -> (tempfile::TempDir, std::process::Output, PathBuf) {

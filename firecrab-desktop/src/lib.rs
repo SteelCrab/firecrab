@@ -25,6 +25,9 @@ pub mod lang;
 pub mod mock;
 pub mod nav;
 pub mod plans;
+#[cfg(all(test, unix))]
+#[path = "../tests/program/mod.rs"]
+mod program;
 pub mod scene;
 pub mod session;
 pub mod settings;

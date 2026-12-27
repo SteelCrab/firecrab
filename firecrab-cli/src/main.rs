@@ -33,6 +33,8 @@ mod shell;
 mod stack;
 #[cfg(target_os = "linux")]
 mod status;
+#[cfg(all(test, unix))]
+mod test_program;
 mod tls;
 #[cfg(target_os = "linux")]
 mod update;

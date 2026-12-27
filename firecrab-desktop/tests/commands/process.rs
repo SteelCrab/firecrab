@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,8 +29,7 @@ impl Script {
 
     fn write(&self, body: &str) {
         let file = self.0.join("firecrab");
-        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+        super::program::write_program(&file, format!("#!/bin/sh\n{body}\n"));
     }
 
     fn cli(&self) -> Cli {

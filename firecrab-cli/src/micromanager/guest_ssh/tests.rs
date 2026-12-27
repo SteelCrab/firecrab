@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_program::write_program;
 use std::os::unix::fs::PermissionsExt;
 
 const HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA+fixture/key= comment";
@@ -11,15 +12,13 @@ fn address() -> IpAddr {
 /// A Target whose ssh is a script that saves its arguments, then runs `body`.
 fn fake(root: &Path, body: &str) -> Target {
     let program = root.join("ssh");
-    fs::write(
+    write_program(
         &program,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\n{body}\n",
             quote(&root.join("arguments").to_string_lossy())
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     Target::fixture(root.to_path_buf(), Uuid::new_v4(), address(), program)
 }
 

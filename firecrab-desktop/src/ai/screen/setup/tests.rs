@@ -28,7 +28,7 @@ fn a_tight_sandbox_can_still_set_up_the_screen() {
 #[cfg(unix)]
 mod shell {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, process::Command};
 
     #[test]
     fn the_shared_job_has_a_complete_script_and_a_guard_before_the_first_change() {
@@ -87,8 +87,7 @@ mod shell {
                 "fc-cache",
             ] {
                 let file = root.join(name);
-                fs::write(&file, include_str!("fake.sh")).unwrap();
-                fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+                crate::program::write_program(&file, include_str!("fake.sh"));
             }
             let guard = INIT
                 .replace("/etc/firecrab/busybox", "/bin/sh")

@@ -402,12 +402,12 @@ mod tests {
     use std::cell::RefCell;
     use std::fs::{self, File};
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     use uuid::Uuid;
 
     use super::*;
+    use crate::test_program::write_program;
 
     /// Starts a program the way sshd starts a session: as the leader of a new
     /// one, with default signals.
@@ -440,14 +440,12 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let program = root.path().join("ssh");
             let home = quote(&root.path().to_string_lossy());
-            fs::write(
+            write_program(
                 &program,
                 format!(
                     "#!/bin/sh\nfor last; do :; done\nHOME={home} SHELL=/bin/sh\nexport HOME SHELL\ncd \"$HOME\" || exit 99\n{first}\nexec perl -MPOSIX -e '{AS_SSHD}' sh -c \"$last\"\n"
                 ),
-            )
-            .unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            );
             let address = "192.0.2.10".parse().unwrap();
             let target =
                 Target::fixture(root.path().to_path_buf(), Uuid::new_v4(), address, program);
@@ -603,12 +601,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("bin")).unwrap();
         let mv = home.path().join("bin/mv");
-        fs::write(
+        write_program(
             &mv,
             "#!/bin/sh\n/bin/mv \"$@\" || exit\n[ -n \"$SEND\" ] || exit 0\ntrap '' HUP INT QUIT TERM\n/bin/sh \"$HOME/signal.sh\" test \"$SEND\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&mv, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         fs::write(home.path().join("signal.sh"), SIGNAL).unwrap();
         let path = std::env::var("PATH").unwrap();
         let status = Command::new("perl")

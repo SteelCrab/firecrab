@@ -284,7 +284,6 @@ mod tests {
     /// account with `total` repositories whose page `fail` (if not 0) errors.
     #[cfg(unix)]
     fn list_repositories(total: usize, fail: usize) -> (std::process::Output, Vec<usize>) {
-        use std::os::unix::fs::PermissionsExt;
         let bin = tempfile::tempdir().unwrap();
         for (name, body) in [
             ("timeout", "#!/bin/sh\nshift\nexec \"$@\"\n"),
@@ -303,8 +302,7 @@ done
 "#,
             ),
         ] {
-            fs::write(bin.path().join(name), body).unwrap();
-            fs::set_permissions(bin.path().join(name), fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_program::write_program(bin.path().join(name), body);
         }
         let calls = bin.path().join("calls");
         let output = Command::new("sh")

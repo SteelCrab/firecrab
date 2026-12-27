@@ -166,7 +166,6 @@ pub(super) fn error_lines(stderr: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -174,6 +173,7 @@ mod tests {
 
     use super::*;
     use crate::micromanager::guest_ssh::quote;
+    use crate::test_program::write_program;
 
     /// A sandbox whose ssh saves its arguments and stdin, then does `body` in
     /// the folder of the fake.
@@ -181,14 +181,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let program = root.path().join("ssh");
         let folder = quote(&root.path().to_string_lossy());
-        fs::write(
+        write_program(
             &program,
             format!(
                 "#!/bin/sh\ncd {folder} || exit 99\nprintf '%s\\n' \"$@\" > arguments\ncat > stdin\n{body}\n"
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let address = "192.0.2.10".parse().unwrap();
         let target = Target::fixture(root.path().to_path_buf(), Uuid::new_v4(), address, program);
         (root, target)

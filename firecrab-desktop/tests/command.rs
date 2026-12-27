@@ -2,13 +2,14 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use firecrab_desktop::cli::Cli;
 use firecrab_desktop::host::{Action, Host, Keep, NewSandbox, SandboxImage, Trouble, VmState};
 use firecrab_desktop::words::Words;
+
+mod program;
 
 struct Fake {
     folder: PathBuf,
@@ -30,8 +31,7 @@ impl Fake {
             "#!/bin/sh\nlog='{}'\n{{ printf '%s\\n' \"$@\"; echo ==; }} >> \"$log\"\n{body}\n",
             folder.join("log").display()
         );
-        fs::write(&file, text).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        program::write_program(&file, text);
         Self { folder }
     }
 

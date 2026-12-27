@@ -6,6 +6,9 @@ use firecrab_desktop::guest::podbag::*;
 use firecrab_desktop::guest::shell::*;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+mod program;
+
 struct StandIn(Local);
 
 impl Shell for StandIn {
@@ -52,12 +55,10 @@ impl Shell for StandIn {
 
 fn executable(dir: &Path, file: &str, script: &str) {
     let path = dir.join(file);
-    fs::write(&path, script).unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    program::write_program(path, script);
+    #[cfg(not(unix))]
+    fs::write(path, script).unwrap();
 }
 
 struct Test {
