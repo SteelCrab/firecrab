@@ -8,6 +8,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 | Version | Date | Work |
 | --- | --- | --- |
 | [Unreleased](#unreleased) | — | — |
+| [0.5.3](#053---2026-12-28) | 2026-12-28 | AI chat and Work, sandbox editing, multiple networks, SSH keys and updates |
 | [0.5.2](#052---2026-12-28) | 2026-12-28 | Terminals inside the window and the browser page of Firecrab Desktop |
 | [0.5.1](#051---2026-12-27) | 2026-12-27 | Linux apps open and stay visible, shorter error messages |
 | [0.5.0](#050---2026-12-27) | 2026-12-27 | Firecrab Desktop, Linux shell on macOS, orderly stop and disk repairs |
@@ -26,6 +27,10 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 | [0.1.0](#010---2026-08-16) | 2026-08-16 | First public release |
 
 ## [Unreleased]
+
+Entries land here as work merges, and move under the next version heading when that release is cut.
+
+## [0.5.3] - 2026-12-28
 
 ### Added
 
@@ -63,6 +68,19 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
   **Open in a Linux window** from the app’s menu to run the Linux app itself.
 - If the terminal is unavailable, the tab explains why and offers
   **Open in this computer’s terminal app**.
+
+### Deprecated
+
+- None.
+
+### Fixed
+
+- If an account check fails, Firecrab keeps a working Codex sign-in.
+- Adding and updating Linux apps works on Alpine. Slow package checks get more
+  time and can be cancelled.
+
+### Improved
+
 - The Containers page separates the Podbag engine from the container list.
   Rows show the service logo, port and action in aligned columns.
 

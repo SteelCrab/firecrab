@@ -6,7 +6,7 @@ exclude = ["fc-wire"]
 
 [package]
 name = "firecrab-desktop"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 rust-version = "1.97.1"
 license = "Apache-2.0"
