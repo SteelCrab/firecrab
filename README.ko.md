@@ -20,8 +20,21 @@
   <a href="README.md">English</a> ·
   <a href="README.ko.md">한국어</a> ·
   <a href="README.ja.md">日本語</a> ·
-  <a href="README.zh.md">中文</a> ·
-  <a href="README.id.md">Bahasa Indonesia</a>
+  <a href="README.zh.md">简体中文</a> ·
+  <a href="README.zh-Hant.md">繁體中文</a> ·
+  <a href="README.es.md">Español</a> ·
+  <a href="README.fr.md">Français</a> ·
+  <a href="README.de.md">Deutsch</a> ·
+  <a href="README.it.md">Italiano</a><br>
+  <a href="README.pt-BR.md">Português</a> ·
+  <a href="README.ru.md">Русский</a> ·
+  <a href="README.pl.md">Polski</a> ·
+  <a href="README.tr.md">Türkçe</a> ·
+  <a href="README.ar.md">العربية</a> ·
+  <a href="README.hi.md">हिन्दी</a> ·
+  <a href="README.id.md">Bahasa Indonesia</a> ·
+  <a href="README.vi.md">Tiếng Việt</a> ·
+  <a href="README.th.md">ไทย</a>
 </p>
 
 <p align="center">
@@ -42,12 +55,12 @@
 - **Mac, Windows, Linux에서 똑같이.** 같은 앱, 같은 명령, 같은 리눅스입니다. Windows와 Linux용 앱은 아직 미리 보기입니다.
 - **리눅스 앱도 보통 창처럼.** 샌드박스 안의 앱을 누르면 내 화면에 창으로 열립니다.
 - **컨테이너도 누르면 켜집니다.** Docker Hub의 이미지를 그대로 씁니다. 켜지면 localhost 주소로 엽니다.
-- **AI는 샌드박스 안에서 일합니다.** Codex와 Claude에게 일을 맡깁니다. 해도 되는 일은 내가 정하고, 나머지는 먼저 묻습니다.
+- **AI는 샌드박스 안에서 일합니다.** Codex와 Claude에게 일을 맡깁니다. 해도 되는 일은 내가 정하고, 나머지는 AI가 먼저 묻습니다.
 - **내 파일은 밖에 있습니다.** 사진, 문서, 비밀번호는 샌드박스에 보이지 않습니다. 샌드박스를 지워도 그대로입니다.
 - **창, 터미널, 브라우저.** 같은 샌드박스를 편한 화면에서 봅니다. SSH로 들어간 서버에서는 터미널 화면을 씁니다.
 - **구조가 눈에 보입니다.** 네트워크와 저장 공간이 어떻게 이어지는지 앱이 움직이는 그림으로 알려 줍니다.
 
-앱에는 예약, 네트워크, 볼륨과 명령마다 짧은 사용 방법 영상도 있습니다. 18개 언어로 씁니다.
+앱에는 예약, 네트워크, 볼륨과 명령마다 짧은 사용 방법 영상도 있습니다. 18개 언어를 지원합니다.
 
 ## 내려받기
 
@@ -57,7 +70,7 @@
 | **Linux (미리 보기)** | x86_64 또는 arm64, `/dev/kvm`. Debian 12, Ubuntu 24.04, Fedora 40 이상 | [`.deb` 또는 `.rpm`](https://github.com/SteelCrab/firecrab/releases/latest) |
 | **Windows (미리 보기)** | Intel 또는 AMD(x64), WSL2, 하드웨어 가상화 | [`.msi`](https://github.com/SteelCrab/firecrab/releases/latest/download/firecrab-desktop-x86_64-windows.msi) |
 
-내 컴퓨터에서 되는지는 앱이 처음 켤 때 확인합니다. 내려받은 파일은 [`SHA256SUMS`](https://github.com/SteelCrab/firecrab/releases/latest/download/SHA256SUMS)로 확인합니다.
+앱을 처음 열면 이 컴퓨터에서 쓸 수 있는지 확인합니다. 내려받은 파일은 [`SHA256SUMS`](https://github.com/SteelCrab/firecrab/releases/latest/download/SHA256SUMS)로 확인합니다.
 
 > [!NOTE]
 > 이 앱은 아직 Apple의 확인을 받지 않아 macOS가 처음 열기를 막습니다. Firecrab을 한 번 열어 봅니다. 그다음 **시스템 설정** > **개인정보 보호 및 보안**에서 **그래도 열기**를 누릅니다.
@@ -81,7 +94,7 @@ Mac에서는 명령 하나로 Ubuntu 셸을 엽니다. 처음에는 샌드박스
 firecrab shell
 ```
 
-`--` 뒤에 쓴 명령은 샌드박스 안에서 한 번 실행됩니다.
+`--` 뒤에 쓴 내용은 샌드박스 안에서 하나의 명령으로 실행됩니다.
 
 ```sh
 firecrab shell -- uname -a
@@ -91,7 +104,7 @@ firecrab shell -- uname -a
 
 ## 리눅스 서버에서 쓰기
 
-앱 없이 명령과 서비스만 쓸 수 있습니다. 이것은 미리 보기가 아닙니다. 서버에는 systemd와 `/dev/kvm`이 필요합니다. `sudo` 없이 보통 사용자로 실행합니다.
+앱 없이 명령과 서비스만 쓸 수 있습니다. 이것은 미리 보기가 아닙니다. 서버에는 systemd와 `/dev/kvm`이 필요합니다. 설치 프로그램은 `sudo` 없이 보통 사용자로 실행합니다.
 
 ```sh
 curl -fsSL https://firecrab.dev/install.sh | bash
