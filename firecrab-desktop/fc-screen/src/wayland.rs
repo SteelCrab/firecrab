@@ -460,12 +460,16 @@ impl Screen for Desktop {
         self.queue.flush().map_err(io::Error::other)
     }
 
-    fn type_some(&mut self, text: &str) -> io::Result<usize> {
+    fn type_some(&mut self, text: &str, paste: bool) -> io::Result<usize> {
         self.pump(Duration::ZERO)?;
         let mode = std::env::var("FC_SCREEN_TEXT").unwrap_or_default();
+        // Rapid input-method commits may share a serial and lose a chunk.
+        // Type ordinary text as keys. Keep tabs and newlines literal in fields.
+        let special = text.find(['\r', '\n', '\t']);
+        let commit = mode == "commit" || (mode != "keymap" && (paste || special == Some(0)));
         let n = if let Some(ime) = &self.ime
             && self.state.active
-            && mode != "keymap"
+            && commit
         {
             let n = text.char_indices().nth(128).map_or(text.len(), |(i, _)| i);
             ime.commit_string(text[..n].into());
@@ -474,7 +478,8 @@ impl Screen for Desktop {
         } else if mode == "commit" {
             return Err(io::Error::other("No text input."));
         } else {
-            self.keyboard.type_some(self.now(), text)?
+            let end = special.filter(|&i| i > 0).unwrap_or(text.len());
+            self.keyboard.type_some(self.now(), &text[..end])?
         };
         self.queue.flush().map_err(io::Error::other)?;
         Ok(n)

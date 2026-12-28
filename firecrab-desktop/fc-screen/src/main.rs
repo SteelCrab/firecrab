@@ -233,7 +233,7 @@ fn relay(mut peer: UnixStream) -> io::Result<()> {
 
 /// A viewer may only send what a viewer sends. Tools and checks stay with root.
 fn forwarded(kind: u8) -> bool {
-    kind == HELLO || (ACK..=WINDOW).contains(&kind)
+    matches!(kind, HELLO | ACK | LOOK | MOVE..=WINDOW)
 }
 
 #[cfg(test)]
@@ -241,7 +241,7 @@ fn forwarded(kind: u8) -> bool {
 fn a_viewer_can_send_window_requests_but_not_tools() {
     assert!([HELLO, ACK, OPEN, SIZE, WINDOW].into_iter().all(forwarded));
     assert!(
-        ![FRAME, STATE, PROBLEM, 18, TOOL, CHECK, RETIRE]
+        ![FRAME, STATE, PROBLEM, 9, 18, TOOL, CHECK, RETIRE]
             .into_iter()
             .any(forwarded)
     );

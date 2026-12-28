@@ -1,7 +1,9 @@
-import { attr, button, closeMenu, dialog, element, failure, icon, iconButton, menuButton, request, rows, screenStream, state, svg, text, visible, words } from './app.js'
-import { label } from './ai.js'
+import { attr, button, dialog, element, failure, icon, iconButton, request, rows, screenStream, state, svg, text, visible, words } from './app.js'
+import { action, label } from './ai.js'
 import { copy, installDetails, task } from './guest-actions.js'
 import { appIcon } from './guest-apps.js'
+import { stepIcon } from './work.js'
+import { addTab } from './terminal.js'
 
 const sizes = [['ai.screen.desktop', 1280, 800], ['guide.large', 1920, 1200], ['ai.screen.phone', 390, 844]]
 
@@ -119,7 +121,7 @@ function picture(canvas) {
   }
 }
 
-function sender(vm) {
+function sender(vm, failed) {
   let pending = [], busy = false, frame, last = 0, finish
   async function send(recovering = false) {
     if (busy || !pending.length) return
@@ -138,10 +140,9 @@ function sender(vm) {
       await request('screen', { vm, events })
       recovering = false
     } catch (e) {
+      if ([...events, ...pending].some(e => ['app', 'open'].includes(e.type))) failed?.()
       // A lost response may still have pressed a key on the guest.
-      const give = [...events, ...pending].some(event => event.type === 'give')
       pending = recovering ? [] : [{ type: 'release' }]
-      if (!recovering && give) pending.push({ type: 'give' })
       recovering = true
       if (e.status !== 409) failure(label('screen.input_failed'))
     } finally {
@@ -160,7 +161,7 @@ function sender(vm) {
       pending.push(event)
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; send() })
     } else {
-      if (event.type === 'release' || event.type === 'give') pending = pending.filter(e => e.type !== 'text')
+      if (event.type === 'release') pending = pending.filter(e => e.type !== 'text')
       pending.push(event)
       send()
     }
@@ -347,67 +348,20 @@ function controls(event) {
     if (keyboard) pending = setTimeout(resize, 400)
     else resize()
   }
-  const address = addressField()
-  address.hidden = true
-  const status = element('span', 'screen-announcement')
-  attr(status, 'role', 'status')
-  function hide() {
-    if (document.activeElement === address) open.focus()
-    address.hidden = true
-  }
-  const open = button(label('ai.screen.address'), () => {
-    if (request.busy()) return
-    if (address.hidden) {
-      address.hidden = false
-      address.focus()
-    } else if (request.submit()) hide()
-  }, 'button')
-  const request = openRequest(address, open, event)
-  address.onkeydown = e => {
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) open.click() }
-    if (e.key === 'Escape') { e.stopPropagation(); hide() }
-  }
-  const apps = appMenu(event, () => request.busy())
-  apps.hidden = true
-  let shown = [true, {}], free = false
-  // An old helper cannot open an app, and only a free screen offers one.
-  function offer() {
-    const [empty, data] = shown
-    visible(apps, !empty && data.list != null && apps.count() > 0 && free)
-  }
-  const node = element('div', 'screen-controls', size, apps, address, open, status)
-  node.offer = (installed, can) => {
-    apps.offer(installed)
-    free = can
-    offer()
-  }
+  const node = element('div', 'screen-controls', stepIcon('Screen'), size)
   node.show = (empty, data) => {
-    shown = [empty, data]
-    offer()
-    const opening = !empty && Boolean(data.opening)
-    const previous = request.busy()
-    request.update(opening, data.problem)
-    if (empty || opening) hide()
-    open.hidden = empty
-    open.classList.toggle('screen-loading', opening)
-    const name = opening ? openingLabel(data) : label('ai.screen.address')
-    attr(open, 'aria-label', name)
-    attr(open, 'aria-busy', opening)
-    if (opening) text(status, name)
-    else if (previous && !request.busy()) text(status, data.problem || label('scene.auto.done'))
+    visible(node, !empty && data.kind === 'on')
+    size.disabled = Boolean(data.opening)
   }
   node.reset = () => {
     clearTimeout(pending)
     pending = null
-    request.reset()
-    text(status, '')
-    address.hidden = true
-    address.value = ''
-    apps.hidden = true
   }
   node.update = (width, height) => {
     const value = width + ' × ' + height
-    if (!width || !height || size.value === value || document.activeElement === size || pending) return
+    if (!width || !height) return
+    size.title = value
+    if (size.value === value || document.activeElement === size || pending) return
     if (size.length > sizes.length) size.remove(sizes.length)
     if (!sizes.some(([, w, h]) => w === width && h === height)) {
       const current = element('option', '', value)
@@ -422,12 +376,12 @@ function controls(event) {
 function addressField() {
   const input = element('input')
   input.dir = 'ltr'
-  input.inputMode = 'url'
+  input.autocapitalize = 'off'
   input.autocomplete = 'off'
   input.required = true
   input.maxLength = 4096
-  input.placeholder = label('ai.screen.scheme')
-  attr(input, 'aria-label', label('ai.screen.address'))
+  input.placeholder = label('ai.screen.find')
+  attr(input, 'aria-label', input.placeholder)
   return input
 }
 
@@ -435,86 +389,216 @@ function openingLabel(data) {
   return data.host ? label('ai.screen.opening', { host: data.host }) : label('ai.screen.opening_any')
 }
 
-function openRequest(address, open, event) {
-  let timer, opening = false
-  function busy() { return opening || timer != null }
-  function reset() {
-    if (timer != null) clearTimeout(timer)
-    timer = null
-    opening = false
-    attr(open, 'aria-disabled', false)
-  }
-  function submit() {
-    if (busy() || !address.reportValidity()) return false
-    attr(open, 'aria-disabled', true)
-    timer = setTimeout(reset, 2000)
-    event({ type: 'open', address: address.value })
-    return true
-  }
-  function update(active, problem) {
-    if (timer != null && (active || problem)) {
-      clearTimeout(timer)
-      timer = null
-    }
-    opening = active
-    attr(open, 'aria-disabled', busy())
-  }
-  return { busy, submit, update, reset }
-}
-
-function emptyScreen(event, focus) {
+function emptyScreen(event, focus, find, redraw) {
   const title = element('strong', '', label('ai.screen.empty'))
   const help = element('p', '', label('ai.screen.empty_help'))
-  const address = addressField()
-  const open = button(label('word.open'), () => request.submit(), 'button strong')
-  const request = openRequest(address, open, event)
-  const row = element('div', 'screen-address', address, open)
+  const field = addressField()
+  const open = button(label('word.open'), () => submit(), 'button strong')
+  const row = element('div', 'screen-address', field, open)
   const waiting = element('p', 'screen-loading')
+  const reason = element('p', 'screen-error')
+  const tiles = element('div', 'screen-tiles')
+  const site = element('span')
+  const globe = button(stepIcon('Globe'), () => launch(null), 'screen-globe')
+  globe.append(site)
+  const grid = element('div', 'screen-apps', globe, tiles)
   attr(waiting, 'role', 'status')
-  const tiles = appTiles(event)
-  const node = element('div', 'screen-empty', title, help, row, tiles, waiting)
+  attr(reason, 'role', 'status')
+  const node = element('div', 'screen-empty', title, help, row, reason, grid, waiting)
   node.dir = document.documentElement.dir || 'ltr'
   node.inert = true
-  address.onkeydown = e => {
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) open.click() }
-  }
-  // The field and button must never send keyboard or pointer events to the sandbox.
   for (const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'contextmenu']) {
     node.addEventListener(type, e => e.stopPropagation())
   }
-  // The document never hears this press, so the menu closes here.
-  node.addEventListener('pointerdown', e => { if (!tiles.contains(e.target)) closeMenu() })
-  let shown = false, apps = [], offered = false
-  function fill() { tiles.update(offered ? apps : []) }
-  function update(data, picture, other) {
+  let shown = false, added = false, apps = [], choices = [], canList = false, last
+  let query = 0, searching = false, queued = false, pending = false, acknowledged = false, launchId
+  let marked = 0, address, error, initial = true, wantFocus = false, dirty = true
+  function problem(value) {
+    error = value
+    text(reason, value || '')
+    visible(reason, value)
+  }
+  function launch(app) {
+    if (searching || pending || last?.opening || node.inert) return
+    if (!app && !address) return
+    pending = true
+    launchId = last?.launch
+    added = false
+    acknowledged = false
+    problem(null)
+    field.blur()
+    event(app ? { type:'app', id:app.id } : { type:'open', address:field.value })
+    redraw()
+  }
+  function submit() {
+    if (searching) { queued = true; return }
+    if (choices.length) launch(choices[marked])
+  }
+  function tile() {
+    const mark = appIcon()
+    const name = element('span')
+    const item = button(mark, () => launch(item.app), 'screen-tile')
+    item.append(name)
+    item.update = app => {
+      item.app = app
+      mark.update(app)
+      text(name, app.name)
+      item.title = app.name
+    }
+    return item
+  }
+  function highlight(byKey) {
+    const items = Array.from(tiles.children)
+    if (address) items.unshift(globe)
+    items.forEach((item, i) => {
+      item.classList.toggle('marked', marked === i)
+      item.classList.toggle('keyed', byKey && marked === i)
+      attr(item, 'aria-pressed', marked === i)
+    })
+    if (byKey) items[marked]?.scrollIntoView({ block:'nearest' })
+  }
+  function display(matches, result) {
+    address = result?.address
+    marked = result?.first ?? 0
+    choices = address ? [null, ...matches] : matches
+    visible(globe, address)
+    if (address) text(site, label('ai.screen.open_url', { address:field.value }))
+    rows(tiles, matches, app => app.id, tile)
+    visible(grid, choices.length)
+    problem(!choices.length && field.value ? label('ai.screen.no_match') : null)
+    highlight(false)
+  }
+  async function search() {
+    const turn = ++query
+    const typed = field.value
+    dirty = false
+    queued = searching = false
+    if (!typed) return display(canList ? apps : [])
+    searching = true
+    try {
+      const result = await find(typed)
+      if (turn !== query || typed !== field.value) return
+      const byId = new Map(apps.map(app => [app.id, app]))
+      display(result.apps.map(id => byId.get(id)).filter(Boolean), result)
+      searching = false
+      if (queued) submit()
+    } catch {
+      if (turn !== query) return
+      searching = false
+      display([])
+      problem(label('screen.input_failed'))
+    }
+  }
+  field.oninput = search
+  field.onkeydown = e => {
+    if (e.isComposing) return
+    if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) submit(); return }
+    if (!choices.length || searching) return
+    const rtl = node.dir === 'rtl'
+    const step = { ArrowUp:-1, ArrowDown:1, ArrowLeft:rtl ? 1 : -1, ArrowRight:rtl ? -1 : 1 }[e.key]
+    if (step) {
+      e.preventDefault()
+      marked = (marked + step + choices.length) % choices.length
+      highlight(true)
+    }
+  }
+  function dismiss() {
+    added = wantFocus = false
+    field.value = ''
+    query++
+    dirty = true
+    redraw()
+  }
+  node.onkeydown = e => {
+    if (e.key !== 'Escape' || e.isComposing || !added) return
+    e.stopPropagation()
+    e.preventDefault()
+    dismiss()
+  }
+  function update(data, picture) {
     const live = data.kind === 'on'
     if (live && data.windows == null) return shown
-    const empty = live && data.windows === 0
-    request.update(Boolean(data.opening), data.problem)
-    if (live && shown && !empty && !picture) return true
+    if (live && shown && last?.windows === 0 && data.windows && !picture && !added) return true
+    // An immediate repaint on retry still contains the preceding error.
+    const failed = data !== last && data.problem
+    last = data
+    if (pending && data.opening) acknowledged = true
+    if (pending && !data.opening && (failed || acknowledged || data.launch !== launchId)) {
+      pending = false
+      if (data.problem) {
+        added = Boolean(data.windows)
+        problem(data.problem)
+      } else if (data.windows) dirty = true
+    }
+    const empty = live && (added || !data.windows)
     node.classList.toggle('shown', empty)
     node.inert = !empty
-    // The previous contents stay visible until the fade ends.
     if (empty) {
-      if (!shown) address.value = ''
-      const canOpen = !data.opening && !other && data.holder !== 'Agent'
-      visible(title, !data.opening)
-      visible(help, canOpen)
-      visible(row, canOpen)
-      offered = canOpen && data.list != null
-      fill()
-      visible(waiting, data.opening)
-      if (data.opening) text(waiting, openingLabel(data))
-      const active = document.activeElement
-      if (focus && !shown && canOpen && (!active || active === document.body || active === address)) {
-        address.focus({ preventScroll: true })
+      if (!shown && initial) field.value = ''
+      const loading = pending || data.opening && !added
+      open.disabled = Boolean(data.opening)
+      visible(title, !loading && !data.windows)
+      visible(help, !loading && !data.windows)
+      visible(row, !loading)
+      visible(waiting, loading)
+      if (loading) {
+        visible(grid, false)
+        visible(reason, false)
+        text(waiting, openingLabel(data))
+      } else {
+        if (canList !== (data.list != null)) dirty = true
+        canList = data.list != null
+        if (dirty) search()
+        visible(grid, choices.length)
+        visible(reason, error)
+        const active = document.activeElement
+        if (wantFocus || focus && !shown && (!active || active === document.body || active === field)) {
+          field.focus({ preventScroll:true })
+        }
+        wantFocus = false
       }
+    } else if (shown && !pending) {
+      initial = true
+      dirty = true
     }
+    if (empty) initial = false
     if (live || data.kind === 'lost') focus = false
     shown = empty
     return empty
   }
-  return { node, update, offer(next) { apps = next; fill() }, blur() { focus = false; request.reset() } }
+  return {
+    node, update, dismiss,
+    open() { added = wantFocus = dirty = true; redraw() },
+    added: () => added,
+    busy: () => pending,
+    offer(next) {
+      if (next.length === apps.length && next.every((a, i) => a.id === apps[i].id && a.name === apps[i].name && a.icon === apps[i].icon)) return
+      apps = next
+      dirty = true
+      if (shown && !pending && !last?.opening) search()
+    },
+    save() { return added ? field.value : null },
+    restore(value) {
+      query++
+      last = null
+      field.value = value ?? ''
+      added = value != null
+      initial = !added
+      pending = shown = false
+      dirty = true
+      problem(null)
+    },
+    blur() {
+      focus = searching = queued = false
+      dirty = true
+      query++
+    },
+  }
+}
+
+function revealWindow(target, list) {
+  const matches = list.filter(w => target.id != null ? w.id === target.id : w.title === target.title)
+  if (matches.length === 1 && !matches[0].focused) return matches[0].id
 }
 
 // Sway names a window by its app id, which is usually the name of the desktop file.
@@ -523,57 +607,12 @@ function owner(apps, window) {
   return app ? apps.find(a => a.id.toLowerCase() === app || a.id.split('.').at(-1).toLowerCase() === app) : undefined
 }
 
-function appMenu(event, busy) {
-  const marks = new Map()
-  let apps = []
-  const node = menuButton(false, () => apps.map(app => {
-    const mark = marks.get(app.id) ?? appIcon()
-    marks.set(app.id, mark)
-    mark.update(app)
-    return { id: app.id, label: app.name, mark, disabled: busy(), run: () => event({ type: 'app', id: app.id }) }
-  }), label('ai.screen.open_app'))
-  node.offer = next => {
-    apps = next
-    for (const id of marks.keys()) if (!apps.some(app => app.id === id)) marks.delete(id)
-  }
-  node.count = () => apps.length
-  return node
-}
-
-// Up to eight apps, and all of them in the menu after the tiles.
-function appTiles(event) {
-  const grid = element('div', 'screen-tiles')
-  const more = appMenu(event, () => false)
-  const node = element('div', 'screen-apps', grid, more)
-  node.hidden = true
-  function tile() {
-    const mark = appIcon()
-    const name = element('span')
-    const item = button(mark, (_, __, clicks) => { if (clicks < 2) event({ type: 'app', id: item.key }) }, 'screen-tile')
-    item.append(name)
-    item.update = app => {
-      mark.update(app)
-      text(name, app.name)
-      item.title = app.name
-    }
-    return item
-  }
-  node.update = apps => {
-    visible(node, apps.length > 0)
-    rows(grid, apps.slice(0, 8), app => app.id, tile)
-    more.offer(apps)
-    visible(more, apps.length > 8)
-  }
-  return node
-}
-
-// One chip per window. Only a free screen can bring a window to the front or close it.
 function windowStrip(event) {
   const node = element('div', 'screen-windows')
   attr(node, 'role', 'group')
   attr(node, 'aria-label', label('ai.screen.windows'))
   node.hidden = true
-  let free = false, front
+  let free = false, front, count
   // Windows past an edge fade out there.
   function edges() {
     const at = Math.abs(node.scrollLeft), most = node.scrollWidth - node.clientWidth
@@ -584,15 +623,20 @@ function windowStrip(event) {
   function chip(id) {
     const mark = appIcon()
     const name = element('span')
+    const dot = element('i', 'screen-used')
     const show = button(mark, (_, __, clicks) => { if (free && clicks < 2) event({ type: 'window', id, close: false }) })
-    show.append(name)
+    show.append(name, dot)
     const close = iconButton('close', '', (_, __, clicks) => { if (free && clicks < 2) event({ type: 'window', id, close: true }) })
     const row = element('div', 'screen-window', show, close)
     row.update = ({ window, app }) => {
-      const title = window.title || app?.name || window.app
+      const title = window.title || app?.name || window.app || label('scene.all.screen')
+      visible(dot, window.used)
+      attr(show, 'aria-label', window.used ? title + ' · ' + label('ai.screen.used', { agent:window.used }) : title)
+      row.classList.toggle('opening', Boolean(window.opening))
+      visible(mark, !window.opening && !window.newTab)
       text(name, title)
       show.title = title
-      mark.update(app ?? { name: window.app })
+      if (!window.newTab) mark.update(app ?? { name: window.app })
       row.classList.toggle('focused', window.focused)
       row.classList.toggle('free', free)
       attr(show, 'aria-current', window.focused)
@@ -600,14 +644,15 @@ function windowStrip(event) {
       const tip = label('ai.screen.close_window', { name: title })
       attr(close, 'aria-label', tip)
       close.title = tip
-      visible(close, free)
+      visible(close, free && (!window.newTab || count > 1) && !window.legacy)
     }
     return row
   }
   node.update = (list, apps, can) => {
+    count = list?.length ?? 0
     free = can
     visible(node, list?.length > 0)
-    rows(node, (list ?? []).map(window => ({ window, app: owner(apps, window) })), item => item.window.id, chip)
+    rows(node, (list ?? []).map(window => ({ window, app: window.app && owner(apps, window) })), item => item.window.id, chip)
     // The window that comes to the front also comes into view.
     const focused = list?.find(window => window.focused)?.id
     const row = Array.from(node.children).find(row => row.key === focused)
@@ -682,37 +727,87 @@ export function screenView(context, focus) {
   const frame = element('div', 'screen-frame', canvas, mouse.node, input)
   const info = element('div', 'screen-info')
   const signal = new AbortController()
-  let vm, head, enabled, conn, send, current, control, timer, taking
+  let vm, head, enabled, conn, send, current, reveal, showing = false
   const event = input => send?.(input)
   const menu = controls(event)
-  const sheet = emptyScreen(event, focus)
+  function redraw() {
+    if (current) update(current)
+  }
+  const sheet = emptyScreen(event, focus, async text =>
+    request('screen', { vm, events:[{ type:'find', text }] }), redraw)
   frame.append(sheet.node)
   const cancel = button(label('ai.screen.paste'), () => {}, 'button')
   cancel.hidden = true
-  const release = keyboard(input, cancel, e => { if (current?.controlling) event(e) })
+  const release = keyboard(input, cancel, event)
   const who = element('span')
-  const buttons = element('div', 'work-hold-actions')
-  const holder = element('div', 'work-hold', element('i'), who, buttons)
-  let dismissed = false
-  try { dismissed = localStorage.getItem('screenTrustClosed') === '1' } catch {}
-  const close = iconButton('close', words.CLOSE, () => {
-    dismissed = true
-    trust.hidden = true
-    try { localStorage.setItem('screenTrustClosed', '1') } catch {}
-  })
-  const trust = element('div', 'screen-trust', element('p', '', label('ai.screen.trust')), close)
-  function notice(live) {
-    visible(trust, live && !dismissed && allows(vm, 'Command'))
+  const buttons = element('div', 'screen-status-actions')
+  const statusLine = element('div', 'screen-status', element('i'), who, buttons)
+  attr(who, 'role', 'status')
+  const trust = element('div', 'screen-trust', element('p', '', label('ai.screen.trust')))
+  const focused = () => showing && document.activeElement === input
+  function notice() {
+    const keys = focused() && document.hasFocus()
+    visible(trust, keys && head && allows(vm, 'Command'))
+    visible(statusLine, showing)
+    if (!showing) return
+    const agent = current.holder === 'Agent'
+    const name = current.agent ?? label('ai.agent')
+    const line = keys ? label('ai.screen.keys') : agent ? label('ai.screen.together', { agent: name }) : label('ai.screen.click')
+    text(who, line)
+    who.title = line
+    statusLine.dataset.tone = keys ? 'Keys' : agent ? 'Now' : 'Quiet'
+    const id = head?.running && !head.following ? head.id : null
+    if (buttons.chat !== id) {
+      buttons.chat = id
+      buttons.replaceChildren()
+      if (id) buttons.append(button(label('ai.stop'), (_, control) => action({ op: 'stop', chat: id }, control), 'button'))
+    }
   }
-  const strip = windowStrip(event)
+  input.addEventListener('focus', notice)
+  input.addEventListener('blur', () => queueMicrotask(notice))
+  window.addEventListener('focus', notice, { signal: signal.signal })
+  function remember() {
+    if (!vm) return
+    const draft = sheet.save()
+    if (draft != null) context.tabs.set(vm, draft)
+    else context.tabs.delete(vm)
+  }
+  const strip = windowStrip(change => {
+    context.picked(vm)
+    reveal = null
+    if (!change.id) {
+      if (change.close) sheet.dismiss()
+      else sheet.open()
+    } else {
+      if (!change.close && sheet.added()) sheet.dismiss()
+      if (change.id > 0) event(change)
+    }
+  })
+  const plus = addTab(label('ai.screen.add_tab'), () => {
+    context.picked(vm)
+    reveal = null
+    sheet.open()
+  })
+  const bar = element('div', 'screen-bar', strip, plus, menu)
   frame.classList.add('menu-room')
-  const node = element('div', 'screen-view', element('div', 'screen-stage', strip, frame), info, holder, trust, cancel)
+  const node = element('div', 'screen-view', element('div', 'screen-stage', frame), info, statusLine, trust, cancel)
   let installed = []
   function offer() {
     const live = current?.kind === 'on'
-    const free = live && !current.elsewhere && current.holder !== 'Agent' && !head?.following
-    strip.update(live ? current.list : null, installed, free)
-    menu.offer(installed, free)
+    const busy = live && (current.opening || sheet.busy())
+    const fresh = !live || !showing || busy
+    const windows = live ? (current.list ?? []).map(item => ({
+      ...item, focused:item.focused && !fresh, used:item.focused && current.holder === 'Agent' && current.agent,
+    })) : []
+    if (live && current.windows && !windows.length) {
+      windows.push({ id:-1, legacy:true, focused:!fresh, title:label('scene.all.screen') })
+    }
+    if (fresh) windows.push({
+      id:0, newTab:true, focused:true, opening:busy,
+      title:busy ? current.host || label('ai.screen.opening_any') : label('ai.screen.new_tab'),
+    })
+    visible(plus, live && !fresh)
+    strip.update(windows, installed, live && !busy)
     sheet.offer(installed)
   }
   const paint = picture(canvas)
@@ -727,13 +822,7 @@ export function screenView(context, focus) {
   }
   const mouseButton = i => ['left', 'middle', 'right'][i]
   frame.onpointerdown = e => {
-    if (!current?.controlling) {
-      const take = buttons.firstElementChild
-      take?.classList.add('suggest')
-      clearTimeout(timer)
-      timer = setTimeout(() => take?.classList.remove('suggest'), 600)
-      return
-    }
+    if (!showing) return
     if (!mouseButton(e.button)) return
     e.preventDefault()
     frame.setPointerCapture(e.pointerId)
@@ -741,65 +830,39 @@ export function screenView(context, focus) {
     position(e)
     event({ type: 'button', button: mouseButton(e.button), down: true })
   }
-  frame.onpointermove = e => { if (current?.controlling) position(e) }
+  frame.onpointermove = e => { if (focused()) position(e) }
   frame.onpointerup = e => {
-    if (!current?.controlling || !mouseButton(e.button)) return
+    if (!focused() || !mouseButton(e.button)) return
     position(e)
     event({ type: 'button', button: mouseButton(e.button), down: false })
   }
-  frame.onpointercancel = () => { if (current?.controlling) event({ type: 'release' }) }
+  frame.onpointercancel = () => { if (focused()) event({ type: 'release' }) }
   frame.oncontextmenu = e => e.preventDefault()
   frame.onwheel = e => {
-    if (!current?.controlling) return
+    if (!focused()) return
     e.preventDefault()
     event({ type: 'scroll', dx: Math.round(e.deltaX), dy: Math.round(e.deltaY) })
   }
 
   function update(data, picture = false) {
-    const before = current
     const live = data.kind === 'on'
-    const mine = live && data.mine && data.holder === 'Person'
     current = data
-    const other = (data.owned || data.holder === 'Person') && !data.mine
-    const wasMine = before?.controlling
-    current.controlling = mine
-    current.elsewhere = other
+    if (live && data.list && !data.opening && reveal) {
+      const id = revealWindow(reveal, data.list)
+      reveal = null
+      if (id) event({ type:'window', id, close:false })
+    }
     frame.dataset.holder = live ? data.holder : 'Nobody'
     frame.classList.toggle('dim', !live)
-    input.disabled = !mine
-    const active = document.activeElement
-    if (!live || data.problem || (active && active !== document.body && active !== taking)) taking = null
-    if (mine && !wasMine && taking && data.windows > 0) input.focus({ preventScroll: true })
-    if (mine) taking = null
-    if (!mine && wasMine) release()
-    visible(menu, live && !other && data.holder !== 'Agent')
     visible(frame, live || (data.kind === 'lost' || data.prepare) && !canvas.hidden)
-    const empty = sheet.update(data, picture, other)
-    menu.show(empty, data)
-    notice(live)
-    visible(holder, live)
-    if (live) {
-      const name = data.agent ?? label('ai.agent')
-      const recover = other && data.recoverable
-      const description = recover ? label('ai.screen.disconnected') : other ? label('ai.screen.other') : mine ? label(data.idle ? 'ai.screen.wait' : 'scene.work.mine')
-        : data.holder === 'Agent' ? label('ai.hold.agent', { agent: name }) : label('ai.screen.nobody')
-      text(who, description)
-      who.title = description
-      holder.dataset.tone = data.holder === 'Agent' ? 'Now' : 'Quiet'
-      const mode = recover ? 'recover' : (other && data.owned) || head?.following ? null : mine ? 'give' : 'take'
-      if (control !== mode) {
-        buttons.replaceChildren()
-        control = mode
-        for (const op of recover ? ['take', 'give'] : mode ? [mode] : []) {
-          buttons.append(button(label(op === 'give' ? 'scene.work.give' : 'ai.hold.take'), (_, el, n) => {
-            if (n >= 2 || !el.isConnected) return
-            taking = op === 'take' ? el : null
-            event({ type: op })
-          }, mine ? 'button strong' : 'button'))
-        }
-      }
-    }
-    status(info, data, event, context, vm, () => {
+    const empty = sheet.update(data, picture)
+    frame.classList.toggle("sheet", empty)
+    showing = live && !empty
+    if (!showing && document.activeElement === input) input.blur()
+    input.disabled = !showing
+    menu.show(empty, sheet.busy() ? { ...data, opening:true } : data)
+    notice()
+    status(info, empty && live ? { ...data, problem:null } : data, event, context, vm, () => {
       if (conn) event({ type: 'retry' })
       else start()
     })
@@ -809,8 +872,7 @@ export function screenView(context, focus) {
 
   function stop() {
     if (enabled) sheet.blur()
-    taking = null
-    if (current?.controlling) { release(); event({ type: 'release' }) }
+    if (focused()) { release(); event({ type: 'release' }) }
     if (conn) {
       screenStream(false)
       send.close(conn)
@@ -818,18 +880,20 @@ export function screenView(context, focus) {
     conn = null
     send = null
     current = null
+    showing = false
     info.pending = false
     strip.hidden = true
     menu.hidden = true
     menu.reset()
-    clearTimeout(timer)
   }
 
   async function start() {
     if (!enabled || conn || document.hidden) return
     const session = conn = new AbortController()
     screenStream(true)
-    send = sender(vm)
+    send = sender(vm, () => {
+      if (conn === session && current) update({ ...current, problem:label('screen.input_failed'), opening:false })
+    })
     const decoder = new TextDecoder()
     try {
       const reader = await request('screen?vm=' + encodeURIComponent(vm), null, session)
@@ -855,10 +919,13 @@ export function screenView(context, focus) {
   document.addEventListener('visibilitychange', () => document.hidden ? stop() : start(), { signal: signal.signal })
   window.addEventListener('pagehide', stop, { signal: signal.signal })
   window.addEventListener('pageshow', start, { signal: signal.signal })
-  window.addEventListener('blur', () => { if (current?.controlling) { release(); event({ type: 'release' }) } }, { signal: signal.signal })
+  window.addEventListener('blur', () => { if (focused()) { release(); event({ type: 'release' }) } notice() }, { signal: signal.signal })
   function show(id, chat, on) {
     if (vm !== id || !on && enabled) {
+      reveal = null
+      remember()
       stop()
+      sheet.restore(context.tabs.get(id))
       canvas.hidden = true
       canvas.width = 0
       input.value = ''
@@ -873,10 +940,11 @@ export function screenView(context, focus) {
     offer()
     visible(node, on)
     if (!on) return
-    if (current) notice(current.kind === 'on')
+    if (current) notice()
     start()
   }
   function dispose() {
+    remember()
     enabled = false
     stop()
     signal.abort()
@@ -884,5 +952,8 @@ export function screenView(context, focus) {
     node.remove()
     menu.remove()
   }
-  return { node, menu, show, dispose }
+  return { node, menu:bar, show, dispose, picture(target) {
+    reveal = target
+    sheet.dismiss()
+  } }
 }

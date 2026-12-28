@@ -196,7 +196,7 @@ function permissionTable(vmId, change) {
       row.update = item => {
         text(title, item.name)
         text(detail, item.about)
-        rules.update(item.name, state.ai.vms[vmId].rights.rules, item.rule)
+        rules.update(item.name, item.rules, item.rule)
       }
       return row
     })

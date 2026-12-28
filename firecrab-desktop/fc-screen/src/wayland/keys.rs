@@ -127,7 +127,7 @@ impl Keys {
 
     pub fn type_some(&mut self, now: u32, text: &str) -> io::Result<usize> {
         let mut count = 0;
-        // Leave a chance to take over between batches, even for very long text.
+        // Check for a change of focus between batches.
         for ch in text.chars().take(12) {
             let sym = symbol(ch);
             if self.code(sym).is_none() {

@@ -542,6 +542,31 @@ export function openTerminal(answer, signIn = false) {
   for (const page of pages) page.open(answer, signIn)
 }
 
+export function addTab(title, run) {
+  const plus = iconButton('plus', title, run)
+  plus.classList.add('add-tab')
+  return plus
+}
+
+export function emptyTerminal() {
+  let vm
+  const emptyLine = element('p')
+  const first = button('', (_, node) => act('terminal', { vm: vm.id }, node), 'button strong')
+  const empty = element('div', 'term-empty', emptyLine, first)
+  empty.update = next => {
+    vm = next
+    const turning = vm.terminals?.waiting || vm.opening
+    const line = vm.running ? '' : vm.off && !turning ? label('ai.sandbox_off', { vm: vm.shortName }) : vm.state
+    text(emptyLine, line)
+    visible(emptyLine, line)
+    const shown = emptyButton(vm)
+    visible(first, shown)
+    if (shown) text(first, words[shown])
+    enabled(first, shown && vm.can.terminal)
+  }
+  return empty
+}
+
 export function terminalPage(context) {
   const t = words.text
   const mac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -553,7 +578,7 @@ export function terminalPage(context) {
   const chips = element('div', 'screen-windows term-chips')
   attr(chips, 'role', 'group')
   attr(chips, 'aria-label', t['group.terminal.name'])
-  const plus = iconButton('plus', t['term.new'], () => {
+  const plus = addTab(t['term.new'], () => {
     if (plus.getAttribute('aria-disabled') !== 'true') open()
   })
   const external = iconButton('external', t['term.window'], (_, node) => act('terminal', { vm: vm.id, window: true }, node))
@@ -591,9 +616,7 @@ export function terminalPage(context) {
   const end = element('div', 'term-end', endLine, again)
   const spoken = element('p', 'term-hint')
   attr(spoken, 'role', 'status')
-  const emptyLine = element('p')
-  const first = button('', (_, node) => act('terminal', { vm: vm.id }, node), 'button strong')
-  const empty = element('div', 'term-empty', emptyLine, first)
+  const empty = emptyTerminal()
   const node = element('section', 'term-page', strip, sign, box, end, empty, spoken)
 
   const ask = (id, event, done) => send?.(id, event, done)
@@ -851,14 +874,7 @@ export function terminalPage(context) {
     view.reset()
     visible(end, false)
     visible(sign, false)
-    const turning = vm.terminals?.waiting || vm.opening
-    const line = vm.running ? '' : vm.off && !turning ? label('ai.sandbox_off', { vm: vm.shortName }) : vm.state
-    text(emptyLine, line)
-    visible(emptyLine, line)
-    const shown = emptyButton(vm)
-    visible(first, shown)
-    if (shown) text(first, words[shown])
-    enabled(first, shown && vm.can.terminal)
+    empty.update(vm)
   }
 
   function paint() {

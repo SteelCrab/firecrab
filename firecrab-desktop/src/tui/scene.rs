@@ -185,8 +185,6 @@ fn list(buf: &mut Buffer, area: Rect, scene: &Scene, words: &impl Texts) -> u16 
         }
         let label = words.t(match key {
             "scene.use.all.step1" => "scene.use.all.terminal",
-            "scene.use.work.step2" => "scene.use.work.terminal_take",
-            "scene.use.work.step4" => "scene.use.work.terminal_back",
             _ => key,
         });
         let mut x = area.x;

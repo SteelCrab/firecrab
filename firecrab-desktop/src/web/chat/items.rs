@@ -135,16 +135,27 @@ pub(super) fn step(s: &Step, w: Words, full: bool) -> Value {
         "state":s.state,"active":s.state.active(),"screen":matches!(s.what, What::Screen(_)),"icon":format!("{:?}",line.icon),"label":line.label,
         "plus":line.plus,"minus":line.minus,"tone":format!("{:?}",line.tone),"took":line.took,"code":s.code});
     if full {
+        let row = view::step_row(s, &line, w);
+        value["row"] = json!({"title":row.title,"detail":row.detail,"tooltip":row.tooltip,"status":row.status,"command":row.command});
         value["mono"] = line.mono.into();
         value["output"] = multiline(&s.output.text).into();
         value["cut"] = s.output.cut.into();
         value["files"] = json!([]);
         match &s.what {
-            What::Command { folder, .. } => value["folder"] = view::detail(folder).into(),
+            What::Command { folder, line } => {
+                value["folder"] = view::detail(folder).into();
+                value["copy"] = if s.output.text.is_empty() {
+                    line.clone()
+                } else {
+                    format!("{line}\n{}", s.output.text)
+                }
+                .into();
+            }
             What::Files(changes) => {
                 value["files"] =
                     Value::Array(changes.iter().map(|c| file(&view::file(c))).collect())
             }
+            What::Screen(act) => value["window"] = json!(act.window()),
             What::Container { .. } => value["container"] = target(&s.what),
             _ => {}
         }
@@ -208,6 +219,24 @@ fn item(i: &Item, vm: &str, w: Words, cache: &mut Replies, chat: &ChatId, index:
 mod tests {
     use super::*;
     use crate::ai::{AskState, Choice, Reach, Said};
+
+    #[test]
+    fn a_screen_step_links_to_the_window_it_showed_without_sending_typed_text() {
+        use crate::ai::screen::tool;
+        let shown = Step::new("show", tool("windows", &json!({"show":17}), &Value::Null));
+        assert_eq!(step(&shown, Words::EN, true)["window"]["id"], 17);
+        let typed = Step::new(
+            "type",
+            tool(
+                "type",
+                &json!({"text":"private"}),
+                &json!({"title":"Notes"}),
+            ),
+        );
+        let row = step(&typed, Words::EN, true);
+        assert_eq!(row["window"]["title"], "Notes");
+        assert!(!row.to_string().contains("private"));
+    }
 
     #[test]
     fn a_volume_does_not_mark_a_container_with_the_same_name() {

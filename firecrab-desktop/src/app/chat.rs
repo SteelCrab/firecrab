@@ -8,13 +8,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub(super) mod choices;
 mod compose;
+mod detail;
 mod history;
 pub(super) mod question;
 #[cfg(test)]
 mod tests;
 
 pub(super) use question::Questions;
-pub(super) const WIDTH: f32 = 304.;
+pub(super) const WIDTH: f32 = crate::nav::CHAT_MIN as f32;
 
 #[derive(Default)]
 pub(super) struct Chats {
@@ -32,6 +33,7 @@ pub(super) struct Chats {
     history: HashMap<ChatId, history::History>,
     list: ScrollState,
     focus: bool,
+    drag: Option<(f32, u16, u16)>,
 }
 
 pub(super) enum Setup {
@@ -45,7 +47,7 @@ pub(super) struct Room {
     pub open: bool,
     pub work: bool,
     pub selected: Option<ChatId>,
-    pub activity: work::Activity,
+    pub watch: Option<(ChatId, Option<usize>)>,
     pub list: bool,
     new: bool,
 }
@@ -177,7 +179,7 @@ impl Desktop {
         use ai::News::*;
         match event {
             AiNeedsOn { vm } => self.act(Action::Start(vm)),
-            AiRights { .. } | Held => (),
+            AiRights { .. } => (),
             Problem(key) => self.messages.push(self.words.t(key).into(), true),
             Program(text) => self.messages.push(text, true),
             AiAsks { vm, .. } => self.chat_notice(&vm, "ai.notice.ask"),
@@ -272,6 +274,22 @@ impl Desktop {
                 .is_some_and(|r| r.open)
     }
 
+    pub(super) fn chat_container(&self, vm: &str) -> bool {
+        if self.chat_open()
+            && let Some(h) = self.selected_chat(vm)
+            && let Some(history) = self.chats.history.get(&h.chat)
+            && let Some(shown) = self
+                .session
+                .ai
+                .as_ref()
+                .and_then(|desk| desk.shown(&h.chat))
+        {
+            history.container(&shown.items)
+        } else {
+            false
+        }
+    }
+
     pub(super) fn selected_chat(&self, vm: &str) -> Option<&Head> {
         let heads = self.session.ai.as_ref()?.chats(vm);
         self.chats
@@ -280,6 +298,35 @@ impl Desktop {
             .and_then(|r| r.selected.as_ref())
             .and_then(|id| heads.iter().find(|h| h.chat == *id))
             .or_else(|| heads.first())
+    }
+
+    pub(super) fn show_step(&mut self, h: &Head, step: &str) {
+        let Some(items) = self
+            .session
+            .ai
+            .as_ref()
+            .and_then(|d| d.shown(&h.chat))
+            .map(|s| &s.items)
+        else {
+            return;
+        };
+        if let Some(i) = items
+            .iter()
+            .rposition(|item| matches!(item,ai::Item::Step(s) if s.id==step))
+        {
+            if let ai::Item::Step(s) = &items[i]
+                && let ai::What::Screen(act) = &s.what
+            {
+                self.chats.screen.show_picture(&h.vm, act.window());
+                self.show_work(&h.vm);
+            } else {
+                self.chats
+                    .history
+                    .entry(h.chat.clone())
+                    .or_default()
+                    .show(i);
+            }
+        }
     }
 
     pub(super) fn toggle_chat(&mut self, ui: &mut Ui) {
@@ -305,11 +352,16 @@ impl Desktop {
         room.open = true;
         room.list = false;
         room.new = id.is_none();
-        room.work |= id.is_some();
+        room.watch = None;
         if let Some(id) = id {
-            if room.selected.as_ref() != Some(&id) {
-                room.activity = work::Activity::default();
-            }
+            room.watch = Some((
+                id.clone(),
+                self.session
+                    .ai
+                    .as_ref()
+                    .and_then(|d| d.shown(&id))
+                    .map(|s| s.items.len()),
+            ));
             room.selected = Some(id.clone());
             self.tell(|desk| desk.open(vm, &id));
         }
@@ -371,6 +423,22 @@ impl Desktop {
 
     pub(super) fn with_chat(&mut self, ui: &mut Ui, mut r: Rect) {
         let vm = self.session.chosen().cloned();
+        if let Some(vm) = &vm
+            && let Some(room) = self.chats.rooms.get_mut(&vm.id)
+            && let Some((id, first)) = &mut room.watch
+            && let Some(shown) = self.session.ai.as_ref().and_then(|d| d.shown(id))
+        {
+            // Loading an old transcript must not replay its screen actions.
+            let start = *first.get_or_insert(shown.items.len());
+            if shown.items.iter().skip(start).any(
+                |item| matches!(item, ai::Item::Step(s) if matches!(s.what, ai::What::Screen(_))),
+            ) {
+                room.work = true;
+                room.watch = None;
+            } else {
+                *first = Some(shown.items.len());
+            }
+        }
         let overlay = r.w < WIDTH + crate::nav::PAGE_MIN;
         if self.chat_open()
             && self.dialog.is_none()
@@ -408,7 +476,6 @@ impl Desktop {
         if overlay {
             self.chats.covered = true;
             self.paint_page(ui, r);
-            self.chats.covered = false;
             ui.on_layer(layer::POPUP, |ui| {
                 let shade = Id::of("chat-shade");
                 ui.p.fill(r, rgb(0x17160f).with_alpha(0.27));
@@ -418,11 +485,76 @@ impl Desktop {
                 }
                 self.chat_column(ui, r.cut_left(WIDTH), &vm);
             });
+            self.chats.covered = false;
         } else {
-            self.chat_column(ui, r.cut_left(WIDTH), &vm);
+            let width = self.chat_width(ui, r);
+            self.chat_column(ui, r.cut_left(width), &vm);
             self.chat_banner(ui, &mut r, current.as_ref());
             self.paint_page(ui, r);
+            let id = Id::of("chat-handle");
+            let zone = Rect::new(r.x - 4., r.y, 8., r.h);
+            ui.focusable(id, FocusKind::Group, zone.pad(3., 3.), 1.);
+            ui.tooltip(id, zone, self.words.t("ai.chat.handle"));
+            ui.on_layer(layer::POPUP, |ui| {
+                ui.p.hitbox(zone, id, CursorIcon::ColResize);
+                if self.chats.drag.is_some() || ui.hovered(id) {
+                    ui.p.fill(
+                        zone.pad(3., 0.),
+                        if self.chats.drag.is_some() {
+                            ui.theme.ink
+                        } else {
+                            look::raised(self.dark(ui)).line
+                        },
+                    );
+                }
+            });
         }
+    }
+
+    fn chat_width(&mut self, ui: &mut Ui, r: Rect) -> f32 {
+        use crate::nav::{CHAT_MAX, CHAT_MIN, PAGE_MIN, STEP};
+        let id = Id::of("chat-handle");
+        let max = ((r.w - PAGE_MIN) as u16).clamp(CHAT_MIN, CHAT_MAX);
+        let before = self.preferences.chat_width;
+        let shown = before.min(max);
+        let mut next = before;
+        let mut save = false;
+        if let Some(press) = ui.pressed(id) {
+            ui.focus(Some(id));
+            if press.clicks == 2 {
+                next = CHAT_MIN;
+                self.chats.drag = None;
+            } else {
+                self.chats.drag = Some((press.pos.x, shown, before));
+            }
+        }
+        if let Some((start, width, original)) = self.chats.drag {
+            if (ui.is_active(id) || ui.released(id))
+                && let Some(p) = ui.pointer()
+                && ((p.x - start).abs() >= 3. || original != before)
+            {
+                next = ((f32::from(width) + p.x - start).round() as u16).clamp(CHAT_MIN, max);
+            }
+            if !ui.is_active(id) || ui.released(id) {
+                self.chats.drag = None;
+                save = next != original;
+            }
+        }
+        if ui.key_for(id, NamedKey::Home) || ui.key_for(id, NamedKey::Enter) {
+            next = CHAT_MIN;
+        } else if ui.key_for(id, NamedKey::End) {
+            next = max;
+        } else if ui.key_for(id, NamedKey::ArrowLeft) {
+            next = shown.saturating_add_signed(-STEP).max(CHAT_MIN);
+        } else if ui.key_for(id, NamedKey::ArrowRight) {
+            next = shown.saturating_add_signed(STEP).min(max);
+        }
+        if self.chats.drag.is_some() {
+            self.preferences.chat_width = next;
+        } else if save || next != before {
+            self.save(menu::Preference::ChatWidth(next));
+        }
+        f32::from(next.min(max))
     }
 
     fn chat_banner(&mut self, ui: &mut Ui, r: &mut Rect, current: Option<&ChatId>) {
@@ -581,13 +713,6 @@ impl Desktop {
         ui.p.fill(bar.with_h(1.).translate(0., bar.h - 1.), t.line);
     }
 
-    /// Why the unsent messages of a chat wait, while a person holds the screen.
-    fn unsent_hold(&mut self, chat: &ChatId) -> Option<ai::Hold> {
-        let d = self.session.ai.as_mut()?;
-        let first = d.shown(chat)?.waiting.first()?.clone();
-        d.blocked(&ai::Draft::Queue(chat.clone()), &first)
-    }
-
     fn conversation(&mut self, ui: &mut Ui, mut r: Rect, h: &Head, vm: &Vm) {
         let w = self.words;
         let key = (vm.id.clone(), Some(h.chat.clone()));
@@ -619,19 +744,24 @@ impl Desktop {
             self.composer(ui, box_area, vm, &mut draft, Some(h), running);
             self.chats.drafts.insert(key, draft);
         }
-        let queue = self.unsent_hold(&h.chat);
-        if queue == Some(ai::Hold::Ready) {
-            self.tell(|d| d.send_waiting(&h.chat));
-        }
         let Some(d) = &self.session.ai else { return };
         let Some(shown) = d.shown(&h.chat) else {
             return;
         };
         let mut display = h.clone();
         display.vm.clone_from(&vm.name);
+        let dark = self.dark(ui);
+        let containers = self.session.inside.containers(&vm.id);
+        let rows = containers.known().unwrap_or_default();
         let hist = self.chats.history.entry(h.chat.clone()).or_default();
-        hist.queue = queue;
-        let action = hist.paint(ui, r, &display, shown, &mut self.chats.questions, w);
+        let action = hist.paint(
+            ui,
+            r,
+            &display,
+            shown,
+            &mut self.chats.questions,
+            (w, dark, d.revision(h.chat.clone()), rows),
+        );
         if let Some(action) = action {
             self.chat_action(ui, h, action);
         }

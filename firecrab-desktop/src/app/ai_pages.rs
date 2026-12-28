@@ -443,12 +443,7 @@ impl Desktop {
                 if open || selected.is_some() {
                     self.open_chat(ui, &h.vm, Some(h.chat.clone()));
                     if let Some(id) = selected {
-                        self.chats
-                            .rooms
-                            .entry(h.vm.clone())
-                            .or_default()
-                            .activity
-                            .selected = Some(id);
+                        self.show_step(h, &id);
                     }
                 }
                 if let Some((ask, choice)) = answer {
@@ -498,13 +493,13 @@ impl Desktop {
         quiet(ui, r, view::preset(rights.preset(), w).1);
         r.y += 5.;
         let table = *r;
-        let rules = [ai::Rule::Ask, ai::Rule::Allow, ai::Rule::Block];
         let small = ui.style().with_size(12.).line_height(17.);
         for reach in ai::Reach::ALL {
+            let rules = view::rules(reach);
             let parts = std::array::from_fn::<_, 3, _>(|i| {
                 (
                     Id::of(("rule", &vm.id, reach, i)),
-                    view::rule(rules[i], w),
+                    view::rule_of(reach, rules[i], w),
                     None,
                 )
             });

@@ -50,7 +50,7 @@ fn draw() -> Vec<Part> {
         ("terminal", "scene.ctl.command", "npm test", 5.5, 6.8),
         ("file-text", "scene.ctl.file", "session.ts", 7., 8.2),
         ("container", "scene.ctl.container", "api", 10.9, 11.6),
-        ("monitor", "scene.all.screen", "localhost:3000", 11.7, 12.5),
+        ("monitor", "scene.all.screen", "localhost:3000", 11.7, 16.),
     ]
     .into_iter()
     .enumerate()
@@ -63,8 +63,8 @@ fn draw() -> Vec<Part> {
         if i == 3 {
             s.extend([
                 item.alpha(v * after(12.548).inv()),
-                node(426, y, [146., 46.], ic, n, "scene.work.mine").alpha(after(12.548)),
-                hold(426., y, 146., 46., me.clone(), "ink2", 10.),
+                node(426, y, [146., 46.], ic, n, "scene.work.shared").alpha(after(12.548)),
+                hold(422., y - 4., 154., 54., me.clone(), "ink2", 13.),
             ])
         } else {
             s.push(item.alpha(v))
@@ -79,8 +79,7 @@ fn draw() -> Vec<Part> {
         (2.9, 5.4, "scene.all.thinking"),
         (5.4, 8.5, "scene.all.working"),
         (8.5, 10.7, "scene.all.permission"),
-        (10.7, 12.5, "scene.all.working"),
-        (12.5, 16., "scene.all.waiting"),
+        (10.7, 16., "scene.all.working"),
     ] {
         s.push(
             node(252, 118, [118., 52.], "claude", "Claude", state)
@@ -103,8 +102,8 @@ fn draw() -> Vec<Part> {
             ],
         )
         .alpha(q),
-        text(24, 102, "scene.all.tested", "s", 152.).alpha(p(6.8, 7.1)),
-        text(24, 120, "scene.all.fixed", "s", 152.).alpha(p(8.2, 8.5)),
+        chat_step(24, 89, "terminal", "scene.all.tested", 152.).alpha(p(6.8, 7.1)),
+        chat_step(24, 109, "file-text", "scene.all.fixed", 152.).alpha(p(8.2, 8.5)),
         group(
             0,
             ask.range(5., 0.),
@@ -116,7 +115,8 @@ fn draw() -> Vec<Part> {
             ],
         )
         .alpha(ask),
-        text(24, 138, "scene.all.restarted", "s", 152.).alpha(p(11.6, 11.9)),
+        chat_step(24, 129, "container", "scene.all.restarted", 152.).alpha(p(11.6, 11.9)),
+        screen_tab(24, 157).alpha(out(11.7, 12.)),
         travel(&say, 2.9, 3.4),
         travel(&up, 3.5, 4.2),
         back(&up, 4.4, 5.1),

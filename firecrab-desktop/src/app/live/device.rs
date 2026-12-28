@@ -15,7 +15,6 @@ pub(super) struct Device {
     moved: Option<Instant>,
     preedit: String,
     pub paste: usize,
-    pub last_input: Option<Instant>,
 }
 
 fn pixel(area: Rect, pos: Point, size: (u16, u16)) -> (u16, u16) {
@@ -124,16 +123,22 @@ impl Device {
         let id = frame_id(vm);
         let now = ui.now();
         let mut valid = true;
-        ui.p.scroll_region(area, id);
+        let focused = ui.has_focus(id);
+        if focused {
+            ui.p.scroll_region(area, id);
+        }
         for event in ui.raw_input(id, area) {
-            self.last_input = Some(now);
             match event {
                 Raw::Blur => self.release(screens, vm),
-                Raw::Move(pos) => self.point = Some(pixel(area, pos, size)),
+                Raw::Move(pos) => {
+                    if focused {
+                        self.point = Some(pixel(area, pos, size));
+                    }
+                }
                 Raw::Button { button, down, pos } => {
                     // A drag ends at its last coordinate, also outside the picture.
                     let point = pixel(area, pos, size);
-                    if self.last_point != Some(point) {
+                    if down || self.last_point != Some(point) {
                         self.point = Some(point);
                         self.flush(screens, vm, now);
                     } else {
@@ -182,6 +187,10 @@ impl Device {
                 Raw::Ime(Ime::Enabled) => (),
             }
         }
+        if !focused {
+            self.point = None;
+            return valid;
+        }
         if self.point.is_some() {
             if let Some(last) = self.moved
                 && now < last + FRAME
@@ -195,7 +204,6 @@ impl Device {
         const NOTCH: f32 = 36.;
         let (dx, dy) = ui.take_scroll_xy(id, NOTCH);
         if dx != 0. || dy != 0. {
-            self.last_input = Some(now);
             self.wheel.0 -= dx;
             self.wheel.1 -= dy;
             let mut x = (self.wheel.0 / NOTCH).clamp(-6400., 6400.) as i32;

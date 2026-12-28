@@ -13,7 +13,6 @@ fn watching() -> Harness<UiView<Desktop>> {
     head.phase = ai::Phase::Working;
     let shown = Shown {
         phase: ai::Phase::Working,
-        holder: Holder::Agent,
         items: vec![ai::Item::Step(Step::new(
             "see",
             What::Screen(screen::ScreenAct::See),
@@ -28,6 +27,7 @@ fn watching() -> Harness<UiView<Desktop>> {
     h.message(Msg::Ai(ai::Msg::Catalog(index)));
     h.message(Msg::Ai(ai::Msg::Loaded(Box::new(History { head, shown }))));
     h.click_id(Id::of(("conversation", chat)));
+    h.click_id(Id::of("work"));
     assert!(h.view().app.chats.screen.watched);
     h
 }
@@ -42,10 +42,11 @@ fn hiding_the_window_or_switching_views_stops_the_sample_until_the_picture_retur
     screens.frame(now);
     assert!(!screens.frame(now + Duration::from_secs(1)));
     h.window_seen(true);
+    h.click_id(Id::of("work"));
     assert!(h.view().app.chats.screen.watched);
-    h.click_id(Id::of(("work-view", "scene.ctl.file")));
+    h.click_id(Id::of(("section", crate::nav::Section::Overview)));
     assert!(!h.view().app.chats.screen.watched);
-    h.click_id(Id::of(("work-view", "scene.all.screen")));
+    h.click_id(Id::of("work"));
     assert!(h.view().app.chats.screen.watched);
 }
 
@@ -54,7 +55,7 @@ fn losing_focus_the_page_or_the_connection_releases_every_held_input() {
     for reason in 0..4 {
         let mut h = watching();
         let id = frame_id("1");
-        h.click_id(id.with("take"));
+        h.click_id(id);
         let r = h.hitbox(id).unwrap();
         let pos = Point::new(r.x + 30., r.y + 30.);
         h.inputs(
@@ -70,7 +71,7 @@ fn losing_focus_the_page_or_the_connection_releases_every_held_input() {
         match reason {
             0 => h.window_focus(false),
             1 => h.window_seen(false),
-            2 => h.click_id(Id::of(("work-view", "scene.ctl.file"))),
+            2 => h.click_id(Id::of(("section", crate::nav::Section::Overview))),
             _ => {
                 let app = &mut h.view_mut().app;
                 app.chats
@@ -110,8 +111,6 @@ fn an_empty_screen_has_a_single_address_field_and_narrow_windows_stack_the_actio
         h.click_id(Id::of("work"));
         let frame = frame_id("1");
         assert!(h.shows(Words::EN.t("ai.screen.empty")));
-        assert!(h.shows(Words::EN.t("ai.screen.nobody")));
-        assert!(h.shows(Words::EN.t("ai.work.start")));
         assert!(h.hitbox(frame.with("address")).is_none());
         assert_eq!(h.focused(), Some(frame.with("empty-url")));
         let input = h.hitbox(frame.with("empty-url")).unwrap();
@@ -125,13 +124,11 @@ fn an_empty_screen_has_a_single_address_field_and_narrow_windows_stack_the_actio
 }
 
 #[test]
-fn an_agent_with_an_empty_screen_leaves_the_person_only_the_title_and_takeover() {
+fn a_person_can_open_an_address_while_an_agent_uses_an_empty_screen() {
     let mut h = no_chat(1280., Words::EN, Holder::Agent, 0);
     h.click_id(Id::of("work"));
     assert!(h.shows(Words::EN.t("ai.screen.empty")));
-    assert!(!h.shows(Words::EN.t("ai.screen.empty_help")));
-    assert!(h.hitbox(frame_id("1").with("empty-url")).is_none());
-    assert!(h.hitbox(frame_id("1").with("take")).is_some());
+    assert!(h.hitbox(frame_id("1").with("empty-url")).is_some());
 }
 
 #[test]
@@ -161,11 +158,11 @@ fn opening_shows_only_the_host_and_a_timeout_restores_the_typed_address() {
 }
 
 #[test]
-fn opening_a_second_window_keeps_the_picture_and_reserves_the_button_width() {
+fn opening_a_second_window_keeps_the_picture_and_disables_the_size_button() {
     let mut h = no_chat(1280., Words::EN, Holder::Nobody, 1);
     h.click_id(Id::of("work"));
     let frame = frame_id("1");
-    let before = h.hitbox(frame.with("size")).unwrap();
+    assert!(h.hitbox(frame.with("size")).is_some());
     h.view_mut()
         .app
         .chats
@@ -176,8 +173,8 @@ fn opening_a_second_window_keeps_the_picture_and_reserves_the_button_width() {
         .0
         .opening = true;
     h.repaint();
-    assert_eq!(h.hitbox(frame.with("size")), Some(before));
-    assert!(!h.shows(Words::EN.t("ai.screen.address")));
+    assert!(h.hitbox(frame.with("size")).is_none());
+    assert!(h.hitbox(frame.with("add")).is_none());
     assert!(h.hitbox(frame).is_some());
 }
 
@@ -260,7 +257,7 @@ fn the_first_picture_fades_the_opening_host_without_showing_the_empty_title() {
 fn a_reconnected_screen_waits_for_a_click_instead_of_taking_the_keyboard() {
     let mut h = watching();
     let frame = frame_id("1");
-    h.click_id(frame.with("take"));
+    h.click_id(frame);
     let chat = ChatId::try_from("SampleChatWindow".to_owned()).unwrap();
     let draft = Id::of(("chat-input", "1", Some(&chat)));
     h.click_id(draft);
@@ -286,17 +283,30 @@ fn record(h: &mut Harness<UiView<Desktop>>) -> impl Fn() -> Vec<serde_json::Valu
 }
 
 #[test]
-fn a_viewer_can_take_control_from_another_place_but_cannot_type_before_that() {
+fn the_first_click_reaches_an_active_screen_but_passing_over_it_does_not() {
     for words in [Words::EN, Words::KO] {
-        let mut h = no_chat(1280., words, Holder::Person, 1);
+        let mut h = no_chat(1280., words, Holder::Agent, 1);
         let frame = frame_id("1");
         h.click_id(Id::of("work"));
-        assert!(h.shows(words.t("ai.screen.other")));
-        assert!(h.hitbox(frame.with("address")).is_none());
-        assert!(h.hitbox(frame.with("give")).is_none());
-        h.click_id(frame.with("take"));
-        assert!(h.hitbox(frame.with("give")).is_some());
+        let input = record(&mut h);
+        let r = h.hitbox(frame).unwrap();
+        let pos = Point::new(r.x + 10., r.y + 15.);
+        h.input(Synthetic::Scroll(
+            pos,
+            podbag_ui::ScrollDelta::Lines(0., 1.),
+        ));
+        assert!(input().is_empty());
+        assert!(h.hitbox(frame.with("take")).is_none());
+        h.click_id(frame);
         assert_eq!(h.focused(), Some(frame));
+        let sent = input();
+        assert_eq!(
+            sent.iter()
+                .filter_map(|v| v["down"].as_bool())
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert!(h.shows(words.t("ai.screen.keys")));
     }
 }
 
@@ -304,7 +314,7 @@ fn a_viewer_can_take_control_from_another_place_but_cannot_type_before_that() {
 fn the_first_control_q_after_backgrounding_reaches_the_guest() {
     let mut h = watching();
     let frame = frame_id("1");
-    h.click_id(frame.with("take"));
+    h.click_id(frame);
     let input = record(&mut h);
     h.window_focus(false);
     h.repaint();
@@ -322,7 +332,7 @@ fn the_first_control_q_after_backgrounding_reaches_the_guest() {
 fn option_text_reaches_the_guest_without_held_modifiers() {
     use podbag_ui::ModifiersState;
     let mut h = watching();
-    h.click_id(frame_id("1").with("take"));
+    h.click_id(frame_id("1"));
     let input = record(&mut h);
     h.press_key(KeyPress::named(NamedKey::Alt));
     let mut at = KeyPress::char("@").with_mods(ModifiersState::ALT);
@@ -340,7 +350,7 @@ fn alt_gr_releases_both_modifiers_but_a_control_shortcut_stays_a_key() {
         winit::keyboard::{KeyCode, PhysicalKey},
     };
     let mut h = watching();
-    h.click_id(frame_id("1").with("take"));
+    h.click_id(frame_id("1"));
     let input = record(&mut h);
     h.press_key(KeyPress::named(NamedKey::Control));
     let mut alt = KeyPress::named(NamedKey::Alt);
@@ -362,7 +372,7 @@ fn alt_gr_releases_both_modifiers_but_a_control_shortcut_stays_a_key() {
 #[test]
 fn paste_releases_control_before_the_first_chunk() {
     let mut h = watching();
-    h.click_id(frame_id("1").with("take"));
+    h.click_id(frame_id("1"));
     let input = record(&mut h);
     h.clipboard().write("hello".into());
     h.press_key(KeyPress::named(NamedKey::Control));
@@ -386,7 +396,7 @@ fn wheel_notches_keep_fractional_motion_and_stay_within_the_guest_limit() {
     use podbag_ui::ScrollDelta::{Lines, Pixels};
     let mut h = watching();
     let frame = frame_id("1");
-    h.click_id(frame.with("take"));
+    h.click_id(frame);
     let rect = h.hitbox(frame).unwrap();
     let at = Point::new(rect.x + 10., rect.y + 10.);
     let input = record(&mut h);
@@ -418,13 +428,13 @@ fn wheel_notches_keep_fractional_motion_and_stay_within_the_guest_limit() {
 }
 
 #[test]
-fn holding_enter_in_either_address_field_cannot_open_another_window() {
+fn holding_enter_on_the_new_tab_cannot_open_another_window() {
     for count in [0, 1] {
         let mut h = no_chat(1280., Words::EN, Holder::Nobody, count);
         let frame = frame_id("1");
         h.click_id(Id::of("work"));
         if count > 0 {
-            h.click_id(frame.with("address"));
+            h.click_id(frame.with("add"));
         }
         let input = record(&mut h);
         h.press_key(KeyPress::char("한글.example"));
@@ -509,17 +519,17 @@ fn listed(holder: Holder, list: Option<Vec<screen::WindowRow>>) -> Harness<UiVie
 }
 
 #[test]
-fn the_strip_has_a_chip_per_window_and_only_a_free_screen_can_switch_or_close() {
+fn each_window_can_be_chosen_or_closed_during_an_action() {
     let strip = frame_id("1").with("windows");
-    for holder in [Holder::Nobody, Holder::Agent, Holder::Person] {
+    for holder in [Holder::Nobody, Holder::Agent] {
         let h = listed(holder, Some(three()));
         for id in [4_u64, 5, 6] {
             assert!(h.hitbox(strip.with(id)).is_some(), "{id}");
         }
-        let free = holder == Holder::Nobody;
-        assert_eq!(h.hitbox(strip.with(5_u64).with("close")).is_some(), free);
+        assert!(h.hitbox(strip.with(5_u64).with("close")).is_some());
         assert!(h.hitbox(strip.with(4_u64).with("close")).is_none());
-        assert_eq!(h.hitbox(frame_id("1").with("apps")).is_some(), free);
+        assert!(h.hitbox(frame_id("1").with("apps")).is_none());
+        assert!(h.hitbox(frame_id("1").with("add")).is_some());
         let chip = h.hitbox(strip.with(4_u64)).unwrap();
         assert!(chip.h == 28. && chip.bottom() < h.hitbox(frame_id("1")).unwrap().y);
     }
@@ -527,8 +537,8 @@ fn the_strip_has_a_chip_per_window_and_only_a_free_screen_can_switch_or_close() 
 
 #[test]
 fn a_chip_shows_its_window_and_its_close_button_closes_it() {
-    let mut h = listed(Holder::Person, Some(three()));
-    h.click_id(frame_id("1").with("take"));
+    let mut h = listed(Holder::Agent, Some(three()));
+    h.click_id(frame_id("1"));
     let input = record(&mut h);
     let strip = frame_id("1").with("windows");
     h.click_id(strip.with(4_u64));
@@ -543,7 +553,7 @@ fn a_chip_shows_its_window_and_its_close_button_closes_it() {
 }
 
 #[test]
-fn an_old_helper_shows_no_strip_and_offers_no_apps() {
+fn an_old_helper_has_no_named_window_or_app_tiles() {
     for count in [0, 1] {
         let mut h = listed(Holder::Nobody, None);
         h.view_mut()
@@ -567,7 +577,7 @@ fn an_old_helper_shows_no_strip_and_offers_no_apps() {
 }
 
 #[test]
-fn the_empty_sheet_opens_an_installed_app_from_its_tile_or_the_menu() {
+fn the_empty_sheet_opens_an_installed_app_from_its_tile() {
     let mut h = listed(Holder::Nobody, Some(vec![]));
     let frame = frame_id("1");
     assert!(h.shows(Words::EN.t("ai.screen.empty_help")));
@@ -592,13 +602,221 @@ fn the_empty_sheet_opens_an_installed_app_from_its_tile_or_the_menu() {
 }
 
 #[test]
-fn the_open_app_button_lists_the_installed_apps_with_their_names() {
-    let mut h = listed(Holder::Nobody, Some(three()));
-    let button = frame_id("1").with("apps");
-    h.click_id(button);
-    assert!(h.shows("GIMP"));
+fn plus_replaces_the_picture_and_escape_close_and_switch_restore_it() {
+    let mut h = listed(Holder::Agent, Some(three()));
+    let frame = frame_id("1");
+    let strip = frame.with("windows");
+    let plus = frame.with("add");
+    let chip = strip.with(0u64);
+    for exit in 0..3 {
+        let button = h.hitbox(plus).unwrap();
+        assert_eq!((button.w, button.h), (28., 28.));
+        assert_eq!(button.x, h.hitbox(strip.with(6u64)).unwrap().right() + 4.);
+        h.click_id(plus);
+        assert!(h.hitbox(plus).is_none() && h.hitbox(frame).is_none());
+        assert_eq!(h.focused(), Some(frame.with("empty-url")));
+        assert!(h.hitbox(chip.with("close")).is_some());
+        assert!(!h.shows(Words::EN.t("ai.screen.empty_help")));
+        assert!(h.hitbox(frame.with("size")).is_none());
+        match exit {
+            0 => h.press_key(KeyPress::named(NamedKey::Escape)),
+            1 => h.click_id(chip.with("close")),
+            _ => h.click_id(strip.with(4u64)),
+        };
+        assert!(h.hitbox(frame).is_some());
+    }
+}
+
+#[test]
+fn the_only_new_tab_has_no_close_button_or_plus_and_filters_before_opening_an_app() {
+    let mut h = listed(Holder::Nobody, Some(vec![]));
+    let frame = frame_id("1");
+    let chip = frame.with("windows").with(0u64);
+    assert!(h.hitbox(chip).is_some());
+    assert!(h.hitbox(chip.with("close")).is_none() && h.hitbox(frame.with("add")).is_none());
+    h.click_id(frame.with("empty-url"));
+    h.press_key(KeyPress::char("cAl"));
+    assert!(
+        h.hitbox(frame.with(("tile", "org.gnome.Calculator")))
+            .is_some()
+    );
+    assert!(h.hitbox(frame.with(("tile", "gimp"))).is_none());
     let input = record(&mut h);
-    h.click_id(button.with("gimp"));
-    assert!(input().contains(&serde_json::json!({"what":"gimp"})));
-    assert!(!h.shows("LibreOffice Writer"));
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    assert!(input().contains(&serde_json::json!({"what":"org.gnome.Calculator"})));
+}
+
+#[test]
+fn no_match_keeps_the_field_and_the_previous_picture_and_sends_nothing() {
+    let mut h = listed(Holder::Nobody, Some(three()));
+    let frame = frame_id("1");
+    h.click_id(frame.with("add"));
+    let input = record(&mut h);
+    h.press_key(KeyPress::char("no app"));
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    assert!(h.shows(Words::EN.t("ai.screen.no_match")));
+    assert!(h.hitbox(frame.with("empty-url")).is_some());
+    assert!(!input().iter().any(|v| v.get("what").is_some()));
+}
+
+#[test]
+fn a_typed_address_has_a_globe_and_an_open_failure_restores_the_original_field() {
+    let mut h = listed(Holder::Nobody, Some(three()));
+    let frame = frame_id("1");
+    h.click_id(frame.with("add"));
+    h.press_key(KeyPress::char("example.com/path"));
+    assert!(h.hitbox(frame.with("globe")).is_some());
+    h.click_id(frame.with("globe"));
+    let screen = &mut h.view_mut().app.chats.screen;
+    let state = &mut screen.sample.as_mut().unwrap().0;
+    state.opening = true;
+    state.host = Some("example.com".into());
+    h.repaint();
+    assert!(h.hitbox(frame).is_some() && h.shows("example.com"));
+    let screen = &mut h.view_mut().app.chats.screen;
+    screen.sample.as_mut().unwrap().0.opening = false;
+    screen.problem = Some((
+        "screen.input_failed",
+        Instant::now() + Duration::from_secs(6),
+    ));
+    h.repaint();
+    assert!(h.shows("example.com/path") && h.shows(Words::EN.t("screen.input_failed")));
+}
+
+#[test]
+fn the_plus_stays_at_the_edge_when_twelve_chips_scroll() {
+    let mut rows: Vec<_> = (1..=12)
+        .map(|id| screen::WindowRow {
+            id,
+            title: format!("Document number {id}"),
+            app: "".into(),
+            focused: id == 12,
+        })
+        .collect();
+    let mut h = listed(Holder::Agent, Some(std::mem::take(&mut rows)));
+    h.resize(500., 760.);
+    let frame = frame_id("1");
+    let plus = h.hitbox(frame.with("add")).unwrap();
+    let last = h.hitbox(frame.with("windows").with(12u64)).unwrap();
+    let size = h.hitbox(frame.with("size")).unwrap();
+    assert!(last.right() <= plus.x && plus.right() <= size.x && size.w <= 52.);
+    assert!(h.shows("Document number 12"));
+}
+
+#[test]
+fn moving_on_the_sample_does_not_move_the_agents_arrow() {
+    let mut screens = Screens::sample();
+    screens.prepare("1");
+    screens.look("1", true);
+    screens.frame(Instant::now());
+    screens.point("1", 27, 14);
+    let View::On {
+        holder, pointer, ..
+    } = screens.view("1")
+    else {
+        panic!()
+    };
+    assert_eq!(holder, Holder::Agent);
+    assert!(pointer.is_none_or(|p| p.who == Holder::Agent));
+}
+
+#[test]
+fn tab_reaches_each_window_and_close_then_plus_and_the_new_field() {
+    let mut h = listed(Holder::Agent, Some(three()));
+    let frame = frame_id("1");
+    let strip = frame.with("windows");
+    let tab = KeyPress::named(NamedKey::Tab);
+    for _ in 0..100 {
+        if h.focused() == Some(strip.with(4u64)) {
+            break;
+        }
+        h.press_key(tab.clone());
+    }
+    for id in [4u64, 5, 6] {
+        assert_eq!(h.focused(), Some(strip.with(id)));
+        h.press_key(tab.clone());
+        assert_eq!(h.focused(), Some(strip.with(id).with("close")));
+        h.press_key(tab.clone());
+    }
+    assert_eq!(h.focused(), Some(frame.with("add")));
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    assert_eq!(h.focused(), Some(frame.with("empty-url")));
+    h.press_key(tab.clone());
+    assert_eq!(h.focused(), Some(frame.with("open")));
+    h.press_key(tab);
+    assert!(
+        [
+            "org.gnome.Calculator",
+            "gimp",
+            "libreoffice-writer",
+            "org.gnome.TextEditor"
+        ]
+        .iter()
+        .any(|id| h.focused() == Some(frame.with(("tile", id))))
+    );
+}
+
+#[test]
+fn selecting_a_screen_step_reveals_its_window_only_when_we_can_still_identify_it() {
+    use serde_json::json;
+    let mut h = watching();
+    let chat = ChatId::try_from("SampleChatWindow".to_string()).unwrap();
+    let input = record(&mut h);
+    for (i, (name, args, title, windows, expected)) in [
+        ("windows", json!({"show":4}), "", three(), Some(4)),
+        ("click", json!({}), "notes.txt", three(), Some(4)),
+        ("click", json!({}), "missing", three(), None),
+        ("windows", json!({"show":77}), "", three(), None),
+        ("windows", json!({"close":4}), "notes.txt", three(), None),
+        (
+            "click",
+            json!({}),
+            "notes.txt",
+            {
+                let mut list = three();
+                list[2].title = "notes.txt".into();
+                list
+            },
+            None,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut step = Step::new(
+            i.to_string(),
+            screen::tool(name, &args, &json!({"title":title})),
+        );
+        step.state = ai::StepState::Done;
+        h.message(Msg::Ai(ai::Msg::Events {
+            chat: chat.clone(),
+            events: vec![ai::Event::Step(step)],
+        }));
+        let app = &mut h.view_mut().app;
+        app.session.ai.as_mut().unwrap().screens.sample_windows(
+            "1",
+            screen::Windows {
+                count: 3,
+                list: Some(windows),
+                ..Default::default()
+            },
+        );
+        h.repaint();
+        h.click_id(frame_id("1").with("add"));
+        input();
+        h.click_id(Id::of(("work-step", &chat, i.to_string())));
+        h.repaint();
+        let chosen = input()
+            .into_iter()
+            .filter(|v| v.get("close").is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chosen,
+            expected
+                .map(|id| json!({"id":id,"close":false}))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "{i}"
+        );
+    }
 }

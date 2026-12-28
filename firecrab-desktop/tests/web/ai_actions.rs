@@ -175,50 +175,12 @@ fn a_draft_for_a_stopped_sandbox_is_not_silently_started_elsewhere() {
 }
 
 #[test]
-fn a_task_refused_by_a_held_screen_waits_at_its_field_until_the_screen_is_given_back() {
+fn the_removed_give_back_operation_cannot_send_a_message() {
     let page = sample();
-    let (id, _) = asking(&page);
-    assert_eq!(chat(&page, json!({"op":"take","chat":id})).status, 200);
-    let start = || {
-        chat(
-            &page,
-            json!({"op":"start","vm":"1","provider":"Codex","folder":"/root","text":"first"}),
-        )
-    };
-    let refused = start().json();
-    assert_eq!(refused["held"], true);
-    assert!(refused["chat"].is_null() && refused["error"].is_null());
-    let view = page.wait(|s| s["ai"]["vms"]["1"]["holds"][0]["state"] == "Mine");
-    let hold = &view["state"]["ai"]["vms"]["1"]["holds"][0];
     assert_eq!(
-        (&hold["draft"], &hold["chat"]),
-        (&json!("new"), &Value::Null)
-    );
-    assert!(hold["line"].is_string() && hold["button"].is_string());
-    let give = |task: Value| chat(&page, task).status;
-    assert_eq!(
-        give(json!({"op":"giveBack","vm":"1","queue":true,"text":"first"})),
+        chat(&page, json!({"op":"giveBack","vm":"1","text":"first"})).status,
         400
     );
-    assert_eq!(
-        give(json!({"op":"giveBack","vm":"missing","text":"first"})),
-        409
-    );
-    assert_eq!(
-        give(json!({"op":"giveBack","vm":"1","text":"first","extra":1})),
-        400
-    );
-    assert_eq!(
-        give(json!({"op":"giveBack","vm":"1","chat":null,"text":"first"})),
-        200
-    );
-    page.wait(|s| s["ai"]["vms"]["1"]["holds"][0]["state"] == "Ready");
-    assert!(start().json()["chat"].is_string());
-    page.wait(|s| {
-        s["ai"]["vms"]["1"]["holds"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
-    });
 }
 
 #[test]
@@ -249,7 +211,10 @@ fn one_right_can_change_without_replacing_the_rest_of_the_preset() {
         .unwrap();
     assert_eq!(rows.len(), 8);
     for row in rows {
-        let expected = if row["reach"] == "File" {
+        let expected = if row["reach"] == "Screen" {
+            assert_eq!(row["rules"][1]["label"], Words::EN.t("ai.rule.look"));
+            "Allow"
+        } else if row["reach"] == "File" {
             "Block"
         } else {
             "Ask"
@@ -322,6 +287,13 @@ fn the_account_list_shows_only_available_models_and_reported_usage() {
         assert_eq!(agent["provider"], name);
         assert_eq!(agent["state"], "Ready");
         assert!(agent["models"][0]["id"].is_string());
+        assert_eq!(agent["models"][0]["standard"], true);
+        assert!(
+            agent["defaultModel"]
+                .as_str()
+                .unwrap()
+                .ends_with(agent["models"][0]["name"].as_str().unwrap())
+        );
         assert!(agent["install"]["version"].is_string());
         assert!(agent["install"]["size"].is_string());
         assert_eq!(agent["install"]["program"], name);
@@ -375,6 +347,7 @@ fn a_stale_model_or_effort_uses_the_default_even_if_it_changes_while_sending() {
     assert!(start(&json!("missing"), &Value::Null).json()["chat"].is_string());
     assert!(start(&offered["id"], &json!("missing")).json()["chat"].is_string());
     assert!(start(&offered["id"], &offered["efforts"][0]).json()["chat"].is_string());
+    assert!(start(&Value::Null, &offered["efforts"][0]).json()["chat"].is_string());
 }
 
 #[test]

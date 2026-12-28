@@ -78,11 +78,7 @@ impl Open {
             }
             Some(Running::Program { actions, .. }) => {
                 self.talk.wait_for_ready(&mut orders);
-                let _ = actions.send(Act {
-                    rights,
-                    holder: self.talk.shown().holder,
-                    orders,
-                });
+                let _ = actions.send(Act { rights, orders });
             }
             Some(Running::Checking(_)) | None => {}
         }
@@ -94,71 +90,12 @@ enum Check {
     Repeat,
 }
 
-/// The place of a task that was refused while a person held the screen.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum Draft {
-    /// The field that starts a chat in this sandbox.
-    New(String),
-    /// The field of a chat.
-    Say(ChatId),
-    /// The messages of a chat that were never sent.
-    Queue(ChatId),
-}
-
-/// What the place of a refused task shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Hold {
-    /// This app holds the screen. The button gives it back and sends.
-    Mine,
-    /// Another place holds the screen, so no button here can help.
-    Other,
-    /// Given back. The helper has not confirmed it yet.
-    Giving,
-    /// The helper confirmed. The face sends the same text now, once.
-    Ready,
-    /// The helper did not confirm in time. The text stays and nothing is sent.
-    Failed,
-}
-
-impl Hold {
-    /// The sentence at the field, and the button if it can help.
-    pub fn words(self) -> (&'static str, Option<&'static str>) {
-        match self {
-            Self::Other => ("ai.screen.other", None),
-            Self::Failed => ("screen.input_failed", Some("ai.hold.send")),
-            Self::Mine | Self::Giving | Self::Ready => ("ai.hold.blocked", Some("ai.hold.send")),
-        }
-    }
-}
-
-/// The helper confirms a give back quickly; after this the person is told it did not.
-const GIVE_BACK: Duration = Duration::from_secs(5);
-/// A face that still shows the draft sends it on its next frame. A closed draft never does.
-const PICK_UP: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Copy)]
-enum Wait {
-    Idle,
-    /// Since when, and whether the text is still the one to send.
-    Giving(Instant, bool),
-    Given(Instant),
-    Failed,
-}
-
-struct Refused {
-    vm: String,
-    text: String,
-    wait: Wait,
-}
-
 pub struct Desk {
     pub screens: screen::Screens,
-    taken: HashSet<String>,
     worker: Option<Worker>,
     examples: sample::Tasks,
     logins: HashMap<String, (Instant, Instant)>,
     checking: HashMap<String, Check>,
-    refused: HashMap<Draft, Refused>,
     tasks: HashMap<(String, setup::Task), setup::Running>,
     index: Index,
     host: Option<Arc<dyn Host>>,
@@ -179,7 +116,6 @@ pub struct Desk {
 impl Desk {
     pub fn sample(korean: bool) -> Self {
         Self {
-            taken: HashSet::new(),
             screens: {
                 let mut screens = screen::Screens::sample();
                 screens.language(if korean {
@@ -193,7 +129,6 @@ impl Desk {
             examples: sample::Tasks::new(),
             logins: HashMap::new(),
             checking: HashMap::new(),
-            refused: HashMap::new(),
             tasks: HashMap::new(),
             index: Index::default(),
             host: None,
@@ -256,6 +191,12 @@ impl Desk {
     pub fn shown(&self, id: &ChatId) -> Option<&Shown> {
         self.open.get(id).map(|o| o.talk.shown())
     }
+    pub(crate) fn screen_agent(&self, vm: &str) -> Option<Provider> {
+        self.chats(vm).iter().find_map(|head| {
+            let shown = self.shown(&head.chat)?;
+            matches!(shown.touching, Some(What::Screen(_))).then_some(head.provider)
+        })
+    }
     pub fn revision(&self, chat: ChatId) -> u64 {
         self.open.get(&chat).map_or(0, |open| open.revision)
     }
@@ -298,7 +239,6 @@ impl Desk {
                 } else {
                     let _ = actions.send(Act {
                         rights,
-                        holder: o.talk.shown().holder,
                         orders: vec![],
                     });
                 }
@@ -333,10 +273,7 @@ impl Desk {
             return vec![];
         }
         self.stop_setup(vm);
-        self.refused.retain(|_, r| r.vm != vm);
         self.screens.close(vm);
-        self.screens.hold(vm, false);
-        self.taken.remove(vm);
         let chats: Vec<_> = self
             .open
             .iter()
@@ -404,10 +341,6 @@ impl Desk {
         {
             return vec![News::Problem("ai.offline")];
         }
-        if self.held(vm) {
-            return self.refuse(Draft::New(vm.into()), vm, &new.first);
-        }
-        self.refused.remove(&Draft::New(vm.into()));
         if new.first.trim().is_empty() {
             return vec![];
         }
@@ -449,11 +382,6 @@ impl Desk {
         if !self.on(&o.vm) {
             return vec![News::AiNeedsOn { vm: o.vm.clone() }];
         }
-        if !o.talk.shown().phase.running() && self.held(&o.vm) {
-            let vm = o.vm.clone();
-            return self.refuse(Draft::Say(id.clone()), &vm, text);
-        }
-        self.refused.remove(&Draft::Say(id.clone()));
         if o.driver.is_none() && !self.room() {
             return vec![News::Problem("ai.busy")];
         }
@@ -470,11 +398,6 @@ impl Desk {
         if !self.on(&o.vm) {
             return vec![News::AiNeedsOn { vm: o.vm.clone() }];
         }
-        if self.held(&o.vm) {
-            let (vm, first) = (o.vm.clone(), s.waiting[0].clone());
-            return self.refuse(Draft::Queue(id.clone()), &vm, &first);
-        }
-        self.refused.remove(&Draft::Queue(id.clone()));
         if o.driver.is_none() && !self.room() {
             return vec![News::Problem("ai.busy")];
         }
@@ -499,161 +422,6 @@ impl Desk {
     }
     pub fn answer(&mut self, id: &ChatId, ask: &str, choice: Choice) -> Vec<News> {
         self.act(id, |t| t.answer(ask, choice))
-    }
-    fn held(&self, vm: &str) -> bool {
-        self.taken.contains(vm) || self.screens.person(vm)
-    }
-
-    /// The face keeps the text and shows the reason at its field. Asking again keeps a running wait.
-    fn refuse(&mut self, draft: Draft, vm: &str, text: &str) -> Vec<News> {
-        let giving = self
-            .refused
-            .get(&draft)
-            .filter(|r| r.text == text)
-            .map(|r| r.wait);
-        self.refused.insert(
-            draft,
-            Refused {
-                vm: vm.into(),
-                text: text.into(),
-                wait: match giving {
-                    Some(wait @ Wait::Giving(..)) => wait,
-                    _ => Wait::Idle,
-                },
-            },
-        );
-        vec![News::Held]
-    }
-
-    fn hold_of(&self, r: &Refused) -> Option<Hold> {
-        Some(match r.wait {
-            Wait::Given(_) => Hold::Ready,
-            Wait::Giving(..) => Hold::Giving,
-            _ if !self.held(&r.vm) => return None,
-            Wait::Failed => Hold::Failed,
-            Wait::Idle if self.screens.person(&r.vm) && !self.screens.mine(&r.vm) => Hold::Other,
-            Wait::Idle => Hold::Mine,
-        })
-    }
-
-    /// What the field of a refused task shows. Another text than the refused one is not sent;
-    /// the screen still goes back if it was asked to.
-    pub fn blocked(&mut self, draft: &Draft, text: &str) -> Option<Hold> {
-        let r = self.refused.get_mut(draft)?;
-        if r.text != text {
-            r.text = text.into();
-            r.wait = match r.wait {
-                Wait::Giving(since, _) => Wait::Giving(since, false),
-                _ => Wait::Idle,
-            };
-        }
-        self.hold_of(&self.refused[draft])
-    }
-
-    /// The refused tasks of a sandbox, for a face that keeps its texts elsewhere.
-    pub fn blocked_in(&self, vm: &str) -> Vec<(Draft, Hold)> {
-        self.refused
-            .iter()
-            .filter(|(_, r)| r.vm == vm)
-            .filter_map(|(draft, r)| Some((draft.clone(), self.hold_of(r)?)))
-            .collect()
-    }
-
-    /// Gives the screen back for a refused task, as the screen's own button does.
-    /// `blocked` says `Ready` once the helper confirms; the face then sends the task again.
-    pub fn give_back(&mut self, draft: &Draft, text: &str) -> Vec<News> {
-        if !matches!(self.blocked(draft, text), Some(Hold::Mine | Hold::Failed)) {
-            return vec![];
-        }
-        let now = self.last.unwrap_or_else(Instant::now);
-        let Some(r) = self.refused.get_mut(draft) else {
-            return vec![];
-        };
-        r.wait = Wait::Giving(now, true);
-        let vm = r.vm.clone();
-        self.screens.release(&vm);
-        self.screens.give(&vm);
-        if self.screens.person(&vm) {
-            return vec![];
-        }
-        self.control(&vm, false)
-    }
-
-    /// Confirms, fails or drops the refused tasks. The line goes when nobody holds the screen.
-    fn wait_for_screens(&mut self, now: Instant) -> bool {
-        let before = self.refused.len();
-        let mut changed = false;
-        let (taken, screens) = (&self.taken, &self.screens);
-        self.refused.retain(|_, r| {
-            let held = taken.contains(&r.vm) || screens.person(&r.vm);
-            r.wait = match r.wait {
-                Wait::Giving(_, send) if !held => {
-                    changed = true;
-                    if !send {
-                        return false;
-                    }
-                    Wait::Given(now)
-                }
-                Wait::Giving(since, _) if now.saturating_duration_since(since) >= GIVE_BACK => {
-                    Wait::Failed
-                }
-                Wait::Giving(..) => return true,
-                Wait::Given(at) => return now.saturating_duration_since(at) < PICK_UP,
-                Wait::Idle | Wait::Failed => return held,
-            };
-            changed = true;
-            true
-        });
-        changed || self.refused.len() != before
-    }
-
-    fn control(&mut self, vm: &str, person: bool) -> Vec<News> {
-        if person {
-            self.taken.insert(vm.into());
-        } else {
-            self.taken.remove(vm);
-        }
-        let mut active = vec![];
-        for (id, o) in &mut self.open {
-            if o.vm != vm || o.talk.shown().following.is_some() {
-                continue;
-            }
-            if o.talk.shown().phase.running() {
-                active.push(id.clone());
-            } else {
-                let holder = o.talk.shown().holder;
-                o.talk.idle_holder(person);
-                if holder != o.talk.shown().holder {
-                    o.revision = o.revision.wrapping_add(1);
-                }
-            }
-        }
-        active
-            .into_iter()
-            .flat_map(|id| self.act(&id, if person { Talk::take } else { Talk::give }))
-            .collect()
-    }
-
-    fn hold(&mut self, id: &ChatId, person: bool) -> Vec<News> {
-        let Some(o) = self.open.get(id) else {
-            return vec![];
-        };
-        if o.talk.shown().following.is_some() {
-            return vec![];
-        }
-        let vm = o.vm.clone();
-        self.screens.hold(&vm, person);
-        if !person && self.screens.person(&vm) {
-            return vec![];
-        }
-        self.control(&vm, person)
-    }
-
-    pub fn take(&mut self, id: &ChatId) -> Vec<News> {
-        self.hold(id, true)
-    }
-    pub fn give(&mut self, id: &ChatId) -> Vec<News> {
-        self.hold(id, false)
     }
     pub fn stop(&mut self, id: &ChatId) -> Vec<News> {
         let news = self.act(id, Talk::stop);
@@ -722,7 +490,6 @@ impl Desk {
         let mut orders = act(&mut o.talk);
         o.revision = o.revision.wrapping_add(1);
         let vm = o.vm.clone();
-        o.talk.idle_holder(self.taken.contains(&vm));
         if orders
             .iter()
             .any(|order| matches!(order, Order::Say { .. }))
@@ -858,8 +625,7 @@ impl Desk {
                 }
                 let revision = self.revision(id.clone()).wrapping_add(1);
                 let vm = head.vm.clone();
-                let mut talk = Talk::restore(head.provider, self.rights(&vm), shown);
-                talk.idle_holder(self.held(&vm));
+                let talk = Talk::restore(head.provider, self.rights(&vm), shown);
                 let list = self.heads.entry(vm.clone()).or_default();
                 if let Some(old) = list.iter_mut().find(|entry| entry.chat == id) {
                     *old = head;
@@ -1036,7 +802,10 @@ impl Desk {
                 let now = self.last.unwrap_or_else(Instant::now);
                 self.logins.insert(
                     vm.into(),
-                    (now + Duration::from_secs(3), now + Duration::from_secs(600)),
+                    (
+                        now + Duration::from_secs(3),
+                        now + Duration::from_secs(3600),
+                    ),
                 );
                 vec![News::Terminal {
                     vm: vm.into(),
@@ -1129,16 +898,16 @@ impl Desk {
         let mut changed = false;
         self.logins.retain(|vm, (next, end)| {
             if now >= *end {
-                self.news.push(News::LoginFailed {
-                    vm: vm.clone(),
-                    provider: Provider::Claude,
-                    reason: "ai.login.timeout".into(),
-                });
                 changed = true;
                 return false;
             }
             if now >= *next {
-                *next = now + Duration::from_secs(3);
+                let interval = if *end - now > Duration::from_secs(3000) {
+                    3
+                } else {
+                    15
+                };
+                *next = now + Duration::from_secs(interval);
                 due.push(vm.clone());
             }
             true
@@ -1162,13 +931,6 @@ impl Desk {
             .flat_map(|w| w.replies.try_iter().take(64))
             .collect();
         let mut draw = self.screens.frame(now) || !messages.is_empty();
-        for (vm, person) in self.screens.holds() {
-            if self.taken.contains(&vm) != person {
-                let news = self.control(&vm, person);
-                self.news.extend(news);
-            }
-        }
-        draw |= self.wait_for_screens(now);
         self.examples.retain(|(vm, provider), pending| {
             let Some(View::Ready(agents)) = self.agents.get_mut(vm) else {
                 return false;
@@ -1234,7 +996,6 @@ impl Desk {
                 continue;
             }
             if let Some(Running::Sample(d)) = &mut o.driver
-                && !(o.talk.shown().holder == Holder::Person && d.before_step())
                 && let Some(e) = d.frame(now)
             {
                 incoming.push((id.clone(), vec![e]));

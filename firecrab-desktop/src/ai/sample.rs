@@ -162,10 +162,6 @@ impl Sample {
             _ => {}
         }
     }
-    pub(super) fn before_step(&self) -> bool {
-        matches!(self.queue.front(), Some(Event::Step(_)))
-    }
-
     pub fn frame(&mut self, now: Instant) -> Option<Event> {
         if self.waiting || self.next.is_some_and(|next| now < next) {
             return None;
@@ -233,6 +229,7 @@ pub(super) fn models(provider: Provider) -> Models {
     };
     vec![Model {
         id: id.into(),
+        standard: true,
         name: name.into(),
         efforts: efforts.iter().map(|s| s.to_string()).collect(),
     }]

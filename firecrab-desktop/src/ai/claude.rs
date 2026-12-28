@@ -40,13 +40,54 @@ pub fn program(session: &str, resume: bool, model: Option<&str>, effort: Option<
 pub fn initialize() -> Value {
     json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":{"PreToolUse":[{"hookCallbackIds":["check"],"onFailure":"block"}]}}})
 }
+pub(super) fn model_name(resolved: &str, display: &str) -> String {
+    let Some((_, id)) = resolved.rsplit_once("claude-") else {
+        return display.into();
+    };
+    let id = id.split(['[', ':']).next().unwrap_or_default();
+    let mut parts = id.split('-').collect::<Vec<_>>();
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if parts.last().is_some_and(|p| p.len() == 8 && number(p)) {
+        parts.pop();
+    }
+    if parts.len() < 2 {
+        return display.into();
+    }
+    let index = if number(parts[0]) { parts.len() - 1 } else { 0 };
+    let mut family = parts.remove(index).to_owned();
+    if family.is_empty()
+        || !family.bytes().all(|b| b.is_ascii_alphabetic())
+        || !parts.iter().all(|p| p.len() < 8 && number(p))
+    {
+        return display.into();
+    }
+    family[..1].make_ascii_uppercase();
+    let version = parts.join(".");
+    if display != resolved && display.contains(&version) {
+        return display.into();
+    }
+    let suffix = display.strip_prefix(&family).unwrap_or_default();
+    format!("{family} {version}{suffix}")
+}
+
 pub fn models(result: &Value) -> Models {
-    list(&result["models"])
+    let rows = list(&result["models"]);
+    let default = rows
         .iter()
+        .find(|v| v["value"] == "default")
+        .and_then(|v| v["resolvedModel"].as_str())
+        .filter(|s| !s.is_empty());
+    let standard = |v: &Value| default.is_some_and(|s| v["resolvedModel"] == s);
+    let duplicate = rows
+        .iter()
+        .any(|v| v["value"].is_string() && v["value"] != "default" && standard(v));
+    rows.iter()
+        .filter(|v| !duplicate || v["value"] != "default")
         .filter_map(|v| {
             Some(Model {
                 id: string(&v["value"])?,
-                name: text(&v["displayName"]),
+                name: model_name(&text(&v["resolvedModel"]), &text(&v["displayName"])),
+                standard: standard(v),
                 efforts: list(&v["supportedEffortLevels"])
                     .iter()
                     .filter_map(string)
@@ -61,7 +102,6 @@ fn response(id: &str, result: Value) -> Value {
 pub struct Claude {
     session: String,
     rights: Rights,
-    holder: Holder,
     requests: HashMap<String, Value>,
     seen: HashSet<String>,
     message: String,
@@ -82,7 +122,6 @@ impl Claude {
         Self {
             session,
             rights,
-            holder: Holder::Agent,
             requests: HashMap::new(),
             seen: HashSet::new(),
             message: String::new(),
@@ -102,9 +141,8 @@ impl Claude {
     pub fn start(&self) -> Out {
         Out::send(initialize())
     }
-    pub fn control(&mut self, rights: Rights, holder: Holder) {
+    pub fn control(&mut self, rights: Rights) {
         self.rights = rights;
-        self.holder = holder;
     }
     pub fn order(&mut self, order: Order) -> Out {
         match order {
@@ -176,7 +214,16 @@ impl Claude {
             }
             Some("system") if v["subtype"] == "init" => {
                 self.ended = false;
-                Out::event(Event::Turn)
+                let mut out = Out::default();
+                if let Some(model) = string(&v["model"]) {
+                    out.events.push(Event::Ready {
+                        session: None,
+                        model: Some(model),
+                        effort: None,
+                    });
+                }
+                out.events.push(Event::Turn);
+                out
             }
             Some("assistant") => self.assistant(v),
             Some("user") => self.tool_results(v),
@@ -229,7 +276,7 @@ impl Claude {
                 let what = tool(&text(&input["tool_name"]), &input["tool_input"]);
                 let decision = if self.ended {
                     Rule::Block
-                } else if self.stopping || self.holder == Holder::Person {
+                } else if self.stopping {
                     Rule::Ask
                 } else if matches!(&what, What::Tool{server,..} if server.is_empty())
                     || matches!(what, What::Plan(_))

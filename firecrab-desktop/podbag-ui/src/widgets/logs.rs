@@ -75,6 +75,19 @@ impl LogView {
         self.push(crate::text::split_lines(text).map(str::to_string));
     }
 
+    /// Refresh an already bounded transcript. Follow new lines only from the end.
+    pub fn update_output(&mut self, lines: Vec<String>, running: bool) {
+        if self.lines == lines {
+            return;
+        }
+        let first = self.lines.is_empty();
+        let list = self.list();
+        let at_end = list.offset() + list.viewport().h >= list.content_height() - 1.;
+        self.new_lines = if first { running } else { at_end };
+        self.lines = lines;
+        self.wrapped.invalidate();
+    }
+
     pub fn clear(&mut self) {
         self.lines.clear();
         self.flat = VirtualList::new(LINE_H, LINE_H);

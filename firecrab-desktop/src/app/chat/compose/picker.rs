@@ -15,6 +15,12 @@ pub(super) struct Context<'a> {
     pub existing: bool,
 }
 
+impl Context<'_> {
+    fn mark_name<'a>(&'a self, id: Option<&'a str>) -> &'a str {
+        Model::selected(self.models, id).map_or(id.unwrap_or_default(), |m| &m.name)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Picker {
     cursor: usize,
@@ -37,7 +43,7 @@ fn chip(
     id: Id,
     text: &str,
     tip: &str,
-    agent: Option<Provider>,
+    agent: Option<(Provider, &str)>,
     dark: bool,
 ) -> Popup {
     let style = ui.style().with_size(12.).weight(500);
@@ -52,8 +58,8 @@ fn chip(
     }
     let mut inner = at;
     let icon = inner.cut_left(16.).center_v(16.);
-    if let Some(p) = agent {
-        model_mark(ui, icon, p, text, dark, ui.theme.ink2);
+    if let Some((p, model)) = agent {
+        model_mark(ui, icon, p, model, dark, ui.theme.ink2);
     } else {
         ui.p.icon(Icon::Shield.id(), icon, ui.theme.ink2);
     }
@@ -92,7 +98,7 @@ impl Popup {
         let above = self.at.y - bounds.y - 5.;
         let below = bounds.bottom() - self.at.bottom() - 5.;
         let desired = height + 12.;
-        let (y, h) = if above >= desired || above >= below {
+        let (y, h) = if above >= desired.min(150.) || above >= below {
             let h = desired.min(above);
             (self.at.y - 5. - h, h)
         } else {
@@ -186,13 +192,7 @@ impl Picker {
             dark,
         );
         area.cut_left(12.);
-        let model = ctx
-            .models
-            .iter()
-            .find(|m| Some(&m.id) == draft.model.as_ref());
-        let name = model
-            .map(|m| view::detail(&m.name))
-            .unwrap_or_else(|| w.t("ai.default").into());
+        let name = view::model_name(ctx.models, draft.model.as_deref(), w);
         let tip = format!("{} · {name}", view::provider(draft.provider));
         let agent = chip(
             ui,
@@ -200,7 +200,7 @@ impl Picker {
             Id::of("chat-model"),
             &name,
             &tip,
-            Some(draft.provider),
+            Some((draft.provider, ctx.mark_name(draft.model.as_deref()))),
             dark,
         );
         for popup in [scope, agent] {
@@ -325,9 +325,7 @@ impl Picker {
                 .enumerate()
             {
                 let value = model.map(|m| m.id.as_str());
-                let label = model
-                    .map(|m| view::detail(&m.name))
-                    .unwrap_or_else(|| w.t("ai.default").into());
+                let label = view::model_name(ctx.models, value, w);
                 let at = r.cut_top(31.);
                 let id = popup.id.with(("model", value));
                 if row(
@@ -351,7 +349,14 @@ impl Picker {
                 }
                 let mut inner = at.inset(9., 0., 26., 0.);
                 let icon = inner.cut_left(14.).center_v(14.);
-                model_mark(ui, icon, draft.provider, &label, popup.dark, ui.theme.ink);
+                model_mark(
+                    ui,
+                    icon,
+                    draft.provider,
+                    ctx.mark_name(value),
+                    popup.dark,
+                    ui.theme.ink,
+                );
                 inner.cut_left(6.);
                 ui.label(inner, &label, ui.style(), ui.theme.ink);
             }
@@ -368,10 +373,7 @@ impl Picker {
     ) {
         let w = app.words;
         let enabled = !ctx.running;
-        let model = ctx
-            .models
-            .iter()
-            .find(|m| Some(&m.id) == draft.model.as_ref());
+        let model = Model::selected(ctx.models, draft.model.as_deref());
         let efforts = model.map_or(&[][..], |m| m.efforts.as_slice());
         let has_models = !ctx.models.is_empty();
         let count = 2 + efforts.len() + usize::from(has_models);
@@ -416,23 +418,21 @@ impl Picker {
                 let selected = p == draft.provider;
                 let at = r.cut_top(ROW);
                 let id = popup.id.with(p);
-                let other = if !selected
-                    && let Some(d) = &mut app.session.ai
+                let label = if selected {
+                    view::model_name(ctx.models, draft.model.as_deref(), w)
+                } else if let Some(d) = &mut app.session.ai
                     && let View::Ready(models) = d.models(&ctx.vm.id, p)
                 {
-                    models.into_iter().next()
+                    view::model_name(&models, None, w)
                 } else {
-                    None
+                    w.t("ai.default").into()
                 };
-                let label = if selected { model } else { other.as_ref() }
-                    .map(|m| view::detail(&m.name))
-                    .unwrap_or_else(|| w.t("ai.default").into());
                 if (row(ui, at, id, selected, self.cursor == i, enabled) || choose == Some(i))
                     && !selected
                 {
                     let target = app.agent_draft(ui, ctx, draft);
                     target.provider = p;
-                    target.model = other.map(|m| m.id);
+                    target.model = None;
                     target.effort = None;
                     self.cursor = i;
                     ui.repaint();
@@ -517,14 +517,19 @@ impl Picker {
                     inner.cut_right(16.).center_v(16.),
                     t.muted,
                 );
-                let label = model
-                    .map(|m| view::detail(&m.name))
-                    .unwrap_or_else(|| w.t("ai.default").into());
+                let label = view::model_name(ctx.models, draft.model.as_deref(), w);
                 let style = ui.style().with_size(12.);
                 let width = ui.text(&label, style).width.ceil() + 3.;
                 let mut value = inner.cut_right(14. + 6. + width);
                 let icon = value.cut_left(14.).center_v(14.);
-                model_mark(ui, icon, draft.provider, &label, popup.dark, ink);
+                model_mark(
+                    ui,
+                    icon,
+                    draft.provider,
+                    ctx.mark_name(draft.model.as_deref()),
+                    popup.dark,
+                    ink,
+                );
                 value.cut_left(6.);
                 ui.label(value, &label, style, ink);
             }

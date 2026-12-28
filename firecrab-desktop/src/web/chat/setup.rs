@@ -172,8 +172,9 @@ impl Setup {
                 let choices = desk.models(&vm.id, provider);
                 row["modelsReady"] = matches!(choices, View::Ready(_)).into();
                 if let View::Ready(models) = choices {
+                    row["defaultModel"] = view::model_name(&models, None, words).into();
                     row["models"]=Value::Array(models.into_iter().map(|model|
-                        json!({"id":model.id,"name":model.name,"efforts":model.efforts})).collect());
+                        json!({"id":model.id,"name":view::detail(&model.name),"standard":model.standard,"efforts":model.efforts})).collect());
                 }
                 row["gauges"] = limits(desk, &vm.id, provider, words);
             }

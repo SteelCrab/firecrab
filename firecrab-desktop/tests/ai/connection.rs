@@ -970,16 +970,16 @@ fn device_login_and_failure_name_the_sandbox_and_provider() {
 }
 
 #[test]
-fn a_terminal_login_expires_after_ten_minutes_in_caller_time() {
+fn a_terminal_login_stops_quietly_after_an_hour() {
     let root = tempfile::tempdir().unwrap();
     let host = Arc::new(Accounts(AtomicUsize::new(0)));
     let mut d = Desk::connect(host.clone(), root.path().to_owned(), "window");
     let now = Instant::now();
     d.frame(now);
     d.login("dev", Provider::Claude);
-    d.frame(now + Duration::from_secs(600));
+    d.frame(now + Duration::from_secs(3600));
     assert!(
-        d.news()
+        !d.news()
             .iter()
             .any(|n| matches!(n,News::LoginFailed{vm,provider:Provider::Claude,..} if vm=="dev"))
     );
@@ -1019,19 +1019,14 @@ fn only_alpine_overrides_claudes_bundled_search_program() {
 }
 
 #[test]
-fn a_person_can_hold_the_first_request_through_the_entire_startup() {
+fn input_during_startup_does_not_delay_the_first_request() {
     let provider = Provider::Codex;
     let root = tempfile::tempdir().unwrap();
     let host = Arc::new(Starting(AtomicUsize::new(0)));
     let mut d = Desk::connect(host, root.path().to_owned(), "window");
     d.start("dev", NewChat::new(provider, "first"));
     let id = d.chats("dev")[0].chat.clone();
-    d.take(&id);
-    until(&mut d, |d| d.shown(&id).unwrap().session.is_some());
-    assert_eq!(d.shown(&id).unwrap().waiting, ["first"]);
-    assert_eq!(d.shown(&id).unwrap().phase, Phase::Held);
-    assert_eq!(d.waiting(), 0);
-    d.give(&id);
+    d.screens.point("dev", 30, 20);
     until(&mut d, |d| d.waiting() == 1);
     assert!(d.shown(&id).unwrap().waiting.is_empty());
 }

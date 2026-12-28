@@ -373,6 +373,12 @@ fn responses(case: &str) -> Vec<Value> {
     }
     let mut out = vec![];
     match case{
+        "tools" => {
+            for (i,(name,args)) in calls().into_iter().enumerate() {
+                let (namespace, name) = name.rsplit_once("__").unwrap();
+                out.push(json!({"type":"function_call","namespace":namespace,"name":name,"arguments":args.to_string(),"call_id":format!("call_{i}"),"id":format!("fc_{i}")}));
+            }
+        }
         "command"|"pair"|"withdraw"=>{
             for i in 0..if case=="pair"{2}else{1}{
                 out.push(json!({"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"fcprobe ok\"}","call_id":format!("call_{i}"),"id":format!("fc_{i}")}));
@@ -551,8 +557,13 @@ fn messages(case: &str, n: usize) -> Vec<Value> {
         "plan" => Some(("ExitPlanMode", json!({}))),
         _ => None,
     };
-    for i in 0..if case == "pair" { 2 } else { 1 } {
-        let (block, delta) = match &tool {
+    let tools = if case == "tools" {
+        calls().map(Some).to_vec()
+    } else {
+        vec![tool.clone(); if case == "pair" { 2 } else { 1 }]
+    };
+    for (i, tool) in tools.iter().enumerate() {
+        let (block, delta) = match tool {
             Some((name, input)) => (
                 json!({"type":"tool_use","id":format!("toolu_{i}"),"name":name,"input":{}}),
                 json!({"type":"input_json_delta","partial_json":input.to_string()}),
@@ -569,7 +580,7 @@ fn messages(case: &str, n: usize) -> Vec<Value> {
         }
         events.push(json!({"type":"content_block_stop","index":i}));
     }
-    let reason = if tool.is_some() {
+    let reason = if tools[0].is_some() {
         "tool_use"
     } else {
         "end_turn"
@@ -610,6 +621,14 @@ impl Lab {
         .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         .env("DISABLE_AUTOUPDATER", "1")
         .env("CLAUDE_CODE_MAX_RETRIES", "0");
+        if self.case == "tools" {
+            cmd.arg("--mcp-config").arg(
+                json!({"mcpServers":{
+                    "screen":self.server_config("click"),"other":self.server_config("probe")
+                }})
+                .to_string(),
+            );
+        }
         let mut p = Process::new(&mut cmd);
         p.send(json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":{"PreToolUse":[{"hookCallbackIds":["check"],"onFailure":"block"}]}}}));
         loop {
@@ -759,4 +778,139 @@ fn claude_streams_written_turns() {
 #[ignore = "uses the isolated Claude CLI and waits three minutes"]
 fn claude_waits_for_the_person() {
     assert_eq!(claude_trial("wait"), 1);
+}
+
+fn calls() -> [(&'static str, Value); 4] {
+    [
+        ("mcp__screen__click", json!({"x":1,"y":2})),
+        ("mcp__screen__click", json!({"x":3,"y":4})),
+        ("mcp__screen__click", json!({"x":5,"y":6})),
+        ("mcp__other__probe", json!({})),
+    ]
+}
+
+// An isolated stdio server records actual invocations, including duplicates.
+const SERVER: &str = r#"
+require 'json'
+STDOUT.sync = true
+tool, log = ARGV
+STDIN.each_line do |line|
+  req = JSON.parse(line)
+  next unless req.key?('id')
+  result = case req['method']
+  when 'initialize'
+    {protocolVersion:req['params']['protocolVersion'], capabilities:{tools:{}}, serverInfo:{name:tool,version:'1'}}
+  when 'tools/list'
+    props = tool == 'click' ? {x:{type:'integer'},y:{type:'integer'}} : {}
+    {tools:[{name:tool, description:'Local probe',inputSchema:{type:'object',properties:props}}]}
+  when 'tools/call'
+    abort unless req['params']['name'] == tool
+    File.open(log,'a') { |f| f.write(tool + "\n") }
+    {content:[{type:'text',text:'done'}]}
+  else
+    {}
+  end
+  puts JSON.generate({jsonrpc:'2.0',id:req['id'],result:result})
+end
+"#;
+
+impl Lab {
+    fn tools() -> Self {
+        let lab = Self::new("tools");
+        fs::write(lab.root.join("server.rb"), SERVER).unwrap();
+        lab
+    }
+    fn server_config(&self, tool: &str) -> Value {
+        json!({"command":"/usr/bin/ruby","args":[self.root.join("server.rb"),tool,self.root.join("calls")]})
+    }
+    fn check_calls(&self, talk: &firecrab_desktop::ai::Talk) {
+        use firecrab_desktop::ai::Item;
+        let items = &talk.shown().items;
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| matches!(item, Item::Step(_)))
+                .count(),
+            4
+        );
+        assert!(!items.iter().any(|item| matches!(item, Item::Ask(_))));
+        let log = fs::read_to_string(self.root.join("calls")).unwrap_or_default();
+        let mut names = log.lines().collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["click", "click", "click", "probe"]);
+    }
+}
+
+#[test]
+#[ignore = "requires the installed Codex CLI and private scratch outside HOME"]
+fn codex_runs_four_tools_without_a_permission_card() {
+    use firecrab_desktop::ai::*;
+    let lab = Lab::tools();
+    let mut process = lab.codex(false);
+    let cwd = lab.root.join("project");
+    let mut driver = codex::Codex::new(Rights::default(), cwd.to_str().unwrap(), None);
+    let mut talk = Talk::new(Provider::Codex, Rights::default());
+    process.send(codex::initialize());
+    for order in talk.say("test") {
+        driver.order(order);
+    }
+    loop {
+        let v = process.read();
+        let out = driver.line(&v);
+        for mut line in out.send {
+            if line["method"] == "thread/start" {
+                let servers = &mut line["params"]["config"]["mcp_servers"];
+                let config = lab.server_config("click");
+                servers["screen"]["command"] = config["command"].clone();
+                servers["screen"]["args"] = config["args"].clone();
+                servers["other"] = lab.server_config("probe");
+            }
+            process.send(line);
+        }
+        for event in out.events {
+            assert!(!matches!(
+                event,
+                Event::Asks { .. } | Event::Interaction { .. }
+            ));
+            for order in talk.on(event, std::time::SystemTime::UNIX_EPOCH) {
+                for line in driver.order(order).send {
+                    process.send(line);
+                }
+            }
+        }
+        if !talk.shown().phase.running() {
+            break;
+        }
+    }
+    lab.check_calls(&talk);
+}
+
+#[test]
+#[ignore = "requires the installed Claude CLI and private scratch outside HOME"]
+fn claude_runs_four_tools_without_a_permission_card() {
+    use firecrab_desktop::ai::*;
+    let lab = Lab::tools();
+    let mut process = lab.claude(false);
+    let mut driver = claude::Claude::new("trial".into(), Rights::default());
+    let mut talk = Talk::new(Provider::Claude, Rights::default());
+    driver.line(&process.lines.last().unwrap()["receive"]);
+    for order in talk.say("test") {
+        for line in driver.order(order).send {
+            process.send(line);
+        }
+    }
+    while talk.shown().phase.running() {
+        let out = driver.line(&process.read());
+        for line in out.send {
+            process.send(line);
+        }
+        for event in out.events {
+            for order in talk.on(event, std::time::SystemTime::UNIX_EPOCH) {
+                for line in driver.order(order).send {
+                    process.send(line);
+                }
+            }
+        }
+    }
+    lab.check_calls(&talk);
 }

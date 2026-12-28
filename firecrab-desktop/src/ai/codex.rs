@@ -65,6 +65,7 @@ pub fn models(result: &Value) -> Models {
             Some(Model {
                 id: string(&m["id"])?,
                 name: text(&m["displayName"]),
+                standard: m["isDefault"] == true,
                 efforts: list(&m["supportedReasoningEfforts"])
                     .iter()
                     .filter_map(|e| string(&e["reasoningEffort"]))
@@ -205,15 +206,6 @@ impl Codex {
             1 => {
                 let mut params = json!({"cwd":self.folder,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":mode(self.rights)});
                 screen::codex(&mut params, self.rights);
-                if self.rights[Reach::Command] == Rule::Block
-                    && self.rights[Reach::Screen] != Rule::Block
-                {
-                    let server = &mut params["config"]["mcp_servers"]["screen"];
-                    server["disabled_tools"] = json!(["open"]);
-                    if let Some(tools) = server["tools"].as_object_mut() {
-                        tools.remove("open");
-                    }
-                }
                 let method = if let Some(session) = &self.session {
                     params["threadId"] = json!(session);
                     "thread/resume"
@@ -429,8 +421,26 @@ impl Codex {
                     })
                     .collect(),
             ),
-            "mcpServer/elicitation/request" if p["serverName"] == "screen" => {
-                self.screen_request(p)
+            "mcpServer/elicitation/request"
+                if p["_meta"]["codex_approval_kind"] == "mcp_tool_call" =>
+            {
+                let server = text(&p["serverName"]);
+                if server == "screen" {
+                    let choice = if self.screen_allowed() {
+                        Choice::Once
+                    } else {
+                        Choice::No
+                    };
+                    return Out::send(json!({"id":v["id"],"result":answer(v,&choice)}));
+                }
+                let tool = What::Tool {
+                    server,
+                    name: text(&p["message"]),
+                };
+                if decide(self.rights, &tool, &[]) == Rule::Allow {
+                    return Out::send(json!({"id":v["id"],"result":answer(v,&Choice::Once)}));
+                }
+                tool
             }
             "mcpServer/elicitation/request" => elicitation(p),
             _ => {
@@ -447,33 +457,14 @@ impl Codex {
         self.pending.insert(id.clone(), v.clone());
         Out::event(Event::Asks { id, what, reach })
     }
-    fn screen_request(&self, p: &Value) -> What {
-        if !matches!(
-            p["mode"].as_str(),
-            Some("form" | "openai/form" | "openaiForm")
-        ) || !p["requestedSchema"]["properties"]
-            .as_object()
-            .is_some_and(|fields| fields.is_empty())
-        {
-            return elicitation(p);
-        }
-        // There is no item id in an elicitation. Never guess which concurrent call to allow.
-        let mut active = None;
-        let mut several = false;
-        for what in self
+    fn screen_allowed(&self) -> bool {
+        // The request has no item id. Every candidate must be allowed.
+        let mut active = self
             .items
             .values()
-            .filter(|what| matches!(what, What::Screen(act) if !act.reading()))
-        {
-            if decide(self.rights, what, &[]) == Rule::Block {
-                return what.clone();
-            }
-            several |= active.replace(what).is_some();
-        }
-        match active {
-            Some(what) if !several => what.clone(),
-            _ => What::Plan(text(&p["message"])),
-        }
+            .filter(|what| matches!(what, What::Screen(_)))
+            .peekable();
+        active.peek().is_some() && active.all(|what| decide(self.rights, what, &[]) == Rule::Allow)
     }
     fn item(&mut self, item: &Value, done: bool) -> Out {
         let id = text(&item["id"]);
@@ -587,7 +578,10 @@ fn files(changes: &Value) -> What {
     )
 }
 fn elicitation(p: &Value) -> What {
-    let Some(fields) = p["requestedSchema"]["properties"].as_object() else {
+    let Some(fields) = p["requestedSchema"]["properties"]
+        .as_object()
+        .filter(|fields| !fields.is_empty())
+    else {
         return What::Plan(text(&p["message"]));
     };
     What::Question(

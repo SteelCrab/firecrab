@@ -174,3 +174,28 @@ pub(super) fn menu(which: usize) -> Vec<Part> {
     }
     s
 }
+
+pub(super) fn screen_tab(x: i32, y: i32) -> Part {
+    group(
+        x,
+        y,
+        vec![
+            bar(0, 0, 128, 23, 6., "soft"),
+            sign(6, 5, "globe", 13., "ink2", 1.7),
+            text(24, 16, "localhost:3000", "m2", 79.),
+            dot(106, 11.5, 2.7, "hold"),
+            text(116, 16, "×", "n", 11.),
+            sign(134, 4, "plus", 15., "ink2", 1.8),
+        ],
+    )
+}
+pub(super) fn chat_step(x: i32, y: i32, icon: Key, label: Key, width: f64) -> Part {
+    group(
+        x,
+        y,
+        vec![
+            sign(0, 0, icon, 13., "ink2", 1.6),
+            text(18, 11, label, "s", width - 18.),
+        ],
+    )
+}

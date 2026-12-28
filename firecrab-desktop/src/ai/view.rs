@@ -50,6 +50,121 @@ pub struct Line {
     pub took: Option<String>,
 }
 
+pub struct StepRow {
+    pub title: String,
+    pub detail: String,
+    pub tooltip: String,
+    pub status: String,
+    pub command: bool,
+}
+
+/// The same first line sits beside a message, in the browser, and in the terminal.
+pub fn step_row(step: &Step, line: &Line, words: Words) -> StepRow {
+    let mut title = line.label.clone();
+    let mut detail = line.mono.clone().unwrap_or_default();
+    let mut tooltip = title.clone();
+    let command = matches!(step.what, What::Command { .. });
+    if command {
+        tooltip = format!("{}\n{detail}", words.t("ai.step.command"));
+        title = detail
+            .split_once('\n')
+            .map_or_else(|| detail.clone(), |(first, _)| format!("{first}…"));
+        detail.clear();
+    } else if let What::Files(changes) = &step.what {
+        if let Some(change) = changes.first() {
+            title = self::detail(parts(&change.path).1);
+            if changes.len() > 1 {
+                title.push_str(&format!(" +{}", changes.len() - 1));
+            }
+            tooltip = changes
+                .iter()
+                .map(|c| self::detail(&c.path))
+                .collect::<Vec<_>>()
+                .join("\n");
+            detail = format!("+{} −{}", line.plus, line.minus);
+        }
+    } else {
+        match &step.what {
+            What::App { id } => {
+                title = words.t("word.open").into();
+                detail = self::detail(id);
+            }
+            What::Fetch(_) => title = words.t("word.open").into(),
+            What::Tool { server, name: tool } => {
+                title = name(server, words);
+                detail = self::detail(tool);
+                tooltip = words.fill(
+                    "ai.step.tool",
+                    &[("server", &self::detail(server)), ("name", &detail)],
+                );
+            }
+            What::Container { kind, name, act } if !name.is_empty() => {
+                title = container(*kind, "", act, None, words).text;
+                detail = self::detail(name);
+                if title == words.t("ai.step.container.other") {
+                    detail = format!("{} {detail}", self::detail(act));
+                }
+            }
+            _ => (),
+        }
+        if !detail.is_empty() && !tooltip.contains(&detail) {
+            tooltip.push('\n');
+            tooltip.push_str(&detail);
+        }
+        detail = detail.replace('\n', " ");
+    }
+    let status = match step.state {
+        StepState::Failed => words.t("cell.failed").into(),
+        StepState::Refused => words.t("ai.work.refused").into(),
+        StepState::Unknown => words.t("ai.work.unknown").into(),
+        _ => line.took.clone().unwrap_or_default(),
+    };
+    StepRow {
+        title,
+        detail,
+        tooltip,
+        status,
+        command,
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct StepGroup {
+    pub earlier: usize,
+    pub hidden: bool,
+}
+
+/// Keep the index of each item even when the prefix of its run is collapsed.
+pub fn step_groups(items: &[Item], expanded: &std::collections::HashSet<usize>) -> Vec<StepGroup> {
+    let mut groups = vec![StepGroup::default(); items.len()];
+    let mut i = 0;
+    while i < items.len() {
+        if !matches!(items[i], Item::Step(_)) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while matches!(items.get(i), Some(Item::Step(_))) {
+            i += 1;
+        }
+        if i - start <= 4 {
+            continue;
+        }
+        for j in start..i - 3 {
+            if matches!(&items[j],Item::Step(s) if matches!(s.state,StepState::Done|StepState::Unknown))
+            {
+                groups[start].earlier += 1;
+                groups[j].hidden = !expanded.contains(&start);
+            }
+        }
+    }
+    groups
+}
+
+pub fn earlier(count: usize, words: Words) -> String {
+    words.fill("ai.steps.before", &[("count", &count.to_string())])
+}
+
 pub struct Card {
     pub title: String,
     pub body: Body,
@@ -131,6 +246,18 @@ pub enum DiffKind {
 /// Program data on a single line, without shortening it.
 pub fn detail(value: &str) -> String {
     visible(value).replace('\n', "�")
+}
+
+pub fn model_name(models: &[Model], id: Option<&str>, words: Words) -> String {
+    let selected = Model::selected(models, id);
+    if let Some(id) = id {
+        return selected.map_or_else(|| detail(&claude::model_name(id, id)), |m| detail(&m.name));
+    }
+    let default = words.t("ai.default");
+    selected.map_or_else(
+        || default.into(),
+        |m| format!("{default} · {}", detail(&m.name)),
+    )
 }
 
 pub fn name(value: &str, words: Words) -> String {
@@ -640,8 +767,18 @@ pub fn reach(r: Reach, words: Words) -> (Text, Text) {
     (words.t(label), words.t(meaning))
 }
 
-pub fn rule(r: Rule, words: Words) -> Text {
+pub fn rules(reach: Reach) -> [Rule; 3] {
+    use Rule::*;
+    if reach == Reach::Screen {
+        [Allow, Ask, Block]
+    } else {
+        [Ask, Allow, Block]
+    }
+}
+
+pub fn rule_of(reach: Reach, r: Rule, words: Words) -> Text {
     words.t(match r {
+        Rule::Ask if reach == Reach::Screen => "ai.rule.look",
         Rule::Ask => "scene.ctl.ask",
         Rule::Allow => "scene.ctl.allow",
         Rule::Block => "scene.ctl.block",
@@ -746,22 +883,13 @@ pub fn provider(p: Provider) -> Text {
     }
 }
 
-pub fn holder(shown: &Shown, p: Provider, words: Words) -> (String, Text) {
-    match shown.holder {
-        Holder::Agent if shown.phase == Phase::Asking => (
-            words.fill("ai.hold.asks", &[("agent", provider(p))]),
-            words.t("ai.hold.take"),
-        ),
-        Holder::Agent => (
-            words.fill("ai.hold.agent", &[("agent", provider(p))]),
-            words.t("ai.hold.take"),
-        ),
-        Holder::Person => (
-            words.t("scene.work.mine").into(),
-            words.t("scene.work.give"),
-        ),
-        Holder::Nobody => (String::new(), ""),
-    }
+pub fn status(shown: &Shown, p: Provider, words: Words) -> String {
+    let key = if shown.phase == Phase::Asking {
+        "ai.status.asks"
+    } else {
+        "ai.status.working"
+    };
+    words.fill(key, &[("agent", provider(p))])
 }
 
 fn last_note(shown: &Shown) -> Option<&Note> {
@@ -830,7 +958,6 @@ fn summary(head: &Head, shown: Option<&Shown>, words: Words) -> (String, Tone) {
                 ("scene.all.permission", Tone::Warn)
             }
         }
-        Phase::Held => ("scene.work.mine", Tone::Plain),
         Phase::Ended(end) => match (shown.and_then(last_note), end) {
             (Some(Note::Off), _) => ("ai.row.off", Tone::Quiet),
             (Some(Note::Lost), _) => ("ai.row.lost", Tone::Quiet),

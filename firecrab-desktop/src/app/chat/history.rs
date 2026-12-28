@@ -8,11 +8,10 @@ use podbag_ui::widgets::logs::{LogView, log_view};
 
 pub(super) enum Action {
     Answer(String, ai::Choice),
-    Step(String),
+    Screen(Option<ai::screen::WindowTarget>),
     Send(usize),
     Remove(usize),
     Retry,
-    GiveBack,
     Help(view::Help),
 }
 
@@ -22,13 +21,16 @@ pub(super) struct History {
     heights: Vec<f32>,
     offsets: Vec<f32>,
     width: f32,
-    last: usize,
+    revision: Option<u64>,
+    groups: Vec<view::StepGroup>,
+    expanded: std::collections::HashSet<usize>,
+    selected: Option<usize>,
+    detail: super::detail::Detail,
+    keep: bool,
     unread: bool,
     prose: HashMap<usize, Reply>,
     logs: HashMap<Id, LogView>,
     footer: f32,
-    /// Why the unsent messages wait while a person holds the screen.
-    pub(super) queue: Option<ai::Hold>,
 }
 
 #[derive(Default)]
@@ -125,7 +127,7 @@ impl Reply {
 
 fn estimate(item: &Item) -> f32 {
     match item {
-        Item::Step(s) if !s.state.active() => 0.,
+        Item::Step(_) => 28.,
         Item::Note(Note::Off | Note::Exited(_) | Note::Lost) => 0.,
         Item::Ask(_) => 150.,
         Item::Agent(s) | Item::Person(s) | Item::Thought(s) => {
@@ -135,31 +137,46 @@ fn estimate(item: &Item) -> f32 {
     }
 }
 
-fn stamp(item: Option<&Item>) -> usize {
-    match item {
-        Some(Item::Agent(s) | Item::Person(s) | Item::Thought(s)) => s.text.len(),
-        Some(Item::Ask(a)) => a.state as usize,
-        _ => 0,
-    }
-}
-
 impl History {
+    pub(super) fn container(&self, items: &[Item]) -> bool {
+        self.selected.is_some_and(|i| {
+            matches!(items.get(i), Some(Item::Step(step)) if matches!(step.what,
+                ai::What::Container {kind: ai::ContainerKind::Container, ..}))
+        })
+    }
+
+    pub(super) fn show(&mut self, index: usize) {
+        self.selected = Some(index);
+        self.detail = super::detail::Detail::default();
+        self.revision = None;
+    }
+
     fn update(&mut self, items: &[Item], width: f32) {
-        if self.width != width || self.heights.len() > items.len() {
-            self.width = width;
+        if width != self.width || self.heights.len() > items.len() {
             self.heights.clear();
             self.offsets.clear();
+            self.width = width;
         }
         let first = self.heights.len().saturating_sub(2);
         self.heights.truncate(first);
-        self.offsets.truncate(first);
-        let mut y = self.offsets.last().copied().unwrap_or_default()
-            + self.heights.last().copied().unwrap_or_default();
-        for item in &items[first..] {
+        self.heights.extend(items[first..].iter().map(estimate));
+        self.groups = view::step_groups(items, &self.expanded);
+        self.offsets.clear();
+        let mut y = 0.;
+        for (i, item) in items.iter().enumerate() {
             self.offsets.push(y);
-            let height = estimate(item);
-            self.heights.push(height);
-            y += height;
+            if let Item::Step(step) = item {
+                let group = self.groups[i];
+                let mut height = if group.earlier > 0 { 28. } else { 0. };
+                if !group.hidden {
+                    height += 28.;
+                    if self.selected == Some(i) {
+                        height += super::detail::Detail::height(step) + 6.;
+                    }
+                }
+                self.heights[i] = height;
+            }
+            y += self.heights[i];
         }
     }
 
@@ -170,14 +187,17 @@ impl History {
         h: &Head,
         shown: &Shown,
         questions: &mut Questions,
-        w: Words,
+        (w, dark, revision, containers): (Words, bool, u64, &[crate::guest::podbag::Container]),
     ) -> Option<Action> {
         let mut result = None;
         let action = &mut result;
         let id = Id::of(("history", &h.chat));
         let items = &shown.items;
-        let changed = items.len() != self.heights.len() || self.last != stamp(items.last());
-        self.last = stamp(items.last());
+        let changed = self.revision != Some(revision) || items.len() != self.heights.len();
+        self.revision = Some(revision);
+        let mut keep = std::mem::take(&mut self.keep);
+        let mut reveal = 0f32;
+        let mut removed = 0.;
         if changed || self.width != area.w {
             self.update(items, area.w);
         }
@@ -284,20 +304,72 @@ impl History {
                         }
                         at.y += 5.;
                     }
-                    Item::Step(step) if step.state.active() => {
-                        let row = view::line(step, w);
-                        let line = at.with_h(28.);
-                        ui.p.icon(Icon::Again.id(), line.with_w(14.).center_v(14.), t.muted);
-                        ui.label(
-                            line.inset(20., 0., 0., 0.),
-                            &row.label,
-                            style.with_size(12.),
-                            t.muted,
-                        );
-                        if sidebar::hit(ui, key.with(&step.id), line, &row.label) {
-                            *action = Some(Action::Step(step.id.clone()));
+                    Item::Step(step) => {
+                        let group = self.groups[i];
+                        if group.earlier > 0 {
+                            let expanded = self.expanded.contains(&i);
+                            let mut line = at.with_h(28.);
+                            let label = view::earlier(group.earlier, w);
+                            let clicked = sidebar::press(ui, key.with("earlier"), line);
+                            let arrow = if expanded { Icon::Up } else { Icon::Down };
+                            ui.p.icon(arrow.id(), line.cut_left(24.).center(14., 14.), t.muted);
+                            ui.label(line, &label, style.with_size(12.), t.muted);
+                            if clicked {
+                                if expanded {
+                                    self.expanded.remove(&i);
+                                } else {
+                                    self.expanded.insert(i);
+                                }
+                                self.revision = None;
+                                self.keep = true;
+                                keep = true;
+                                ui.repaint();
+                            }
+                            at.y += 28.;
                         }
-                        at.y += 34.;
+                        if !group.hidden {
+                            let selected = self.selected == Some(i);
+                            let clicked = work::step_row(
+                                ui,
+                                at.with_h(28.),
+                                &h.chat,
+                                step,
+                                w,
+                                dark,
+                                selected,
+                            );
+                            at.y += 28.;
+                            if clicked && let ai::What::Screen(act) = &step.what {
+                                *action = Some(Action::Screen(act.window()));
+                            } else if clicked {
+                                if selected {
+                                    self.selected = None;
+                                } else {
+                                    // Compensate for closing a detail above the clicked row.
+                                    if let Some(old) = self.selected.filter(|&old| old < i)
+                                        && !self.groups[old].hidden
+                                        && let Item::Step(previous) = &items[old]
+                                    {
+                                        removed = super::detail::Detail::height(previous) + 6.;
+                                    }
+                                    self.show(i);
+                                }
+                                self.revision = None;
+                                self.keep = true;
+                                keep = true;
+                                ui.repaint();
+                            }
+                            if self.selected == Some(i) {
+                                let height = super::detail::Detail::height(step);
+                                self.detail
+                                    .paint(ui, at.with_h(height), step, containers, w, dark);
+                                at.y += height + 6.;
+                                if clicked {
+                                    reveal =
+                                        (at.y - area.bottom()).max(0.).min((y - area.y).max(0.));
+                                }
+                            }
+                        }
                     }
                     Item::Ask(ask) => {
                         let gate = Gate {
@@ -326,7 +398,6 @@ impl History {
                             );
                         }
                     }
-                    _ => (),
                 }
                 let height = at.y - y;
                 if height != self.heights[i] {
@@ -348,20 +419,23 @@ impl History {
                 + self.heights.last().copied().unwrap_or_default();
             if at.y <= area.bottom() {
                 let top = at.y;
-                footer(ui, &mut at, h, shown, self.queue, w, action);
+                footer(ui, &mut at, h, shown, w, action);
                 self.footer = at.y - top;
             } else {
                 at.y += self.footer;
             }
             at.y - r.y + 8.
         });
-        if follow && before != scroll.content_height() {
+        if reveal > 0. || removed > 0. {
+            scroll.offset = (scroll.offset + reveal - removed).max(0.);
+            ui.repaint();
+        } else if follow && !keep && before != scroll.content_height() {
             scroll.to_bottom();
             ui.repaint();
         }
         if follow {
             self.unread = false;
-        } else if changed {
+        } else if changed && !keep {
             self.unread = true;
         }
         if self.unread
@@ -395,7 +469,6 @@ fn footer(
     at: &mut Rect,
     h: &Head,
     shown: &Shown,
-    queue: Option<ai::Hold>,
     w: Words,
     action: &mut Option<Action>,
 ) {
@@ -462,7 +535,7 @@ fn footer(
                 ) {
                     *action = Some(Action::Remove(i));
                 }
-                if shown.holder == ai::Holder::Agent
+                if shown.phase.running()
                     && !shown.unsent
                     && right(
                         ui,
@@ -478,11 +551,7 @@ fn footer(
                 at.y += 34.;
             }
         }
-        if shown.unsent && live && queue.is_some() {
-            if super::compose::blocked(ui, at, id.with("queue"), queue, w) {
-                *action = Some(Action::GiveBack);
-            }
-        } else if shown.unsent && live {
+        if shown.unsent && live {
             if look::button(
                 ui,
                 id.with("retry"),
@@ -506,20 +575,12 @@ impl Desktop {
             Action::Send(index) => self.tell(|d| d.add(id, index)),
             Action::Remove(index) => self.tell(|d| d.remove_waiting(id, index)),
             Action::Retry => self.tell(|d| d.send_waiting(id)),
-            Action::GiveBack => self.tell(|d| {
-                let Some(first) = d.shown(id).and_then(|s| s.waiting.first().cloned()) else {
-                    return vec![];
-                };
-                d.give_back(&ai::Draft::Queue(id.clone()), &first)
-            }),
-            Action::Step(step) => {
+            Action::Screen(target) => {
+                self.chats.screen.show_picture(&h.vm, target);
                 self.show_work(&h.vm);
-                self.chats
-                    .rooms
-                    .entry(h.vm.clone())
-                    .or_default()
-                    .activity
-                    .selected = Some(step);
+                if self.chats.covered {
+                    self.toggle_chat(ui);
+                }
             }
             Action::Help(view::Help::Login | view::Help::Install) => self.nav.manage("ai.accounts"),
             Action::Help(view::Help::Folder) => self.open_chat(ui, &h.vm, None),

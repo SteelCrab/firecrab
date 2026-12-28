@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use serde_json::Value;
 
 pub const MAX: usize = 8 * 1024 * 1024;
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const HELLO: u8 = 1;
 pub const FRAME: u8 = 2;
 pub const POINTER: u8 = 3;
@@ -14,7 +14,6 @@ pub const DONE: u8 = 5;
 pub const PROBLEM: u8 = 6;
 pub const ACK: u8 = 7;
 pub const LOOK: u8 = 8;
-pub const HOLD: u8 = 9;
 pub const MOVE: u8 = 10;
 pub const BUTTON: u8 = 11;
 pub const SCROLL: u8 = 12;

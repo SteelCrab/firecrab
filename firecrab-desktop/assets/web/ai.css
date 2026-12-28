@@ -1,5 +1,5 @@
 #desk { --agent: light-dark(#de2f1c, #ff5b48); }
-#desk.has-chat:not(.chat-over) { grid-template-columns: var(--side) 304px minmax(0, 1fr); }
+#desk.has-chat:not(.chat-over) { grid-template-columns: var(--side) var(--chat-width, 304px) minmax(0, 1fr); }
 #desk.has-chat:not(.chat-over) #page { grid-column: 3; }
 .chat-column { grid-row: 1; grid-column: 2; position: sticky; top: 0; height: 100dvh; }
 .chat-ground, #desk.plain :is(.chat-column,.ai-banner) { display: none; }
@@ -80,3 +80,6 @@ main.agent-page { display: block; }
   .sandbox-head .sandbox-actions { height: 34px; }
 }
 #desk .side-vms:has(.side-chat) { min-height: min(36dvh, 314px); }
+
+#desk .handle.chat-edge { grid-column: 2; }
+#desk:not(.has-chat) .chat-edge, .chat-over .chat-edge { display: none; }

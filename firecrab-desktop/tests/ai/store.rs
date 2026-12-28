@@ -76,8 +76,8 @@ fn only_one_face_drives_and_power_loss_leaves_no_approval() {
     talk.on(
         Event::Asks {
             id: "1".into(),
-            what: What::Screen(ScreenAct::Click),
-            reach: Reach::Screen,
+            what: What::Files(vec![]),
+            reach: Reach::File,
         },
         h.made,
     );
@@ -362,12 +362,12 @@ fn losing_a_line_does_not_hide_the_items_after_it() {
         .unwrap()
         .write_all(b"{\n")
         .unwrap();
-    t.on(Event::Note(Note::Held), h.made);
+    t.on(Event::Note(Note::Cut), h.made);
     held.save(&h, t.shown()).unwrap();
     let result = held.history().unwrap();
     assert!(matches!(
         result.shown.items.last(),
-        Some(Item::Note(Note::Held))
+        Some(Item::Note(Note::Cut))
     ));
     assert!(matches!(
         result.shown.items.first(),
@@ -397,7 +397,7 @@ fn a_deferred_message_does_not_take_a_later_question_with_it() {
     );
     held.save(&h, t.shown()).unwrap();
     t.on(Event::Deferred("second".into()), h.made);
-    t.on(Event::Note(Note::Held), h.made);
+    t.on(Event::Note(Note::Cut), h.made);
     held.save(&h, t.shown()).unwrap();
     assert!(store.follow("dev", &h.chat).unwrap().shown.items == t.shown().items);
 }
@@ -428,11 +428,11 @@ fn one_large_item_cannot_prevent_later_saves() {
         )),
         h.made,
     );
-    t.on(Event::Note(Note::Held), h.made);
+    t.on(Event::Note(Note::Cut), h.made);
     held.save(&h, t.shown()).unwrap();
     let saved = held.history().unwrap();
     assert!(
-        matches!(&saved.shown.items[..],[_,Item::Step(_),Item::Step(s),Item::Note(Note::Held)] if s.id=="large")
+        matches!(&saved.shown.items[..],[_,Item::Step(_),Item::Step(s),Item::Note(Note::Cut)] if s.id=="large")
     );
     for shown in [t.shown(), &saved.shown] {
         let Item::Step(step) = &shown.items[1] else {
@@ -464,13 +464,13 @@ fn a_live_chat_trims_old_items_without_losing_a_pending_question() {
     t.on(
         Event::Asks {
             id: "one".into(),
-            reach: Reach::Screen,
-            what: What::Screen(ScreenAct::Click),
+            reach: Reach::File,
+            what: What::Files(vec![]),
         },
         SystemTime::UNIX_EPOCH,
     );
     for _ in 0..4999 {
-        t.on(Event::Note(Note::Held), SystemTime::UNIX_EPOCH);
+        t.on(Event::Note(Note::Cut), SystemTime::UNIX_EPOCH);
     }
     assert!(matches!(
         t.shown().items.first(),
@@ -610,11 +610,11 @@ fn appending_one_line_after_compaction_keeps_the_same_older_count() {
     let h = head();
     let mut lock = store.lock("dev", &h.chat, "one").unwrap().unwrap();
     let mut shown = Shown {
-        items: vec![Item::Note(Note::Held); 5001],
+        items: vec![Item::Note(Note::Cut); 5001],
         ..Shown::default()
     };
     lock.save(&h, &shown).unwrap();
-    shown.items.push(Item::Note(Note::Resumed));
+    shown.items.push(Item::Note(Note::RightsChanged));
     lock.save(&h, &shown).unwrap();
     let after = lock.history().unwrap();
     assert_eq!(after.shown.items.len(), 4001);

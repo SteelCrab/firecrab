@@ -5,9 +5,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::ai::{
-    ChatId, Choice, Desk, Draft, Holder, NewChat, News, Preset, Provider, Reach, Rule, Shown, View,
-};
+use crate::ai::{ChatId, Choice, Desk, NewChat, News, Preset, Provider, Reach, Rule, Shown, View};
 use crate::session::Session;
 
 #[derive(Deserialize)]
@@ -34,20 +32,6 @@ pub(in crate::web) enum Task {
         ask: String,
         key: usize,
         choice: Answer,
-    },
-    Take {
-        chat: ChatId,
-    },
-    Give {
-        chat: ChatId,
-    },
-    /// Gives the screen back for a task that was refused while a person held it.
-    GiveBack {
-        vm: String,
-        chat: Option<ChatId>,
-        #[serde(default)]
-        queue: bool,
-        text: String,
     },
     Stop {
         chat: ChatId,
@@ -130,7 +114,7 @@ impl Task {
                 }
                 vm
             }
-            Open { vm, .. } | Scope { vm } | Rights { vm, .. } | GiveBack { vm, .. } => vm,
+            Open { vm, .. } | Scope { vm } | Rights { vm, .. } => vm,
             Rename { chat, .. } | Forget { chat } => {
                 let desk = session.ai.as_ref().ok_or(503_u16)?;
                 if session.snapshot().is_some_and(|snapshot| {
@@ -160,10 +144,12 @@ fn start(desk: &mut Desk, vm: &str, mut new: NewChat) -> Result<(Value, Vec<News
     if new.first.trim().is_empty() || !new.folder.starts_with('/') || new.folder.contains('\0') {
         return Err(400);
     }
-    if let Some(id) = &new.model {
+    if new.model.is_some() || new.effort.is_some() {
         // A refresh can retire a choice between displaying the picker and sending.
         let model = match desk.models(vm, new.provider) {
-            View::Ready(models) => models.into_iter().find(|m| m.id == *id),
+            View::Ready(models) => {
+                crate::ai::Model::selected(&models, new.model.as_deref()).cloned()
+            }
             _ => None,
         };
         if model.is_none() {
@@ -174,8 +160,6 @@ fn start(desk: &mut Desk, vm: &str, mut new: NewChat) -> Result<(Value, Vec<News
         {
             new.effort = None;
         }
-    } else if new.effort.is_some() {
-        return Err(400);
     }
     let previous = desk.chats(vm).first().map(|head| head.chat.clone());
     let news = desk.start(vm, new);
@@ -363,27 +347,8 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
             key,
             choice,
         } => answer(desk, &chat, &ask, key, choice)?,
-        Take { chat } if local(desk, &chat)?.holder == Holder::Agent => desk.take(&chat),
-        Give { chat } if local(desk, &chat)?.holder == Holder::Person => desk.give(&chat),
         Stop { chat } if local(desk, &chat)?.phase.running() => desk.stop(&chat),
-        Take { .. } | Give { .. } | Stop { .. } => return Err(409),
-        GiveBack {
-            vm,
-            chat,
-            queue,
-            text,
-        } => {
-            let draft = match chat {
-                None if !queue => Draft::New(vm),
-                None => return Err(400),
-                Some(chat) if !desk.chats(&vm).iter().any(|head| head.chat == chat) => {
-                    return Err(409);
-                }
-                Some(chat) if queue => Draft::Queue(chat),
-                Some(chat) => Draft::Say(chat),
-            };
-            desk.give_back(&draft, &text)
-        }
+        Stop { .. } => return Err(409),
         StopAll { chats } => stop_all(desk, chats)?,
         Add {
             chat,
@@ -455,7 +420,6 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
         match notice {
             News::AiNeedsOn { .. } => result = json!({"needsOn":true}),
             News::Problem(key) => result = json!({"error":session.words.t(key)}),
-            News::Held => result = json!({"held":true}),
             News::Program(text) => result = json!({"error":text}),
             _ => {}
         }

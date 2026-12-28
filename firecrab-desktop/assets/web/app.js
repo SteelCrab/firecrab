@@ -132,7 +132,7 @@ function rows(list, items, identify, make) {
 // ----- Connection -----
 
 async function request(path, data, poll) {
-  const headers = tabHeaders()
+  const headers = tabHeaders(path)
   if (poll && !screenActive) headers.Prefer = 'wait=4'
   if (secret && path !== 'open') headers['X-Firecrab'] = secret
   if (data) headers['Content-Type'] = 'application/json'

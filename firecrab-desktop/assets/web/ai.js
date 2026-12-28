@@ -195,14 +195,24 @@ function aiPage(context, page, vm) {
   return { node, update, dispose() { stop?.(); body?.dispose() } }
 }
 
+function screenStarted(watch, head, items) {
+  if (!watch || watch.id !== head.id || !head.loaded) return false
+  // Ignore steps that arrived with an old transcript. A short action can finish between updates.
+  watch.from ??= head.count
+  const used = item => item.screen && item.index >= watch.from
+  return head.touching?.type === 'Screen' || head.last.some(used) || items.some(used)
+}
+
 export function agents({ desk, main, choose, manage, render, previous }) {
   const openVMs = previous?.openVMs ?? new Set()
   const selected = previous?.selected ?? new Map()
   const folders = previous?.folders ?? new Map()
   let scopeVM
   let provider = previous?.provider ?? 'Codex', draftVM = previous?.draftVM
-  let page, current, head, section, pending, work, column, area, setup, guest, loading, step
+  let page, current, head, section, pending, work, column, area, setup, guest, loading
   let nextLoad = 0, timer, earlier
+  const watch = new Map()
+  const tabs = previous?.tabs ?? new Map()
   const ground = button('', close, 'chat-ground')
   attr(ground, 'aria-label', words.CLOSE)
   const banner = element('div', 'ai-banner')
@@ -215,9 +225,15 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     images: () => manage('image'),
     hasOlder: () => Boolean(guest?.start),
     older: () => load(true),
-    work(id) {
-      step = id
-      choose(current.id, 'work')
+    tabs,
+    picked: vm => watch.delete(vm),
+    async work(target) {
+      const vm = current.id, page = work
+      page?.picture(target)
+      tabs.delete(vm)
+      if (desk.classList.contains('chat-over')) openVMs.delete(vm)
+      await choose(vm, 'work')
+      if (!page && current?.id === vm && current.on) work?.picture(target)
     },
     guide(key) {
       const dialog = element('dialog', 'ai-guide')
@@ -309,15 +325,21 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     }
     const reply = await action(chat ? { op: 'say', chat: chat.id, text: draft.text }
       : { op: 'start', vm: vm.id, ...draft })
-    if (!reply || reply.needsOn || reply.held) return false
+    if (!reply || reply.needsOn) return false
     if (reply.chat) open(vm.id, reply.chat)
     return Boolean(chat || reply.chat)
+  }
+
+  function watchScreen(vm) {
+    const target = chooseHead(vm)
+    watch.set(vm, { id: selected.get(vm) ?? target?.id, from: target?.loaded ? target.count : null })
   }
 
   function open(vm, chat) {
     openVMs.add(vm)
     if (chat) selected.set(vm, chat)
-    choose(vm, chat || chats(vm).length ? 'work' : 'overview')
+    watchScreen(vm)
+    choose(vm)
   }
 
   function close() {
@@ -331,6 +353,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     if (!state.ai) return failure(label('guest.elsewhere'))
     if (close()) return
     openVMs.add(current.id)
+    watchScreen(current.id)
     render()
     column?.focus()
   }
@@ -383,9 +406,10 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     if (!current) return
     const items = guest?.items ?? []
     column?.update(current, head, items)
-    if (section === 'work') {
-      work.update(current, head, items)
-      if (step != null && items.length) { work.select(step); step = null }
+    if (section === 'work') work.update(current, head)
+    if (head && column && screenStarted(watch.get(current.id), head, items)) {
+      watch.delete(current.id)
+      if (section !== 'work' && !tabs.has(current.id)) choose(current.id, 'work')
     }
   }
 
@@ -458,7 +482,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
   }
 
   return {
-    update, open, list, close, toggle, selected, openVMs, folders,
+    update, open, list, close, toggle, selected, openVMs, folders, tabs, picked: context.picked,
     get draftVM() { return draftVM },
     get provider() { return provider },
     chosen: id => chooseHead(id)?.id,

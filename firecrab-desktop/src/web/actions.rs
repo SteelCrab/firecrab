@@ -51,6 +51,9 @@ pub(super) enum Ask {
         vm: String,
         task: super::inside::Task,
     },
+    ChatWidth {
+        width: u16,
+    },
     Sidebar {
         width: u16,
         narrow: bool,
@@ -178,6 +181,12 @@ impl Ask {
                     return Err(400);
                 }
                 return settings(state, until, |now| now.sidebar = Sidebar { width, narrow });
+            }
+            Self::ChatWidth { width } => {
+                if !(crate::nav::CHAT_MIN..=crate::nav::CHAT_MAX).contains(&width) {
+                    return Err(400);
+                }
+                return settings(state, until, |now| now.chat_width = width);
             }
             Self::Films { on } => return settings(state, until, |now| now.films = on),
             Self::Fold { key, folded } => {

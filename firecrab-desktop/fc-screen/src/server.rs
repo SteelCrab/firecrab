@@ -1,4 +1,4 @@
-//! One owner of input, captures and the right to return a picture.
+//! Viewers and agents share one seat. Only pointer gestures must stay together.
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -6,12 +6,31 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::hold::{BUSY, Hold, Holder};
 use crate::mcp::error;
 use crate::picture::{self, Feed, Picture, Point, scaled};
 use crate::tools::{self, Input, Step};
 use crate::windows::{self, Keeper};
 use crate::wire::*;
+
+const AGAIN: &str = "A person used the screen in between. Look again before you go on.";
+const OTHER: &str = "Another agent used the screen. Look again before you go on.";
+const HELD: &str = "A person is holding a button or key.";
+const QUEUE: usize = 256;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Key(u32),
+    Button(u32),
+}
+
+impl Press {
+    fn release(self) -> Input {
+        match self {
+            Self::Key(k) => Input::Key(k, false),
+            Self::Button(b) => Input::Button(b, false),
+        }
+    }
+}
 
 pub trait Screen {
     fn size(&self) -> Point;
@@ -21,7 +40,7 @@ pub trait Screen {
     fn capture(&mut self) -> io::Result<Picture>;
     fn damage(&mut self, on: bool) -> io::Result<Option<Picture>>;
     fn act(&mut self, input: &Input) -> io::Result<()>;
-    fn type_some(&mut self, text: &str) -> io::Result<usize>;
+    fn type_some(&mut self, text: &str, paste: bool) -> io::Result<usize>;
     fn release(&mut self) -> io::Result<()>;
     fn opened(&mut self) -> io::Result<bool> {
         Ok(true)
@@ -65,7 +84,6 @@ struct Action {
     id: u64,
     name: String,
     steps: VecDeque<Step>,
-    notice: &'static str,
     resume: Instant,
     settling: Option<(Instant, Instant)>,
     typed: usize,
@@ -76,10 +94,14 @@ struct Action {
 pub struct Server<S> {
     screen: S,
     peers: HashMap<u64, Peer>,
-    pending: VecDeque<(u64, Value)>,
+    pending: VecDeque<(u64, Value, Instant)>,
     action: Option<Action>,
     opening: Option<u64>,
-    hold: Hold,
+    pressed: HashMap<u64, Vec<Press>>,
+    held_since: Option<Instant>,
+    queue: VecDeque<(u64, Input)>,
+    after_person: bool,
+    last_agent: Option<u64>,
     last_state: Instant,
     title: String,
     windows: usize,
@@ -98,7 +120,11 @@ impl<S: Screen> Server<S> {
             pending: VecDeque::new(),
             action: None,
             opening: None,
-            hold: Hold::default(),
+            pressed: HashMap::new(),
+            held_since: None,
+            queue: VecDeque::new(),
+            after_person: false,
+            last_agent: None,
             last_state: now,
             title: String::new(),
             windows: 0,
@@ -126,17 +152,65 @@ impl<S: Screen> Server<S> {
 
     pub fn remove(&mut self, id: u64, now: Instant) -> io::Result<()> {
         self.peers.remove(&id);
-        self.pending.retain(|(n, _)| *n != id);
-        if self.hold.who == Holder::Person(id) {
-            self.screen.release()?;
-            self.hold.lost(id, now);
-        }
-        if self.hold.finish(id, true) {
+        self.pending.retain(|(n, ..)| *n != id);
+        self.release_viewer(id)?;
+        if self.action.as_ref().is_some_and(|a| a.id == id) {
+            if self.gesture() {
+                self.screen.release()?;
+            }
+            if self.agent_opening() {
+                self.opening = Some(id);
+            }
             self.action = None;
-            self.screen.release()?;
+            self.drain(now)?;
             self.state(now);
         }
         Ok(())
+    }
+
+    fn release_viewer(&mut self, id: u64) -> io::Result<()> {
+        if let Some(held) = self.pressed.remove(&id) {
+            for press in held.into_iter().rev() {
+                if !self.pressed.values().any(|keys| keys.contains(&press)) {
+                    self.screen.act(&press.release())?;
+                }
+            }
+            if self.pressed.is_empty() {
+                self.held_since = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn holder(&self) -> &'static str {
+        if self.action.as_ref().is_some_and(|a| a.acted) {
+            "agent"
+        } else {
+            "nobody"
+        }
+    }
+
+    fn agent_opening(&self) -> bool {
+        self.action
+            .as_ref()
+            .is_some_and(|a| a.name == "open" && a.settling.is_none())
+    }
+
+    fn gesture(&self) -> bool {
+        self.action
+            .as_ref()
+            .is_some_and(|a| matches!(a.name.as_str(), "click" | "drag") && !a.steps.is_empty())
+    }
+
+    fn notice(&mut self, id: u64) -> &'static str {
+        if std::mem::take(&mut self.after_person) {
+            self.last_agent = None;
+            AGAIN
+        } else if self.last_agent.is_some_and(|old| old != id) {
+            OTHER
+        } else {
+            ""
+        }
     }
 
     fn send(&mut self, id: u64, kind: u8, body: Value) {
@@ -153,26 +227,13 @@ impl<S: Screen> Server<S> {
 
     fn state(&mut self, now: Instant) {
         self.last_state = now;
-        let opening = self.opening.is_some()
-            || self
-                .action
-                .as_ref()
-                .is_some_and(|a| a.name == "open" && a.settling.is_none());
-        for (&id, peer) in &mut self.peers {
-            if peer.stream {
-                peer.send(Packet::json(
-                    STATE,
-                    json!({
-                        "holder": self.hold.who.name(),
-                        "mine": self.hold.who == Holder::Person(id),
-                        "title": self.title,
-                        "windows": self.windows,
-                        "opening": opening,
-                        "list": self.list,
-                    }),
-                ));
-            }
-        }
+        self.broadcast(
+            STATE,
+            json!({
+                "holder":self.holder(), "title":self.title, "windows":self.windows,
+                "opening":self.opening.is_some() || self.agent_opening(), "list":self.list,
+            }),
+        );
     }
 
     fn refresh_title(&mut self) -> io::Result<Value> {
@@ -190,24 +251,134 @@ impl<S: Screen> Server<S> {
         Ok(windows)
     }
 
-    fn take(&mut self, id: u64, now: Instant) -> io::Result<()> {
-        self.hold.take(id);
-        self.screen.release()?;
-        if let Some(a) = self.action.take() {
-            let message = if a.name == "type" {
-                format!(
-                    "A person is using the screen and will give it back ({} characters typed).",
-                    a.typed
-                )
-            } else {
-                BUSY.into()
-            };
-            self.send(a.id, TOOL, error(&message));
+    fn viewer(&mut self, id: u64, input: Input, now: Instant) -> io::Result<()> {
+        if self.gesture() {
+            if matches!(input, Input::Move(_))
+                && let Some((last, previous @ Input::Move(_))) = self.queue.back_mut()
+                && *last == id
+            {
+                *previous = input;
+                return Ok(());
+            }
+            if self.queue.len() == QUEUE {
+                if let Some(i) = self
+                    .queue
+                    .iter()
+                    .position(|(_, p)| matches!(p, Input::Move(_)))
+                {
+                    self.queue.remove(i);
+                } else {
+                    // Out of room with no disposable moves. Finish the gesture without its delays.
+                    while self.gesture() {
+                        if let Some(a) = &mut self.action {
+                            a.resume = now;
+                        }
+                        self.advance(now)?;
+                    }
+                }
+            }
+            if self.gesture() {
+                self.queue.push_back((id, input));
+                return Ok(());
+            }
         }
-        while let Some((agent, _)) = self.pending.pop_front() {
-            self.send(agent, TOOL, error(BUSY));
+        self.deliver(id, input, now);
+        Ok(())
+    }
+
+    fn drain(&mut self, now: Instant) -> io::Result<()> {
+        while let Some((id, input)) = self.queue.pop_front() {
+            self.deliver(id, input, now);
+            if !self.peers.contains_key(&id) && !self.queue.iter().any(|(n, _)| *n == id) {
+                self.release_viewer(id)?;
+            }
         }
-        self.state(now);
+        Ok(())
+    }
+
+    fn deliver(&mut self, id: u64, input: Input, now: Instant) {
+        if matches!(input, Input::Open(_)) && (self.opening.is_some() || self.agent_opening()) {
+            self.send(id, PROBLEM, json!({"key":"screen.busy"}));
+            return;
+        }
+        if !matches!(input, Input::Move(_)) {
+            self.after_person = true;
+        }
+        if matches!(
+            input,
+            Input::Button(_, true)
+                | Input::Key(_, true)
+                | Input::Text(_)
+                | Input::Open(_)
+                | Input::Window(..)
+        ) && let Some(a) = self
+            .action
+            .take_if(|a| a.name == "type" && !a.steps.is_empty())
+        {
+            let notice = self.notice(a.id);
+            let message = format!(
+                "{notice} Typing stopped after {} characters. Look again before continuing.",
+                a.typed
+            );
+            self.finish(a, error(&message), now);
+        }
+        if self.person(id, &input, now).is_err() {
+            self.send(id, PROBLEM, json!({"key":"screen.input_failed"}));
+            return;
+        }
+        match input {
+            Input::Open(_) => {
+                self.opening = Some(id);
+                self.state(now);
+            }
+            Input::Window(..) => {
+                let _ = self.refresh_title();
+                self.state(now);
+            }
+            Input::Size(_) => {
+                let (w, h) = self.screen.size();
+                self.broadcast(HELLO, json!({"version":VERSION,"w":w,"h":h}));
+                for p in self.peers.values_mut() {
+                    p.latest[0] = None;
+                    p.refresh = p.feed.watching;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn person(&mut self, id: u64, input: &Input, now: Instant) -> io::Result<()> {
+        let (press, down) = match *input {
+            Input::Key(n, down) => (Press::Key(n), down),
+            Input::Button(n, down) => (Press::Button(n), down),
+            _ => return self.act(input, "person"),
+        };
+        let held = self
+            .pressed
+            .get(&id)
+            .is_some_and(|keys| keys.contains(&press));
+        if held == down {
+            return Ok(());
+        }
+        if !self
+            .pressed
+            .iter()
+            .any(|(n, keys)| *n != id && keys.contains(&press))
+        {
+            self.screen.act(input)?;
+        }
+        if down {
+            self.pressed.entry(id).or_default().push(press);
+            self.held_since.get_or_insert(now);
+        } else if let Some(keys) = self.pressed.get_mut(&id) {
+            keys.retain(|key| *key != press);
+            if keys.is_empty() {
+                self.pressed.remove(&id);
+            }
+            if self.pressed.is_empty() {
+                self.held_since = None;
+            }
+        }
         Ok(())
     }
 
@@ -223,7 +394,6 @@ impl<S: Screen> Server<S> {
             match kind {
                 HELLO if v["version"] == VERSION => {
                     peer.stream = true;
-                    self.hold.connected(id, now);
                     let (w, h) = self.screen.size();
                     self.send(id, HELLO, json!({"version":VERSION,"w":w,"h":h}));
                     let _ = self.refresh_title();
@@ -231,14 +401,12 @@ impl<S: Screen> Server<S> {
                 }
                 CHECK | RETIRE => {
                     self.retire = kind == RETIRE
-                        && self.hold.who == Holder::Nobody
+                        && self.action.is_none()
+                        && self.opening.is_none()
                         && self.pending.is_empty();
-                    self.send(id,kind,json!({"holder":self.hold.who.name(),"policies":self.policies,"retired":self.retire,"version":env!("CARGO_PKG_VERSION")}));
+                    self.send(id,kind,json!({"holder":self.holder(),"policies":self.policies,"retired":self.retire,"version":env!("CARGO_PKG_VERSION")}));
                 }
-                TOOL if matches!(self.hold.who, Holder::Person(_)) => {
-                    self.send(id, TOOL, error(BUSY))
-                }
-                TOOL if self.pending.len() < 64 => self.pending.push_back((id, v)),
+                TOOL if self.pending.len() < 64 => self.pending.push_back((id, v, now)),
                 TOOL => self.send(id, TOOL, error("The screen is busy. Try again.")),
                 _ => self.remove(id, now)?,
             }
@@ -251,79 +419,64 @@ impl<S: Screen> Server<S> {
             LOOK if !v["on"].is_boolean() => {
                 self.send(id, PROBLEM, json!({"key":"screen.input_invalid"}))
             }
-            HOLD if !v["person"].is_boolean() => {
-                self.send(id, PROBLEM, json!({"key":"screen.input_invalid"}))
-            }
             ACK if let Some(n) = v["id"].as_u64() => peer.feed.ack(n),
             LOOK if let Some(on) = v["on"].as_bool() => {
                 peer.refresh = on;
                 peer.feed.watch(on);
             }
-            HOLD if v["person"] == true => self.take(id, now)?,
-            HOLD => {
-                if self.hold.who == Holder::Person(id) {
-                    self.screen.release()?;
-                    self.hold.give(id);
-                    self.state(now);
-                }
-            }
-            _ if self.hold.who == Holder::Person(id)
-                || (matches!(kind, OPEN | SIZE | WINDOW) && self.hold.who == Holder::Nobody) =>
-            {
+            _ => {
                 let Some(input) = control(kind, &v, self.screen.size()).filter(|input| {
                     !matches!(input, Input::Window(n, _) if !self.list.iter().any(|w| w["id"] == *n))
                 }) else {
                     self.send(id, PROBLEM, json!({"key":"screen.input_invalid"}));
                     return Ok(());
                 };
-                if self.act(&input).is_err() {
-                    self.send(id, PROBLEM, json!({"key":"screen.input_failed"}));
-                } else if kind == OPEN {
-                    self.opening = Some(id);
-                    self.state(now);
-                } else if kind == WINDOW {
-                    let _ = self.refresh_title();
-                    self.state(now);
-                }
-                if kind == SIZE {
-                    let (w, h) = self.screen.size();
-                    self.broadcast(HELLO, json!({"version":VERSION,"w":w,"h":h}));
-                    for p in self.peers.values_mut() {
-                        p.latest[0] = None;
-                        p.refresh = p.feed.watching;
-                    }
-                }
+                self.viewer(id, input, now)?;
             }
-            _ => self.send(id, PROBLEM, json!({"key":"screen.busy"})),
         }
         Ok(())
     }
 
-    fn act(&mut self, input: &Input) -> io::Result<()> {
+    fn act(&mut self, input: &Input, who: &str) -> io::Result<()> {
         if let Input::Text(s) = input {
             let text = s.replace("\r\n", "\n");
             let mut rest = text.as_str();
             while !rest.is_empty() {
-                let count = self.screen.type_some(rest)?;
-                rest = &rest[count..];
+                let count = self.screen.type_some(rest, true)?;
+                rest = rest
+                    .get(count..)
+                    .filter(|_| count > 0)
+                    .ok_or(io::ErrorKind::InvalidData)?;
             }
         } else {
             self.screen.act(input)?;
         }
         if let Input::Move((x, y)) = input {
-            self.broadcast(POINTER, json!({"x":x,"y":y,"who":self.hold.who.name()}));
+            self.broadcast(POINTER, json!({"x":x,"y":y,"who":who}));
         }
         Ok(())
     }
 
     fn start(&mut self, now: Instant) {
-        let Some((id, v)) = self.pending.pop_front() else {
+        let index = if let Some(since) = self.held_since {
+            let Some(at) = self.pending.iter().position(|(_, v, queued)| {
+                reading(v)
+                    || now.saturating_duration_since(since.max(*queued)) >= Duration::from_secs(20)
+            }) else {
+                return;
+            };
+            at
+        } else {
+            0
+        };
+        let Some((id, v, _)) = self.pending.remove(index) else {
             return;
         };
-        let Ok(notice) = self.hold.begin(id) else {
-            self.send(id, TOOL, error(BUSY));
+        if self.held_since.is_some() && !reading(&v) {
+            let notice = self.notice(id);
+            self.send(id, TOOL, error(format!("{notice} {HELD}").trim()));
             return;
-        };
+        }
         let name = v["name"].as_str().unwrap_or_default();
         match tools::parse(name, &v["arguments"], self.screen.size()) {
             Ok(steps) => {
@@ -332,7 +485,6 @@ impl<S: Screen> Server<S> {
                     name: name.into(),
                     acted: !steps.is_empty() && name != "wait",
                     steps: steps.into(),
-                    notice,
                     resume: now,
                     settling: None,
                     typed: 0,
@@ -341,7 +493,7 @@ impl<S: Screen> Server<S> {
                 self.state(now);
             }
             Err(message) => {
-                self.hold.finish(id, false);
+                let notice = self.notice(id);
                 self.send(id, TOOL, error(format!("{notice} {message}").trim()));
             }
         }
@@ -351,12 +503,18 @@ impl<S: Screen> Server<S> {
         if now < a.resume {
             return Ok(false);
         }
-        if let Some(step) = a.steps.pop_front() {
+        while let Some(step) = a.steps.pop_front() {
             match step {
-                Step::Pause(delay) => a.resume = now + delay,
+                Step::Pause(delay) => {
+                    a.resume = now + delay;
+                    return Ok(false);
+                }
                 Step::Input(Input::Text(mut text)) if !text.is_empty() => {
                     let normalized = text.replace("\r\n", "\n");
-                    let count = self.screen.type_some(&normalized)?;
+                    let count = self.screen.type_some(&normalized, false)?;
+                    if count == 0 || !normalized.is_char_boundary(count) {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
                     let mut n = 0;
                     for ch in normalized[..count].chars() {
                         n += if text[n..].starts_with("\r\n") {
@@ -373,9 +531,11 @@ impl<S: Screen> Server<S> {
                         a.resume = now + Duration::from_millis(2);
                     }
                 }
-                Step::Input(input) => self.act(&input)?,
+                Step::Input(input) => self.act(&input, "agent")?,
             }
-            return Ok(false);
+            if !matches!(a.name.as_str(), "key" | "scroll" | "drag") || a.steps.is_empty() {
+                return Ok(false);
+            }
         }
         if a.name == "open" && !self.screen.opened()? {
             return Ok(false);
@@ -388,12 +548,12 @@ impl<S: Screen> Server<S> {
             || now.duration_since(start) >= Duration::from_millis(1500))
     }
 
-    fn answer(&mut self, a: &Action) -> io::Result<Value> {
+    fn answer(&mut self, a: &Action, notice: &str) -> io::Result<Value> {
         let windows = self.refresh_title();
-        let prefix = if a.notice.is_empty() {
+        let prefix = if notice.is_empty() {
             String::new()
         } else {
-            format!("{}\n", a.notice)
+            format!("{notice}\n")
         };
         if a.name == "windows" {
             let windows = windows?;
@@ -425,30 +585,38 @@ impl<S: Screen> Server<S> {
             return Ok(());
         };
         let opening = a.name == "open" && a.settling.is_none();
-        let result = match self.step(&mut a, now) {
-            Ok(false) => {
-                let opened = opening && a.settling.is_some();
-                self.action = Some(a);
-                if opened {
-                    let _ = self.refresh_title();
-                    self.state(now);
-                }
-                return Ok(());
+        let step = self.step(&mut a, now);
+        if matches!(step, Ok(false)) {
+            let opened = opening && a.settling.is_some();
+            self.action = Some(a);
+            if !self.gesture() {
+                self.drain(now)?;
             }
-            Ok(true) => self
-                .answer(&a)
-                .unwrap_or_else(|e| error(format!("{} {e}", a.notice).trim())),
-            Err(e) => {
-                self.screen.release()?;
-                error(format!("{} {e}", a.notice).trim())
+            if opened {
+                let _ = self.refresh_title();
+                self.state(now);
             }
-        };
-        if self.hold.finish(a.id, a.acted) {
-            self.send(a.id, TOOL, result);
-            self.broadcast(DONE, json!({"what":a.name}));
-            self.state(now);
+            return Ok(());
         }
+        if step.is_err() && matches!(a.name.as_str(), "click" | "drag" | "key") {
+            self.screen.release()?;
+        }
+        self.drain(now)?;
+        let notice = self.notice(a.id);
+        let result = step
+            .and_then(|_| self.answer(&a, notice))
+            .unwrap_or_else(|e| error(format!("{notice} {e}").trim()));
+        self.finish(a, result, now);
         Ok(())
+    }
+
+    fn finish(&mut self, a: Action, result: Value, now: Instant) {
+        if a.acted {
+            self.last_agent = Some(a.id);
+        }
+        self.send(a.id, TOOL, result);
+        self.broadcast(DONE, json!({"what":a.name}));
+        self.state(now);
     }
 
     pub fn tick(&mut self, now: Instant) -> io::Result<()> {
@@ -461,10 +629,7 @@ impl<S: Screen> Server<S> {
         {
             self.remove(id, now)?;
         }
-        let before = self.hold.who;
-        self.hold.tick(now);
-        let due = before != self.hold.who
-            || now.duration_since(self.last_state) >= Duration::from_secs(5);
+        let due = now.duration_since(self.last_state) >= Duration::from_secs(5);
         if due
             || (now.duration_since(self.last_check) >= Duration::from_millis(250)
                 && (self.action.is_some() || self.peers.values().any(|p| p.stream)))
@@ -527,6 +692,16 @@ impl<S: Screen> Server<S> {
         } else {
             Duration::from_millis(100)
         }
+    }
+}
+
+fn reading(tool: &Value) -> bool {
+    match tool["name"].as_str() {
+        Some("look" | "wait") => true,
+        Some("windows") => {
+            tool["arguments"].get("show").is_none() && tool["arguments"].get("close").is_none()
+        }
+        _ => false,
     }
 }
 

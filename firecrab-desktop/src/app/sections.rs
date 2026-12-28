@@ -42,9 +42,6 @@ impl Desktop {
         let what = match self.nav.page() {
             Page::Containers(tab) => Some(What::Podbag(*tab)),
             Page::Apps(shelf) => Some(What::Apps(*shelf)),
-            Page::Sandbox if working && self.work_containers() => {
-                Some(What::Podbag(Tab::Containers))
-            }
             // The screen offers the installed apps.
             Page::Sandbox if working => Some(What::Apps(Shelf::Installed)),
             Page::Sandbox if !working => match section {
@@ -77,7 +74,7 @@ impl Desktop {
             .filter(|vm| target.is_none_or(|id| vm.id == id))
             .cloned()
             .collect();
-        let looks: Vec<_> = vms
+        let mut looks: Vec<_> = vms
             .iter()
             .filter_map(|vm| {
                 Some(Look {
@@ -86,6 +83,17 @@ impl Desktop {
                 })
             })
             .collect();
+        if let Some(vm) = &chosen
+            && self.chat_container(&vm.id)
+            && !looks
+                .iter()
+                .any(|l| matches!(l.what, What::Podbag(Tab::Containers)))
+        {
+            looks.push(Look {
+                vm: &vm.id,
+                what: What::Podbag(Tab::Containers),
+            });
+        }
         if self.hidden || self.quitting || self.dialog.is_some() {
             self.session.inside.pause(ui.now());
         } else if working && self.nav.page() == &Page::Sandbox {
@@ -225,12 +233,6 @@ impl Desktop {
         let gap = if compact { 10. } else { 22. };
         let mut row = row.pad(if compact { 13. } else { INSET }, 0.);
         let working = self.work_open();
-        let has_chat = self
-            .session
-            .ai
-            .as_ref()
-            .is_some_and(|d| !d.chats(&vm.id).is_empty());
-        let has_work = has_chat || vm.state == VmState::Running;
         let pages = &self.session.inside;
         let mut tabs = vec![
             (Section::Overview, "sidebar.overview", None),
@@ -260,29 +262,23 @@ impl Desktop {
         }
         // A wide font needs more room: the space between the tabs gives way
         // before the last tab loses a part of its name.
-        let mut widths = if has_work {
-            tab_width(ui, self.words.t("ai.work"), None, working).1
-        } else {
-            0.
-        };
+        let mut widths = tab_width(ui, self.words.t("ai.work"), None, working).1;
         for &(section, key, count) in &tabs {
             let count = count.map(|n| n.to_string());
             let selected = !working && current == section;
             widths += tab_width(ui, self.words.t(key), count.as_deref(), selected).1;
         }
-        let spaces = tabs.len() - usize::from(!has_work);
+        let spaces = tabs.len();
         let gap = ((row.w - widths) / spaces as f32).floor().clamp(4., gap);
-        if has_work
-            && section_tab(
-                ui,
-                &mut row,
-                Id::of("work"),
-                self.words.t("ai.work"),
-                None,
-                working,
-                gap,
-            )
-        {
+        if section_tab(
+            ui,
+            &mut row,
+            Id::of("work"),
+            self.words.t("ai.work"),
+            None,
+            working,
+            gap,
+        ) {
             if !working && ui.released(Id::of("work")) {
                 self.chats.screen.focus_vm = Some(vm.id.clone());
             }
@@ -302,7 +298,9 @@ impl Desktop {
                 );
             }
             if section_tab(ui, &mut row, id, text, count.as_deref(), selected, gap) {
-                self.chats.rooms.entry(vm.id.clone()).or_default().work = false;
+                let room = self.chats.rooms.entry(vm.id.clone()).or_default();
+                room.watch = None;
+                room.work = false;
                 if section == Section::Terminal && (current != section || working) {
                     self.show_terminal(&vm.id, false);
                 }

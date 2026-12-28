@@ -1029,7 +1029,6 @@ fn chats(out: &Path, stage: &str) {
                     head: head.clone(),
                     shown: Shown {
                         phase: ai::Phase::Working,
-                        holder: ai::Holder::Agent,
                         model: head.model.clone(),
                         effort: head.effort.clone(),
                         usage: Some(ai::Usage {
@@ -1110,8 +1109,8 @@ fn chats(out: &Path, stage: &str) {
                         w.repaint();
                     }
                     shot(&mut w, "click");
-                    w.click_id(frame.with("take"));
-                    shot(&mut w, "mine");
+                    w.click_id(frame);
+                    shot(&mut w, "focus");
                     let picture = w.hitbox(frame).expect("sample screen");
                     w.input(podbag_ui::Synthetic::Move(Point::new(
                         picture.x + picture.w * 0.35,
@@ -1125,10 +1124,9 @@ fn chats(out: &Path, stage: &str) {
                     w.click_id(frame.with("size"));
                     shot(&mut w, "size");
                     w.press_key(KeyPress::named(NamedKey::Escape));
-                    w.click_id(frame.with("address"));
+                    w.click_id(frame.with("add"));
                     shot(&mut w, "address");
                     w.press_key(KeyPress::named(NamedKey::Escape));
-                    w.click_id(frame.with("give"));
                     w.click_id(Id::of(("ai", "ai.scope")));
                     w.click_id(Id::of(("film-control", words.t("scene.card.fold"))));
                     shot(&mut w, "permissions");
@@ -1144,6 +1142,7 @@ fn chats(out: &Path, stage: &str) {
                 log.output =
                     ai::Tail::from("GET /cart 200\nGET /checkout 200\nGET /cart/cart.css 200");
                 events(&mut w, vec![Event::Step(log)]);
+                w.click_id(Id::of(("work-step", &id, "log")));
                 shot(&mut w, "log");
                 let sample = Desktop::with_store(
                     Arc::new(Mock::interactive()),
@@ -1185,6 +1184,7 @@ fn chats(out: &Path, stage: &str) {
                         Event::Step(file),
                     ],
                 );
+                w.click_id(Id::of(("work-step", &id, "file")));
                 shot(&mut w, "file");
                 let container = What::Container {
                     kind: ai::ContainerKind::Container,
@@ -1198,6 +1198,7 @@ fn chats(out: &Path, stage: &str) {
                         Event::Step(Step::new("web", container.clone())),
                     ],
                 );
+                w.click_id(Id::of(("work-step", &id, "web")));
                 shot(&mut w, "box");
                 w.click_id(Id::of("chat-close"));
                 shot(&mut w, "nochat");
@@ -1208,15 +1209,11 @@ fn chats(out: &Path, stage: &str) {
                 }
                 shot(&mut w, "cont");
                 w.click_id(Id::of("work"));
-                w.click_id(Id::of(("work-step", &id, "file")));
-                shot(&mut w, "past");
-                w.click_id(Id::of("work-live"));
-                w.click_id(Id::of(("hold", &id, ai::Holder::Agent as u8)));
-                shot(&mut w, "mine");
-                w.click_id(Id::of(("hold", &id, ai::Holder::Person as u8)));
                 if width != 1000 {
                     w.press_key(KeyPress::shortcut('j'));
                 }
+                w.click_id(Id::of(("work-step", &id, "file")));
+                shot(&mut w, "past");
                 w.click_id(Id::of("chat-model"));
                 shot(&mut w, "model");
                 w.press_key(KeyPress::named(podbag_ui::NamedKey::Escape));

@@ -17,7 +17,6 @@ const DONE: u8 = 5;
 const PROBLEM: u8 = 6;
 const ACK: u8 = 7;
 pub const LOOK: u8 = 8;
-pub const HOLD: u8 = 9;
 pub const MOVE: u8 = 10;
 pub const BUTTON: u8 = 11;
 pub const SCROLL: u8 = 12;
@@ -115,15 +114,8 @@ impl Reader {
         lock.changed = true;
         if kind == HELLO {
             let (w, h) = (word(&v["w"])?, word(&v["h"])?);
-            if v["version"] != 1 || !(1..=1920).contains(&w) || !(1..=1200).contains(&h) {
+            if v["version"] != 2 || !(1..=1920).contains(&w) || !(1..=1200).contains(&h) {
                 return Err(bad());
-            }
-            // The guest may still be starting when we queue HOLD. Only now
-            // can it acknowledge the request sent with the first HELLO.
-            if self.size.is_none()
-                && let Some((_, sent)) = &mut lock.asked
-            {
-                *sent = Instant::now();
             }
             // Resizes also send HELLO, without a new window count.
             if self.size.is_none() {
@@ -155,8 +147,7 @@ impl Reader {
         if kind == STATE {
             lock.windows_changed(&v, Instant::now());
         }
-        let asked = lock.asked;
-        let wanted = lock.wanted;
+        let linger = lock.linger.is_some();
         let View::On {
             holder,
             pointer,
@@ -169,35 +160,36 @@ impl Reader {
         match kind {
             STATE => {
                 let owner = who(&v["holder"])?;
-                let person = owner == Holder::Person;
+                if owner == Holder::Person {
+                    return Err(bad());
+                }
                 *title = crate::guest::shell::clean(
                     v["title"]
                         .as_str()
                         .filter(|s| s.len() <= 2048)
                         .ok_or_else(bad)?,
                 );
-                // Older helpers only report whether a person has control.
-                let local = v["mine"].as_bool().filter(|_| person);
-                if asked.is_some_and(|(expected, sent)| {
-                    expected != local.unwrap_or(person) && sent.elapsed() < Duration::from_secs(3)
-                }) {
-                    return Ok(None);
-                }
+                let ended = *holder == Holder::Agent && owner == Holder::Nobody;
                 *holder = owner;
-                lock.asked = None;
-                lock.mine = person && wanted && local.unwrap_or(true);
-                lock.wanted = lock.mine;
-                lock.reported = Some(person);
+                if ended {
+                    lock.linger = Some(Instant::now() + Duration::from_secs(2));
+                } else if owner == Holder::Agent {
+                    lock.linger = None;
+                }
             }
             POINTER => {
                 let (x, y) = (word(&v["x"])?, word(&v["y"])?);
                 if x >= w || y >= h {
                     return Err(bad());
                 }
+                let who = who(&v["who"])?;
+                if who == Holder::Person && (*holder == Holder::Agent || linger) {
+                    return Ok(None);
+                }
                 *pointer = Some(Pointer {
                     x,
                     y,
-                    who: who(&v["who"])?,
+                    who,
                     pressed: false,
                 });
             }
@@ -222,18 +214,6 @@ impl Reader {
     }
 }
 
-fn hello(shared: &Shared, send: &mpsc::SyncSender<Control>) -> io::Result<()> {
-    let mut state = shared.lock();
-    send.try_send(Control(HELLO, json!({"version":1})))
-        .map_err(|_| bad())?;
-    // The guest may still have a reservation from the previous connection.
-    send.try_send(Control(HOLD, json!({"person":state.wanted})))
-        .map_err(|_| bad())?;
-    state.asked = Some((state.wanted, Instant::now()));
-    state.connected = true;
-    Ok(())
-}
-
 pub fn run(
     host: &dyn Host,
     vm: &str,
@@ -250,7 +230,8 @@ pub fn run(
     }
     let (send, rx) = mpsc::sync_channel::<Control>(128);
     let (ping, pings) = mpsc::sync_channel(1);
-    hello(shared, &send)?;
+    send.try_send(Control(HELLO, json!({"version":2})))
+        .map_err(|_| bad())?;
     let reader = shared.clone();
     let ack = send.clone();
     thread::spawn(move || {
@@ -305,7 +286,7 @@ mod tests {
         let shared = Shared::default();
         for (w, h) in [(0, 1), (1921, 1), (1, 1201), (-1, 1), (65536, 2)] {
             let mut bytes = vec![];
-            Control(HELLO, json!({"version":1,"w":w,"h":h}))
+            Control(HELLO, json!({"version":2,"w":w,"h":h}))
                 .write(&mut bytes)
                 .unwrap();
             assert!(
@@ -326,7 +307,7 @@ mod tests {
 #[cfg(test)]
 mod updates {
     use super::*;
-    use crate::ai::{Desk, NewChat, Provider, screen::Screens};
+    use crate::ai::screen::Screens;
     use std::sync::mpsc;
 
     fn update(reader: &mut Reader, shared: &Shared, kind: u8, data: Value) {
@@ -336,43 +317,12 @@ mod updates {
     }
 
     #[test]
-    fn another_viewer_taking_control_ends_local_input_even_while_a_person_is_still_present() {
-        let mut screens = Screens::sample();
-        screens.prepare("d");
-        let (tx, rx) = mpsc::sync_channel(16);
-        screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
-        let shared = screens.sandboxes["d"].shared.clone();
-        let mut r = Reader::default();
-        update(&mut r, &shared, HELLO, json!({"version":1,"w":32,"h":32}));
-        let state = |mine| json!({"holder":"person","mine":mine,"title":""});
-        update(&mut r, &shared, STATE, state(false));
-        assert!(screens.person("d"));
-        assert!(!screens.paste("d", "hello"));
-        screens.hold("d", true);
-        assert_eq!(rx.try_recv().unwrap().0, HOLD);
-        assert!(!screens.paste("d", "hello"));
-        update(&mut r, &shared, STATE, state(true));
-        assert!(screens.paste("d", "hello"));
-        screens.key("d", 97, true);
-        assert_eq!(rx.try_recv().unwrap().0, KEY);
-        update(&mut r, &shared, STATE, state(false));
-        screens.release("d");
-        screens.frame(Instant::now());
-        screens.key("d", 98, true);
-        screens.point("d", 2, 3);
-        assert!(!screens.paste("d", "hello"));
-        assert!(rx.try_recv().is_err());
-        assert!(!shared.lock().wanted);
-        assert!(screens.person("d"));
-    }
-
-    #[test]
     fn the_first_window_resends_pixels_that_arrived_while_the_sheet_was_visible() {
         let mut screens = Screens::sample();
         screens.prepare("d");
         let s = screens.sandboxes["d"].shared.clone();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":32,"h":32}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":32,"h":32}));
         let state = |count| json!({"holder":"nobody","title":"","windows":count});
         update(&mut r, &s, STATE, state(0));
         screens.view("d");
@@ -395,7 +345,7 @@ mod updates {
         screens.prepare("d");
         let s = screens.sandboxes["d"].shared.clone();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":32,"h":32}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":32,"h":32}));
         assert!(matches!(screens.view("d"), View::Preparing(_)));
         update(
             &mut r,
@@ -413,7 +363,7 @@ mod updates {
         screens.prepare("d");
         let s = screens.sandboxes["d"].shared.clone();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":32,"h":32}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":32,"h":32}));
         update(
             &mut r,
             &s,
@@ -448,7 +398,7 @@ mod updates {
         screens.prepare("d");
         let s = screens.sandboxes["d"].shared.clone();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":32,"h":32}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":32,"h":32}));
         screens.open("d", "example.com/page?mode=short");
         update(
             &mut r,
@@ -478,7 +428,7 @@ mod updates {
         screens.prepare("d");
         let s = screens.sandboxes["d"].shared.clone();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":32,"h":32}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":32,"h":32}));
         let mut state = json!({"holder":holder,"title":"","windows":2});
         if let Some(list) = list {
             state["list"] = list;
@@ -533,22 +483,60 @@ mod updates {
     }
 
     #[test]
-    fn an_agent_or_another_place_keeps_the_windows_out_of_reach() {
-        for holder in ["agent", "person"] {
-            let mut screens = Screens::sample();
-            listed(
-                &mut screens,
-                Some(json!([{"id":3,"app":"a","title":"t","focused":true}])),
-                holder,
-            );
-            let (tx, rx) = mpsc::sync_channel(16);
-            screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
-            screens.show_window("d", 3);
-            screens.open_app("d", "org.gnome.Nautilus", "Files");
-            // The helper refuses an agent's screen with screen.busy; only a person is checked here.
-            let refused = |c: &Control| c.0 == WINDOW || (c.0 == OPEN && holder == "person");
-            assert!(!rx.try_iter().any(|c| refused(&c)), "{holder}");
-        }
+    fn clicks_keys_and_window_requests_reach_a_screen_in_use_by_an_agent() {
+        let mut screens = Screens::sample();
+        listed(
+            &mut screens,
+            Some(json!([{"id":3,"app":"a","title":"t","focused":true}])),
+            "agent",
+        );
+        let (tx, rx) = mpsc::sync_channel(16);
+        screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
+        screens.point("d", 3, 4);
+        screens.button("d", "left", true);
+        screens.key("d", 42, true);
+        screens.release("d");
+        screens.show_window("d", 3);
+        screens.open_app("d", "org.gnome.Nautilus", "Files");
+        let events = rx.try_iter().map(|c| c.0).collect::<Vec<_>>();
+        assert_eq!(&events[..3], &[MOVE, BUTTON, KEY]);
+        assert!(events.contains(&WINDOW) && events.contains(&OPEN));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|k| **k == KEY || **k == BUTTON)
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn the_frame_and_agent_pointer_stay_for_two_seconds_after_the_action() {
+        let mut screens = Screens::sample();
+        let (s, mut r) = listed(&mut screens, None, "agent");
+        screens.look("d", false);
+        update(&mut r, &s, POINTER, json!({"x":2,"y":3,"who":"agent"}));
+        update(&mut r, &s, STATE, json!({"holder":"nobody","title":""}));
+        let now = Instant::now();
+        update(&mut r, &s, POINTER, json!({"x":10,"y":3,"who":"person"}));
+        screens.frame(now + Duration::from_secs(1));
+        assert!(matches!(
+            screens.view("d"),
+            View::On {
+                holder: Holder::Agent,
+                pointer: Some(Pointer { x: 2, .. }),
+                ..
+            }
+        ));
+        screens.frame(now + Duration::from_secs(2));
+        assert!(matches!(
+            screens.view("d"),
+            View::On {
+                holder: Holder::Nobody,
+                pointer: None,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -571,160 +559,12 @@ mod updates {
     }
 
     #[test]
-    fn the_screen_hold_must_belong_to_this_connection_before_removal() {
-        for (mine, accepted) in [(Some(false), false), (Some(true), true), (None, true)] {
-            let mut screens = Screens::sample();
-            screens.prepare("d");
-            let shared = screens.sandboxes["d"].shared.clone();
-            let mut reader = Reader::default();
-            update(
-                &mut reader,
-                &shared,
-                HELLO,
-                json!({"version":1,"w":32,"h":32}),
-            );
-            shared.lock().wanted = true;
-            update(
-                &mut reader,
-                &shared,
-                STATE,
-                json!({"holder":"person","mine":mine,"title":""}),
-            );
-            assert_eq!(screens.remove("d"), accepted);
-        }
-    }
-
-    #[test]
-    fn starting_or_reconnecting_a_screen_does_not_give_back_a_chat_takeover() {
-        let mut d = Desk::sample(false);
-        d.start("d", NewChat::new(Provider::Codex, "check"));
-        let id = d.chats("d")[0].chat.clone();
-        d.take(&id);
-        let now = Instant::now();
-        for i in 1..=2 {
-            d.screens.look("d", true);
-            let s = d.screens.sandboxes["d"].shared.clone();
-            let (tx, rx) = mpsc::sync_channel(2);
-            hello(&s, &tx).unwrap();
-            assert_eq!(rx.try_recv().unwrap().0, HELLO);
-            let hold = rx.try_recv().unwrap();
-            assert_eq!((hold.0, hold.1), (HOLD, json!({"person":true})));
-            if i == 2 {
-                // Starting a compositor can take longer than the acknowledgement timeout.
-                s.lock().asked = Some((true, Instant::now() - Duration::from_secs(5)));
-            }
-            let mut r = Reader::default();
-            update(&mut r, &s, HELLO, json!({"version":1,"w":100,"h":100}));
-            update(&mut r, &s, STATE, json!({"holder":"nobody","title":"page"}));
-            d.frame(now + Duration::from_secs(i));
-            assert_eq!(d.shown(&id).unwrap().holder, Holder::Person);
-            assert!(d.screens.person("d"));
-            update(&mut r, &s, STATE, json!({"holder":"person","title":"page"}));
-            s.set(View::Lost);
-            if i == 1 {
-                d.screens.close("d");
-            }
-        }
-        d.power("d", false);
-        d.power("d", true);
-        d.screens.look("d", true);
-        assert!(!d.screens.person("d"));
-    }
-
-    #[test]
-    fn giving_back_a_lost_screen_resumes_the_chat_before_reconnecting() {
-        let mut screens = Screens::sample();
-        screens.prepare("d");
-        screens.take("d");
-        let shared = screens.sandboxes["d"].shared.clone();
-        shared.set(View::Lost);
-        screens.give("d");
-        assert_eq!(screens.holds(), [("d".to_string(), false)]);
-        assert!(!shared.lock().wanted);
-    }
-
-    #[test]
-    fn a_viewer_reasserts_a_give_even_if_the_guest_still_reserves_the_screen() {
-        for stale in ["person", "nobody", "agent"] {
-            let mut screens = Screens::sample();
-            screens.prepare("d");
-            screens.take("d");
-            screens.sandboxes["d"].shared.set(View::Lost);
-            screens.give("d");
-            screens.holds();
-            for _ in 0..2 {
-                screens.look("d", true);
-                let shared = screens.sandboxes["d"].shared.clone();
-                let (tx, rx) = mpsc::sync_channel(2);
-                hello(&shared, &tx).unwrap();
-                assert_eq!(rx.try_recv().unwrap().0, HELLO);
-                let hold = rx.try_recv().unwrap();
-                assert_eq!((hold.0, hold.1), (HOLD, json!({"person":false})));
-                let mut reader = Reader::default();
-                update(
-                    &mut reader,
-                    &shared,
-                    HELLO,
-                    json!({"version":1,"w":32,"h":32}),
-                );
-                update(
-                    &mut reader,
-                    &shared,
-                    STATE,
-                    json!({"holder":stale,"title":""}),
-                );
-                assert!(!screens.person("d"));
-                assert!(!screens.holds().iter().any(|(_, person)| *person));
-                update(
-                    &mut reader,
-                    &shared,
-                    STATE,
-                    json!({"holder":"nobody","title":""}),
-                );
-                assert_eq!(screens.holds(), [("d".to_string(), false)]);
-                shared.set(View::Lost);
-            }
-        }
-    }
-
-    #[test]
-    fn old_states_in_flight_cannot_undo_a_take_or_a_give() {
-        let mut screens = Screens::sample();
-        screens.prepare("d");
-        let (tx, rx) = mpsc::sync_channel(8);
-        screens.sandboxes.get_mut("d").unwrap().send = Some(tx);
-        let s = screens.sandboxes["d"].shared.clone();
-        let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":100,"h":100}));
-        for (asked, old, new) in [(true, "agent", "person"), (false, "person", "agent")] {
-            update(&mut r, &s, STATE, json!({"holder":old,"title":""}));
-            screens.hold("d", asked);
-            assert_eq!(rx.try_recv().unwrap().0, HOLD);
-            assert!(screens.holds().is_empty());
-            update(&mut r, &s, STATE, json!({"holder":old,"title":""}));
-            assert!(screens.holds().is_empty());
-            update(&mut r, &s, STATE, json!({"holder":new,"title":""}));
-            assert_eq!(screens.holds(), [("d".to_string(), asked)]);
-        }
-    }
-
-    #[test]
-    fn a_disagreeing_state_is_authoritative_after_three_seconds() {
-        let s = Shared::default();
-        let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":10,"h":10}));
-        s.lock().asked = Some((true, Instant::now() - Duration::from_secs(3)));
-        update(&mut r, &s, STATE, json!({"holder":"nobody","title":"page"}));
-        assert_eq!(s.lock().reported, Some(false));
-    }
-
-    #[test]
     fn a_smaller_picture_clears_the_old_pointer() {
         let s = Shared::default();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":1280,"h":800}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":1280,"h":800}));
         update(&mut r, &s, POINTER, json!({"who":"person","x":999,"y":10}));
-        update(&mut r, &s, HELLO, json!({"version":1,"w":390,"h":844}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":390,"h":844}));
         assert!(matches!(s.lock().view, View::On { pointer: None, .. }));
     }
 
@@ -732,7 +572,7 @@ mod updates {
     fn a_window_cannot_change_the_direction_of_the_page() {
         let s = Shared::default();
         let mut r = Reader::default();
-        update(&mut r, &s, HELLO, json!({"version":1,"w":10,"h":10}));
+        update(&mut r, &s, HELLO, json!({"version":2,"w":10,"h":10}));
         update(
             &mut r,
             &s,

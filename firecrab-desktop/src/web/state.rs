@@ -302,7 +302,7 @@ impl State {
             "servicePanel": s.panel("service"),
             "updatePanel": s.panel("update"), "hasUpdate": s.has_update(),
             "ai": ai, "inside": inside, "around": self.around,
-            "sidebar": sidebar, "films": films,
+            "sidebar": sidebar, "chatWidth": settings.chat_width, "films": films,
             "folded_films":settings.folded_films,
             "seen_films": settings.seen_films, "films_rev": self.films().revision(),
             "notice": self.notice(),

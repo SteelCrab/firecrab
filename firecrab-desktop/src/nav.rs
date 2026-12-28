@@ -3,6 +3,8 @@
 pub use crate::settings::Sidebar;
 use std::collections::HashMap;
 
+pub const CHAT_MIN: u16 = 304;
+pub const CHAT_MAX: u16 = 640;
 pub const WIDTH_MIN: u16 = 180;
 pub const WIDTH_MAX: u16 = 320;
 pub const WIDTH_DEFAULT: u16 = 212;

@@ -23,6 +23,7 @@ pub(super) enum Opener {
 
 pub(super) enum Preference {
     Sidebar(crate::nav::Sidebar),
+    ChatWidth(u16),
     Films(bool),
     Watched(String),
     Fold(String, bool),
@@ -31,6 +32,7 @@ pub(super) enum Preference {
 impl Preference {
     fn apply(&self, s: &mut Settings) {
         match self {
+            Self::ChatWidth(width) => s.chat_width = *width,
             Self::Sidebar(side) => s.sidebar = *side,
             Self::Films(on) => s.films = *on,
             Self::Fold(key, folded) => s.fold(key.clone(), *folded),

@@ -17,16 +17,19 @@ pub fn codex(params: &mut Value, rights: Rights) {
     let mode = match rights[Reach::Screen] {
         Rule::Block => return,
         Rule::Ask => "prompt",
-        Rule::Allow => "auto",
+        Rule::Allow => "approve",
     };
-    let mut tools = json!({"look":{"approval_mode":"auto"},"wait":{"approval_mode":"auto"}});
-    if rights[Reach::Command] != Rule::Allow {
-        tools["open"] = json!({"approval_mode":"prompt"});
-    }
-    params["config"]["mcp_servers"]["screen"] = json!({
+    let mut server = json!({
         "command":PROGRAM,"args":["mcp"],"tool_timeout_sec":60,
-        "default_tools_approval_mode":mode,"tools":tools
+        "default_tools_approval_mode":mode
     });
+    if rights[Reach::Screen] == Rule::Ask {
+        server["tools"] =
+            json!({"look":{"approval_mode":"approve"},"wait":{"approval_mode":"approve"}});
+    } else if rights[Reach::Command] == Rule::Block {
+        server["tools"] = json!({"open":{"approval_mode":"prompt"}});
+    }
+    params["config"]["mcp_servers"]["screen"] = server;
 }
 
 // The first four variants also occur in saved histories.
@@ -59,7 +62,42 @@ fn read_action<'de, D: serde::Deserializer<'de>>(data: D) -> Result<ScreenAction
     Ok(action)
 }
 
+#[derive(Serialize)]
+pub(crate) struct WindowTarget {
+    id: Option<u64>,
+    title: String,
+}
+
+impl WindowTarget {
+    pub fn find(&self, windows: &[super::WindowRow]) -> Option<u64> {
+        let mut matches = windows.iter().filter(|w| match self.id {
+            Some(id) => w.id == id,
+            None => w.title == self.title,
+        });
+        let window = matches.next()?;
+        (matches.next().is_none() && !window.focused).then_some(window.id)
+    }
+}
+
 impl ScreenAct {
+    pub(crate) fn window(&self) -> Option<WindowTarget> {
+        let Self::Action(action) = self else {
+            return None;
+        };
+        match action.name.as_str() {
+            "windows_close" => None,
+            "windows_show" => Some(WindowTarget {
+                id: Some(action.text.parse().ok()?),
+                title: String::new(),
+            }),
+            _ if !action.title.is_empty() && action.title != "••••" => Some(WindowTarget {
+                id: None,
+                title: action.title.chars().take(60).collect(),
+            }),
+            _ => None,
+        }
+    }
+
     pub(crate) fn program(&self) -> bool {
         matches!(self, Self::Action(a) if a.name=="open" && !a.text.starts_with("https://") && !a.text.starts_with("http://"))
     }
@@ -170,8 +208,16 @@ mod tests {
             assert!(params.get("ephemeral").is_none());
             if rule != Rule::Block {
                 let tools = &params["config"]["mcp_servers"]["screen"]["tools"];
-                assert_eq!(tools["look"]["approval_mode"], "auto");
-                assert_eq!(tools["wait"]["approval_mode"], "auto");
+                let mode =
+                    &params["config"]["mcp_servers"]["screen"]["default_tools_approval_mode"];
+                if rule == Rule::Ask {
+                    assert_eq!(mode, "prompt");
+                    assert_eq!(tools["look"]["approval_mode"], "approve");
+                    assert_eq!(tools["wait"]["approval_mode"], "approve");
+                } else {
+                    assert_eq!(mode, "approve");
+                    assert!(tools.is_null());
+                }
                 assert!(tools.get("windows").is_none());
             }
             assert_eq!(

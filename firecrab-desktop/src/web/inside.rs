@@ -31,6 +31,8 @@ struct Visit {
     tab: Option<String>,
     log_vm: Option<String>,
     container: Option<String>,
+    #[serde(default)]
+    chat_container: bool,
 }
 
 struct Watch {
@@ -39,13 +41,16 @@ struct Watch {
     vm: Option<String>,
     log: Option<(String, String)>,
     resume: bool,
+    chat_container: bool,
 }
 
 impl Visit {
     fn watch(self, now: Instant) -> Result<Option<Watch>, u16> {
         let page = self.page.as_deref().unwrap_or_default();
         let tab = self.tab.as_deref().unwrap_or_default();
+        let chat_container = self.chat_container && page == "sandbox" && self.vm.is_some();
         let what = match (page, tab) {
+            ("sandbox", "overview") if chat_container => What::Podbag(Tab::Containers),
             ("", "") | ("sandbox", "overview") | ("manage" | "command" | "search", _) => {
                 return Ok(None);
             }
@@ -78,6 +83,7 @@ impl Visit {
             vm: self.vm,
             log,
             resume: true,
+            chat_container,
         }))
     }
 }
@@ -158,6 +164,15 @@ impl Inside {
                     };
                     if !looks.contains(&look) {
                         looks.push(look);
+                    }
+                    if watch.chat_container {
+                        let containers = Look {
+                            vm,
+                            what: What::Podbag(Tab::Containers),
+                        };
+                        if !looks.contains(&containers) {
+                            looks.push(containers);
+                        }
                     }
                 }
             }

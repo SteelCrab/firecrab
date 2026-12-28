@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{State, lock};
-use crate::ai::{self, Head, Holder, Item, Phase, Preset, Reach, Rights, Rule, Shown, view};
+use crate::ai::{self, Head, Item, Phase, Preset, Reach, Rights, Shown, view};
 use crate::session::{News, Session};
 use crate::words::Words;
 
@@ -20,12 +20,7 @@ pub(super) struct Chats {
     replies: std::sync::Arc<Mutex<items::Replies>>,
 }
 
-pub(super) fn request(
-    state: &Mutex<State>,
-    tab: &str,
-    body: &[u8],
-    until: Instant,
-) -> Result<Value, u16> {
+pub(super) fn request(state: &Mutex<State>, body: &[u8], until: Instant) -> Result<Value, u16> {
     let mut data: Value = serde_json::from_slice(body).map_err(|_| 400_u16)?;
     if data["op"] == "items" {
         data.as_object_mut().ok_or(400_u16)?.remove("op");
@@ -41,29 +36,6 @@ pub(super) fn request(
         return action::run(&mut state.session, task).map(|(hits, _)| hits);
     }
     task.check(&state.session)?;
-    let hold = match &task {
-        action::Task::Take { chat } | action::Task::Give { chat } => {
-            let desk = state.session.ai.as_ref().ok_or(409_u16)?;
-            let vm = &state
-                .session
-                .snapshot()
-                .ok_or(409_u16)?
-                .vms
-                .iter()
-                .find(|vm| desk.chats(&vm.id).iter().any(|h| h.chat == *chat))
-                .ok_or(409_u16)?
-                .id;
-            if !state.screen.owns(vm, tab, Instant::now()) {
-                return Err(409);
-            }
-            Some((vm.clone(), matches!(task, action::Task::Take { .. })))
-        }
-        // Another tab holds the screen: its field names the other place.
-        action::Task::GiveBack { vm, .. } if !state.screen.owns(vm, tab, Instant::now()) => {
-            return Ok(json!({"other":true}));
-        }
-        _ => None,
-    };
     let running = match &task {
         action::Task::Prepare { vm, provider } | action::Task::Update { vm, provider } => state
             .session
@@ -76,13 +48,6 @@ pub(super) fn request(
         state.chat.setup.before(&task);
     }
     let (answer, news) = action::run(&mut state.session, task)?;
-    if let Some((vm, person)) = hold {
-        if !person && let Some(desk) = &mut state.session.ai {
-            desk.screens.release(&vm);
-            desk.screens.stop_paste(&vm);
-        }
-        state.screen.hold(vm, tab, person);
-    }
     state.terms.opened = None;
     for event in news {
         state.chat_news(event);
@@ -157,7 +122,7 @@ impl Chats {
                     summary(head, shown, &vm.name, desk.revision(head.chat.clone()), w)
                 })
                 .collect();
-            let mut data = json!({"heads":heads,"agents":agents,"rights":rights(desk.rights(&vm.id),w),"screenInstalled":desk.screens.installed(&vm.id),"screenKept":desk.screens.kept(&vm.id,w),"holds":holds(desk,&vm.id,w)});
+            let mut data = json!({"heads":heads,"agents":agents,"rights":rights(desk.rights(&vm.id),w),"screenInstalled":desk.screens.installed(&vm.id),"screenKept":desk.screens.kept(&vm.id,w)});
             if let Some(removal) = desk.screens.removal(&vm.id, w) {
                 use crate::ai::screen::Removal;
                 match removal {
@@ -183,21 +148,6 @@ impl Chats {
     }
 }
 
-/// The tasks refused while a person holds the screen. The browser keeps their texts.
-fn holds(desk: &ai::Desk, vm: &str, w: Words) -> Value {
-    let rows = desk.blocked_in(vm).into_iter().map(|(draft, hold)| {
-        let (place, chat) = match draft {
-            ai::Draft::New(_) => ("new", None),
-            ai::Draft::Say(chat) => ("say", Some(chat)),
-            ai::Draft::Queue(chat) => ("queue", Some(chat)),
-        };
-        let (line, button) = hold.words();
-        json!({"draft":place,"chat":chat,"state":format!("{hold:?}"),"line":w.t(line),
-            "button":button.map(|key| w.t(key))})
-    });
-    rows.collect()
-}
-
 fn rights(rights: Rights, w: Words) -> Value {
     let preset = rights.preset();
     let (label, about) = view::preset(preset, w);
@@ -207,11 +157,11 @@ fn rights(rights: Rights, w: Words) -> Value {
     });
     let rows = Reach::ALL.map(|reach| {
         let (name, about) = view::reach(reach, w);
-        json!({"reach":reach,"name":name,"about":about,"rule":rights[reach]})
+        let rules =
+            view::rules(reach).map(|rule| json!({"rule":rule,"label":view::rule_of(reach,rule,w)}));
+        json!({"reach":reach,"name":name,"about":about,"rule":rights[reach],"rules":rules})
     });
-    let rules = [Rule::Ask, Rule::Allow, Rule::Block]
-        .map(|rule| json!({"rule":rule,"label":view::rule(rule,w)}));
-    json!({"preset":preset,"label":label,"about":about,"presets":presets,"rows":rows,"rules":rules})
+    json!({"preset":preset,"label":label,"about":about,"presets":presets,"rows":rows})
 }
 
 fn summary(head: &Head, shown: Option<&Shown>, vm: &str, revision: u64, w: Words) -> Value {
@@ -224,7 +174,7 @@ fn summary(head: &Head, shown: Option<&Shown>, vm: &str, revision: u64, w: Words
         || head.changed.elapsed().unwrap_or_default() < Duration::from_secs(7 * 86400);
     let mut value = json!({"id":head.chat,"vm":head.vm,"provider":head.provider,"title":row.title,
         "line":row.line,"tone":format!("{:?}",row.tone),"phase":phase,"running":head.phase.running(),
-        "recent":recent,"folder":head.folder,"model":head.model,"effort":head.effort,"revision":revision,
+        "recent":recent,"folder":head.folder,"model":head.model,"modelName":head.model.as_deref().map(|id|view::model_name(&[],Some(id),w)),"effort":head.effort,"revision":revision,
         "questions":[],"last":[],"count":0,"waiting":[],"loaded":shown.is_some()});
     let Some(s) = shown else { return value };
     let questions: Vec<_> = s
@@ -270,12 +220,11 @@ fn summary(head: &Head, shown: Option<&Shown>, vm: &str, revision: u64, w: Words
         })
         .take(3)
         .collect();
-    let (label, button) = view::holder(s, head.provider, w);
-    value["holder"] = json!({"who":s.holder,"label":label,"button":button});
+    value["status"] = view::status(s, head.provider, w).into();
     value["waiting"] = json!(s.waiting);
     value["unsent"] = s.unsent.into();
     value["unsaved"] = s.unsaved.into();
-    value["canAdd"] = (!s.unsent && s.holder == Holder::Agent && s.following.is_none()).into();
+    value["canAdd"] = (!s.unsent && s.phase.running() && s.following.is_none()).into();
     value["following"] = json!(s.following);
     value["count"] = s.items.len().into();
     value["questions"] = Value::Array(questions);

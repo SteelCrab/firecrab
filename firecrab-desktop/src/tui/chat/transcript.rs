@@ -11,6 +11,9 @@ pub(super) struct History {
     width: usize,
     cache: HashMap<usize, Message>,
     pub codes: Vec<(usize, usize)>,
+    expanded: std::collections::HashSet<usize>,
+    actions: Vec<((usize, bool), Act)>,
+    selected: Option<(usize, bool)>,
     #[cfg(test)]
     measured: usize,
 }
@@ -27,10 +30,18 @@ struct Line {
     parts: Vec<(String, Style)>,
     width: usize,
     copy: Option<usize>,
+    action: Option<Act>,
     right: bool,
 }
 
 impl Line {
+    fn action(text: String, style: Style, action: Act, room: usize) -> Self {
+        Self {
+            parts: vec![(middle(&text, room), style)],
+            action: Some(action),
+            ..Self::default()
+        }
+    }
     fn push(&mut self, text: &str, style: Style, width: usize) {
         if let Some((old, ink)) = self.parts.last_mut()
             && *ink == style
@@ -284,7 +295,39 @@ impl Message {
 }
 
 impl History {
+    pub fn toggle(&mut self, i: usize) {
+        if !self.expanded.remove(&i) {
+            self.expanded.insert(i);
+        }
+    }
+    pub fn unselect(&mut self) {
+        self.selected = None;
+    }
+    pub fn selected(&self) -> Option<Act> {
+        self.actions
+            .iter()
+            .find(|(key, _)| Some(*key) == self.selected)
+            .map(|(_, act)| act.clone())
+    }
+    pub fn move_to_step(&mut self, up: bool) -> bool {
+        if self.actions.is_empty() {
+            return false;
+        }
+        let at = self
+            .actions
+            .iter()
+            .position(|(key, _)| Some(*key) == self.selected);
+        self.selected = match (at, up) {
+            (None, true) => self.actions.first(),
+            (None, false) => self.actions.last(),
+            (Some(i), true) => self.actions.get((i + 1).min(self.actions.len() - 1)),
+            (Some(i), false) => i.checked_sub(1).and_then(|i| self.actions.get(i)),
+        }
+        .map(|(key, _)| *key);
+        true
+    }
     pub fn scroll(&mut self, up: bool, n: usize) {
+        self.unselect();
         self.offset = if up {
             self.offset.saturating_add(n)
         } else {
@@ -313,6 +356,8 @@ impl History {
             self.cache.clear();
         }
         self.codes.clear();
+        self.actions.clear();
+        let groups = view::step_groups(&shown.items, &self.expanded);
         let mut skip = self.offset;
         let mut y = bottom;
         let len = shown.items.len();
@@ -345,6 +390,53 @@ impl History {
             let room = s.w - 5;
             let mut note = Message::default();
             let lines = match item {
+                Item::Step(step) => {
+                    let group = &groups[idx];
+                    if group.earlier > 0 {
+                        let arrow = if self.expanded.contains(&idx) {
+                            "▾"
+                        } else {
+                            "▸"
+                        };
+                        note.lines.push(Line::action(
+                            format!("{arrow} {}", view::earlier(group.earlier, w)),
+                            DIM,
+                            Act::Earlier(idx),
+                            room,
+                        ));
+                    }
+                    if !group.hidden {
+                        let line = view::line(step, w);
+                        let row = view::step_row(step, &line, w);
+                        let mark = if step.state.active() {
+                            "◉"
+                        } else {
+                            use view::Icon::*;
+                            match line.icon {
+                                Terminal => ">_",
+                                File => "≡",
+                                Container | Image | Volume => "□",
+                                Network | Globe => "◎",
+                                App | Screen => "▣",
+                                Search => "⌕",
+                                Pointer => "↖",
+                                Question => "?",
+                                Plan | Tool => "·",
+                            }
+                        };
+                        let title = middle(
+                            &format!("{} {}", row.title, row.detail),
+                            room.saturating_sub(row.status.width() + mark.width() + 2),
+                        );
+                        note.lines.push(Line::action(
+                            format!("{mark} {title} {}", row.status),
+                            ink(s, line.tone),
+                            Act::Step(step.id.clone()),
+                            room,
+                        ));
+                    }
+                    &note.lines
+                }
                 Item::Person(said) | Item::Agent(said) => {
                     let entry = self.cache.entry(idx).or_default();
                     entry.update(said, room, matches!(item, Item::Person(_)), w);
@@ -391,7 +483,25 @@ impl History {
             }
             for line in lines[..count - skip].iter().rev().take(y - top) {
                 y -= 1;
-                line.draw(s, idx, y, w);
+                if let Some(action) = &line.action {
+                    let key = (idx, matches!(action, Act::Earlier(_)));
+                    let (name, style) = &line.parts[0];
+                    button(
+                        s,
+                        2,
+                        y,
+                        name,
+                        if self.selected == Some(key) {
+                            REVERSE
+                        } else {
+                            *style
+                        },
+                        action.clone(),
+                    );
+                    self.actions.push((key, action.clone()));
+                } else {
+                    line.draw(s, idx, y, w);
+                }
                 if let Some(c) = line.copy {
                     self.codes.push((idx, c));
                 }

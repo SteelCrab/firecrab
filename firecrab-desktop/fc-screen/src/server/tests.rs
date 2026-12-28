@@ -5,7 +5,11 @@ use std::sync::mpsc::{Receiver, sync_channel};
 struct Fake {
     pictures: usize,
     typed: usize,
-    pressed: bool,
+    pasted: String,
+    down: std::collections::BTreeSet<(bool, u32)>,
+    changes: Vec<(bool, u32, bool)>,
+    clicks: Vec<Point>,
+    scrolls: usize,
     moving: bool,
     unavailable: bool,
     title_timeout: bool,
@@ -60,21 +64,36 @@ impl Screen for Fake {
         if let Input::Move(p) = input {
             self.position = *p;
         }
-        if let Input::Button(_, down) | Input::Key(_, down) = input {
-            self.pressed = *down;
+        if let Input::Button(v, down) | Input::Key(v, down) = *input {
+            let key = matches!(input, Input::Key(..));
+            self.changes.push((key, v, down));
+            if down {
+                assert!(self.down.insert((key, v)));
+                if !key {
+                    self.clicks.push(self.position);
+                }
+            } else {
+                assert!(self.down.remove(&(key, v)));
+            }
+        }
+        if matches!(input, Input::Scroll(..)) {
+            self.scrolls += 1;
         }
         if let Input::Window(id, close) = input {
             self.shown.push((*id, *close));
         }
         Ok(())
     }
-    fn type_some(&mut self, text: &str) -> io::Result<usize> {
+    fn type_some(&mut self, text: &str, paste: bool) -> io::Result<usize> {
+        if paste {
+            self.pasted.push(text.chars().next().unwrap());
+        }
         self.entered.push(text.chars().next().unwrap());
         self.typed += 1;
         Ok(text.chars().next().unwrap().len_utf8())
     }
     fn release(&mut self) -> io::Result<()> {
-        self.pressed = false;
+        self.down.clear();
         Ok(())
     }
 }
@@ -95,8 +114,23 @@ fn stream(s: &mut Server<Fake>, t: Instant) -> Receiver<Packet> {
 fn tool(name: &str, arguments: Value) -> Packet {
     Packet::json(TOOL, json!({"name":name,"arguments":arguments}))
 }
-fn hold(person: bool) -> Packet {
-    Packet::json(HOLD, json!({"person":person}))
+fn button(down: bool) -> Packet {
+    Packet::json(BUTTON, json!({"button":"left","down":down}))
+}
+fn key(n: u32, down: bool) -> Packet {
+    Packet::json(KEY, json!({"keysym":n,"down":down}))
+}
+fn point(x: u16, y: u16) -> Packet {
+    Packet::json(MOVE, json!({"x":x,"y":y}))
+}
+fn drag() -> Packet {
+    tool("drag", json!({"from":[0,0],"to":[1,1]}))
+}
+fn viewer(s: &mut Server<Fake>, id: u64, t: Instant) -> Receiver<Packet> {
+    let rx = peer(s, id);
+    s.receive(id, Packet::json(HELLO, json!({"version":VERSION})), t)
+        .unwrap();
+    rx
 }
 fn result(rx: &Receiver<Packet>) -> Value {
     let p = rx.try_recv().unwrap();
@@ -104,131 +138,188 @@ fn result(rx: &Receiver<Packet>) -> Value {
     serde_json::from_slice(&p.1).unwrap()
 }
 
-fn expect_holder(viewer: &Receiver<Packet>, holder: Holder) {
-    let mut state = None;
-    for Packet(kind, data) in viewer.try_iter() {
-        assert_ne!(kind, PROBLEM, "{}", String::from_utf8_lossy(&data));
-        if kind == STATE {
-            state = Some(serde_json::from_slice::<Value>(&data).unwrap());
-        }
-    }
-    assert_eq!(state.unwrap()["holder"], holder.name());
-}
-
 #[test]
-fn connecting_as_a_viewer_never_disturbs_the_current_holder() {
-    let t = Instant::now();
-    for holder in [Holder::Nobody, Holder::Agent(1), Holder::Person(3)] {
-        let mut s = Server::new(Fake::default(), t);
-        let agent = peer(&mut s, 1);
-        let _owner = peer(&mut s, 3);
-        match holder {
-            Holder::Nobody => {}
-            Holder::Agent(id) => {
-                s.receive(id, tool("drag", json!({"from":[0,0],"to":[1,1]})), t)
-                    .unwrap();
-                s.tick(t).unwrap();
-                s.tick(t).unwrap();
-            }
-            Holder::Person(id) => {
-                s.receive(id, Packet::json(HELLO, json!({"version":VERSION})), t)
-                    .unwrap();
-                s.receive(id, hold(true), t).unwrap();
-                s.receive(id, Packet::json(KEY, json!({"keysym":97,"down":true})), t)
-                    .unwrap();
-            }
-        }
-        assert!(s.hold.who == holder);
-        let viewer = stream(&mut s, t);
-        s.receive(2, hold(false), t).unwrap();
-        s.tick(t).unwrap();
-        assert!(s.hold.who == holder);
-        assert_eq!(s.screen.pressed, holder != Holder::Nobody);
-        assert!(agent.try_recv().is_err());
-        expect_holder(&viewer, holder);
-    }
-}
-
-#[test]
-fn giving_back_control_releases_the_key_and_updates_the_viewer() {
-    let now = Instant::now();
-    let mut s = Server::new(Fake::default(), now);
-    let viewer = stream(&mut s, now);
-    s.receive(2, hold(true), now).unwrap();
-    s.receive(2, Packet::json(KEY, json!({"keysym":97,"down":true})), now)
-        .unwrap();
-    assert!(s.screen.pressed);
-    s.tick(now).unwrap();
-    expect_holder(&viewer, Holder::Person(2));
-    s.receive(2, hold(false), now).unwrap();
-    s.tick(now).unwrap();
-    assert!(!s.screen.pressed);
-    assert!(s.hold.who == Holder::Nobody);
-    expect_holder(&viewer, Holder::Nobody);
-}
-
-#[test]
-fn a_viewer_cannot_send_keys_or_move_the_pointer_without_control() {
-    let now = Instant::now();
-    for holder in [Holder::Nobody, Holder::Agent(1), Holder::Person(3)] {
-        let mut s = Server::new(Fake::default(), now);
-        s.hold.who = holder;
-        let viewer = stream(&mut s, now);
-        assert_eq!(viewer.try_recv().unwrap().0, HELLO);
-        for packet in [
-            Packet::json(KEY, json!({"keysym":97,"down":true})),
-            Packet::json(MOVE, json!({"x":1,"y":1})),
-        ] {
-            s.receive(2, packet, now).unwrap();
-            let reply = viewer.try_recv().unwrap();
-            assert_eq!(reply.0, PROBLEM);
-            assert_eq!(reply.1, br#"{"key":"screen.busy"}"#);
-        }
-        assert!(s.hold.who == holder);
-        assert!(!s.screen.pressed);
-        assert_eq!(s.screen.position, (0, 0));
-    }
-}
-
-#[test]
-fn taking_over_stops_the_text_and_releases_a_drag() {
+fn leaving_releases_only_the_keys_and_buttons_of_that_viewer() {
     let t = Instant::now();
     let mut s = Server::new(Fake::default(), t);
+    let _a = stream(&mut s, t);
+    let _b = viewer(&mut s, 3, t);
+    for (id, p) in [
+        (2, button(true)),
+        (2, key(42, true)),
+        (3, key(42, true)),
+        (3, key(43, true)),
+    ] {
+        s.receive(id, p, t).unwrap();
+    }
+    s.remove(2, t).unwrap();
+    assert_eq!(
+        s.screen.down.into_iter().collect::<Vec<_>>(),
+        [(true, 42), (true, 43)]
+    );
+}
+
+#[test]
+fn a_selection_delays_clicks_but_never_reading_and_times_out_after_twenty_seconds() {
+    let t = Instant::now();
+    let mut s = Server::new(Fake::default(), t);
+    let _viewer = stream(&mut s, t);
     let agent = peer(&mut s, 1);
-    let _person = stream(&mut s, t);
-    s.receive(1, tool("type", json!({"text":"한글🙂"})), t)
+    let reader = peer(&mut s, 3);
+    s.receive(2, button(true), t).unwrap();
+    s.receive(1, tool("click", json!({"x":1,"y":1})), t)
         .unwrap();
+    s.receive(3, tool("look", json!({})), t).unwrap();
     s.tick(t).unwrap();
-    s.receive(2, hold(true), t).unwrap();
-    s.tick(t + Duration::from_secs(1)).unwrap();
-    assert_eq!(s.screen.typed, 1);
-    let r = result(&agent);
-    assert_eq!(r["isError"], true);
     assert!(
-        r["content"][0]["text"]
+        result(&reader)["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("1 character")
+            .starts_with("A person")
     );
-    assert_eq!(s.screen.pictures, 0);
-    let t = t + Duration::from_secs(2);
-    s.receive(2, hold(false), t).unwrap();
-    s.receive(1, tool("look", json!({})), t).unwrap();
-    s.tick(t).unwrap();
+    s.tick(t + Duration::from_secs(19)).unwrap();
+    assert!(agent.try_recv().is_err());
+    assert_eq!(s.screen.clicks, [(0, 0)]);
+    s.tick(t + Duration::from_secs(20)).unwrap();
     assert!(
         result(&agent)["content"][0]["text"]
             .as_str()
             .unwrap()
-            .starts_with(crate::hold::AGAIN)
+            .contains("A person is holding a button or key.")
     );
-    s.receive(1, tool("drag", json!({"from":[0,0],"to":[1,1]})), t)
-        .unwrap();
+    s.remove(2, t + Duration::from_secs(21)).unwrap();
+    assert!(s.screen.down.is_empty());
+}
+
+#[test]
+fn clicks_and_drags_finish_before_queued_input_but_do_not_wait_for_the_picture() {
+    for gesture in [drag(), tool("click", json!({"x":0,"y":0}))] {
+        let mut t = Instant::now();
+        let mut s = Server::new(Fake::default(), t);
+        let _view = stream(&mut s, t);
+        let agent = peer(&mut s, 1);
+        s.receive(1, gesture, t).unwrap();
+        s.tick(t).unwrap();
+        for p in [
+            point(1, 1),
+            point(0, 1),
+            button(true),
+            point(1, 0),
+            button(false),
+        ] {
+            s.receive(2, p, t).unwrap();
+        }
+        assert!(!s.screen.clicks.contains(&(0, 1)));
+        for _ in 0..70 {
+            t += Duration::from_millis(2);
+            s.tick(t).unwrap();
+        }
+        assert_eq!(s.screen.clicks, [(0, 0), (0, 1)]);
+        assert_eq!(s.screen.position, (1, 0));
+        assert!(s.screen.down.is_empty() && agent.try_recv().is_err());
+        t += Duration::from_secs(1);
+        s.tick(t).unwrap();
+        assert!(
+            result(&agent)["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("A person")
+        );
+    }
+}
+
+#[test]
+fn a_full_drag_queue_never_loses_a_release_or_a_disconnected_viewers_text() {
+    let mut t = Instant::now();
+    let mut s = Server::new(Fake::default(), t);
+    let _view = stream(&mut s, t);
+    let agent = peer(&mut s, 1);
+    s.receive(1, drag(), t).unwrap();
     s.tick(t).unwrap();
+    s.receive(2, key(78, true), t).unwrap();
+    for i in 0..270 {
+        if i < 100 {
+            s.receive(2, point(i % 2, 1), t).unwrap();
+        }
+        s.receive(2, Packet::json(TEXT, json!({"text":"가"})), t)
+            .unwrap();
+    }
+    s.receive(2, key(78, false), t).unwrap();
+    s.receive(2, button(true), t).unwrap();
+    s.remove(2, t).unwrap();
+    for _ in 0..80 {
+        t += Duration::from_millis(10);
+        s.tick(t).unwrap();
+    }
+    assert_eq!(s.screen.entered, "가".repeat(270));
+    assert!(s.screen.down.is_empty());
+    assert_ne!(result(&agent)["isError"], true);
+}
+
+#[test]
+fn a_change_of_focus_stops_korean_typing_and_counts_characters_not_bytes() {
+    for p in [
+        button(true),
+        key(45, true),
+        Packet::json(TEXT, json!({"text":"!"})),
+        Packet::json(OPEN, json!({"what":"editor"})),
+        Packet::json(WINDOW, json!({"id":7,"close":false})),
+        Packet::json(WINDOW, json!({"id":4,"close":true})),
+    ] {
+        let t = Instant::now();
+        let mut s = Server::new(
+            Fake {
+                list: Some(two_windows(true)),
+                ..Default::default()
+            },
+            t,
+        );
+        let _view = stream(&mut s, t);
+        let agent = peer(&mut s, 1);
+        s.receive(1, tool("type", json!({"text":"한글입니다"})), t)
+            .unwrap();
+        s.tick(t).unwrap();
+        s.receive(2, point(1, 0), t).unwrap();
+        s.receive(2, Packet::json(SCROLL, json!({"dx":1,"dy":0})), t)
+            .unwrap();
+        s.tick(t + Duration::from_millis(3)).unwrap();
+        s.receive(2, p, t + Duration::from_millis(4)).unwrap();
+        s.tick(t + Duration::from_millis(30)).unwrap();
+        let reply = result(&agent);
+        assert_eq!(reply["isError"], true);
+        let message = reply["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.starts_with("A person")
+                && message.contains("2 characters")
+                && message.contains("Look again")
+        );
+        assert_eq!(s.screen.entered.trim_end_matches('!'), "한글");
+    }
+}
+
+#[test]
+fn moving_alone_does_not_change_an_answer_and_a_second_launch_is_refused() {
+    let t = Instant::now();
+    let mut s = Server::new(Fake::default(), t);
+    let rx = stream(&mut s, t);
+    let agent = peer(&mut s, 1);
+    s.receive(2, point(1, 1), t).unwrap();
+    s.receive(1, tool("look", json!({})), t).unwrap();
     s.tick(t).unwrap();
-    assert!(s.screen.pressed);
-    s.receive(2, hold(true), t).unwrap();
-    assert!(!s.screen.pressed);
-    assert_eq!(result(&agent)["isError"], true);
+    assert!(
+        !result(&agent)["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("A person")
+    );
+    for _ in 0..2 {
+        s.receive(2, Packet::json(OPEN, json!({"what":"editor"})), t)
+            .unwrap();
+    }
+    assert!(
+        rx.try_iter()
+            .any(|p| p.0 == PROBLEM && p.1 == br#"{"key":"screen.busy"}"#)
+    );
 }
 
 #[test]
@@ -262,39 +353,68 @@ fn even_a_movie_cannot_keep_the_next_agent_waiting() {
 }
 
 #[test]
-fn ten_thousand_changes_never_send_a_persons_picture_to_an_agent() {
+fn ten_thousand_mixed_inputs_and_disconnects_release_every_key_and_answer_every_tool() {
     let mut t = Instant::now();
     let mut s = Server::new(Fake::default(), t);
-    let agent = peer(&mut s, 1);
-    let person = stream(&mut s, t);
+    let agents = [peer(&mut s, 1), peer(&mut s, 4)];
+    let mut viewers = [viewer(&mut s, 2, t), viewer(&mut s, 3, t)];
     let mut seed = 551u32;
-    for _ in 0..10000 {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let (id, p) = match seed >> 29 {
-            0 | 1 => (2, hold(true)),
-            2 | 3 => (2, hold(false)),
-            4 => (1, tool("wait", json!({"seconds":1}))),
-            5 => (1, tool("key", json!({"keys":"ctrl+l"}))),
-            6 => (1, tool("windows", json!({}))),
-            _ => (1, tool("look", json!({}))),
-        };
-        s.receive(id, p, t).unwrap();
-        let count = s.screen.pictures;
-        s.tick(t).unwrap();
-        for packet in agent.try_iter() {
-            if s.hold.who == Holder::Person(2) {
-                let got: Value = serde_json::from_slice(&packet.1).unwrap();
-                assert_eq!(got["isError"], true);
-                assert_eq!(got["content"].as_array().unwrap().len(), 1);
-                assert_eq!(got["content"][0]["type"], "text");
+    let mut calls = [0; 2];
+    let mut answers = [0; 2];
+    let mut entered = 0;
+    let mut scrolls = 0;
+    for i in 0..12000 {
+        if i < 10000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let lane = ((seed >> 12) & 1) as usize;
+            let id = 2 + lane as u64;
+            match seed >> 28 {
+                0..=3 => {
+                    let tool = match seed >> 28 {
+                        0 => tool("click", json!({"x":1,"y":1})),
+                        1 => drag(),
+                        2 => tool("type", json!({"text":"입력"})),
+                        _ => tool("look", json!({})),
+                    };
+                    calls[lane] += 1;
+                    s.receive([1, 4][lane], tool, t).unwrap();
+                }
+                4 => {
+                    s.remove(id, t).unwrap();
+                    viewers[lane] = viewer(&mut s, id, t);
+                }
+                5 | 6 => s.receive(id, button(seed >> 28 == 5), t).unwrap(),
+                7 | 8 => s.receive(id, key(65, seed >> 28 == 7), t).unwrap(),
+                9 => {
+                    scrolls += 1;
+                    s.receive(id, Packet::json(SCROLL, json!({"dx":0,"dy":1})), t)
+                        .unwrap();
+                }
+                10 => {
+                    entered += 1;
+                    s.receive(id, Packet::json(TEXT, json!({"text":"!"})), t)
+                        .unwrap();
+                }
+                _ => s.receive(id, point((seed % 2) as u16, 1), t).unwrap(),
             }
+        } else if i == 10000 {
+            s.remove(2, t).unwrap();
+            s.remove(3, t).unwrap();
         }
-        if s.hold.who == Holder::Person(2) {
-            assert_eq!(count, s.screen.pictures);
+        s.tick(t).unwrap();
+        for lane in 0..2 {
+            answers[lane] += agents[lane].try_iter().filter(|p| p.0 == TOOL).count();
+            viewers[lane].try_iter().for_each(drop);
         }
-        person.try_iter().for_each(drop);
-        t += Duration::from_millis(100);
+        if i >= 10000 && s.pending.is_empty() && s.action.is_none() {
+            break;
+        }
+        t += Duration::from_millis(if i < 10000 { 50 } else { 2000 });
     }
+    assert_eq!(calls, answers);
+    assert_eq!(s.screen.entered.matches('!').count(), entered);
+    assert_eq!(s.screen.scrolls, scrolls);
+    assert!(s.screen.down.is_empty());
 }
 
 #[test]
@@ -312,26 +432,10 @@ fn type_is_private_when_the_field_type_is_unknown() {
 }
 
 #[test]
-fn a_replacement_stream_keeps_control_after_the_old_one_disconnects() {
-    let t = Instant::now();
-    let mut s = Server::new(Fake::default(), t);
-    let _first = stream(&mut s, t);
-    s.receive(2, hold(true), t).unwrap();
-    let _next = peer(&mut s, 3);
-    s.receive(3, Packet::json(HELLO, json!({"version":VERSION})), t)
-        .unwrap();
-    s.receive(3, hold(true), t).unwrap();
-    s.remove(2, t).unwrap();
-    s.tick(t + Duration::from_secs(31)).unwrap();
-    assert!(s.hold.who == Holder::Person(3));
-}
-
-#[test]
 fn an_old_position_after_a_resize_stays_on_the_screen() {
     let t = Instant::now();
     let mut s = Server::new(Fake::default(), t);
     let rx = stream(&mut s, t);
-    s.receive(2, hold(true), t).unwrap();
     s.receive(2, Packet::json(SIZE, json!({"w":0,"h":0})), t)
         .unwrap();
     s.receive(2, Packet::json(MOVE, json!({"x":1980,"y":-10})), t)
@@ -399,7 +503,7 @@ fn a_return_at_a_batch_boundary_counts_both_original_characters() {
         .unwrap();
     s.tick(t).unwrap();
     s.tick(t + Duration::from_millis(3)).unwrap();
-    s.receive(2, hold(true), t).unwrap();
+    s.receive(2, button(true), t).unwrap();
     assert_eq!(s.screen.entered, "a\n");
     assert!(
         result(&agent)["content"][0]["text"]
@@ -500,37 +604,32 @@ fn a_viewer_sees_an_agent_open_a_window_before_the_picture_settles() {
 }
 
 #[test]
-fn each_viewer_learns_who_has_control_even_when_it_moves_between_people() {
+fn the_second_protocol_reports_activity_and_cannot_retire_with_a_waiting_tool() {
     let t = Instant::now();
     let mut s = Server::new(Fake::default(), t);
+    let rx = stream(&mut s, t);
+    let probe = peer(&mut s, 3);
     let _agent = peer(&mut s, 1);
-    let left = stream(&mut s, t);
-    let right = peer(&mut s, 3);
-    s.receive(3, Packet::json(HELLO, json!({"version":VERSION})), t)
-        .unwrap();
-    let check = |owner: Holder| {
-        for (id, peer) in [(2, &left), (3, &right)] {
-            let message = peer.try_iter().filter(|p| p.0 == STATE).last().unwrap();
-            let state: Value = serde_json::from_slice(&message.1).unwrap();
-            assert_eq!(state["holder"], owner.name());
-            assert_eq!(state["mine"], owner == Holder::Person(id));
+    assert_eq!(VERSION, 2);
+    s.tick(t).unwrap();
+    let state = states(&rx).pop().unwrap();
+    assert_eq!(state["holder"], "nobody");
+    assert!(state.get("mine").is_none());
+    s.receive(2, button(true), t).unwrap();
+    s.receive(1, drag(), t).unwrap();
+    for (down, holder) in [(true, "nobody"), (false, "agent")] {
+        s.receive(2, button(down), t).unwrap();
+        s.tick(t).unwrap();
+        for kind in [CHECK, RETIRE] {
+            s.receive(3, Packet::json(kind, json!({})), t).unwrap();
+            let reply: Value = serde_json::from_slice(&probe.try_recv().unwrap().1).unwrap();
+            assert_eq!(reply["holder"], holder);
+            assert_eq!(reply["retired"], false);
         }
-    };
-    s.tick(t).unwrap();
-    check(Holder::Nobody);
-    s.receive(2, hold(true), t).unwrap();
-    s.tick(t).unwrap();
-    check(Holder::Person(2));
-    s.receive(3, hold(true), t).unwrap();
-    s.tick(t).unwrap();
-    check(Holder::Person(3));
-    s.receive(3, hold(false), t).unwrap();
-    s.tick(t).unwrap();
-    check(Holder::Nobody);
-    s.receive(1, tool("drag", json!({"from":[0,0],"to":[1,1]})), t)
-        .unwrap();
-    s.tick(t).unwrap();
-    check(Holder::Agent(1));
+    }
+    s.remove(1, t).unwrap();
+    s.receive(3, Packet::json(RETIRE, json!({})), t).unwrap();
+    assert!(s.retire);
 }
 
 fn states(rx: &Receiver<Packet>) -> Vec<Value> {
@@ -580,43 +679,30 @@ fn a_change_in_the_window_list_sends_a_new_state() {
 }
 
 #[test]
-fn only_a_viewer_with_the_right_can_show_or_close_a_listed_window() {
+fn any_viewer_can_show_or_close_only_a_listed_window() {
     let t = Instant::now();
-    for holder in [
-        Holder::Nobody,
-        Holder::Person(2),
-        Holder::Person(3),
-        Holder::Agent(1),
-    ] {
-        let mut s = Server::new(
-            Fake {
-                list: Some(two_windows(true)),
-                ..Fake::default()
-            },
-            t,
-        );
-        let rx = stream(&mut s, t);
-        s.hold.who = holder;
-        rx.try_iter().for_each(drop);
-        for (id, close) in [(7, false), (4, true), (99, false)] {
-            s.receive(2, Packet::json(WINDOW, json!({"id":id,"close":close})), t)
-                .unwrap();
-        }
-        s.receive(2, Packet::json(WINDOW, json!({"id":"7"})), t)
+    let mut s = Server::new(
+        Fake {
+            list: Some(two_windows(true)),
+            ..Fake::default()
+        },
+        t,
+    );
+    let rx = stream(&mut s, t);
+    rx.try_iter().for_each(drop);
+    for (id, close) in [(7, false), (4, true), (99, false)] {
+        s.receive(2, Packet::json(WINDOW, json!({"id":id,"close":close})), t)
             .unwrap();
-        let problems: Vec<_> = rx
-            .try_iter()
-            .filter(|p| p.0 == PROBLEM)
-            .map(|p| String::from_utf8(p.1).unwrap())
-            .collect();
-        if matches!(holder, Holder::Nobody | Holder::Person(2)) {
-            assert_eq!(s.screen.shown, [(7, false), (4, true)]);
-            assert_eq!(problems, [r#"{"key":"screen.input_invalid"}"#; 2]);
-        } else {
-            assert!(s.screen.shown.is_empty());
-            assert_eq!(problems, [r#"{"key":"screen.busy"}"#; 4]);
-        }
     }
+    s.receive(2, Packet::json(WINDOW, json!({"id":"7"})), t)
+        .unwrap();
+    let problems: Vec<_> = rx
+        .try_iter()
+        .filter(|p| p.0 == PROBLEM)
+        .map(|p| String::from_utf8(p.1).unwrap())
+        .collect();
+    assert_eq!(s.screen.shown, [(7, false), (4, true)]);
+    assert_eq!(problems, [r#"{"key":"screen.input_invalid"}"#; 2]);
 }
 
 #[test]
@@ -656,4 +742,20 @@ fn an_agent_alone_on_an_empty_workspace_also_gets_a_window_back() {
         s.tick(t + Duration::from_millis(ms)).unwrap();
     }
     assert_eq!(s.screen.shown, [(7, false)]);
+}
+
+#[test]
+fn continuous_agent_typing_uses_key_events_but_a_viewer_can_still_paste() {
+    let t = Instant::now();
+    let mut s = Server::new(Fake::default(), t);
+    let _view = stream(&mut s, t);
+    let _agent = peer(&mut s, 1);
+    s.receive(2, Packet::json(TEXT, json!({"text":"가"})), t)
+        .unwrap();
+    s.receive(1, tool("type", json!({"text":"한글"})), t)
+        .unwrap();
+    s.tick(t).unwrap();
+    s.tick(t + Duration::from_millis(3)).unwrap();
+    assert_eq!(s.screen.entered, "가한글");
+    assert_eq!(s.screen.pasted, "가");
 }

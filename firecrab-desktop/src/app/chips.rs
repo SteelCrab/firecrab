@@ -9,6 +9,8 @@ pub(super) struct Chip<'a> {
     pub name: &'a str,
     pub mark: Mark,
     pub chosen: bool,
+    pub agent: Option<(String, podbag_ui::Color)>,
+    pub opening: bool,
     /// The tooltip of its ×.
     pub close: String,
 }
@@ -33,6 +35,29 @@ pub(super) fn paint_mark(ui: &mut Ui, mark: Mark, at: Rect) {
     }
 }
 
+/// The add button stays outside the scrolling part of the strip.
+pub(super) fn plus(
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    used: f32,
+    tip: &str,
+    on: bool,
+    rtl: bool,
+) -> (bool, Rect) {
+    let offset = if used > 0. { used + 4. } else { 0. };
+    let x = if rtl {
+        row.right() - offset - 28.
+    } else {
+        row.x + offset
+    };
+    let at = Rect::new(x, row.y, 28., row.h).center_v(28.);
+    (
+        look::icon_button(ui, id, at, Icon::Plus, tip, false, on),
+        at,
+    )
+}
+
 /// One chip per entry, as high as `row`. Only with `free` can the person switch or close.
 /// Also returns the width the chips take.
 pub(super) fn chips(
@@ -41,15 +66,28 @@ pub(super) fn chips(
     chips: &[Chip],
     strip: &mut Strip,
     free: bool,
+    rtl: bool,
 ) -> (Option<Picked>, f32) {
     let t = ui.theme;
     let style = ui.style().with_size(12.5);
-    let close = if free { 22. } else { 0. };
+    let close = |chip: &Chip| {
+        if free && !chip.close.is_empty() {
+            22.
+        } else {
+            0.
+        }
+    };
     let laid: Vec<_> = chips
         .iter()
         .map(|chip| {
             let title = cut(ui, chip.name, TITLE, style);
-            let width = 8. + 16. + 6. + ui.text(&title, style).width.ceil() + 10. + close;
+            let width = 8.
+                + 16.
+                + 6.
+                + ui.text(&title, style).width.ceil()
+                + 16.
+                + close(chip)
+                + if chip.agent.is_some() { 10. } else { 0. };
             (title, width)
         })
         .collect();
@@ -64,7 +102,13 @@ pub(super) fn chips(
     }
     // The chosen chip comes into view, clear of the fades, when it, its place, its width or the
     // room changes. The person's own scrolling stays.
-    let front = chips.iter().position(|c| c.chosen);
+    let front = chips
+        .iter()
+        .position(|c| {
+            let key = id.with(c.key);
+            ui.focus_visible() && (ui.has_focus(key) || ui.has_focus(key.with("close")))
+        })
+        .or_else(|| chips.iter().position(|c| c.chosen));
     let start = |i: usize| laid[..i].iter().map(|c| c.1 + 4.).sum::<f32>();
     let seen = front.map(|i| (chips[i].key, start(i), laid[i].1, row.w));
     if strip.seen != seen
@@ -81,9 +125,18 @@ pub(super) fn chips(
     strip.at = strip.at.clamp(0., most);
     let mut picked = None;
     ui.clip(row, |ui| {
-        let mut x = row.x - strip.at;
+        let mut x = -strip.at;
         for (chip, (title, width)) in chips.iter().zip(&laid) {
-            let at = Rect::new(x, row.y, *width, row.h);
+            let at = Rect::new(
+                if rtl {
+                    row.right() - x - width
+                } else {
+                    row.x + x
+                },
+                row.y,
+                *width,
+                row.h,
+            );
             x += width + 4.;
             let key = id.with(chip.key);
             let shut = key.with("close");
@@ -97,9 +150,30 @@ pub(super) fn chips(
             };
             ui.p.rounded(at, 7., fill);
             let mut inner = at.pad(8., 0.);
-            paint_mark(ui, chip.mark, inner.cut_left(16.).center_v(16.));
-            inner.cut_left(6.);
-            let button = inner.cut_right(close);
+            let mark = if rtl {
+                inner.cut_right(22.).cut_right(16.)
+            } else {
+                inner.cut_left(22.).cut_left(16.)
+            }
+            .center_v(16.);
+            if chip.opening {
+                work::spinner(ui, mark);
+            } else {
+                paint_mark(ui, chip.mark, mark);
+            }
+            let button = if rtl {
+                inner.cut_left(close(chip))
+            } else {
+                inner.cut_right(close(chip))
+            };
+            if let Some((_, color)) = &chip.agent {
+                let dot = if rtl {
+                    inner.cut_left(10.)
+                } else {
+                    inner.cut_right(10.)
+                };
+                ui.p.rounded(dot.center(6., 6.), 3., *color);
+            }
             let ink = if chip.chosen { t.ink } else { t.muted };
             ui.label(inner, title, style, ink);
             let cursor = if free {
@@ -108,7 +182,9 @@ pub(super) fn chips(
                 CursorIcon::Default
             };
             ui.p.hitbox(at, key, cursor);
-            if title != chip.name {
+            if let Some((label, _)) = &chip.agent {
+                ui.tooltip(key, at, label);
+            } else if title != chip.name {
                 ui.tooltip(key, at, &look::isolate(chip.name));
             }
             if !free {
@@ -118,17 +194,22 @@ pub(super) fn chips(
             if ui.clicked(key) {
                 picked = Some(Picked::Show(chip.key));
             }
-            if chip.chosen || pointed {
+            if chip.close.is_empty() {
+                continue;
+            }
+            if chip.chosen || pointed || ui.has_focus(shut) {
                 let at = button.with_w(20.).center_v(20.);
                 if look::icon_button(ui, shut, at, Icon::Close, &chip.close, false, true) {
                     picked = Some(Picked::Close(chip.key));
                 }
+            } else {
+                ui.focusable(shut, FocusKind::Activate, button, 7.);
             }
         }
         // Chips past an edge fade out there, as the sandbox tabs do.
         for (hidden, left) in [(strip.at, true), (most - strip.at, false)] {
             if hidden > 1. {
-                fade(ui, row, left, t.page);
+                fade(ui, row, left != rtl, t.page);
             }
         }
     });

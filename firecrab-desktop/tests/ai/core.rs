@@ -108,7 +108,7 @@ fn each_preset_fills_all_eight_rows() {
             Preset::LookOnly,
             [Ask, Block, Block, Block, Block, Block, Block, Block],
         ),
-        (Preset::Ask, [Ask; 8]),
+        (Preset::Ask, [Allow, Ask, Ask, Ask, Ask, Ask, Ask, Ask]),
         (
             Preset::Approve,
             [Allow, Allow, Allow, Ask, Allow, Allow, Ask, Ask],
@@ -338,9 +338,13 @@ fn the_person_can_change_the_table_while_a_step_finishes() {
     t.say("start");
     run(&mut t, Event::Turn);
     run(&mut t, Event::Step(Step::new("a", shell("pwd"))));
-    assert!(t.take().is_empty());
-    assert!(run(&mut t, request("a")).is_empty());
-    assert!(t.answer("a", Choice::Once).is_empty());
+    assert!(matches!(
+        run(&mut t, request("a")).as_slice(),
+        [Order::Answer {
+            choice: Choice::Once,
+            ..
+        }]
+    ));
     run(
         &mut t,
         Event::StepEnd {
@@ -352,32 +356,15 @@ fn the_person_can_change_the_table_while_a_step_finishes() {
     );
     t.set_rights(Preset::LookOnly.rights());
     assert!(matches!(
-        t.give().as_slice(),
-        [
-            Order::Add { .. },
-            Order::Answer {
-                choice: Choice::No,
-                ..
-            }
-        ]
+        run(&mut t, request("b")).as_slice(),
+        [Order::Answer {
+            choice: Choice::No,
+            ..
+        }]
     ));
     assert!(run(&mut t, request("a")).is_empty());
     run(&mut t, Event::End(EndOf::Done));
     assert!(run(&mut t, request("late")).is_empty());
-}
-
-#[test]
-fn giving_back_before_the_interrupt_finishes_starts_only_one_new_turn() {
-    let mut t = Talk::new(Provider::Codex, Rights::default());
-    t.say("start");
-    run(&mut t, Event::Turn);
-    assert_eq!(t.take(), [Order::Stop]);
-    assert!(t.give().is_empty());
-    assert!(
-        matches!(run(&mut t,Event::End(EndOf::Stopped)).as_slice(),[Order::Say{text,..}] if text==RESUME)
-    );
-    assert!(t.give().is_empty());
-    assert_eq!(t.shown().holder, Holder::Agent);
 }
 
 #[test]
@@ -438,8 +425,8 @@ fn mixed_events_never_answer_a_request_twice_or_ask_without_a_question() {
         let id = (i / 20 + (seed >> 40) % 8).to_string();
         let orders = match (seed >> 16) % 16 {
             0 => t.say("go"),
-            1 => t.take(),
-            2 => t.give(),
+            1 => t.add(0),
+            2 => t.send_waiting(),
             3 => t.stop(),
             4 => run(&mut t, Event::End(EndOf::Lost)),
             5 => run(&mut t, Event::End(EndOf::Done)),
@@ -503,29 +490,13 @@ fn a_sandbox_command_never_offers_always_even_if_the_request_names_another_row()
     );
 }
 #[test]
-fn taking_control_stops_the_next_queued_turn_until_control_is_given_back() {
+fn the_next_message_starts_immediately_after_the_turn_finishes() {
     let mut t = Talk::new(Provider::Claude, Rights::default());
-    t.say("first");
+    t.say("start");
     t.say("next");
-    run(&mut t, Event::Turn);
-    t.take();
-    assert!(run(&mut t, Event::End(EndOf::Done)).is_empty());
-    assert_eq!(t.shown().holder, Holder::Person);
-    assert!(matches!(t.give().as_slice(),[Order::Say{text,..}] if text.contains("next")));
-}
-
-#[test]
-fn giving_back_after_removing_the_last_waiting_message_finishes_the_turn() {
-    let mut talk = Talk::new(Provider::Claude, Rights::default());
-    talk.say("first");
-    run(&mut talk, Event::Turn);
-    talk.take();
-    talk.say("queued");
-    run(&mut talk, Event::End(EndOf::Done));
-    talk.remove_waiting(0);
-    assert!(talk.give().is_empty());
-    assert_eq!(talk.shown().phase, Phase::Ended(EndOf::Done));
-    assert_eq!(talk.shown().holder, Holder::Nobody);
+    assert!(
+        matches!(run(&mut t,Event::End(EndOf::Done)).as_slice(),[Order::Say{text,..}] if text=="next")
+    );
 }
 
 #[test]
@@ -675,19 +646,6 @@ fn a_final_block_replaces_its_own_draft_even_across_a_persons_message() {
 }
 
 #[test]
-fn taking_control_before_ready_keeps_the_first_text_until_give() {
-    for provider in [Provider::Claude, Provider::Codex] {
-        let mut t = Talk::new(provider, Rights::default());
-        t.say("first");
-        t.take();
-        assert_eq!(t.shown().waiting, ["first"]);
-        run(&mut t, Event::End(EndOf::Stopped));
-        assert!(matches!(t.give().as_slice(),[Order::Say{text,..}] if text.contains("first")));
-        assert!(t.shown().waiting.is_empty());
-    }
-}
-
-#[test]
 fn only_send_waiting_releases_messages_after_an_interruption() {
     for end in [EndOf::Stopped, EndOf::Failed("failure".into()), EndOf::Lost] {
         let mut t = Talk::new(Provider::Claude, Rights::default());
@@ -714,5 +672,39 @@ fn objects_named_web_remain_distinct_on_the_container_page() {
         for b in &objects[i + 2..] {
             assert!(shell(a).touched() != shell(b).touched());
         }
+    }
+}
+
+#[test]
+fn automatic_approval_leaves_the_step_without_an_extra_card() {
+    for (rights, what) in [
+        (Preset::All.rights(), shell("ls")),
+        (
+            Rights::default(),
+            What::Tool {
+                server: "files".into(),
+                name: "list".into(),
+            },
+        ),
+        (Rights::default(), What::Screen(screen::ScreenAct::Click)),
+    ] {
+        let mut talk = Talk::new(Provider::Claude, rights);
+        talk.say("go");
+        let orders = run(
+            &mut talk,
+            Event::Asks {
+                id: "action".into(),
+                reach: what.reach(),
+                what,
+            },
+        );
+        assert!(matches!(
+            orders.as_slice(),
+            [Order::Answer {
+                choice: Choice::Once,
+                ..
+            }]
+        ));
+        assert!(!talk.shown().items.iter().any(|i| matches!(i, Item::Ask(_))));
     }
 }

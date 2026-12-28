@@ -14,8 +14,6 @@ pub(super) struct Draft {
     picker: Picker,
     sending: bool,
     scroll: ScrollState,
-    /// The height of the line that says why a task waits, from the last frame.
-    blocked: f32,
 }
 
 impl Draft {
@@ -47,7 +45,6 @@ impl Draft {
             picker: Picker::default(),
             sending: false,
             scroll: ScrollState::default(),
-            blocked: 0.,
         }
     }
 
@@ -55,7 +52,7 @@ impl Draft {
         let height =
             ui.p.layout_wrapped(self.text.content(), self.text.style, WIDTH - 48.)
                 .height;
-        height.clamp(40., 160.) + 54. + self.blocked
+        height.clamp(40., 160.) + 54.
     }
 
     fn field(&mut self, ui: &mut Ui, area: Rect) -> bool {
@@ -254,22 +251,11 @@ impl Desktop {
             draft.model.clone_from(&head.model);
             draft.effort.clone_from(&head.effort);
         }
-        let place = h.map_or_else(
-            || ai::Draft::New(vm.id.clone()),
-            |h| ai::Draft::Say(h.chat.clone()),
-        );
-        let hold = d.blocked(&place, draft.text.content());
         let rights = d.rights(&vm.id);
         let models = d.models(&vm.id, draft.provider);
         let ready = running
             || vm.state == VmState::Running
                 && matches!(d.agents(&vm.id),View::Ready(ref agents) if agents.iter().any(|a|a.provider==draft.provider && matches!(a.state,Availability::Ready(_))));
-        let before = at.h;
-        let give = blocked(ui, &mut at, draft.text.id, hold, w);
-        if before - at.h != draft.blocked {
-            draft.blocked = before - at.h;
-            ui.repaint();
-        }
         ui.p.bordered(
             at,
             12.,
@@ -302,23 +288,12 @@ impl Desktop {
                 send,
                 w.t(if running { "ai.stop" } else { "ai.send" }),
             );
-        let text = draft.text.content();
-        let handed = self
-            .session
-            .ai
-            .as_mut()
-            .and_then(|d| d.blocked(&place, text))
-            == Some(ai::Hold::Ready);
-        if give {
-            self.tell(|d| d.give_back(&place, text));
-            ui.focus(Some(draft.text.id));
-        }
         if pressed
             && running
             && let Some(h) = h
         {
             self.tell(|d| d.stop(&h.chat));
-        } else if valid && (pressed || enter || draft.sending && ready || handed) {
+        } else if valid && (pressed || enter || draft.sending && ready) {
             if ready {
                 self.submit_chat(ui, vm, draft, h);
             } else if vm.state == VmState::Running {
@@ -365,10 +340,7 @@ impl Desktop {
         if !news.iter().any(|e| {
             matches!(
                 e,
-                ai::News::Problem(_)
-                    | ai::News::AiNeedsOn { .. }
-                    | ai::News::Program(_)
-                    | ai::News::Held
+                ai::News::Problem(_) | ai::News::AiNeedsOn { .. } | ai::News::Program(_)
             )
         }) {
             draft.text.set_content("");
@@ -407,47 +379,4 @@ impl Desktop {
         }
         ui.repaint();
     }
-}
-
-/// Why a task waits, above the field it came from. True when its button is pressed.
-pub(super) fn blocked(
-    ui: &mut Ui,
-    at: &mut Rect,
-    id: Id,
-    hold: Option<ai::Hold>,
-    w: Words,
-) -> bool {
-    let Some(hold) = hold else {
-        return false;
-    };
-    let (line, button) = hold.words();
-    let (line, button) = (w.t(line), button.map(|key| w.t(key)));
-    let style = ui.style().line_height(18.);
-    let room = button.map_or(0., |label| look::button_width(ui, label) + 10.);
-    let height =
-        ui.p.layout_wrapped(line, style, (at.w - room).max(40.))
-            .height;
-    let mut row = at.cut_top(height.max(28.));
-    at.cut_top(8.);
-    let mut pressed = false;
-    if let Some(label) = button {
-        let place = row.cut_right(room - 10.).center_v(28.);
-        row.cut_right(10.);
-        let enabled = matches!(hold, ai::Hold::Mine | ai::Hold::Failed);
-        pressed = look::button(ui, id.with("give-back"), place, label, Kind::Soft, enabled);
-    }
-    let ink = if hold == ai::Hold::Failed {
-        ui.theme.red
-    } else {
-        ui.theme.ink2
-    };
-    ui.paragraph(
-        row.x,
-        row.y + (row.h - height) / 2.,
-        row.w,
-        line,
-        style,
-        ink,
-    );
-    pressed
 }

@@ -139,3 +139,20 @@ fn the_first_sandbox_and_the_new_sandbox_share_the_three_sizes() {
         }
     }
 }
+
+#[test]
+fn chat_width_is_a_bounded_preference_shared_between_pages() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    let current = || page.get("/api/state").json()["state"]["chatWidth"].clone();
+    assert_eq!(current(), 304);
+    for (width, status) in [(303, 400), (640, 200), (641, 400)] {
+        assert_eq!(
+            page.post(json!({"action":"chatWidth","width":width}))
+                .status,
+            status
+        );
+    }
+    page.wait(|s| s["chatWidth"] == 640);
+    assert_eq!(current(), 640);
+}

@@ -34,18 +34,6 @@ fn status(stream: &mut BufReader<TcpStream>) -> Value {
     }
 }
 
-/// The status once the person holds the screen.
-fn held(stream: &mut BufReader<TcpStream>) -> Value {
-    let start = Instant::now();
-    loop {
-        let status = status(stream);
-        if status["holder"] == "Person" {
-            return status;
-        }
-        assert!(start.elapsed() < Duration::from_secs(5), "{status}");
-    }
-}
-
 #[test]
 fn the_screen_requires_the_session_and_a_tab_even_to_watch() {
     let page = Page::new(Mock::interactive());
@@ -77,7 +65,7 @@ fn the_screen_requires_the_session_and_a_tab_even_to_watch() {
 }
 
 #[test]
-fn both_tabs_see_the_picture_and_only_the_one_that_took_control_can_type() {
+fn both_tabs_see_the_picture_and_can_type_at_the_same_time() {
     let page = Page::new(Mock::interactive());
     page.ready();
     let mut one = viewer(&page, "first");
@@ -93,23 +81,17 @@ fn both_tabs_see_the_picture_and_only_the_one_that_took_control_can_type() {
         .status
     };
     let key = json!([{"type":"key","key":97,"down":true}]);
-    assert_eq!(send("first", key.clone()), 409);
-    assert_eq!(send("first", json!([{"type":"take"}])), 200);
-    let mine = held(&mut one);
-    let other = held(&mut two);
-    assert!(mine["mine"] == true && other["mine"] == false);
-    assert_eq!(send("second", key.clone()), 409);
-    assert_eq!(send("second", json!([{"type":"give"}])), 409);
-    assert_eq!(send("second", json!([{"type":"take"}])), 409);
+    assert_eq!(send("gone", key.clone()), 409);
+    assert_eq!(send("second", key.clone()), 200);
+    for old in ["take", "give"] {
+        assert_eq!(send("first", json!([{"type":old}])), 400);
+    }
     assert_eq!(send("first", key), 200);
     assert_eq!(
         send("first", Value::Array(vec![json!({"type":"release"}); 65])),
         400
     );
-    assert_eq!(
-        send("first", json!([{"type":"release"},{"type":"give"}])),
-        200
-    );
+    assert_eq!(send("first", json!([{"type":"release"}])), 200);
 }
 
 #[test]
@@ -129,14 +111,14 @@ fn a_stopped_sandbox_does_not_start_a_screen_or_accept_input() {
 }
 
 #[test]
-fn a_hold_in_the_chat_applies_to_the_same_tab_in_the_screen() {
+fn a_chat_has_no_take_or_give_operations() {
     let page = Page::new(Mock::interactive());
     let view = page.ready();
     let id = &view["state"]["ai"]["vms"]["1"]["heads"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|head| head["holder"]["who"] == "Agent" && head["running"] == true)
+        .find(|head| head["running"] == true)
         .unwrap()["id"];
     let mut first = viewer(&page, "first");
     let mut second = viewer(&page, "second");
@@ -150,12 +132,8 @@ fn a_hold_in_the_chat_applies_to_the_same_tab_in_the_screen() {
         )
         .status
     };
-    assert_eq!(act("first", "take"), 200);
-    let a = held(&mut first);
-    let b = held(&mut second);
-    assert!(a["mine"] == true && b["mine"] == false);
-    assert_eq!(act("second", "give"), 409);
-    assert_eq!(act("first", "give"), 200);
+    assert_eq!(act("first", "take"), 400);
+    assert_eq!(act("second", "give"), 400);
 }
 
 #[test]
@@ -178,7 +156,7 @@ fn browser_input_survives_composition_and_missing_key_releases() {
 }
 
 #[test]
-fn only_the_controlling_tab_can_release_its_hold_to_remove_the_screen() {
+fn an_agent_action_prevents_removal_from_both_tabs() {
     let page = Page::new(Mock::interactive());
     page.ready();
     let mut viewer = viewer(&page, "first");
@@ -191,8 +169,6 @@ fn only_the_controlling_tab_can_release_its_hold_to_remove_the_screen() {
         )
         .json()
     };
-    send("first", "take");
-    held(&mut viewer);
     assert!(send("second", "remove")["problem"].is_string());
-    assert!(send("first", "remove")["problem"].is_null());
+    assert!(send("first", "remove")["problem"].is_string());
 }

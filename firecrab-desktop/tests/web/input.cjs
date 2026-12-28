@@ -54,7 +54,7 @@ test('the Command key releases Control even when the letter key-up is missing', 
   }
 })
 
-test('a failed send releases input and still gives control back exactly once', async () => {
+test('a failed send releases all input once', async () => {
   const batches = []
   const context = { performance, label: x => x, failure() {}, request: async (_, { events }) => {
     batches.push(Array.from(events, e => e.type))
@@ -62,9 +62,8 @@ test('a failed send releases input and still gives control back exactly once', a
   }}
   const send = vm.runInNewContext(code + '\nsender', context)('1')
   send({ type: 'key', key: 99, down: true })
-  send({ type: 'give' })
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(batches, [['key'], ['release','give']])
+  assert.deepEqual(batches, [['key'], ['release']])
 })
 
 function load(path, start, end, extra, globals) {
@@ -83,7 +82,7 @@ test('a screen and a state request do not hold two connections open', async () =
   assert.equal(headers.Prefer, undefined)
 })
 
-test('refresh keeps the identity of the tab that took control', () => {
+test('refresh keeps the identity of the viewing tab', () => {
   const saved = new Map()
   const sessionStorage = { getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v) }
   let n = 0
@@ -118,7 +117,7 @@ test('the selected size survives frames and only the last key resizes the screen
   const size = { append() {}, selectedIndex: 1 }
   const timers = new Map(), events = []
   const scope = {
-    document: { activeElement: size }, button() {}, attr() {}, label: s => s, menuButton: () => ({ offer() {}, count: () => 0 }),
+    document: { activeElement: size }, stepIcon() {}, button() {}, attr() {}, label: s => s, menuButton: () => ({ offer() {}, count: () => 0 }),
     element: tag => tag === 'select' ? size : {},
     sizes: [['small', 1280, 800], ['large', 1920, 1200], ['phone', 390, 844]],
     clearTimeout: id => timers.delete(id),
@@ -126,6 +125,9 @@ test('the selected size survives frames and only the last key resizes the screen
   }
   const controls = source.slice(source.indexOf('function controls('), source.indexOf('function status('))
   const menu = vm.runInNewContext(controls + '\ncontrols', scope)(e => events.push(e))
+  size.value = '1280 × 800'
+  menu.update(1280, 800)
+  assert.equal(size.title, '1280 × 800')
   size.onkeydown?.({ key: 'ArrowDown' })
   size.value = '1920 × 1200'
   size.onchange()
@@ -171,6 +173,13 @@ test('the model button recognises whole names behind provider prefixes', () => {
     assert.equal(agent.mark.href, href)
     assert.equal(agent.mark.width, 14)
   }
+  globals.context.agent = () => ({
+    models: [{ id: 'auto', name: 'GPT-6.3-Astra', standard: true, efforts: [] }],
+    defaultModel: 'Default',
+  })
+  Object.assign(draft, { provider: 'Claude', model: null })
+  refresh()
+  assert.equal(agent.mark.href, '#film-codex')
 })
 
 test('the composer uses the default when a model or its effort disappears', () => {
@@ -193,74 +202,46 @@ test('the composer uses the default when a model or its effort disappears', () =
   assert.equal(agent.title, 'Claude · Default')
 })
 
-test('unsent messages refused by a held screen give it back once and go after the confirmation', async () => {
+test('unsent messages wait for an explicit retry', async () => {
   const chat = require('node:fs').readFileSync('assets/web/chat.js', 'utf8')
-  const code = chat.slice(chat.indexOf('function holdLine('), chat.indexOf('export function composer(')) +
-    chat.slice(chat.indexOf('function waiting()'), chat.indexOf('function running('))
+  const code = chat.slice(chat.indexOf('function waiting()'), chat.indexOf('function running('))
   const element = (tag, cls, ...children) => ({ cls, children, hidden: false, classList: { toggle() {} } })
   const button = (label, run) => ({ ...element('button', '', label), run, addEventListener() {} })
   const sent = []
-  const state = { ai: { vms: { 1: { holds: [] } } } }
+  const state = {}
   const queue = vm.runInNewContext(code + '\nwaiting', {
     state, element, button, label: key => key, rows() {}, iconButton() {}, sign() {}, queueMicrotask,
     visible: (node, on) => { node.hidden = !on }, text: (node, value) => { node.text = value },
     action: async task => { sent.push(task); return {} },
   })()
   const head = { id: 'c', vm: '1', unsent: true, waiting: ['first'] }
-  const hold = queue.children[1]
-  const [send, give] = [queue.children[0].children[1], hold.children[1]]
-  const show = value => {
-    state.ai.vms[1].holds = value ? [{ draft: 'queue', chat: 'c', state: value, line: 'blocked', button: 'give' }] : []
-    queue.update(head)
-  }
-  show('Mine')
-  assert.equal(hold.hidden, false)
-  assert.equal(send.hidden, true)
-  assert.equal(give.disabled, false)
-  await give.run(false, give, 1)
-  assert.deepEqual(sent.map(t => [t.op, t.queue, t.text]), [['giveBack', true, 'first']])
-  show('Giving')
-  assert.equal(give.disabled, true)
-  show('Ready')
-  show('Ready')
-  assert.equal(JSON.stringify(sent.slice(1)), JSON.stringify([{ op: 'sendWaiting', chat: 'c', expected: 'first' }]))
-  assert.equal(hold.hidden, true)
-  show(null)
+  const send = queue.children[0].children[1]
+  queue.update(head)
   assert.equal(send.hidden, false)
+  assert.equal(sent.length,0)
+  await send.run(true,send,0)
+  assert.equal(JSON.stringify(sent), JSON.stringify([{ op: 'sendWaiting', chat: 'c', expected: 'first' }]))
 })
 
-test('Work is available while a sandbox is on or has a chat', () => {
+test('Work stays in place when a sandbox switches off', () => {
   const side = require('node:fs').readFileSync('assets/web/sidebar.js', 'utf8')
   const code = side.slice(side.indexOf('function hasWork('), side.indexOf('function sections('))
-  const chats = []
-  const hasWork = vm.runInNewContext(code + '\nhasWork', { chats: () => chats })
-  const sandbox = { id: 'd', on: false }
-  assert.equal(hasWork(sandbox), false)
-  sandbox.on = true
-  assert.equal(hasWork(sandbox), true)
-  chats.push('first')
-  sandbox.on = false
-  assert.equal(hasWork(sandbox), true)
-  chats.pop()
-  assert.equal(hasWork(sandbox), false)
+  const hasWork = vm.runInNewContext(code + '\nhasWork', { chats: () => [] })
+  assert.equal(hasWork({id:'d', on:false}), true)
+  assert.equal(hasWork({id:'d', on:true}), true)
+  assert.equal(hasWork(null), false)
 })
 
 function screenSheet() {
-  const code = source.slice(source.indexOf('function addressField('), source.indexOf('function status('))
+  const p = page(), events = []
+  const sheet = p.emptyScreen(e => events.push(e),true,async () => ({ apps: [], first: 0 }), () => {})
   const elements = {}
-  const create = (tag, cls, ...children) => {
-    const el = { addEventListener() {}, classList: { toggle() {} }, focus() { this.focused = true }, children }
-    elements[cls || tag] = el
-    return el
+  function collect(node) {
+    elements[node.className || node.tag] = node
+    for (const child of node.children) collect(child)
   }
-  const context = {
-    attr() {}, label: (key, fields) => fields?.host || key, element: create,
-    text(el, value) { el.text = value }, visible(el, value) { el.hidden = !value },
-    button() { return {} }, document: { documentElement: {} },
-    menuButton: () => ({ offer() {}, count: () => 0 }), rows() {}, closeMenu() {},
-  }
-  const make = vm.runInNewContext(code + '\nemptyScreen', context)
-  return { sheet: make(() => {}, true), elements, doc: context.document }
+  collect(sheet.node)
+  return { sheet, elements, doc:p.document, events }
 }
 
 test('the sheet keeps the address on failure and waits for the first picture', () => {
@@ -276,7 +257,7 @@ test('the sheet keeps the address on failure and waits for the first picture', (
   assert.equal(elements.input.value, 'example.com')
   assert(!elements['screen-address'].hidden)
   sheet.update({ ...empty, holder: 'Agent' }, false, false)
-  assert(elements['screen-address'].hidden)
+  assert(!elements['screen-address'].hidden)
   assert(sheet.update({ ...empty, windows: 1 }, false, false))
   assert(!sheet.update({ ...empty, windows: 1 }, true, false))
   assert(sheet.node.inert)
@@ -334,7 +315,9 @@ function page() {
     }
     get firstChild() { return this.children[0] ?? null }
     addEventListener() {}
-    focus() {}
+    focus() { this.focused = true }
+    scrollIntoView() {}
+    blur() {this.focused = false}
     contains(n) { return n === this || this.children.some(c => c.contains(n)) }
     getBoundingClientRect() { return { left: 0, right: 100, top: 0, bottom: 28 } }
     setAttribute(name, value) { this.attrs[name] = String(value) }
@@ -351,10 +334,11 @@ function page() {
     return n
   }
   const context = {
-    element, sizes: [], setTimeout, clearTimeout,
+    element, sizes: [], setTimeout, clearTimeout, icon: name => element('i', name),
+    stepIcon: name => element('i', name),
     document: { activeElement: null, documentElement: {} },
     attr(n, name, value) { n.attrs[name] = String(value) },
-    label: (key, fields) => fields?.name ? key + ' ' + fields.name : key,
+    label: (key, fields) => fields?.name ? key + ' ' + fields.name : fields?.host || key,
     text(n, value) { n.text = value }, visible(n, on) { n.hidden = !on },
     button(content, run, cls) {
       const n = element('button', cls, content)
@@ -408,7 +392,7 @@ test('the strip names each window and only a free screen shows or closes it', ()
   second.children[0].click()
   close.click()
   assert.deepEqual(events, [{ type: 'window', id: 5, close: false }, { type: 'window', id: 4, close: true }])
-  // An agent, another place or a followed chat keeps the windows out of reach.
+  // Only an outstanding launch disables the buttons.
   strip.update(list, [editor], false)
   assert(!strip.hidden)
   assert(close.hidden)
@@ -419,64 +403,39 @@ test('the strip names each window and only a free screen shows or closes it', ()
   assert.deepEqual(strip.children, [second])
 })
 
-test('the empty sheet offers eight apps as tiles and all of them in a menu', () => {
-  const events = []
-  const sheet = page().emptyScreen(e => events.push({ ...e }), false)
-  const empty = { kind: 'on', windows: 0, holder: 'Nobody', list: [] }
-  sheet.offer(installed(10))
-  sheet.update(empty, true, false)
-  const tiles = find(sheet.node, 'screen-apps')
-  const grid = find(tiles, 'screen-tiles')
-  const more = find(tiles, 'menu-at')
-  assert(!tiles.hidden)
-  assert.equal(grid.children.length, 8)
-  assert.equal(grid.children[2].title, 'App 2')
-  grid.children[2].click()
-  assert(!more.hidden)
-  assert.equal(more.text, 'ai.screen.open_app')
-  const entries = more.entries()
-  assert.equal(entries.length, 10)
-  assert.equal(entries[9].label, 'App 9')
-  assert.equal(entries[9].mark.item.id, 'org.app.A9')
-  entries[9].run()
-  assert.deepEqual(events, [{ type: 'app', id: 'org.app.A2' }, { type: 'app', id: 'org.app.A9' }])
-  sheet.offer(installed(3))
-  assert.equal(grid.children.length, 3)
-  assert(more.hidden)
-  for (const data of [{ ...empty, list: null }, { ...empty, holder: 'Agent' }, { ...empty, opening: true }]) {
-    sheet.update(data, true, false)
-    assert(tiles.hidden, JSON.stringify(data))
-  }
-  sheet.update(empty, true, true)
-  assert(tiles.hidden)
-  sheet.update(empty, true, false)
-  assert(!tiles.hidden)
-  sheet.offer([])
-  assert(tiles.hidden)
+test('all installed apps are tiles and a click opens one without a menu', () => {
+  const { sheet, elements, events } = screenSheet()
+  sheet.offer(installed(13))
+  sheet.update({ kind:'on', windows:0, list:[] }, true)
+  const tiles = elements['screen-tiles']
+  assert.equal(tiles.children.length,13)
+  tiles.children[11].click()
+  assert.equal(JSON.stringify(events),JSON.stringify([{ type:'app',id:'org.app.A11' }]))
 })
 
-test('the open app button needs windows, a window list, apps and a free screen', () => {
+test('a new tab never takes the picture from the guest and closes without a new frame', () => {
+  const { sheet, elements } = screenSheet()
+  const state = { kind:'on', windows:2, list:[], holder:'Agent' }
+  assert(!sheet.update(state,true))
+  sheet.open()
+  assert(sheet.update(state,false))
+  assert(elements.input.focused)
+  assert(elements.strong.hidden)
+  assert(sheet.update(state,true))
+  sheet.dismiss()
+  assert(!sheet.update(state,false))
+})
+
+test('the chip for a new tab has no close control when no window is open', () => {
   const events = []
-  const menu = page().controls(e => events.push({ ...e }))
-  const button = find(menu, 'menu-at')
-  const shown = { list: [], opening: false }
-  menu.offer([editor], true)
-  menu.show(false, shown)
-  assert(!button.hidden)
-  assert.equal(menu.children.indexOf(button) + 2, menu.children.findIndex(n => n.text === 'ai.screen.address'))
-  const [entry] = button.entries()
-  assert.equal(entry.label, 'Text Editor')
-  assert.equal(entry.disabled, false)
-  entry.run()
-  assert.deepEqual(events, [{ type: 'app', id: 'org.gnome.TextEditor' }])
-  menu.show(false, { ...shown, opening: true })
-  assert.equal(button.entries()[0].disabled, true)
-  for (const [empty, data, apps, free] of [[true, shown, [editor], true], [false, { list: null }, [editor], true],
-    [false, shown, [], true], [false, shown, [editor], false]]) {
-    menu.offer(apps, free)
-    menu.show(empty, data)
-    assert(button.hidden)
-  }
+  const strip = page().windowStrip(e => events.push(e))
+  strip.update([{id:0,newTab:true,title:'New tab',focused:true}], [], true)
+  assert.equal(strip.children[0].children[1].hidden,true)
+  strip.update([{id:1,app:'x',title:'Test',used:'Agent'}, {id:0,newTab:true,title:'New tab',focused:true}], [], true)
+  assert.equal(strip.children[1].children[1].hidden,false)
+  assert(strip.children[0].children[0].attrs['aria-label'].includes('ai.screen.used'))
+  strip.children[1].children[1].click()
+  assert.equal(events[0].id,0)
 })
 
 test('a menu keeps its marks and a long menu scrolls in the room of the screen', () => {
@@ -606,84 +565,48 @@ test('Option and AltGr text release the modifiers before a composed character', 
   }
 })
 
-function addressActions() {
-  const code = source.slice(source.indexOf('function controls('), source.indexOf('function status('))
-  const doc = { documentElement: {} }, timers = new Set(), events = []
-  const create = (tag, cls, ...children) => ({
-    tag, cls, children, append() {}, addEventListener() {}, classList: { toggle() {} },
-    focus() { doc.activeElement = this }, reportValidity() { return true },
-  })
-  const context = {
-    document: doc, sizes: [], element: create,
-    label: (key, fields) => fields?.host || key,
-    button(label, click) { return { ...create('button'), click } },
-    attr(el, name, value) { el[name] = String(value) },
-    text(el, value) { el.text = value }, visible(el, value) { el.hidden = !value },
-    setTimeout(fn) { timers.add(fn); return fn }, clearTimeout(fn) { timers.delete(fn) },
-    menuButton: () => ({ offer() {}, count: () => 0 }), rows() {}, closeMenu() {},
-  }
-  const { controls, emptyScreen } = vm.runInNewContext(code + '\n({ controls, emptyScreen })', context)
-  const send = e => events.push(e)
-  const menu = controls(send)
-  const sheet = emptyScreen(send, true)
-  return { menu, sheet, doc, timers, events }
-}
-
-test('both address fields ignore held Enter and wait for acknowledgement before a second open', () => {
-  for (const empty of [true, false]) {
-    const { menu, sheet, events, timers } = addressActions()
-    const state = { kind: 'on', windows: empty ? 0 : 1, holder: 'Nobody' }
-    const show = data => empty ? sheet.update(data, false, false) : menu.show(false, data)
-    show(state)
-    const [field, open] = empty ? sheet.node.children[2].children : menu.children.slice(2)
-    if (!empty) open.click()
+test('the first app wins over its address and arrows can choose that address instead', async () => {
+  for (const globe of [true, false]) {
+    const p = page(), events = []
+    const search = async () => ({ apps: [editor.id], address:'https://example.com/', first:1 })
+    const sheet = p.emptyScreen(e => events.push(e),false,search,()=>{})
+    sheet.offer([{ ...editor, name:'example.com' }])
+    sheet.update({kind:'on', windows:0, list:[]},true)
+    const field = find(sheet.node,'screen-address').children[0]
     field.value = 'example.com'
-    const enter = repeat => field.onkeydown({ key: 'Enter', repeat, preventDefault() {} })
-    enter(true)
-    assert.equal(events.length, 0)
-    enter(false)
-    enter(false)
-    open.click()
-    assert.equal(events.length, 1)
-    assert.equal(timers.size, 1)
-    show({ ...state, problem: 'refused' })
-    assert.equal(timers.size, 0)
-    if (!empty) open.click()
-    enter(false)
-    assert.equal(events.length, 2)
-    for (const fire of [...timers]) fire()
-    if (!empty) open.click()
-    enter(false)
-    assert.equal(events.length, 3)
+    await field.oninput()
+    const key = (key, repeat = false) => field.onkeydown({key,repeat,preventDefault(){},stopPropagation(){}})
+    if (globe) key('ArrowUp')
+    key('Enter', true)
+    assert.equal(events.length,0)
+    key('Enter')
+    key('Enter')
+    assert.equal(events.length,1)
+    assert.equal(events[0].type,globe?'open':'app')
+    sheet.update({kind:'on',windows:0,opening:true},false)
+    sheet.update({kind:'on',windows:0,problem:'Retry',list:[]},false)
+    assert.equal(field.value,'example.com')
+    assert.equal(find(sheet.node,'screen-error').text,'Retry')
   }
 })
 
-test('the top address button keeps focus and announces opening, completion and refusal', () => {
-  const { menu, doc } = addressActions()
-  const [, , field, open, status] = menu.children
-  const state = { kind: 'on', windows: 1 }
-  menu.show(false, state)
-  open.click()
-  assert.equal(doc.activeElement, field)
-  field.value = '한글.example/path'
-  field.onkeydown({ key: 'Enter', preventDefault() {} })
-  assert.equal(doc.activeElement, open)
-  assert(field.hidden)
-  menu.show(false, { ...state, opening: true, host: '한글.example' })
-  assert.equal(status.role, 'status')
-  assert.equal(status.text, '한글.example')
-  assert.equal(open['aria-label'], '한글.example')
-  assert.equal(open['aria-busy'], 'true')
-  menu.show(false, state)
-  assert.equal(open['aria-busy'], 'false')
-  assert.equal(status.text, 'scene.auto.done')
-  open.click()
-  field.onkeydown({ key: 'Escape', stopPropagation() {} })
-  assert.equal(doc.activeElement, open)
-  open.click()
-  open.click()
-  menu.show(false, { ...state, problem: 'refused' })
-  assert.equal(status.text, 'refused')
+test('the last search wins and enter waits for that search', async () => {
+  const p=page(), events=[], calls=[]
+  const sheet=p.emptyScreen(e=>events.push(e),false,()=>new Promise(resolve=>calls.push(resolve)),()=>{})
+  sheet.offer([editor])
+  sheet.update({kind:'on',windows:0,list:[]},true)
+  const input=find(sheet.node,'screen-address').children[0]
+  input.value='x'
+  const first=input.oninput()
+  input.value='xyz'
+  const last=input.oninput()
+  input.onkeydown({key:'Enter',preventDefault(){},stopPropagation(){}})
+  calls[1]({apps:[],first:0})
+  await last
+  calls[0]({apps:[editor.id],first:0})
+  await first
+  assert.equal(events.length,0)
+  assert.equal(find(sheet.node,'screen-error').text,'ai.screen.no_match')
 })
 
 test('a sandbox with an old kernel opens the new sandbox form', () => {
@@ -709,4 +632,169 @@ test('the Arabic pool diagram keeps each size and version together', () => {
   assert.equal(mixed(line), isolated)
   assert.equal(mixed(isolated), isolated)
   assert.equal(mixed('dev · 512 MB\nنعم'), 'dev · 512 MB\nنعم')
+})
+
+test('steps stay between messages and folding never hides failures or refusals', () => {
+  const chat = require('node:fs').readFileSync('assets/web/chat.js', 'utf8')
+  const render = vm.runInNewContext(chat.slice(chat.indexOf('function transcriptRows('),chat.indexOf('function stepRun('))+'\ntranscriptRows')
+  const steps = Array.from({length:9},(_,i)=>({type:'Step',index:i+4,state: i===1?'Failed':i===2?'Refused':'Done'}))
+  const first = {type:'Agent',index:3}, last = {type:'Person',index:13}
+  const entries = render([first,...steps,last],new Set())
+  assert.equal(entries.length,3)
+  assert.equal(entries[0],first)
+  assert.equal(entries[2],last)
+  assert.equal(entries[1].count,4)
+  assert.equal(entries[1].steps.map(s=>s.index).join(','),'5,6,10,11,12')
+  assert.equal(render(steps,new Set([4]))[0].steps.length,9)
+  assert.equal(render(steps.slice(0,4),new Set())[0].count,0)
+})
+
+test('the chat divider protects the page and restores the saved width', () => {
+  const side = require('node:fs').readFileSync('assets/web/sidebar.js', 'utf8')
+  const fit = vm.runInNewContext(side.slice(side.indexOf('function chatWidth('),side.indexOf('function resize('))+'\nchatWidth')
+  assert.equal(fit(640,1000,212,480),308)
+  assert.equal(fit(640,1500,212,480),640)
+  assert.equal(fit(200,1500,212,480),304)
+  assert.equal(fit(999,1500,212,480),640)
+})
+
+test('another opening window leaves a chosen new tab and its draft visible', () => {
+  const { sheet, elements } = screenSheet()
+  const state = { kind: 'on', windows: 1, list: [editor] }
+  sheet.update(state, true)
+  sheet.open()
+  assert(sheet.update(state, true))
+  elements.input.value = 'draft'
+  assert(sheet.update({ ...state, opening: true }, false))
+  assert(!elements['screen-address'].hidden)
+  assert.equal(elements.input.value, 'draft')
+  assert(sheet.update({ ...state, windows: 2 }, true))
+  assert.equal(elements.input.value, 'draft')
+})
+
+test('first screen use also counts a finished step between two page updates', () => {
+  const started = load('ai', 'function screenStarted(', 'export function agents(', 'screenStarted', {})
+  const head = { id: 'chat', loaded: true, count: 5, last: [{ index: 4, screen: true }] }
+  const open = { id: head.id }
+  assert(!started(open, head, []))
+  assert(!started(null, head, []))
+  assert(!started({ id: 'other', from: 1 }, head, []))
+  const updated = { ...head, count: 6, last: [{ index: 5, screen: true }] }
+  assert(started(open, updated, []))
+  assert(started(open, head, updated.last))
+})
+
+test('duplicated browser tabs send screen events with distinct viewer ids', () => {
+  let n = 0
+  const sessionStorage = { getItem: () => 'original', setItem() {} }
+  const tab = () => load('sidebar', 'const tabId =', 'let queue =', 'tabHeaders', {
+    sessionStorage, crypto: { randomUUID: () => String(++n) },
+  })
+  const first = tab(), second = tab()
+  const id = (headers, path) => headers(path)['X-Firecrab-Tab']
+  assert.equal(id(first,'screen'),id(first,'screen?vm=1'))
+  assert.notEqual(id(first,'screen'),id(second,'screen'))
+  assert.equal(id(first,'terminal'),id(second,'terminal'))
+})
+
+test('a fast successful launch can skip the intermediate loading frame', async () => {
+  const p = page()
+  const sheet = p.emptyScreen(() => {}, false, async () => ({ apps: [], address: 'https://example.com/', first: 0 }), () => {})
+  const state = { kind:'on', windows:1, list:[editor], launch:0 }
+  sheet.update(state, true)
+  sheet.open()
+  sheet.update(state, true)
+  const input = find(sheet.node, 'screen-address').children[0]
+  input.value = 'example.com'
+  await input.oninput()
+  input.onkeydown({ key:'Enter', preventDefault(){}, stopPropagation(){} })
+  assert(sheet.busy())
+  sheet.update({ ...state, launch:1, windows:2 }, true)
+  assert(!sheet.busy())
+})
+
+test('retrying an address ignores the previous failure on the same frame', async () => {
+  const p = page()
+  const state = { kind:'on', windows:1, list:[editor], launch:1, problem:'Try again' }
+  const sheet = p.emptyScreen(() => {}, false, async () => ({ apps: [], address: 'https://example.com/', first: 0 }), () => sheet.update(state, false))
+  sheet.update(state, true)
+  sheet.open()
+  const input = find(sheet.node, 'screen-address').children[0]
+  input.value = 'example.com'
+  await input.oninput()
+  input.onkeydown({ key:'Enter', preventDefault(){} })
+  assert(sheet.busy())
+  sheet.update({ ...state, launch:2, problem:null }, true)
+  assert(!sheet.busy() && !sheet.added())
+})
+
+test('returning during a search reruns it without replaying an old submission', async () => {
+  const p = page(), queries = [], events = []
+  const findApp = value => new Promise(resolve => queries.push(resolve))
+  const sheet = p.emptyScreen(e => events.push(e), false, findApp, () => {})
+  sheet.offer([editor])
+  const state = { kind:'on', windows:0, list:[] }
+  sheet.update(state, true)
+  const field = find(sheet.node,'screen-address').children[0]
+  field.value = 'edit'
+  const first = field.oninput()
+  field.onkeydown({ key:'Enter', preventDefault(){} })
+  sheet.blur()
+  sheet.update(state, true)
+  assert.equal(queries.length,2)
+  for (const respond of queries) respond({ apps:[editor.id], first:0 })
+  await first
+  assert(!events.length)
+  field.onkeydown({ key:'Enter', preventDefault(){} })
+  assert.equal(events[0].id, editor.id)
+})
+
+test('opening running output follows its end until the reader scrolls away', async () => {
+  const content = { scrollTop:0, scrollHeight:900, clientHeight:160, replaceChildren(){}, append(){}, isConnected:true }
+  const detail = load('work', 'export function stepDetail(', 'export function workPage(', 'stepDetail', {
+    element(tag, cls) { return cls === 'work-content' ? content : { replaceChildren(){}, append(){} } },
+    attr(){}, text(){}, iconButton(){}, words:{}, terminal(){}, queueMicrotask,
+  })
+  const step = { active:true, state:'Running', output:'first' }
+  const node = detail({}, step)
+  await Promise.resolve()
+  assert.equal(content.scrollTop,900)
+  content.scrollTop = 30
+  node.update({ ...step, output:'more' })
+  assert.equal(content.scrollTop,30)
+})
+
+test('the chat reads a container only in the sandbox that shows it', async () => {
+  const visits = []
+  const { look, chatContainer, done } = load('sidebar','let queue =','document.addEventListener','({ look, chatContainer, done:looked })', {
+    document: {hidden:false}, request: async (_, fields) => visits.push(fields),
+  })
+  look({page:'sandbox',vm:'dev',tab:'apps'})
+  chatContainer('dev')
+  look({page:'sandbox',vm:'other',tab:'apps'})
+  chatContainer(null)
+  await done()
+  assert.deepEqual(visits.map(v => Boolean(v.chatContainer)).slice(0,3),[false,true,false])
+})
+
+test('a failed input before a queued launch restores the field', async () => {
+  let attempts = 0, failed = 0
+  const context = { performance, label:x => x, failure(){}, request: async () => {
+    if (!attempts++) throw Error()
+  }}
+  const send = vm.runInNewContext(code + '\nsender', context)('1', () => failed++)
+  send({ type:'key', key:65, down:true })
+  send({ type:'app', id:'editor' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(failed,1)
+})
+
+test('a screen step selects only its own window and never guesses between identical titles', () => {
+  const reveal = load('screen', 'function revealWindow(', 'function owner(', 'revealWindow', {})
+  const list = [{ id: 4, title: 'Notes' }, { id: 5, title: 'Firefox', focused: true }]
+  assert.equal(reveal({ id:4 }, list), 4)
+  assert.equal(reveal({ title:'Notes' }, list), 4)
+  assert.equal(reveal({ title:'Firefox' }, list), undefined)
+  assert.equal(reveal({ id:17, title:'Notes' }, list), undefined)
+  assert.equal(reveal({ title:'Notes' }, [...list, { id:7, title:'Notes' }]), undefined)
 })

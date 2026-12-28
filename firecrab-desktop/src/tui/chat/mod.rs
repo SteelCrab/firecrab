@@ -14,9 +14,7 @@ use super::pictures::Picture;
 use super::screen::{BOLD, DIM, NORMAL, REVERSE, Screen, Width};
 use super::sidebar::{Link, middle};
 use super::{Effect, Tui};
-use crate::ai::{
-    self, ChatId, Choice, Desk, Head, Holder, Item, News, Provider, Shown, What, view,
-};
+use crate::ai::{self, ChatId, Choice, Desk, Head, Item, News, Provider, Shown, What, view};
 use crate::guest::access::Access;
 use crate::host::{Host, VmState};
 use crate::nav::{Page as Place, Section};
@@ -83,14 +81,12 @@ pub(super) enum Act {
     Switch(Page),
     Send,
     Stop,
-    Take,
-    Give,
     Now(usize),
     Remove(usize),
     Resume,
     Model,
     Agent(Provider),
-    PickModel(String, Option<String>),
+    PickModel(Option<String>, Option<String>),
     Choose(String, ChatId, String, usize),
     Query(usize),
     Code(usize, usize),
@@ -99,6 +95,7 @@ pub(super) enum Act {
     CloseCode,
     Tab(usize),
     Step(String),
+    Earlier(usize),
     Live,
     OffList(Provider, bool),
     OffRow(Provider, String),
@@ -430,7 +427,6 @@ impl Tui {
         self.hear(news);
         if changed {
             self.continue_setup();
-            self.hand_over();
             self.hits.clear();
         }
         changed || self.chat.animate.is_some_and(|t| now >= t)
@@ -620,7 +616,7 @@ impl Tui {
                 };
                 self.say(self.words.fill(key, &[("vm", name)]), false);
             }
-            News::AiAsks { .. } | News::AiEnded { .. } | News::AiRights { .. } | News::Held => {}
+            News::AiAsks { .. } | News::AiEnded { .. } | News::AiRights { .. } => {}
         }
     }
 

@@ -375,11 +375,13 @@ impl Desktop {
                 mark: Mark::Icon(Icon::Prompt),
                 chosen: Some(row.id) == chosen,
                 close: close.into(),
+                opening: false,
+                agent: None,
             })
             .collect();
         let state = self.terms.strips.entry(vm.id.clone()).or_default();
         let id = Id::of(("terminals", &vm.id));
-        let (picked, used) = chips::chips(ui, (id, room.center_v(28.)), &list, state, true);
+        let (picked, used) = chips::chips(ui, (id, room.center_v(28.)), &list, state, true, false);
         match picked {
             Some(Picked::Show(key)) => {
                 self.terms.chosen.insert(vm.id.clone(), key);
@@ -392,13 +394,12 @@ impl Desktop {
             }
             None => (),
         }
-        let x = room.x + used + if used > 0. { 4. } else { 0. };
-        let plus = Rect::new(x, strip.y, 28., strip.h).center_v(28.);
         let full = self.session.terminals.count(&vm.id) >= LIMIT;
         let on = vm.state == VmState::Running && free;
         let id = Id::of(("terminal-new", &vm.id));
         let tip = self.words.t("term.new");
-        if look::icon_button(ui, id, plus, Icon::Plus, tip, false, on && !full) {
+        let (clicked, plus) = chips::plus(ui, id, strip, used, tip, on && !full, false);
+        if clicked {
             self.open_terminal(&vm.id, Program::Shell);
         }
         if full {
@@ -409,7 +410,7 @@ impl Desktop {
     }
 
     /// Nothing open: the sandbox is off, or the person closed the last one.
-    fn no_terminal(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) {
+    pub(super) fn no_terminal(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) {
         let t = ui.theme;
         let running = vm.state == VmState::Running;
         let turning = self.terms.waiting.contains(&vm.id) || vm.state == VmState::Starting;

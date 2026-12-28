@@ -408,11 +408,11 @@ impl App {
                 });
             }
             "/api/chat" => {
-                let tab = head.tab()?.to_owned();
+                head.tab()?;
                 let state = self.state.clone();
                 let body = body.to_vec();
                 return submit(&self.forms, until, move || {
-                    super::chat::request(&state, &tab, &body, until)
+                    super::chat::request(&state, &body, until)
                 });
             }
             "/api/nav" => {

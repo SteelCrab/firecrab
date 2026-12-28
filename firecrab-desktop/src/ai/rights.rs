@@ -7,7 +7,7 @@ impl Preset {
         use Rule::{Allow, Ask, Block};
         Rights(match self {
             Self::LookOnly => [Ask, Block, Block, Block, Block, Block, Block, Block],
-            Self::Ask => [Ask; 8],
+            Self::Ask => [Allow, Ask, Ask, Ask, Ask, Ask, Ask, Ask],
             Self::Approve => [Allow, Allow, Allow, Ask, Allow, Allow, Ask, Ask],
             Self::All => [Allow, Allow, Allow, Allow, Allow, Allow, Allow, Ask],
         })
@@ -117,15 +117,26 @@ impl Rights {
 }
 
 pub fn decide(rights: Rights, what: &What, extra: &[Reach]) -> Rule {
-    if matches!(what,What::Screen(act) if act.reading()) {
-        return if rights[Reach::Screen] == Rule::Block {
-            Rule::Block
+    if let What::Tool { .. } = what {
+        return if rights[Reach::Command] == Rule::Block {
+            Rule::Ask
         } else {
             Rule::Allow
         };
     }
+    if let What::Screen(act) = what {
+        return match rights[Reach::Screen] {
+            Rule::Block => Rule::Block,
+            _ if act.reading() => Rule::Allow,
+            Rule::Ask => Rule::Block,
+            Rule::Allow if act.program() && rights[Reach::Command] == Rule::Block => Rule::Block,
+            Rule::Allow => Rule::Allow,
+        };
+    }
     let rule = rights.rule(&what.rows(extra));
-    if matches!(what,What::Command{line,..} if line.contains("fc-screen")) {
+    if rights[Reach::Screen] != Rule::Allow
+        && matches!(what,What::Command{line,..} if line.contains("fc-screen"))
+    {
         return rule.max(Rule::Ask);
     }
     rule

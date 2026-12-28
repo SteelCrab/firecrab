@@ -84,18 +84,15 @@ pub enum Phase {
     #[default]
     Idle,
     Starting,
+    #[serde(alias = "Held")]
     Working,
     Asking,
-    Held,
     Ended(EndOf),
 }
 
 impl Phase {
     pub fn running(&self) -> bool {
-        matches!(
-            self,
-            Self::Starting | Self::Working | Self::Asking | Self::Held
-        )
+        matches!(self, Self::Starting | Self::Working | Self::Asking)
     }
 }
 
@@ -355,9 +352,8 @@ pub enum Note {
     Lost,
     Off,
     Cut,
-    Held,
-    Interrupted,
-    Resumed,
+    #[serde(alias = "Held", alias = "Interrupted", alias = "Resumed")]
+    LegacyControl,
     UnknownRequest,
     ProjectServers,
     NoIsolation,
@@ -414,7 +410,6 @@ pub struct Limit {
 pub struct Shown {
     pub items: Vec<Item>,
     pub phase: Phase,
-    pub holder: Holder,
     pub waiting: Vec<String>,
     #[serde(default)]
     pub unsent: bool,

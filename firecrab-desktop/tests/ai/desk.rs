@@ -130,38 +130,18 @@ fn the_examples_report_what_actually_happened_in_both_languages() {
 }
 
 #[test]
-fn taking_a_sandbox_pauses_its_other_chats_but_not_a_different_sandbox() {
+fn a_person_can_start_another_chat_while_using_the_screen() {
     let mut desk = Desk::sample(false);
     desk.start("dev", NewChat::new(Provider::Claude, "check"));
     desk.start("dev", NewChat::new(Provider::Codex, "fix"));
     desk.start("lab", NewChat::new(Provider::Claude, "test"));
-    let id = desk.chats("dev")[0].chat.clone();
     let now = Instant::now();
     advance(&mut desk, now, 4);
-    desk.take(&id);
-    assert!(matches!(
-        desk.start("dev", NewChat::new(Provider::Claude, "wait"))
-            .as_slice(),
-        [News::Held]
-    ));
-    let draft = Draft::New("dev".into());
-    assert_eq!(desk.blocked(&draft, "wait"), Some(Hold::Mine));
-    assert!(desk.blocked_in("lab").is_empty());
-    advance(&mut desk, now + Duration::from_secs(5), 10);
-    assert_eq!(desk.chats("lab")[0].phase, Phase::Ended(EndOf::Done));
-    for head in desk.chats("dev") {
-        let shown = desk.shown(&head.chat).unwrap();
-        assert_eq!(shown.holder, Holder::Person);
-        assert_eq!(shown.phase, Phase::Held);
-        assert!(!shown.items.iter().any(|item| matches!(
-            item,
-            Item::Step(Step {
-                what: What::Container { .. },
-                ..
-            })
-        )));
-    }
-    desk.give(&id);
+    desk.screens.prepare("dev");
+    desk.screens.button("dev", "left", true);
+    desk.start("dev", NewChat::new(Provider::Claude, "wait"));
+    assert_eq!(desk.chats("dev").len(), 3);
+    desk.screens.release("dev");
     advance(&mut desk, now + Duration::from_secs(16), 12);
     assert!(
         desk.chats("dev")

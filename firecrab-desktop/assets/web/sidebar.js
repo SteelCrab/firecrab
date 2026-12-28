@@ -33,6 +33,10 @@ export function sign(key) {
   return node
 }
 
+function chatWidth(wish, total, side, page) {
+  return Math.max(304, Math.min(Math.round(wish), 640, total - side - page))
+}
+
 function resize(desk, side, toggle, phone, signal) {
   const rules = words.edge
   const { dragged, shown, step } = edge(rules)
@@ -47,6 +51,15 @@ function resize(desk, side, toggle, phone, signal) {
   attr(handle, 'aria-controls', side.id)
   const ground = element('div', 'ground')
   side.after(handle, ground)
+  const divider = element('div', 'handle chat-edge')
+  divider.tabIndex = 0
+  divider.title = words.text['ai.chat.handle']
+  attr(divider, 'role', 'separator')
+  attr(divider, 'aria-label', divider.title)
+  attr(divider, 'aria-orientation', 'vertical')
+  attr(divider, 'aria-valuemin', 304)
+  desk.append(divider)
+  let chatWish = state.chatWidth, chatSaved = chatWish, moving, saving, available, size
   const page = desk.querySelector('#page')
   let wish = state.sidebar, saved = wish, drag, animation, pending
   const rtl = document.documentElement.dir === 'rtl'
@@ -75,9 +88,61 @@ function resize(desk, side, toggle, phone, signal) {
     desk.style.setProperty('--side', (mobile ? 0 : width) + 'px')
     desk.classList.toggle('strip', fit.narrow && !mobile)
     desk.classList.toggle('phone', mobile)
+    available = chatWidth(640, innerWidth, width, rules.page)
+    size = Math.min(available, chatWish)
+    desk.style.setProperty('--chat-width', size + 'px')
+    attr(divider, 'aria-valuenow', size)
+    attr(divider, 'aria-valuemax', available)
     attr(handle, 'aria-valuenow', width)
     attr(toggle, 'aria-expanded', !fit.narrow || mobile)
   }
+
+  async function saveChat(width) {
+    chatWish = Math.max(304, Math.min(available, width))
+    paint()
+    const change = saving = act('chatWidth', { width: chatWish })
+    const result = await change
+    if (saving !== change) return
+    saving = null
+    if (result === undefined) chatWish = state.chatWidth
+    else chatSaved = chatWish
+    paint()
+  }
+  divider.ondblclick = () => saveChat(304)
+  divider.onkeydown = e => {
+    switch (e.key) {
+      case 'Enter':
+      case 'Home': saveChat(304); break
+      case 'End': saveChat(640); break
+      case 'ArrowLeft':
+      case 'ArrowRight': saveChat(size + ((e.key === 'ArrowRight') !== rtl ? rules.step : -rules.step)); break
+      default: return
+    }
+    e.preventDefault()
+  }
+  divider.onpointerdown = e => {
+    if (e.button || !e.isPrimary) return
+    moving = { id: e.pointerId, x: fromStart(e.clientX), size, before: chatWish }
+    divider.setPointerCapture(e.pointerId)
+    desk.classList.add('dragging')
+  }
+  divider.onpointermove = e => {
+    if (moving?.id !== e.pointerId) return
+    const diff = fromStart(e.clientX) - moving.x
+    if (!moving.changed && Math.abs(diff) < 3) return
+    moving.changed = true
+    chatWish = Math.min(available, Math.max(304, Math.round(moving.size + diff)))
+    paint()
+  }
+  divider.onlostpointercapture = e => {
+    if (moving?.id !== e.pointerId) return
+    const { before, changed } = moving
+    moving = null
+    desk.classList.remove('dragging')
+    if (changed && e.type !== 'pointercancel') saveChat(chatWish)
+    else { chatWish = before; paint() }
+  }
+  divider.onpointercancel = divider.onlostpointercapture
 
   async function save(next, animate = false) {
     wish = next
@@ -144,6 +209,10 @@ function resize(desk, side, toggle, phone, signal) {
     },
     update() {
       if (chat !== desk.classList.contains('has-chat')) paint()
+      if (!saving && !moving && state.chatWidth !== chatSaved) {
+        chatWish = chatSaved = state.chatWidth
+        paint()
+      }
       const latest = state.sidebar
       if (pending || drag || (latest.width === saved.width && latest.narrow === saved.narrow)) return
       saved = wish = latest
@@ -152,6 +221,7 @@ function resize(desk, side, toggle, phone, signal) {
     dispose() {
       clearTimeout(animation)
       page.inert = false
+      divider.remove()
       handle.remove()
       ground.remove()
     },
@@ -186,7 +256,7 @@ function sandboxRow(id, choose) {
 }
 
 function hasWork(vm) {
-  return Boolean(vm && (vm.on || chats(vm.id).length))
+  return Boolean(vm)
 }
 
 function sections(choose, ai) {
@@ -260,8 +330,10 @@ function sections(choose, ai) {
 
 const tabId = sessionStorage.getItem('tab') || crypto.randomUUID()
 sessionStorage.setItem('tab', tabId)
-export function tabHeaders() {
-  return { 'X-Firecrab-Tab': tabId }
+// A duplicate tab inherits sessionStorage but has a separate keyboard.
+const viewerId = crypto.randomUUID()
+export function tabHeaders(path = '') {
+  return { 'X-Firecrab-Tab': path === 'screen' || path.startsWith('screen?') ? viewerId : tabId }
 }
 
 let queue = Promise.resolve()
@@ -273,11 +345,17 @@ function navigate(page, fields) {
 
 export function looked() { return queue }
 
-let looking = {}
+let looking = {}, chatVM = null
+export function chatContainer(vm) {
+  if (chatVM === vm) return
+  chatVM = vm
+  if (looking?.page === 'sandbox') look(looking, true)
+}
 function look(fields, force = false) {
   if (!force && JSON.stringify(fields) === JSON.stringify(looking)) return
   looking = fields
-  const body = document.hidden ? {} : fields
+  const extra = chatVM && fields.page === 'sandbox' && fields.vm === chatVM
+  const body = document.hidden ? {} : extra ? { ...fields, chatContainer:true } : fields
   queue = queue.then(() => request('look', body)).catch(() => {
     if (looking === fields && !document.hidden) looking = null
   })
@@ -353,6 +431,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
 
   let pointed, shown
   async function choose(vm, tab, pointer = false) {
+    if (tab) ai.picked(vm)
     size.close()
     closeMenu()
     const next = ++turn

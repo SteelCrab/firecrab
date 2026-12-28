@@ -132,7 +132,6 @@
 .chat-column > .chat-compose { flex: none; margin: 0 10px 10px; }
 .chat-setup { padding: 6px; font-size: 12px; margin-bottom: 6px; color: var(--ink2); }
 .chat-setup span { flex: 1; }
-.chat-hold .problem { color: var(--red); }
 .chat-box {
   background: var(--sunken); border-radius: 12px; padding: 4px 6px 6px;
   box-shadow: inset 0 0 0 1px var(--edge);
@@ -174,7 +173,7 @@
 .chat-options [aria-pressed=true] { font-weight: 600; }
 .chat-efforts { display: flex; flex-wrap: wrap; padding: 2px; gap: 1px; background: var(--hover); border-radius: 8px; }
 .chat-efforts button {
-  flex: 1; text-align: center; min-height: 24px; padding: 0 4px;
+  flex: 1 0 auto; white-space: nowrap; text-align: center; min-height: 24px; padding: 0 3px;
   color: var(--ink2); border-radius: 6px; font-size: 11.5px;
 }
 .chat-efforts button[aria-pressed=true] { font-weight: 600; background: var(--page); color: var(--ink); box-shadow: 0 1px 2px var(--line); }
@@ -182,3 +181,16 @@
   .chat-step:hover { color: var(--ink); }
   .chat-model-row:hover:enabled, .chat-chip:hover, .chat-actions .button:not(.strong):hover { background: var(--hover); }
 }
+
+.chat-run .chat-step {
+  width: 100%; height: 28px; gap: 6px; padding-inline: 4px;
+  border-radius: 6px; outline-offset: -2px; min-width: 0;
+}
+.chat-run .chat-step:is(:hover, [aria-expanded=true]) { background: var(--hover); }
+.chat-run .chat-step > :first-child, .step-status { flex: none; }
+.chat-run .chat-step bdi { white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.chat-run .chat-step .step-info { color: var(--muted); }
+.step-command { font-family: var(--mono); direction: ltr; }
+.step-status { margin-inline-start: auto; font-size: 11.5px; }
+.step-status[data-tone=Bad] { color: var(--red); }
+.step-status[data-tone=Warn] { color: var(--amber); }

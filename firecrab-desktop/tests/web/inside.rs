@@ -761,3 +761,22 @@ fn a_second_install_question_keeps_the_added_browser_row() {
     page.wait(|s| s["inside"]["vms"]["1"]["added"] == json!([]));
     assert_eq!(first["notice"], "Installed · Inkscape · dev");
 }
+
+#[test]
+fn opening_a_container_in_chat_keeps_the_apps_for_the_new_tab() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    visit(
+        &page,
+        "work",
+        json!({"page":"sandbox","vm":"1","tab":"apps","chatContainer":true}),
+    );
+    let view = page.wait(|state| {
+        let dev = &state["inside"]["vms"]["1"];
+        dev["apps"]["state"] == "known" && dev["containers"]["state"] == "known"
+    });
+    let dev = &view["state"]["inside"]["vms"]["1"];
+    assert_eq!(dev["containers"]["rows"][0]["name"], "web");
+    assert!(!dev["apps"]["rows"].as_array().unwrap().is_empty());
+    visit(&page, "work", json!({}));
+}

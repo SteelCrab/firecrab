@@ -1,10 +1,9 @@
 use super::rows::Rows;
 use super::transcript::exact;
 use super::*;
-use ai::{Preset, Reach, Rule};
+use ai::{Preset, Reach};
 
 pub(super) const MODES: [Preset; 4] = [Preset::LookOnly, Preset::Ask, Preset::Approve, Preset::All];
-const RULES: [Rule; 3] = [Rule::Ask, Rule::Allow, Rule::Block];
 
 impl Tui {
     pub(in crate::tui) fn open_ai_page(&mut self, page: Page) {
@@ -154,10 +153,7 @@ impl Tui {
                     line.question();
                     line.button(x, format!("… {}", w.t("word.more")), DIM, open.clone());
                 }
-                if shown.following.is_none()
-                    && shown.holder == Holder::Agent
-                    && !card.buttons.is_empty()
-                {
+                if shown.following.is_none() && shown.phase.running() && !card.buttons.is_empty() {
                     let mut pos = x;
                     let mut line = rows.next();
                     line.question();
@@ -227,13 +223,16 @@ impl Tui {
             + 3;
         let start = 2 + label.min(s.w / 3);
         let modes = MODES.map(|p| view::preset(Some(p), w).0);
-        let rules = RULES.map(|r| view::rule(r, w));
         let room = s.w - start - 2;
         let step = |words: &[&str]| {
             (words.iter().map(|v| v.width()).max().unwrap_or(0) + 3).min(room / words.len())
         };
         let col = step(&modes);
-        let rule = step(&rules);
+        let rule = [Reach::Screen, Reach::Command]
+            .map(|reach| step(&view::rules(reach).map(|r| view::rule_of(reach, r, w))))
+            .into_iter()
+            .max()
+            .unwrap_or_default();
         rows.wrap(
             2,
             s.w - 4,
@@ -274,11 +273,11 @@ impl Tui {
             let (name, meaning) = view::reach(reach, w);
             let line = rows.row("word.change", Act::Rules(reach), vec![], false);
             line.put(2, middle(name, start - 3), NORMAL);
-            for (i, r) in RULES.into_iter().enumerate() {
+            for (i, r) in view::rules(reach).into_iter().enumerate() {
                 let style = if rights[reach] == r { REVERSE } else { DIM };
                 line.button(
                     start + i * rule,
-                    middle(rules[i], rule - 1),
+                    middle(view::rule_of(reach, r, w), rule - 1),
                     style,
                     Act::Rule(reach, r),
                 );
@@ -333,7 +332,7 @@ impl Tui {
             .ai
             .as_ref()
             .and_then(|d| d.shown(id))
-            .filter(|sh| sh.following.is_none() && sh.holder == Holder::Agent)
+            .filter(|sh| sh.following.is_none() && sh.phase.running())
             .and_then(|sh| sh.asks().next())
         else {
             *g = None;
@@ -369,7 +368,7 @@ impl Tui {
         let index = n as usize - '1' as usize;
         let shown = self.session.ai.as_ref()?.shown(&g.chat)?;
         let ask = shown.asks().next()?;
-        if ask.id != g.ask || shown.following.is_some() || shown.holder != Holder::Agent {
+        if ask.id != g.ask || shown.following.is_some() || !shown.phase.running() {
             return None;
         }
         if let What::Question(q) = &ask.what {
@@ -409,9 +408,9 @@ impl Tui {
             ),
             Act::Rules(r) => Act::Rule(
                 r,
-                RULES[next(
-                    RULES.iter().position(|&rule| rule == rights[r]),
-                    RULES.len(),
+                view::rules(r)[next(
+                    view::rules(r).iter().position(|&rule| rule == rights[r]),
+                    view::rules(r).len(),
                 )],
             ),
             _ => return None,
@@ -496,13 +495,6 @@ impl Tui {
             Esc => {
                 self.chat.leave_work();
                 self.chat.focus = self.chat_open();
-            }
-            Char('h') => {
-                return self.chat_action(if self.conversation()?.1.holder == Holder::Person {
-                    Act::Give
-                } else {
-                    Act::Take
-                });
             }
             Char('x') => return self.chat_action(Act::Stop),
             Char('l') | Home => return self.chat_action(Act::Live),

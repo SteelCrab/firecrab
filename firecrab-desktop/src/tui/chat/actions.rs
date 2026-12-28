@@ -97,28 +97,13 @@ impl Tui {
         ];
         if let Some((head, shown)) = self.conversation() {
             entries.push((w.t("ai.work").into(), Act::Work));
-            if shown.holder != Holder::Nobody && shown.following.is_none() {
-                let (_, label) = view::holder(shown, head.provider, w);
-                entries.push((
-                    label.into(),
-                    if shown.holder == Holder::Agent {
-                        Act::Take
-                    } else {
-                        Act::Give
-                    },
-                ));
+            if shown.phase.running() && shown.following.is_none() {
                 entries.push((w.t("ai.stop").into(), Act::Stop));
             }
-            let queue = ai::Draft::Queue(head.chat.clone());
-            let held = self.session.ai.as_ref().is_some_and(|d| {
-                d.blocked_in(vm)
-                    .iter()
-                    .any(|(draft, hold)| *draft == queue && hold.words().1.is_some())
-            });
             for (i, t) in shown.waiting.iter().enumerate() {
                 let text = view::name(t, w);
                 if shown.unsent && i == 0 {
-                    let key = if held { "ai.hold.send" } else { "ai.send" };
+                    let key = "ai.send";
                     entries.push((w.t(key).into(), Act::Resume));
                 }
                 if head.provider == Provider::Codex && !shown.unsent {
@@ -180,13 +165,22 @@ impl Tui {
             entries.push((w.t("ai.default").into(), Act::Back));
             match desk.models(vm, p) {
                 ai::View::Ready(models) => {
-                    for model in models {
-                        let name = view::detail(&model.name);
-                        entries.push((name.clone(), Act::PickModel(model.id.clone(), None)));
-                        for effort in model.efforts {
-                            let label =
-                                format!("{name} · {}  {}", w.t("ai.effort"), view::detail(&effort));
-                            entries.push((label, Act::PickModel(model.id.clone(), Some(effort))));
+                    entries.clear();
+                    for id in
+                        std::iter::once(None).chain(models.iter().map(|m| Some(m.id.as_str())))
+                    {
+                        let name = view::model_name(&models, id, w);
+                        let pick = |effort| Act::PickModel(id.map(str::to_owned), effort);
+                        entries.push((name.clone(), pick(None)));
+                        if let Some(model) = ai::Model::selected(&models, id) {
+                            for effort in &model.efforts {
+                                let label = format!(
+                                    "{name} · {}  {}",
+                                    w.t("ai.effort"),
+                                    view::detail(effort)
+                                );
+                                entries.push((label, pick(Some(effort.clone()))));
+                            }
                         }
                     }
                 }
@@ -299,6 +293,18 @@ impl Tui {
                 }
             } else if index < view::card(a, &vm, self.words).buttons.len() {
                 return self.chat_action(Act::Choose(vm, g.chat.clone(), g.ask.clone(), index));
+            }
+        }
+        let column = self.chat.columns.get_mut(&vm)?;
+        if self.chat.gate.is_none() && !self.chat.folder && column.draft.edit.text.is_empty() {
+            match key.code {
+                Up | Down if column.history.move_to_step(key.code == Up) => {
+                    return Some(Effect::Redraw);
+                }
+                Enter if let Some(action) = column.history.selected() => {
+                    return self.chat_action(action);
+                }
+                _ => column.history.unselect(),
             }
         }
         let action = match key.code {
@@ -441,14 +447,6 @@ impl Tui {
         let Some(d) = &mut self.session.ai else {
             return;
         };
-        let place = place(vm, c.id.as_ref());
-        if matches!(
-            d.blocked(&place, &draft.edit.text),
-            Some(ai::Hold::Mine | ai::Hold::Failed)
-        ) {
-            let news = d.give_back(&place, &draft.edit.text);
-            return self.ai_news(news);
-        }
         let news = if let Some(id) = &c.id {
             if d.shown(id).is_none_or(|s| s.following.is_some()) {
                 return;
@@ -492,29 +490,6 @@ impl Tui {
             c.history.end();
         }
         self.ai_news(news);
-    }
-
-    /// Sends a refused task of the open column again once its screen came back.
-    pub(super) fn hand_over(&mut self) {
-        let Some(vm) = self.chat_vm().map(str::to_owned) else {
-            return;
-        };
-        if !self.chat_open() {
-            return;
-        }
-        let (Some(c), Some(d)) = (self.chat.columns.get(&vm), &mut self.session.ai) else {
-            return;
-        };
-        let draft = place(&vm, c.id.as_ref());
-        if d.blocked(&draft, &c.draft.edit.text) == Some(ai::Hold::Ready) {
-            return self.send_chat(&vm);
-        }
-        if let Some(id) = c.id.clone()
-            && unsent(d, &id).is_some_and(|(_, hold)| hold == ai::Hold::Ready)
-        {
-            let news = d.send_waiting(&id);
-            self.ai_news(news);
-        }
     }
 
     fn start_chat(&mut self, vm: &str) {
@@ -646,7 +621,7 @@ impl Tui {
             Act::Agent(p) => self.models_menu(&vm, Some(p)),
             Act::PickModel(model, effort) => {
                 let draft = &mut self.chat.columns.get_mut(&vm)?.draft;
-                draft.model = Some(model);
+                draft.model = model;
                 draft.effort = effort;
             }
             Act::Suggest(k) => {
@@ -672,16 +647,14 @@ impl Tui {
                 self.ai_news(news);
             }
             Act::Send => self.send_chat(&vm),
-            Act::Stop | Act::Take | Act::Give | Act::Now(_) | Act::Remove(_) | Act::Resume => {
+            Act::Stop | Act::Now(_) | Act::Remove(_) | Act::Resume => {
                 let id = id?;
                 let d = self.session.ai.as_mut()?;
                 let news = match action {
                     Act::Stop => d.stop(&id),
-                    Act::Take => d.take(&id),
-                    Act::Give => d.give(&id),
                     Act::Now(i) => d.add(&id, i),
                     Act::Remove(i) => d.remove_waiting(&id, i),
-                    _ => resume(d, &id),
+                    _ => d.send_waiting(&id),
                 };
                 self.ai_news(news);
             }
@@ -707,7 +680,11 @@ impl Tui {
                 self.chat.step = None;
                 self.chat.scroll = 0;
             }
+            Act::Earlier(i) => self.chat.columns.get_mut(&vm)?.history.toggle(i),
             Act::Step(id) => {
+                if self.chat.work.as_ref() != Some(&vm) {
+                    self.open_work(&vm);
+                }
                 let steps = work::steps(self.conversation()?.1);
                 let selected = steps.iter().find(|s| s.id == id)?;
                 self.chat.tab = Some(work::tab(&selected.what));
@@ -749,11 +726,11 @@ impl Tui {
             }
             Act::Rules(reach) => {
                 let current = self.session.ai.as_ref()?.rights(&vm)[reach];
-                let rules = [ai::Rule::Ask, ai::Rule::Allow, ai::Rule::Block];
+                let rules = view::rules(reach);
                 let entries = rules
                     .into_iter()
                     .map(|rule| {
-                        let text = view::rule(rule, w);
+                        let text = view::rule_of(reach, rule, w);
                         let mark = if rule == current { "●" } else { "○" };
                         (format!("{mark} {text}"), Act::Rule(reach, rule))
                     })
@@ -857,34 +834,9 @@ impl Tui {
         Some(Effect::Redraw)
     }
 }
-/// The field of a column: a new chat in the sandbox, or the open chat.
-pub(super) fn place(vm: &str, chat: Option<&ChatId>) -> ai::Draft {
-    chat.map_or_else(
-        || ai::Draft::New(vm.into()),
-        |id| ai::Draft::Say(id.clone()),
-    )
-}
-
-/// The unsent messages of a chat, and how they wait for the screen.
-pub(super) fn unsent(d: &mut Desk, id: &ChatId) -> Option<(String, ai::Hold)> {
-    let first = d.shown(id)?.waiting.first()?.clone();
-    let hold = d.blocked(&ai::Draft::Queue(id.clone()), &first)?;
-    Some((first, hold))
-}
-
-/// Sends the unsent messages, or gives the screen back for them once they were refused.
-fn resume(d: &mut Desk, id: &ChatId) -> Vec<News> {
-    match unsent(d, id) {
-        Some((first, ai::Hold::Mine | ai::Hold::Failed)) => {
-            d.give_back(&ai::Draft::Queue(id.clone()), &first)
-        }
-        _ => d.send_waiting(id),
-    }
-}
-
 fn failed(news: &News) -> bool {
     matches!(
         news,
-        News::Problem(_) | News::Program(_) | News::AiNeedsOn { .. } | News::Held
+        News::Problem(_) | News::Program(_) | News::AiNeedsOn { .. }
     )
 }

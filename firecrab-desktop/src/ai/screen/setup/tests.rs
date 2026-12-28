@@ -401,11 +401,17 @@ fn only_a_previously_approved_helper_updates_without_a_package_question() {
 
     for (probe, status, ready, copied) in [
         ("receipts\nready 0", "{}", true, true),
+        (
+            "receipts\nready 0",
+            r#"{"running":true,"version":"0.1.0","server":{"holder":"nobody","mine":false}}"#,
+            true,
+            true,
+        ),
         ("receipts\npackages", "{}", false, false),
         ("ready 0", "{}", false, false),
         (
             "receipts\nready 0",
-            r#"{"running":true,"server":{"holder":"person"}}"#,
+            r#"{"running":true,"version":"0.1.0","server":{"holder":"person","mine":true}}"#,
             true,
             false,
         ),

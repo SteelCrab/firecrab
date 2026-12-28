@@ -1,15 +1,11 @@
-//! One screen per sandbox. A tab may watch without owning its input.
+//! One screen per sandbox. Each tab releases only its own keys and buttons.
 mod input;
 mod stream;
 
 use super::{State, lock};
-use crate::ai::{
-    Holder, Reach, Rule,
-    screen::{Need, Screens, View},
-};
+use crate::ai::screen::{Need, Screens, View};
 use crate::host::VmState;
 use crate::words::{Text, Words};
-use input::Owner;
 pub(super) use input::request;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -28,15 +24,14 @@ struct Viewer {
 struct Channel {
     viewers: Vec<Viewer>,
     last: Vec<u8>,
-    owner: Option<Owner>,
+    pressed: HashMap<String, input::Pressed>,
     agent: Option<Text>,
+    launch: u64,
     problem: Option<(Text, Instant)>,
     live: bool,
-    mine: bool,
     watching: bool,
     failed: bool,
     still: bool,
-    holder: Option<Holder>,
 }
 
 #[derive(Default)]
@@ -54,10 +49,6 @@ impl Drop for Portal {
             }
         }
     }
-}
-
-fn can_watch(desk: &crate::ai::Desk, vm: &str) -> bool {
-    desk.chats(vm).is_empty() || desk.rights(vm)[Reach::Screen] != Rule::Block
 }
 
 impl State {
@@ -84,9 +75,6 @@ impl State {
         let Some(desk) = &mut self.session.ai else {
             return Err(409);
         };
-        if !can_watch(desk, &id) {
-            return Err(409);
-        }
         if self
             .screen
             .channels
@@ -99,9 +87,6 @@ impl State {
         }
         let sink = Arc::new(Mutex::new(Pending::default()));
         let channel = self.screen.channels.entry(id.to_string()).or_default();
-        if let Some(owner) = channel.owner.as_mut().filter(|owner| owner.tab == tab) {
-            owner.away = None;
-        }
         channel.viewers.push(Viewer {
             tab: tab.into(),
             changes: Arc::downgrade(&sink),
@@ -122,31 +107,26 @@ impl State {
             let Some(desk) = &mut session.ai else {
                 return false;
             };
-            let allowed = present && can_watch(desk, vm);
-            ch.agent = desk.chats(vm).iter().find_map(|head| {
-                let shown = desk.shown(&head.chat)?;
-                matches!(shown.touching, Some(crate::ai::What::Screen(_)))
-                    .then(|| crate::ai::view::provider(head.provider))
-            });
+            if let Some(provider) = desk.screen_agent(vm) {
+                ch.agent = Some(crate::ai::view::provider(provider));
+            }
             let screens = &mut desk.screens;
             ch.viewers.retain(|v| {
                 let Some(sink) = v.changes.upgrade() else {
                     return false;
                 };
-                if !allowed {
+                if !present {
                     lock(&sink).end = true;
                 }
-                allowed
+                present
             });
-            if let Some(owner) = &mut ch.owner {
-                let active = ch.viewers.iter().any(|v| v.tab == owner.tab);
-                if active {
-                    owner.away = None;
-                } else if owner.away.is_none() {
-                    owner.away = Some(now);
-                    screens.release(vm);
-                    screens.stop_paste(vm);
-                }
+            while let Some(tab) = ch
+                .pressed
+                .keys()
+                .find(|tab| !ch.viewers.iter().any(|v| &v.tab == *tab))
+                .cloned()
+            {
+                ch.release(screens, vm, &tab);
             }
             if ch.viewers.is_empty() {
                 if ch.watching {
@@ -154,7 +134,7 @@ impl State {
                     ch.watching = false;
                 }
                 ch.last.clear();
-                return ch.owner.is_some() && allowed;
+                return false;
             }
             ch.update(
                 screens,
@@ -165,25 +145,6 @@ impl State {
             );
             true
         });
-    }
-}
-
-impl Portal {
-    pub(super) fn owns(&self, vm: &str, tab: &str, now: Instant) -> bool {
-        self.channels
-            .get(vm)
-            .and_then(|c| c.owner.as_ref())
-            .is_none_or(|o| o.tab == tab || o.recoverable(now))
-    }
-
-    pub(super) fn hold(&mut self, vm: String, tab: &str, person: bool) {
-        if person {
-            let channel = self.channels.entry(vm).or_default();
-            channel.last.clear();
-            channel.owner = Some(Owner::new(tab));
-        } else if let Some(channel) = self.channels.get_mut(&vm) {
-            channel.owner = None;
-        }
     }
 }
 
@@ -221,12 +182,17 @@ impl Channel {
                         .map(|w| json!({"id":w.id,"app":w.app,"title":w.title,"focused":w.focused}))
                         .collect::<Vec<_>>()
                 }));
+                // A complete launch can fit between two frames sent to a slow tab.
+                status["launch"] = self.launch.into();
                 status["opening"] = windows.opening.into();
                 if windows.opening {
                     status["host"] = windows.host.into();
                 }
                 status["title"] = title.clone().into();
                 status["holder"] = json!(holder);
+                if *holder == crate::ai::Holder::Nobody {
+                    self.agent = None;
+                }
                 status["agent"] = self.agent.unwrap_or_else(|| w.t("ai.agent")).into();
                 status["pointer"] =
                     json!(pointer.map(|p| json!({"x":p.x,"y":p.y,"who":p.who,"down":p.pressed})));
@@ -234,21 +200,6 @@ impl Channel {
                     screens.look(vm, true);
                     self.watching = true;
                 }
-                let mine = screens.mine(vm);
-                if !mine
-                    && (self.mine
-                        || self.owner.as_ref().is_some_and(|o| {
-                            now.saturating_duration_since(o.last) >= Duration::from_secs(3)
-                        }))
-                {
-                    self.owner = None;
-                }
-                // A transfer between people leaves the global holder unchanged.
-                if self.mine != mine {
-                    self.last.clear();
-                }
-                self.mine = mine;
-                self.holder = Some(*holder);
                 pixels = Some(picture);
             }
             View::Missing(need) => {
@@ -288,12 +239,9 @@ impl Channel {
             }
         }
         if !self.live {
+            self.agent = None;
             self.watching = false;
-            self.mine = false;
-            self.holder = None;
-            if !matches!(view, View::Lost | View::Preparing(_)) {
-                self.owner = None;
-            }
+            self.pressed.clear();
             if let Some((title, at)) = screens.last_title(vm) {
                 status["title"] = title.into();
                 status["at"] = json!(
@@ -303,36 +251,15 @@ impl Channel {
                 );
             }
         }
-        status["idle"] = self
-            .owner
-            .as_ref()
-            .is_some_and(|o| now.saturating_duration_since(o.last) > Duration::from_secs(3600))
-            .into();
-        status["recoverable"] = self
-            .owner
-            .as_ref()
-            .is_some_and(|o| o.recoverable(now))
-            .into();
-        status["owned"] = self.owner.is_some().into();
         let encoded = status.to_string().into_bytes();
         let changed = encoded != self.last;
         for viewer in &mut self.viewers {
             let Some(sink) = viewer.changes.upgrade() else {
                 continue;
             };
-            let data = if viewer.first || changed {
-                status["mine"] =
-                    (self.mine && self.owner.as_ref().is_some_and(|o| o.tab == viewer.tab)).into();
-                Some(status.to_string())
-            } else {
-                None
-            };
+            let data = (viewer.first || changed).then_some(encoded.as_slice());
             let frame = pixels.or(still.as_ref());
-            lock(&sink).update(
-                data.as_deref().map(str::as_bytes),
-                frame,
-                viewer.first || !previous && self.live,
-            );
+            lock(&sink).update(data, frame, viewer.first || !previous && self.live);
             viewer.first = false;
         }
         self.last = encoded;
@@ -381,80 +308,45 @@ mod tests {
     }
 
     #[test]
-    fn a_second_tab_can_recover_a_screen_only_after_the_first_stops_watching() {
-        let mut state = State::new(
-            Arc::new(Mock::interactive()),
-            Jobs::Inline,
-            Store::sample(),
-            Words::EN,
-        );
-        let _ = state.session.refresh();
-        let first = state.screen("vm=1", "one", &[]).unwrap();
-        let _second = state.screen("vm=1", "two", &[]).unwrap();
-        state.screen.hold("1".into(), "one", true);
-        let now = Instant::now();
-        let screens = &mut state.session.ai.as_mut().unwrap().screens;
-        screens.view("1");
-        screens.take("1");
-        state.screen_frame(now);
-        drop(first);
-        state.screen_frame(now);
-        state.screen_frame(now + Duration::from_secs(2));
-        assert!(!state.screen.owns("1", "two", now + Duration::from_secs(2)));
-        state.screen_frame(now + Duration::from_secs(3));
-        let channel = &state.screen.channels["1"];
-        assert_eq!(
-            serde_json::from_slice::<Value>(&channel.last).unwrap()["recoverable"],
-            true
-        );
-        assert!(state.screen.owns("1", "two", now + Duration::from_secs(3)));
-        assert_eq!(state.screen.channels["1"].holder, Some(Holder::Person));
-        let _again = state.screen("vm=1", "one", &[]).unwrap();
-        state.screen_frame(now + Duration::from_secs(4));
-        assert!(!state.screen.owns("1", "two", now + Duration::from_secs(4)));
-    }
-
-    #[test]
-    fn taking_control_when_a_person_is_elsewhere_sends_a_real_request() {
-        let mut state = State::new(
-            Arc::new(Mock::interactive()),
-            Jobs::Inline,
-            Store::sample(),
-            Words::EN,
-        );
-        let _viewer = state.screen("vm=1", "one", &[]).unwrap();
-        let now = Instant::now();
-        state.screen_frame(now);
-        let channel = state.screen.channels.get_mut("1").unwrap();
-        channel.holder = Some(Holder::Person);
-        let state = Mutex::new(state);
-        let until = now + Duration::from_secs(3);
-        let send = |event| {
-            request(
-                &state,
-                "one",
-                &serde_json::to_vec(&json!({"vm":"1","events":[event]})).unwrap(),
-                until,
-            )
-        };
-        assert_eq!(send(json!({"type":"key","key":97,"down":true})), Err(409));
-        send(json!({"type":"take"})).unwrap();
+    fn an_agent_keeps_its_name_between_screen_steps() {
+        let (state, _, _streams) = controlled();
         let mut state = lock(&state);
-        state.screen_frame(now);
-        assert!(state.session.ai.as_ref().unwrap().screens.mine("1"));
-        assert!(state.screen.channels["1"].mine);
+        state.screen.channels.get_mut("1").unwrap().agent = Some("Claude");
+        state.screen_frame(Instant::now());
+        let frame: Value = serde_json::from_slice(&state.screen.channels["1"].last).unwrap();
+        assert_eq!(frame["holder"], "Agent");
+        assert_eq!(frame["agent"], "Claude");
     }
 
     #[test]
-    fn an_unconfirmed_claim_expires_and_a_problem_survives_the_next_frame() {
-        let mut c = Channel {
-            owner: Some(Owner::new("a")),
-            ..Channel::default()
-        };
+    fn losing_a_tab_releases_its_buttons_but_keeps_a_shared_key_down() {
+        let (state, sent, [one, _two]) = controlled();
+        for tab in ["one", "two"] {
+            send(&state, tab, json!({"type":"key","key":42,"down":true})).unwrap();
+        }
+        send(
+            &state,
+            "one",
+            json!({"type":"button","button":"left","down":true}),
+        )
+        .unwrap();
+        assert_eq!(sent().len(), 2);
+        drop(one);
+        lock(&state).screen_frame(Instant::now());
+        assert_eq!(sent(), [json!({"button":"left","down":false})]);
+        send(&state, "two", json!({"type":"release"})).unwrap();
+        assert_eq!(sent(), [json!({"keysym":42,"down":false})]);
+        for old in ["give", "take"] {
+            assert_eq!(send(&state, "two", json!({"type":old})), Err(400));
+        }
+    }
+
+    #[test]
+    fn a_problem_survives_the_next_frame() {
+        let mut c = Channel::default();
         let mut screens = Screens::sample();
         let now = Instant::now();
         screens.view("1");
-        screens.give("1");
         screens.remove("1");
         c.update(&mut screens, "1", "dev", Words::EN, now);
         c.update(
@@ -464,7 +356,6 @@ mod tests {
             Words::EN,
             now + Duration::from_secs(3),
         );
-        assert!(c.owner.is_none());
         let status = || serde_json::from_slice::<Value>(&c.last).unwrap();
         assert_eq!(status()["problem"], Words::EN.t("screen.agent_busy"));
         c.update(
@@ -479,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_person_can_watch_without_giving_a_chat_screen_access() {
-        use crate::ai::{Desk, Preset};
+        use crate::ai::{Desk, NewChat, Preset, Provider, Reach, Rule};
         let mut state = State::new(
             Arc::new(Mock::interactive()),
             Jobs::Inline,
@@ -491,6 +382,7 @@ mod tests {
         let mut rights = Preset::All.rights();
         rights[Reach::Screen] = Rule::Block;
         desk.set_rights("1", rights);
+        desk.start("1", NewChat::new(Provider::Claude, "check"));
         state.session.attach_ai(desk);
         let stream = state.screen("vm=1", "first", &[]).unwrap();
         state.screen_frame(Instant::now());
@@ -517,10 +409,8 @@ mod tests {
             state.screen("vm=1", "one", &[]).unwrap(),
             state.screen("vm=1", "two", &[]).unwrap(),
         ];
-        state.screen.hold("1".into(), "one", true);
         let screens = &mut state.session.ai.as_mut().unwrap().screens;
         screens.view("1");
-        screens.take("1");
         let row = |id| crate::ai::screen::WindowRow {
             id,
             app: "org.gnome.TextEditor".into(),
@@ -551,6 +441,29 @@ mod tests {
         request(state, tab, &body, Instant::now() + Duration::from_secs(3))
     }
 
+    #[test]
+    fn typing_in_the_new_tab_finds_installed_apps_or_an_address_without_opening_anything() {
+        let (state, sent, _streams) = controlled();
+        for (value, address) in [
+            ("CaL", None),
+            ("bad name", None),
+            ("127.0.0.2:80", Some("http://127.0.0.2/")),
+            ("example.com", Some("https://example.com/")),
+        ] {
+            let result = send(&state, "one", json!({"type":"find","text":value})).unwrap();
+            assert_eq!(result["address"].as_str(), address);
+            if value == "CaL" {
+                assert_eq!(result["apps"][0], "org.gnome.Calculator");
+            } else {
+                assert_eq!(result["apps"], json!([]));
+            }
+        }
+        assert!(sent().is_empty());
+        assert_eq!(
+            send(&state, "gone", json!({"type":"find","text":"cal"})),
+            Err(409)
+        );
+    }
     #[test]
     fn a_browser_shows_and_closes_only_listed_windows_and_opens_only_installed_apps() {
         let (state, sent, _streams) = controlled();
@@ -595,9 +508,9 @@ mod tests {
             ("one", json!({"type":"window","id":"4","close":false}), 400),
             ("one", json!({"type":"app","id":"../x"}), 400),
             ("one", json!({"type":"app","id":"gedit"}), 409),
-            ("two", json!({"type":"window","id":4,"close":false}), 409),
+            ("gone", json!({"type":"window","id":4,"close":false}), 409),
             (
-                "two",
+                "gone",
                 json!({"type":"app","id":"org.gnome.Calculator"}),
                 409,
             ),

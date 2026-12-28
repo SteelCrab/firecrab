@@ -15,24 +15,21 @@ pub(super) fn scene() -> Scene {
 }
 fn draw() -> Vec<Part> {
     let mut s = small_app();
-    let mine = fade(3.1, 8.1, 0.2);
-    let me = during(3.1, 8.1);
     s.extend([
         row(56, "ubuntu", "dev", false),
         bar(20, 86, 122, 28, 7., "soft"),
         logo(38, 92, "claude", 14., 1),
         text(90, 104, "scene.work.signin", "n", 64.).mid(),
-        sign(124, 93, "pause", 13., "ink2", 1.7).alpha(&me),
-        now(125, 100).alpha(me.inv()),
-        text(170, 38, "dev", "b", 26.),
-        text(198, 38, "scene.work.mine", "s", 270.).alpha(&me),
-        text(198, 38, "scene.work.agent", "s", 270.)
-            .tint("hold")
-            .alpha(me.inv()),
-        button(472, 20, 100, "scene.work.give", true).alpha(&me),
-        button(472, 20, 100, "scene.work.take", true).alpha(me.inv()),
+        now(121, 100),
+        text(164, 38, "scene.all.chat", "b", 138.),
+        bar(180, 56, 118, 26, 8., "soft"),
+        text(288, 73, "scene.work.signin", "n", 98.).end(),
+        chat_step(164, 100, "monitor", "scene.work.looking", 134.),
+        chat_step(164, 124, "pointer", "scene.work.input", 134.),
+        now(168, 159),
+        screen_tab(324, 23),
         form(
-            250,
+            324,
             58,
             240.,
             mail(),
@@ -40,32 +37,29 @@ fn draw() -> Vec<Part> {
             during(6.6, 6.85),
             out(6.9, 7.2),
         ),
-        hold(250., 58., 240., 163.2, mine.inv(), "hold", 10.),
-        hold(250., 58., 240., 163.2, mine, "ink2", 10.),
+        hold(324., 58., 240., 163.2, 1.into(), "hold", 10.),
+        hold(320., 54., 248., 171.2, during(4.5, 8.), "ink2", 13.),
         sign(
-            track(1.6, 0., 370., 50.),
-            track(1.3, std::f64::consts::FRAC_PI_2, 144., 26.),
+            track(0.94, 0., 444., 58.),
+            track(0.81, std::f64::consts::FRAC_PI_2, 144., 28.),
             "pointer",
             16.,
             "hold",
             1.3,
-        )
-        .alpha(vis(0.2, 3.) + out(8.3, 8.55)),
-        text(370, 246, "scene.work.wait", "s", 364.).mid().alpha(me),
-        text(370, 246, "scene.work.resume", "s", 364.)
-            .mid()
-            .alpha(after(8.1)),
-        text(370, 246, "scene.work.login", "s", 364.)
-            .mid()
-            .alpha(after(3.1).inv()),
+        ),
+        dot(327, 238, 3., "hold"),
+        text(336, 242, "scene.work.agent", "s", 228.).tint("hold"),
+        text(324, 261, "scene.work.together", "s", 246.).alpha(during(3.1, 8.1)),
+        text(324, 261, "scene.work.resume", "s", 246.).alpha(after(8.1)),
+        text(324, 261, "scene.work.login", "s", 246.).alpha(after(3.1).inv()),
         pointer(
             &[
-                (3., 522., 33., true),
-                (4.5, 340., 146., true),
-                (6.6, 370., 186., true),
-                (8., 522., 33., true),
+                (3.55, 526., 198., false),
+                (4.5, 414., 146., true),
+                (6.6, 444., 185., true),
+                (8., 565., 207., false),
             ],
-            8.6,
+            8.,
         ),
     ]);
     s

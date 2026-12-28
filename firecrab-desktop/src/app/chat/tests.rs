@@ -5,8 +5,7 @@ use podbag_ui::{KeyPress, testing::Harness, ui::UiView};
 
 type Window = Harness<UiView<Desktop>>;
 
-/// A finished chat in sandbox `1`, open in the column, while the person holds its screen.
-fn held(words: Words, width: f32) -> (Window, ChatId) {
+fn watching(words: Words, width: f32) -> (Window, ChatId) {
     let app = Desktop::new(Arc::new(Mock::sample()), Jobs::Inline, words);
     let mut h = Harness::new(UiView::new(app), width, 760.);
     let chat = ChatId::try_from("SampleChatWindow".to_owned()).unwrap();
@@ -28,7 +27,7 @@ fn held(words: Words, width: f32) -> (Window, ChatId) {
         .as_mut()
         .unwrap()
         .screens
-        .take("1");
+        .prepare("1");
     frame(&mut h, 0);
     (h, chat)
 }
@@ -53,23 +52,17 @@ fn said(h: &Window, chat: &ChatId) -> Vec<String> {
 }
 
 #[test]
-fn a_task_refused_by_a_held_screen_waits_at_its_field_and_goes_once_it_is_given_back() {
+fn enter_sends_once_while_the_screen_is_in_use() {
     for words in [Words::EN, Words::KO] {
-        let (mut h, chat) = held(words, 1280.);
+        let (mut h, chat) = watching(words, 1280.);
         let field = Id::of(("chat-input", "1", Some(&chat)));
         h.click_id(field);
         h.press_key(KeyPress::char("Check the title"));
         h.press_key(KeyPress::named(NamedKey::Enter));
-        let line = words.t("ai.hold.blocked");
-        assert_eq!(h.texts().iter().filter(|t| t.contains(line)).count(), 1);
-        assert!(h.shows("Check the title"));
-        assert!(said(&h, &chat).is_empty());
-        h.click_id(field.with("give-back"));
         for at in 1..4 {
             frame(&mut h, at * 100);
         }
         assert_eq!(said(&h, &chat), ["Check the title"]);
-        assert!(!h.shows(line));
         frame(&mut h, 3000);
         assert_eq!(said(&h, &chat), ["Check the title"]);
     }

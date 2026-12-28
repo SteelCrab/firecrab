@@ -84,8 +84,7 @@ fn each_interruption_explains_what_happened_and_offers_the_right_next_step() {
 }
 
 #[test]
-fn a_task_refused_by_a_held_screen_turns_enter_into_give_back_and_goes_once() {
-    let w = Words::EN;
+fn enter_starts_work_immediately_while_the_screen_is_in_use() {
     let (mut app, id, now) = chatting(vec![ai::Event::End(ai::EndOf::Done)]);
     let said = |app: &Tui| {
         let shown = app.session.ai.as_ref().unwrap().shown(&id).unwrap();
@@ -96,26 +95,15 @@ fn a_task_refused_by_a_held_screen_turns_enter_into_give_back_and_goes_once() {
             .count()
     };
     let before = said(&app);
-    app.session.ai.as_mut().unwrap().screens.take("1");
+    app.session.ai.as_mut().unwrap().screens.prepare("1");
     app.chat_tick(now + Duration::from_millis(100));
     app.chat.columns.get_mut("1").unwrap().draft.edit = Edit::new("Again".into());
-    app.chat_action(Act::Send);
-    let frame = screen(&mut app, now, 110, 27);
-    assert!(frame.contains(w.t("ai.hold.blocked")), "{frame}");
-    assert!(
-        frame.contains(&format!("Enter {}", w.t("ai.hold.send"))),
-        "{frame}"
-    );
-    assert_eq!(app.chat.columns["1"].draft.edit.text, "Again");
-    assert_eq!(said(&app), before);
     app.chat_action(Act::Send);
     for i in 2..6 {
         app.chat_tick(now + Duration::from_millis(i * 100));
     }
     assert_eq!(said(&app), before + 1);
     assert!(app.chat.columns["1"].draft.edit.text.is_empty());
-    let frame = screen(&mut app, now, 110, 27);
-    assert!(!frame.contains(w.t("ai.hold.blocked")), "{frame}");
 }
 
 #[test]
@@ -992,4 +980,43 @@ fn each_ai_page_opens_with_the_key_shown_in_help() {
         assert_eq!(app.ai_page(), Some(page));
         app.event_at(Event::Key(Esc.into()), now);
     }
+}
+
+#[test]
+fn earlier_steps_fold_in_the_terminal_and_enter_opens_the_selected_command() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let (mut app, _, now) = chatting(
+        (0..9)
+            .map(|i| {
+                let mut step = ai::Step::new(
+                    format!("run{i}"),
+                    What::Command {
+                        line: format!("echo {i}"),
+                        folder: "/".into(),
+                    },
+                );
+                step.state = if i == 2 {
+                    ai::StepState::Failed
+                } else {
+                    ai::StepState::Done
+                };
+                step.output.text = format!("output {i}");
+                ai::Event::Step(step)
+            })
+            .collect(),
+    );
+    let frame = screen(&mut app, now, 110, 39);
+    assert!(
+        frame.contains("5 earlier steps")
+            && frame.contains("echo 2")
+            && !frame.contains("echo 0")
+            && frame.contains("echo 8"),
+        "{frame}"
+    );
+    for code in [KeyCode::Up, KeyCode::Enter] {
+        app.chat_key(KeyEvent::new(code, KeyModifiers::NONE), false);
+        screen(&mut app, now, 110, 39);
+    }
+    let frame = screen(&mut app, now, 110, 39);
+    assert!(frame.contains("output 8"), "{frame}");
 }

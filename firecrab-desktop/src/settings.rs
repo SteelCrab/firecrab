@@ -18,6 +18,7 @@ pub struct Settings {
     /// The place of the tip for the next start.
     pub next_tip: usize,
     pub sidebar: Sidebar,
+    pub chat_width: u16,
     pub films: bool,
     /// AI guides already played, shared between the three views.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -72,6 +73,7 @@ impl Default for Settings {
             tips: true,
             next_tip: 0,
             sidebar: Sidebar::default(),
+            chat_width: crate::nav::CHAT_MIN,
             films: true,
             seen_films: Default::default(),
             folded_films: Default::default(),
@@ -270,6 +272,8 @@ impl Store {
             .settings
             .seen_films
             .extend(before.seen_films.iter().cloned());
+        let width = &mut self.now.settings.chat_width;
+        *width = (*width).clamp(crate::nav::CHAT_MIN, crate::nav::CHAT_MAX);
         let sidebar = &mut self.now.settings.sidebar;
         sidebar.width = sidebar.width.clamp(WIDTH_MIN, WIDTH_MAX);
         if before != self.now.settings {
@@ -315,6 +319,58 @@ pub fn folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newer_marker_never_turns_a_custom_read_only_row_into_full_access() {
+        use crate::ai::{Preset, Reach, Rule};
+        use serde_json::{Value, json};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let mut own = Preset::Ask.rights();
+        own[Reach::Screen] = Rule::Ask;
+        let data = json!({"ai":{"screenRule":3,"rights":{"custom":own}}});
+        std::fs::write(&file, data.to_string()).unwrap();
+        let mut store = Store::at(file.clone());
+        assert_eq!(store.disk_ai().unwrap().rights["custom"], own);
+        store.set_ai_rights("other", Preset::All.rights());
+        let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["ai"]["screenRule"], 3);
+        assert_eq!(saved["ai"]["rights"]["custom"], json!(own));
+    }
+
+    #[test]
+    fn the_first_rights_write_upgrades_every_old_row_and_two_writers_keep_custom_view_only() {
+        use crate::ai::{Preset, Reach, Rule};
+        use serde_json::{Value, json};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let mut old = Preset::Ask.rights();
+        old[Reach::Screen] = Rule::Ask;
+        let mut custom = old;
+        custom[Reach::File] = Rule::Allow;
+        let look = Preset::LookOnly.rights();
+        let data =
+            json!({"ai":{"rights":{"look":look,"ask":old,"custom":custom,"future":["unknown"]}}});
+        std::fs::write(&file, data.to_string()).unwrap();
+        let mut first = Store::at(file.clone());
+        let mut second = Store::at(file.clone());
+        let initial = first.disk_ai().unwrap();
+        assert_eq!(initial.rights["ask"], Preset::Ask.rights());
+        assert_eq!(initial.rights["look"], look);
+        assert_eq!(initial.rights["custom"][Reach::Screen], Rule::Allow);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), data.to_string());
+        first.set_ai_rights("personal", custom);
+        let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["ai"]["screenRule"], 2);
+        assert_eq!(saved["ai"]["rights"]["custom"][0], "Allow");
+        assert_eq!(saved["ai"]["rights"]["future"], json!(["unknown"]));
+        second.set_ai_rights("second", old);
+        let final_rows = Store::at(file).disk_ai().unwrap().rights;
+        assert_eq!(final_rows["personal"], custom);
+        assert_eq!(final_rows["second"], old);
+        assert_eq!(final_rows["look"], look);
+        assert_eq!(final_rows["ask"], Preset::Ask.rights());
+    }
 
     #[test]
     fn queued_rights_win_over_the_file_even_after_a_write_fails() {

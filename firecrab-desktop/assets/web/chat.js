@@ -1,7 +1,8 @@
 import { attr, button, element, icon, iconButton, move, rows, state, svg, text, visible, words } from './app.js'
 import { action, label, modelMark, providerMark } from './ai.js'
 import { message, question, updateMessage } from './chat-prose.js'
-import { stepIcon } from './work.js'
+import { stepIcon, stepDetail } from './work.js'
+import { chatContainer } from './sidebar.js'
 
 export { question }
 
@@ -79,6 +80,7 @@ function models(context, vm, draft, update) {
   let head, shown
   const selected = () => head?.provider ?? context.provider()
   const available = name => context.agent(vm.id, name)?.models ?? []
+  const standard = name => context.agent(vm.id, name)?.defaultModel ?? label('ai.default')
 
   function choose(name) {
     if (name === selected() || head) return
@@ -100,7 +102,6 @@ function models(context, vm, draft, update) {
     attr(bar, 'aria-label', label('ai.effort'))
     for (const value of model.efforts) {
       const option = button(value, () => {
-        draft.model = model.id
         draft.effort = draft.effort === value ? null : value
         update()
         const selected = [...controls.querySelectorAll('.chat-efforts button')].find(b => b.textContent === value)
@@ -120,9 +121,9 @@ function models(context, vm, draft, update) {
     controls.append(element('p', 'chat-note', label('ai.effort')), bar)
   }
 
-  function modelMenu(models, model) {
-    const name = model?.name ?? label('ai.default')
-    const value = element('span', '', modelMark(selected(), name), element('bdi', '', name))
+  function modelMenu(models, model, fallback) {
+    const name = model?.name ?? standard(selected())
+    const value = element('span', '', modelMark(selected(), model?.name ?? fallback?.name), element('bdi', '', name))
     const toggle = button(label('ai.model'), () => {
       if (list.hidden) {
         list.hidden = false
@@ -137,7 +138,7 @@ function models(context, vm, draft, update) {
     list.hidden = true
     toggle.append(value, icon('right', 14))
     attr(toggle, 'aria-expanded', false)
-    for (const item of [{ id: null, name: label('ai.default') }, ...models]) {
+    for (const item of [{ id: null, name: standard(selected()) }, ...models]) {
       const option = button(element('span', '', item.name), () => {
         draft.model = item.id
         draft.effort = null
@@ -145,7 +146,7 @@ function models(context, vm, draft, update) {
         update()
         controls.querySelector('.chat-pick')?.focus()
       }, 'chat-model-row')
-      option.prepend(modelMark(selected(), item.name))
+      option.prepend(modelMark(selected(), item.id ? item.name : fallback?.name))
       option.append(icon('check', 14))
       attr(option, 'aria-pressed', item.id === draft.model)
       list.append(option)
@@ -161,9 +162,8 @@ function models(context, vm, draft, update) {
     const model = models.find(m => m.id === id)
     for (const choice of choices.children) {
       const active = choice.provider === provider
-      const other = available(choice.provider)
-      const known = other.length === 1 ? other[0].name : label('ai.default')
-      text(choice.querySelector('small'), active && id ? model?.name ?? id : known)
+      const known = standard(choice.provider)
+      text(choice.querySelector('small'), active && id ? model?.name ?? head?.modelName ?? id : known)
       choice.disabled = Boolean(head)
       attr(choice, 'aria-pressed', active)
     }
@@ -181,40 +181,17 @@ function models(context, vm, draft, update) {
       another.prepend(icon('plus'))
       controls.append(another)
     } else if (models.length) {
-      const offered = model ?? (models.length === 1 ? models[0] : null)
+      const fallback = models.find(m => m.standard)
+      const offered = model ?? fallback
       if (offered?.efforts.length) efforts(offered)
-      modelMenu(models, model)
+      modelMenu(models, model, fallback)
     }
   }
   return node
 }
 
-// Why a task waits while a person holds the screen. The button gives the screen back.
-function holdLine(giveBack) {
-  const info = element('span')
-  const give = button('', (_, node, clicks) => { if (clicks < 2) giveBack(node) }, 'button')
-  const node = element('div', 'chat-setup chat-hold', info, give)
-  node.hidden = true
-  node.update = (entry, other) => {
-    visible(node, entry)
-    if (!entry) return
-    text(info, other ? label('ai.screen.other') : entry.line)
-    info.classList.toggle('problem', entry.state === 'Failed' && !other)
-    visible(give, entry.button && !other)
-    if (entry.button) text(give, entry.button)
-    give.disabled = !['Mine', 'Failed'].includes(entry.state)
-  }
-  return node
-}
-
-function findHold(vm, place, chat) {
-  return state.ai?.vms[vm]?.holds?.find(h => h.draft === place && (h.chat ?? null) === (chat ?? null))
-}
-
 export function composer(context) {
   let vm, head, draft, key, menu, pressed, sending = false, composing = false
-  // The text given back for, and the field whose tab cannot give the screen back.
-  let giving = null, other = null
   const field = element('textarea')
   field.autocomplete = 'off'
   field.rows = 2
@@ -247,15 +224,7 @@ export function composer(context) {
   const info = element('span')
   const setup = button('', () => context.setup(vm.id, provider()), 'button')
   const alert = element('div', 'chat-setup', info, setup)
-  const hold = holdLine(async control => {
-    const asked = { key, text: field.value }
-    giving = asked
-    const reply = await action({ op: 'giveBack', vm: vm.id, chat: head?.id ?? null, text: asked.text }, control)
-    if (reply?.other) other = asked.key
-    if (!reply || reply.other) giving = null
-    if (node.isConnected) refresh()
-  })
-  const node = element('div', 'chat-compose', alert, hold, box)
+  const node = element('div', 'chat-compose', alert, box)
 
   function provider() { return head?.provider ?? context.provider() }
 
@@ -276,7 +245,6 @@ export function composer(context) {
   }
   function typed() {
     draft.text = field.value
-    if (giving && giving.text !== field.value) giving = null
     saveDraft(key, draft.text)
     resize()
     send.disabled = sending || !field.value.trim() || Boolean(head?.following)
@@ -293,19 +261,21 @@ export function composer(context) {
       draft.model = draft.effort = null
     }
     const data = context.agent(vm.id, name)
-    if (!head && data?.modelsReady && draft.model) {
-      const choice = data.models.find(m => m.id === draft.model)
+    if (!head && data?.modelsReady && (draft.model || draft.effort)) {
+      const choice = data.models.find(m => draft.model ? m.id === draft.model : m.standard)
       if (!choice) draft.model = null
       if (!choice?.efforts.includes(draft.effort)) draft.effort = null
     }
     const rights = state.ai.vms[vm.id]?.rights
     const model = head?.model ?? draft.model
     const effort = head?.effort ?? draft.effort
-    const modelName = data?.models?.find(m => m.id === model)?.name ?? model ?? label('ai.default')
+    const modelName = data?.models?.find(m => m.id === model)?.name ?? head?.modelName ?? model ?? data?.defaultModel ?? label('ai.default')
     const title = [name, modelName, effort].filter(Boolean).join(' · ')
-    if (agent.title !== title) {
+    const maker = model ? modelName : data?.models?.find(m => m.standard)?.name
+    if (agent.title !== title || agent.markName !== maker) {
+      agent.markName = maker
       const display = model ? [modelName, effort].filter(Boolean).join(' · ') : title
-      agent.replaceChildren(modelMark(name, modelName), element('span', '', display))
+      agent.replaceChildren(modelMark(name, maker), element('span', '', display))
       agent.title = title
       attr(agent, 'aria-label', title)
     }
@@ -318,14 +288,6 @@ export function composer(context) {
       text(info, data.state === 'Missing' ? label('ai.install_here', { agent: name }) : data.label)
       text(setup, label(need))
     }
-    const entry = vm.on && findHold(vm.id, head ? 'say' : 'new', head?.id)
-    if (!entry || giving?.key !== key) giving = null
-    if (!entry) other = null
-    if (entry?.state === 'Ready' && giving?.text === field.value) {
-      giving = null
-      queueMicrotask(submit)
-    }
-    hold.update(entry?.state === 'Ready' ? null : entry, other === key)
     field.readOnly = Boolean(head?.following)
     send.disabled = sending || !field.value.trim() || field.readOnly
     visible(send, !head?.running)
@@ -398,38 +360,21 @@ export function composer(context) {
 
 function waiting() {
   const title = element('span')
-  let current, pressed, giving = null, other = null
+  let current, pressed
   const send = button(label('ai.send'), (_, button, clicks) => {
     if (clicks > 1 || (clicks && pressed?.id !== current?.id || clicks && pressed?.waiting[0] !== current?.waiting[0])) return
     if (current?.unsent) action({ op: 'sendWaiting', chat: current.id, expected: current.waiting[0] }, button)
   }, 'button')
   send.addEventListener('pointerdown', () => { pressed = current })
-  const hold = holdLine(async control => {
-    const asked = { chat: current.id, text: current.waiting[0] }
-    giving = asked
-    const reply = await action({ op: 'giveBack', vm: current.vm, chat: asked.chat, queue: true, text: asked.text }, control)
-    if (reply?.other) other = asked.chat
-    if (!reply || reply.other) giving = null
-    node.update(current)
-  })
   const lines = element('div')
-  const node = element('div', 'chat-queue', element('div', 'chat-queue-head', title, send), hold, lines)
+  const node = element('div', 'chat-queue', element('div', 'chat-queue-head', title, send), lines)
   node.update = head => {
     current = head
     const items = head?.waiting ?? []
-    const entry = head?.unsent && findHold(head.vm, 'queue', head.id)
-    if (!entry || giving?.chat !== head.id) giving = null
-    if (!entry) other = null
-    if (entry?.state === 'Ready' && giving?.text === items[0]) {
-      giving = null
-      action({ op: 'sendWaiting', chat: head.id, expected: items[0] })
-    }
-    const shown = entry?.state === 'Ready' ? null : entry
-    hold.update(shown, other === head?.id)
     visible(node, items.length)
     if (!items.length) return lines.replaceChildren()
     text(title, label(head.unsent ? 'ai.unsent' : 'ai.waiting'))
-    visible(send, head.unsent && !head.following && !shown)
+    visible(send, head.unsent && !head.following)
     rows(lines, items, (value, index) => JSON.stringify([head.id, index, value]), key => {
       const [chat, index, expected] = JSON.parse(key)
       const run = op => (_, button, clicks) => {
@@ -450,13 +395,103 @@ function waiting() {
   return node
 }
 
-function running(context, head, step) {
-  const current = element('span', '', step?.label || head.line)
-  const node = button(current, () => context.work(step?.id), 'chat-step')
-  if (step) node.prepend(stepIcon(step.icon))
-  else node.prepend(element('i'))
-  node.title = label('ai.work')
-  return node
+function running(head) {
+  return element('div', 'chat-step', element('i'), element('span', '', head.line))
+}
+
+// Only adjacent steps fold together. Errors remain in their original position.
+function transcriptRows(items, expanded) {
+  const result = []
+  for (let i = 0; i < items.length;) {
+    const first = items[i++]
+    if (first.type !== 'Step') {
+      if (first.type !== 'Ask' || first.card.answer) result.push(first)
+      continue
+    }
+    const begin = i - 1
+    while (items[i]?.type === 'Step') i++
+    let count = 0
+    const open = expanded.has(first.index)
+    const steps = items.slice(begin, i).filter((s, j) => {
+      if (i - begin <= 4 || j >= i - begin - 3 || !['Done', 'Unknown'].includes(s.state)) return true
+      count++
+      return open
+    })
+    result.push({ type: 'Run', index: first.index, steps, first, open, count })
+  }
+  return result
+}
+
+function stepRun(log, vm, pick, fold, opened) {
+  const group = element('div', 'chat-run')
+  const earlier = button('', () => fold(run.index), 'chat-step')
+  const list = element('div')
+  group.append(earlier, list)
+  let run, lo, hi, detail, active
+  const height = 28
+  function create() {
+    const title = element('bdi')
+    const extra = element('bdi', 'step-info')
+    const status = element('span', 'step-status')
+    const buttonRow = button(title, () => pick(row.item, buttonRow), 'chat-step')
+    buttonRow.append(extra, status)
+    const row = element('div', '', buttonRow)
+    row.update = item => {
+      if (row.item !== item) {
+        if (row.item) buttonRow.firstElementChild.remove()
+        row.item = item
+        const data = item.row
+        buttonRow.prepend(item.active ? element('i') : stepIcon(item.icon))
+        title.classList.toggle('step-command', data.command)
+        text(title, data.title)
+        text(extra, data.detail)
+        text(status, data.status)
+        visible(extra, data.detail)
+        visible(status, data.status)
+        status.dataset.tone = item.tone
+        buttonRow.title = data.tooltip
+        attr(buttonRow, 'aria-label', [data.tooltip, data.status].filter(Boolean).join(' '))
+      }
+      if (!item.screen) attr(buttonRow, 'aria-expanded', opened() === item.index)
+      if (opened() === item.index) {
+        if (row.lastChild === buttonRow) row.append(stepDetail(vm, item))
+        else row.lastChild.update(item)
+        detail = row.lastChild
+      } else if (row.lastChild !== buttonRow) row.lastChild.remove()
+    }
+    return row
+  }
+  group.draw = (force = false) => {
+    const total = run.steps.length
+    let from = 0, to = total
+    if (total > 50) {
+      const top = log.getBoundingClientRect().top - list.getBoundingClientRect().top
+      from = Math.max(0, Math.min(total, Math.floor((top - 260) / height) - 5))
+      to = Math.min(total, Math.max(from, Math.ceil((top + log.clientHeight) / height) + 5))
+    }
+    if (!force && lo === from && hi === to) return
+    lo = from
+    hi = to
+    if (detail?.isConnected) active = detail.offsetHeight
+    // Reserve the open detail's height even when it scrolls out of view.
+    const index = opened() == null ? -1 : run.steps.findIndex(item => item.index === opened())
+    if (index < 0) active = 0
+    list.style.paddingTop = (from * height + (index >= 0 && index < from ? active || 0 : 0)) + 'px'
+    list.style.paddingBottom = ((total - to) * height + (index >= to ? active || 0 : 0)) + 'px'
+    rows(list, run.steps.slice(from, to), item => item.index, create)
+  }
+  group.refresh = () => { if (detail?.isConnected) detail.refresh() }
+  group.update = next => {
+    run = next
+    group.item = run.first
+    visible(earlier, run.count)
+    if (run.count) {
+      text(earlier, (run.open ? '▾ ' : '▸ ') + label('ai.steps.before', { count: run.count }))
+      attr(earlier, 'aria-expanded', run.open)
+    }
+    group.draw(true)
+  }
+  return group
 }
 
 function ended(context, head) {
@@ -483,6 +518,9 @@ function transcript(context) {
   latest.hidden = more.hidden = true
   const node = element('div', 'chat-body', log, latest)
   let id, previous = [], status = '', loading = false, follow = true
+  const expanded = new Set()
+  let opened, runs = []
+  function drawRuns() { for (const run of runs) run.draw() }
 
   async function earlier() {
     if (loading || !context.hasOlder()) return
@@ -499,14 +537,17 @@ function transcript(context) {
     follow = true
     log.scrollTop = log.scrollHeight
     latest.hidden = true
+    drawRuns()
   }
   log.addEventListener('scroll', () => {
+    drawRuns()
     follow = log.scrollHeight - log.scrollTop <= log.clientHeight + 2
     if (follow) latest.hidden = true
     else if (log.scrollTop < 4 && !more.hidden) earlier()
   })
   const observer = new ResizeObserver(() => {
     if (follow && log.clientHeight) bottom()
+    else drawRuns()
   })
   observer.observe(log)
   observer.observe(contents)
@@ -514,6 +555,10 @@ function transcript(context) {
   function update(vm, head, items) {
     if (id !== (head?.id ?? vm.id)) {
       id = head?.id ?? vm.id
+      expanded.clear()
+      chatContainer(null)
+      opened = null
+      runs = []
       history.replaceChildren()
       active.replaceChildren()
       tail.replaceChildren()
@@ -524,7 +569,7 @@ function transcript(context) {
     }
     const cards = head?.questions ?? []
     const step = items.findLast(item => item.type === 'Step' && item.active)
-    const showStep = head?.running && !cards.length && !head.following
+    const showStep = head?.running && !step && !cards.length && !head.following
     const line = showStep || head?.following ? head.line : null
     const next = JSON.stringify([line, step?.id, step?.label, head?.end, head?.usage, head?.unsaved, head?.following, vm.on])
     const changed = items.length !== previous.length || items.some((item, i) => item !== previous[i])
@@ -532,18 +577,41 @@ function transcript(context) {
     const questions = cards.length !== active.childElementCount ||
       cards.some((card, i) => cardKey(card) !== active.children[i].key)
     const older = Boolean(head && context.hasOlder())
+    if (opened != null) for (const run of runs) run.refresh()
     if (!changed && !questions && next === status && more.hidden === !older) return
     // Keep the old first message in place when an earlier page is inserted above it.
     const first = history.firstElementChild
     const prepending = first && changed && items.indexOf(first.item) > 0 && previous[0] !== items[0]
     const anchor = prepending ? first.getBoundingClientRect().top : null
     visible(more, older)
-    if (changed) {
-      const messages = items.filter(item => item.type !== 'Step' && (item.type !== 'Ask' || item.card.answer))
-      const key = item => item.blocks && item.index != null ? item.type + ':' + item.index : item
-      const byKey = new Map(messages.map(item => [key(item), item]))
-      rows(history, messages, key, id => {
+    function pick(item, button) {
+      if (item.screen) return context.work(item.window)
+      follow = false
+      const before = button.getBoundingClientRect().top
+      opened = opened === item.index ? null : item.index
+      chatContainer(opened != null && item.icon === 'Container' ? vm.id : null)
+      for (const run of runs) run.draw(true)
+      log.scrollTop += button.getBoundingClientRect().top - before
+      const detail = button.nextElementSibling
+      if (detail) {
+        const bottom = detail.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom
+        const top = button.getBoundingClientRect().top - log.getBoundingClientRect().top
+        log.scrollTop += Math.max(0, Math.min(bottom, top))
+      }
+    }
+    function fold(index) {
+      follow = false
+      if (!expanded.delete(index)) expanded.add(index)
+      messages()
+      drawRuns()
+    }
+    function messages() {
+      const entries = transcriptRows(previous, expanded)
+      const key = item => item.type === 'Run' || item.blocks ? item.type + ':' + item.index : item
+      const byKey = new Map(entries.map(item => [key(item), item]))
+      rows(history, entries, key, id => {
         const item = byKey.get(id)
+        if (item.type === 'Run') return stepRun(log, vm, pick, fold, () => opened)
         const row = item.type === 'Ask' ? question(head, item.card) : message(item)
         row.update = next => {
           updateMessage(row, row.item, next)
@@ -551,7 +619,12 @@ function transcript(context) {
         }
         return row
       })
+      runs = Array.from(history.children).filter(row => row.draw)
+    }
+    if (changed) {
       previous = items.slice()
+      messages()
+      drawRuns()
     }
     if (questions) {
       rows(active, cards, cardKey, () => {
@@ -568,7 +641,7 @@ function transcript(context) {
       if (!vm.on && !head?.end) tail.append(element('p', 'chat-note', label('ai.sandbox_off', { vm: vm.name })))
       visible(usage, head?.usage?.length)
       text(usage, (head?.usage ?? []).map(g => g.label + ' ' + (/^\d+$/.test(g.value) ? BigInt(g.value).toLocaleString(words.lang) : g.value)).join(' · '))
-      if (showStep) tail.append(running(context, head, step))
+      if (showStep) tail.append(running(head))
       if (head?.following) tail.append(element('p', 'chat-note', head.line))
       if (head?.end) {
         const end = ended(context, head)
@@ -580,10 +653,10 @@ function transcript(context) {
     if (prepending && first.isConnected) {
       log.scrollTop += first.getBoundingClientRect().top - anchor
     } else if (follow) bottom()
-    else latest.hidden = false
+    else latest.hidden = log.scrollHeight - log.scrollTop <= log.clientHeight + 2
   }
 
-  return { node, update, dispose: () => observer.disconnect() }
+  return { node, update, dispose() { chatContainer(null); observer.disconnect() } }
 }
 
 export function chatColumn(context) {

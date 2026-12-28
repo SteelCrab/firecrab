@@ -7,8 +7,9 @@ pub mod setup;
 mod stream;
 mod windows;
 
-pub use windows::{WindowRow, Windows, address, opening_host};
+pub use windows::{Matches, WindowRow, Windows, address, choices, opening_host};
 
+pub(crate) use agent::WindowTarget;
 pub use agent::{ScreenAct, ScreenAction, claude, codex, tool};
 pub use install::PROGRAM;
 pub use picture::{Picture, Rect};
@@ -17,7 +18,7 @@ pub use setup::Sizes;
 use super::{Holder, Host};
 use crate::words::{Text, Words};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime};
@@ -158,11 +159,7 @@ struct State {
     view: View,
     last_picture: Option<Picture>,
     last_title: Option<(String, SystemTime)>,
-    reported: Option<bool>,
-    wanted: bool,
-    mine: bool,
-    asked: Option<(bool, Instant)>,
-    connected: bool,
+    linger: Option<Instant>,
     closed: bool,
     attempted: Option<Instant>,
     failures: u8,
@@ -171,7 +168,6 @@ struct State {
     upgrade: bool,
     deferred: Option<Text>,
     removal: bool,
-    releasing: Option<Instant>,
     running: bool,
     windows: Windows,
     awaiting_state: bool,
@@ -233,9 +229,6 @@ impl Shared {
             View::Preparing(_) if s.removal => View::Preparing("screen.removing"),
             other => other,
         };
-        if !matches!(view, View::Preparing(_)) {
-            s.connected = false;
-        }
         match view {
             View::Failed(_) | View::Lost if s.need.is_none() => {
                 s.failures = s.failures.saturating_add(1);
@@ -274,7 +267,6 @@ struct Sandbox {
 pub struct Screens {
     host: Option<Arc<dyn Host>>,
     sandboxes: HashMap<String, Sandbox>,
-    before_start: HashSet<String>,
     setups: HashMap<String, std::sync::Weak<()>>,
     words: Words,
     titles: HashMap<String, (String, SystemTime)>,
@@ -296,7 +288,6 @@ impl Screens {
         Self {
             host: None,
             sandboxes: HashMap::new(),
-            before_start: HashSet::new(),
             setups: HashMap::new(),
             words: Words::EN,
             titles: HashMap::new(),
@@ -343,6 +334,7 @@ impl Screens {
         if state.awaiting_state && matches!(state.view, View::On { .. }) {
             return View::Preparing("screen.start");
         }
+        let linger = state.linger.is_some();
         match &mut state.view {
             View::On {
                 picture,
@@ -352,7 +344,7 @@ impl Screens {
             } => View::On {
                 picture: picture.view(),
                 pointer: *pointer,
-                holder: *holder,
+                holder: if linger { Holder::Agent } else { *holder },
                 title: title.clone(),
             },
             View::Missing(n) => View::Missing(*n),
@@ -515,7 +507,6 @@ impl Screens {
             return None;
         }
         match &s.view {
-            _ if s.releasing.is_some() => Some(Removal::Running),
             View::On {
                 holder: Holder::Agent,
                 ..
@@ -531,28 +522,6 @@ impl Screens {
     }
 
     pub fn remove(&mut self, vm: &str) -> bool {
-        if let Some(screen) = self.sandboxes.get(vm) {
-            let mut state = screen.shared.lock();
-            if state.mine
-                && state.wanted
-                && matches!(
-                    state.view,
-                    View::On {
-                        holder: Holder::Person,
-                        ..
-                    }
-                )
-            {
-                // Wait for the release acknowledgement before closing the stream.
-                state.removal = true;
-                state.releasing = Some(Instant::now());
-                state.changed = true;
-                drop(state);
-                self.release(vm);
-                self.give(vm);
-                return true;
-            }
-        }
         self.start(vm, setup::Task::Remove)
     }
 
@@ -580,11 +549,7 @@ impl Screens {
                     holder: Holder::Agent,
                     ..
                 } => Some("screen.agent_busy"),
-                View::On { holder, .. }
-                    if holder != Holder::Nobody || task != setup::Task::Remove =>
-                {
-                    Some("screen.busy")
-                }
+                View::On { .. } if task != setup::Task::Remove => Some("screen.busy"),
                 _ => None,
             };
             if let Some(key) = reason {
@@ -612,14 +577,9 @@ impl Screens {
             next.installed = state.installed;
             next.found = state.found;
             next.receipts = state.receipts;
-            next.wanted = state.wanted;
-            next.reported = state.reported.take();
             state.closed = true;
-        } else {
-            if checking {
-                return false;
-            }
-            shared.lock().wanted = self.before_start.remove(vm);
+        } else if checking {
+            return false;
         }
         let words = self.words;
         let mut sandbox = Sandbox {
@@ -676,11 +636,7 @@ impl Screens {
             sandbox.watching = true;
             shared.set(sample::draw(0, self.words));
         }
-        let held_sample = self.host.is_none() && sandbox.shared.lock().wanted;
         self.sandboxes.insert(vm.into(), sandbox);
-        if held_sample {
-            self.hold(vm, true);
-        }
         if task == setup::Task::Install && self.host.is_some() {
             self.send(vm, stream::LOOK, json!({"on":true}));
         }
@@ -699,9 +655,6 @@ impl Screens {
     pub fn close(&mut self, vm: &str) {
         if let Some(screen) = self.sandboxes.remove(vm) {
             let mut s = screen.shared.lock();
-            if s.wanted {
-                self.before_start.insert(vm.into());
-            }
             s.closed = true;
             s.stop = true;
             if let View::On { title, .. } = &s.view {
@@ -717,28 +670,18 @@ impl Screens {
         let mut removals = vec![];
         for (name, vm) in &mut self.sandboxes {
             let mut s = vm.shared.lock();
-            if let Some(start) = s.releasing {
-                if matches!(
-                    s.view,
-                    View::On {
-                        holder: Holder::Nobody,
-                        ..
-                    }
-                ) && s.asked.is_none()
-                {
-                    s.releasing = None;
-                    removals.push(name.clone());
-                } else if s.asked.is_none()
-                    || now.saturating_duration_since(start) >= Duration::from_secs(3)
-                {
-                    s.releasing = None;
-                    s.changed = true;
+            if s.linger.is_some_and(|until| now >= until) {
+                s.linger = None;
+                if let View::On { pointer, .. } = &mut s.view {
+                    *pointer = None;
                 }
-            } else if s.removal && s.retry(now) {
+                s.changed = true;
+            }
+            if s.removal && s.retry(now) {
                 removals.push(name.clone());
             }
             s.expire_open(now);
-            if s.mine && matches!(s.view, View::On { .. }) {
+            if matches!(s.view, View::On { .. }) {
                 if let Some(chunk) = vm.paste.pop_front() {
                     pending.push((name.clone(), chunk));
                 }
@@ -751,13 +694,6 @@ impl Screens {
                 && !s.removal
                 && matches!(s.view, View::On { .. })
                 && vm.watching
-                && !matches!(
-                    s.view,
-                    View::On {
-                        holder: Holder::Person,
-                        ..
-                    }
-                )
                 && vm.last.is_none_or(|last| {
                     now.saturating_duration_since(last) >= Duration::from_millis(180)
                 })
@@ -787,7 +723,7 @@ impl Screens {
         if matches!(
             kind,
             stream::KEY | stream::BUTTON | stream::TEXT | stream::MOVE | stream::SCROLL
-        ) && !screen.shared.lock().mine
+        ) && !matches!(screen.shared.lock().view, View::On { .. })
         {
             return;
         }
@@ -807,35 +743,23 @@ impl Screens {
             }
         } else if self.host.is_none() {
             let mut state = screen.shared.lock();
-            if let View::On {
-                pointer, holder, ..
-            } = &mut state.view
+            if kind == stream::MOVE
+                && let View::On {
+                    pointer,
+                    holder: Holder::Nobody,
+                    ..
+                } = &mut state.view
+                && let (Ok(x), Ok(y)) = (
+                    serde_json::from_value(value["x"].clone()),
+                    serde_json::from_value(value["y"].clone()),
+                )
             {
-                match kind {
-                    stream::HOLD => {
-                        *holder = if value["person"] == true {
-                            Holder::Person
-                        } else {
-                            Holder::Agent
-                        };
-                        state.mine = value["person"] == true;
-                        state.reported = Some(state.mine);
-                    }
-                    stream::MOVE if *holder == Holder::Person => {
-                        if let (Ok(x), Ok(y)) = (
-                            serde_json::from_value(value["x"].clone()),
-                            serde_json::from_value(value["y"].clone()),
-                        ) {
-                            *pointer = Some(Pointer {
-                                x,
-                                y,
-                                who: Holder::Person,
-                                pressed: false,
-                            });
-                        }
-                    }
-                    _ => {}
-                }
+                *pointer = Some(Pointer {
+                    x,
+                    y,
+                    who: Holder::Person,
+                    pressed: false,
+                });
                 state.changed = true;
             }
         }
@@ -851,66 +775,6 @@ impl Screens {
         self.send(vm, stream::LOOK, json!({"on":on}));
     }
 
-    pub(super) fn holds(&mut self) -> Vec<(String, bool)> {
-        self.sandboxes
-            .iter()
-            .filter_map(|(vm, s)| Some((vm.clone(), s.shared.lock().reported.take()?)))
-            .collect()
-    }
-    pub(super) fn person(&self, vm: &str) -> bool {
-        self.sandboxes.get(vm).is_some_and(|s| {
-            matches!(
-                s.shared.lock().view,
-                View::On {
-                    holder: Holder::Person,
-                    ..
-                }
-            )
-        })
-    }
-    pub fn mine(&self, vm: &str) -> bool {
-        self.sandboxes.get(vm).is_some_and(|s| {
-            let state = s.shared.lock();
-            state.mine
-                && matches!(
-                    state.view,
-                    View::On {
-                        holder: Holder::Person,
-                        ..
-                    }
-                )
-        })
-    }
-
-    pub fn hold(&mut self, vm: &str, person: bool) {
-        let Some(screen) = self.sandboxes.get(vm) else {
-            if person {
-                self.before_start.insert(vm.into());
-            } else {
-                self.before_start.remove(vm);
-            }
-            return;
-        };
-        let mut state = screen.shared.lock();
-        state.wanted = person;
-        state.mine &= person;
-        state.reported = None;
-        if state.connected || matches!(state.view, View::On { .. }) {
-            state.asked = Some((person, Instant::now()));
-            drop(state);
-            self.send(vm, stream::HOLD, json!({"person":person}));
-        } else if !person {
-            state.reported = Some(false);
-        }
-    }
-    pub fn take(&mut self, vm: &str) {
-        self.look(vm, true);
-        self.hold(vm, true);
-    }
-    pub fn give(&mut self, vm: &str) {
-        self.stop_paste(vm);
-        self.hold(vm, false);
-    }
     pub fn point(&mut self, vm: &str, x: u16, y: u16) {
         let Some(screen) = self.sandboxes.get(vm) else {
             return;
@@ -973,12 +837,12 @@ impl Screens {
         let Some(chunks) = chunks(text) else {
             return false;
         };
-        if !self.mine(vm) {
-            return false;
-        }
         let Some(s) = self.sandboxes.get_mut(vm) else {
             return false;
         };
+        if !matches!(s.shared.lock().view, View::On { .. }) {
+            return false;
+        }
         s.paste = chunks;
         true
     }
@@ -1014,18 +878,12 @@ impl Screens {
             || state
                 .opening_since
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
-            || (!state.mine
-                && matches!(
-                    state.view,
-                    View::On {
-                        holder: Holder::Person,
-                        ..
-                    }
-                ))
         {
             return false;
         }
         state.windows.host = host;
+        state.windows.opening = true;
+        state.changed = true;
         state.opening_app = app;
         state.opening_since = Some(Instant::now());
         true
@@ -1039,7 +897,6 @@ impl Screens {
         self.window(vm, id, true);
     }
 
-    /// Only a window in the last list, and only while no agent or other place holds the screen.
     fn window(&mut self, vm: &str, id: u64, close: bool) {
         let Some(screen) = self.sandboxes.get(vm) else {
             return;
@@ -1050,12 +907,7 @@ impl Screens {
             .list
             .as_ref()
             .is_some_and(|list| list.iter().any(|w| w.id == id));
-        let free = match state.view {
-            View::On { holder, .. } => {
-                holder == Holder::Nobody || holder == Holder::Person && state.mine
-            }
-            _ => false,
-        };
+        let free = matches!(state.view, View::On { .. }) && !state.windows.opening;
         drop(state);
         if listed && free {
             self.send(vm, stream::WINDOW, json!({"id":id,"close":close}));

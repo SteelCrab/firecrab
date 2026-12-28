@@ -1,24 +1,63 @@
-use super::{Holder, Instant, Mutex, State, Value, json, lock};
+use super::{Instant, Mutex, State, Value, json, lock};
 use serde::Deserialize;
 
-pub(super) struct Owner {
-    pub(super) tab: String,
-    pub(super) last: Instant,
-    pub(super) away: Option<Instant>,
+use crate::ai::screen::Screens;
+use std::collections::HashSet;
+
+#[derive(Default)]
+pub(super) struct Pressed {
+    keys: HashSet<u32>,
+    buttons: HashSet<String>,
 }
 
-impl Owner {
-    pub(super) fn recoverable(&self, now: Instant) -> bool {
-        self.away.is_some_and(|since| {
-            now.saturating_duration_since(since) >= std::time::Duration::from_secs(3)
-        })
+impl super::Channel {
+    fn key(&mut self, screens: &mut Screens, vm: &str, tab: &str, key: u32, down: bool) {
+        let keys = &mut self.pressed.entry(tab.into()).or_default().keys;
+        let changed = if down {
+            keys.insert(key)
+        } else {
+            keys.remove(&key)
+        };
+        if changed
+            && !self
+                .pressed
+                .iter()
+                .any(|(id, p)| id != tab && p.keys.contains(&key))
+        {
+            screens.key(vm, key, down);
+        }
     }
 
-    pub(super) fn new(tab: &str) -> Self {
-        Self {
-            tab: tab.into(),
-            last: Instant::now(),
-            away: None,
+    fn button(&mut self, screens: &mut Screens, vm: &str, tab: &str, button: String, down: bool) {
+        let buttons = &mut self.pressed.entry(tab.into()).or_default().buttons;
+        let changed = if down {
+            buttons.insert(button.clone())
+        } else {
+            buttons.remove(&button)
+        };
+        if changed
+            && !self
+                .pressed
+                .iter()
+                .any(|(id, p)| id != tab && p.buttons.contains(&button))
+        {
+            screens.button(vm, &button, down);
+        }
+    }
+
+    pub(super) fn release(&mut self, screens: &mut Screens, vm: &str, tab: &str) {
+        let Some(pressed) = self.pressed.remove(tab) else {
+            return;
+        };
+        for key in pressed.keys {
+            if !self.pressed.values().any(|p| p.keys.contains(&key)) {
+                screens.key(vm, key, false);
+            }
+        }
+        for button in pressed.buttons {
+            if !self.pressed.values().any(|p| p.buttons.contains(&button)) {
+                screens.button(vm, &button, false);
+            }
         }
     }
 }
@@ -33,8 +72,6 @@ struct Input {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Event {
-    Take,
-    Give,
     Release,
     Preview,
     Prepare,
@@ -48,6 +85,7 @@ enum Event {
     Key { key: u32, down: bool },
     Text { text: String },
     Size { w: u16, h: u16 },
+    Find { text: String },
     Open { address: String },
     Window { id: u64, close: bool },
     App { id: String },
@@ -60,6 +98,7 @@ impl Event {
             Self::Key { key, .. } => *key > 0 && *key <= 0x11ffffff,
             Self::Size { w, h } => matches!((*w, *h), (1280, 800) | (1920, 1200) | (390, 844)),
             Self::Text { text } => text.chars().count() <= 2000 && !text.contains('\0'),
+            Self::Find { text } => text.len() <= 4096,
             Self::Open { address } => crate::ai::screen::address(address).is_some(),
             Self::Window { id, .. } => *id > 0,
             Self::App { id } => crate::guest::apps::valid_id(id),
@@ -94,14 +133,7 @@ pub(in crate::web) fn request(
     let desk = state.session.ai.as_mut().ok_or(409_u16)?;
     let words = state.session.words;
     if matches!(events.as_slice(), [Event::Remove]) {
-        if !desk.screens.installed(&vm)
-            || state
-                .screen
-                .channels
-                .get(&vm)
-                .and_then(|c| c.owner.as_ref())
-                .is_some_and(|owner| owner.tab != tab)
-        {
+        if !desk.screens.installed(&vm) {
             return Ok(json!({"problem":words.t("screen.busy")}));
         }
         if !desk.screens.remove(&vm) {
@@ -109,12 +141,9 @@ pub(in crate::web) fn request(
             return Ok(json!({"problem":words.t(key)}));
         }
         if let Some(c) = state.screen.channels.get_mut(&vm) {
-            c.owner = None;
+            c.pressed.clear();
         }
         return Ok(json!({}));
-    }
-    if !super::can_watch(desk, &vm) {
-        return Err(409);
     }
     let screens = &mut desk.screens;
     let c = state.screen.channels.get_mut(&vm).ok_or(409_u16)?;
@@ -125,7 +154,26 @@ pub(in crate::web) fn request(
     {
         return Err(409);
     }
-    let now = Instant::now();
+    if let [Event::Find { text }] = events.as_slice() {
+        if !c.live {
+            return Err(409);
+        }
+        let page = state.session.inside.apps(&vm);
+        let apps = if screens.windows(&vm).list.is_some() {
+            page.known().unwrap_or_default()
+        } else {
+            &[]
+        };
+        let matches =
+            crate::ai::screen::choices(text, apps.iter().map(|a| (a.id.as_str(), a.name.as_str())));
+        let ids: Vec<_> = matches.apps.iter().map(|&i| &apps[i].id).collect();
+        return Ok(
+            json!({"apps":ids,"address":matches.address.as_ref().map(|a|a.as_str()),"first":matches.first()}),
+        );
+    }
+    if events.iter().any(|e| matches!(e, Event::Find { .. })) {
+        return Err(400);
+    }
     c.problem = None;
     for e in events {
         match e {
@@ -143,40 +191,12 @@ pub(in crate::web) fn request(
                 screens.check(&vm);
             }
             Event::Retry if !c.live => screens.look(&vm, true),
-            Event::Take
-                if c.live
-                    && c.owner
-                        .as_ref()
-                        .is_none_or(|o| o.recoverable(now) || (o.tab == tab && !c.mine)) =>
-            {
-                screens.take(&vm);
-                c.owner = Some(Owner::new(tab));
-                c.last.clear();
-            }
-            Event::Give
-                if c.owner
-                    .as_ref()
-                    .is_some_and(|o| o.tab == tab || o.recoverable(now)) =>
-            {
-                screens.release(&vm);
-                screens.stop_paste(&vm);
-                screens.give(&vm);
-                c.owner = None;
-                c.last.clear();
-            }
-            Event::Open { address }
-                if c.live
-                    && (c.holder == Some(Holder::Nobody) || screens.mine(&vm))
-                    && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
-            {
+            Event::Open { address } if c.live && !screens.windows(&vm).opening => {
+                c.launch = c.launch.wrapping_add(1);
                 screens.open(&vm, &address)
             }
             // Only a window of the last list, and only an installed app with a helper that can open it.
-            Event::Window { id, close }
-                if c.live
-                    && (c.holder == Some(Holder::Nobody) || screens.mine(&vm))
-                    && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
-            {
+            Event::Window { id, close } if c.live && !screens.windows(&vm).opening => {
                 let windows = screens.windows(&vm);
                 if !windows
                     .list
@@ -190,42 +210,26 @@ pub(in crate::web) fn request(
                     screens.show_window(&vm, id);
                 }
             }
-            Event::App { id }
-                if c.live
-                    && (c.holder == Some(Holder::Nobody) || screens.mine(&vm))
-                    && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
-            {
+            Event::App { id } if c.live && !screens.windows(&vm).opening => {
                 let apps = state.session.inside.apps(&vm);
                 let app = apps.known().unwrap_or_default().iter().find(|a| a.id == id);
                 let Some(app) = app.filter(|_| screens.windows(&vm).list.is_some()) else {
                     return Err(409);
                 };
+                c.launch = c.launch.wrapping_add(1);
                 screens.open_app(&vm, &app.id, &app.name);
             }
-            Event::Size { w, h }
-                if c.live
-                    && (c.holder == Some(Holder::Nobody) || screens.mine(&vm))
-                    && c.owner.as_ref().is_none_or(|o| o.tab == tab) =>
-            {
+            Event::Size { w, h } if c.live && !screens.windows(&vm).opening => {
                 screens.size(&vm, w, h)
             }
-            _ => {
-                let owner = c.owner.as_mut().filter(|o| o.tab == tab).ok_or(409_u16)?;
-                owner.last = now;
-                match e {
-                    Event::Release => {
-                        screens.release(&vm);
-                        screens.stop_paste(&vm);
-                    }
-                    _ if !c.live || !c.mine || !screens.mine(&vm) => return Err(409),
-                    Event::Move { x, y } => screens.point(&vm, x, y),
-                    Event::Button { button, down } => screens.button(&vm, &button, down),
-                    Event::Key { key, down } => screens.key(&vm, key, down),
-                    Event::Text { text } => screens.text(&vm, &text),
-                    Event::Scroll { dx, dy } => screens.scroll(&vm, dx, dy),
-                    _ => return Err(409),
-                }
-            }
+            Event::Release => c.release(screens, &vm, tab),
+            _ if !c.live => return Err(409),
+            Event::Move { x, y } => screens.point(&vm, x, y),
+            Event::Button { button, down } => c.button(screens, &vm, tab, button, down),
+            Event::Key { key, down } => c.key(screens, &vm, tab, key, down),
+            Event::Text { text } => screens.text(&vm, &text),
+            Event::Scroll { dx, dy } => screens.scroll(&vm, dx, dy),
+            _ => return Err(409),
         }
     }
     Ok(json!({}))

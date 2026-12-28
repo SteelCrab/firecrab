@@ -142,7 +142,7 @@ mod tests {
         let worst: Vec<_> = (0..40)
             .map(|i| json!({"id":u64::MAX - i,"app":"a".repeat(64),"title":"\"".repeat(100),"focused":true}))
             .collect();
-        let state = json!({"holder":"nobody","mine":false,"title":"🙂".repeat(512),"windows":40,"opening":false,"list":rows(&worst)});
+        let state = json!({"holder":"nobody","title":"🙂".repeat(512),"windows":40,"opening":false,"list":rows(&worst)});
         assert!(
             state.to_string().len() < 10 * 1024,
             "{}",

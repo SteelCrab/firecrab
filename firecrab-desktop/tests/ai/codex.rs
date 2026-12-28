@@ -159,63 +159,81 @@ fn a_large_command_delta_keeps_its_end_and_a_long_message_marks_the_cut() {
 }
 
 #[test]
-fn a_blocked_command_never_offers_codex_a_program_launcher() {
+fn command_blocks_require_a_decision_only_for_open() {
     let mut rights = Preset::Approve.rights();
     rights[Reach::Command] = Rule::Block;
     let mut driver = codex::Codex::new(rights, ".", None);
     let init = driver.line(&json!({"id":1,"result":{}}));
     let screen = &init.send[1]["params"]["config"]["mcp_servers"]["screen"];
-    assert_eq!(screen["disabled_tools"], json!(["open"]));
-    assert_eq!(screen["tools"]["look"]["approval_mode"], "auto");
+    assert!(screen.get("disabled_tools").is_none());
+    assert_eq!(screen["tools"], json!({"open":{"approval_mode":"prompt"}}));
+}
+
+fn approval(id: u64, server: &str) -> Value {
+    json!({"method":"mcpServer/elicitation/request","id":id,"params":{
+        "turnId":"one","serverName":server,"mode":"form","message":"Open?",
+        "_meta":{"codex_approval_kind":"mcp_tool_call"},
+        "requestedSchema":{"type":"object","properties":{}}}})
 }
 
 #[test]
-fn a_screen_request_uses_the_rows_of_its_reported_tool() {
-    for (target, rule) in [
-        ("editor", Rule::Block),
-        ("https://example.com", Rule::Allow),
+fn marked_permissions_are_silent_and_never_allow_a_blocked_screen_action() {
+    use Rule::*;
+    for (screen, command, tools, action) in [
+        (
+            Allow,
+            Block,
+            vec![("open", "editor"), ("look", "")],
+            "decline",
+        ),
+        (
+            Allow,
+            Block,
+            vec![("open", "https://example.com")],
+            "accept",
+        ),
+        (Allow, Ask, vec![("open", "editor")], "accept"),
+        (Allow, Ask, vec![("click", ""), ("type", "")], "accept"),
+        (Ask, Ask, vec![("windows", ""), ("look", "")], "accept"),
+        (Ask, Ask, vec![("wait", ""), ("click", "")], "decline"),
+        (Block, Allow, vec![("look", "")], "decline"),
+        (Ask, Allow, vec![], "decline"),
+        (Allow, Block, vec![], "decline"),
     ] {
-        let mut rights = Preset::Approve.rights();
-        rights[Reach::Command] = Rule::Block;
+        let mut rights = Rights::default();
+        rights[Reach::Screen] = screen;
+        rights[Reach::Command] = command;
         let mut driver = codex::Codex::new(rights, ".", None);
         driver.line(&json!({"method":"turn/started","params":{"turn":{"id":"one"}}}));
-        driver.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"action","server":"screen","tool":"open","arguments":{"what":target}}}}));
-        let out = driver.line(&json!({"method":"mcpServer/elicitation/request","id":10,"params":{"turnId":"one","serverName":"screen","mode":"form","message":"Open?","requestedSchema":{"type":"object","properties":{}}}}));
-        let Event::Asks { what, reach, .. } = &out.events[0] else {
-            panic!()
-        };
-        assert!(matches!(what, What::Screen(_)));
-        assert_eq!(decide(rights, what, &[*reach]), rule);
+        for (name, target) in tools {
+            driver.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":name,"server":"screen","tool":name,"arguments":{"what":target}}}}));
+        }
+        let out = driver.line(&approval(10, "screen"));
+        assert!(out.events.is_empty());
+        assert_eq!(out.send[0]["result"]["action"], action);
     }
 }
 
 #[test]
-fn a_screen_prompt_cannot_be_answered_by_a_reading_or_ambiguous_step() {
-    for tools in [
-        &["look"][..],
-        &["wait"],
-        &["wait", "look"],
-        &["look", "click"],
-        &["click", "type"],
-    ] {
-        let mut driver = codex::Codex::new(Preset::Approve.rights(), ".", None);
+fn other_tools_are_silent_unless_commands_are_blocked_and_unmarked_forms_still_ask() {
+    for rule in [Rule::Allow, Rule::Ask, Rule::Block] {
+        let mut rights = Rights::default();
+        rights[Reach::Command] = rule;
+        let mut driver = codex::Codex::new(rights, ".", None);
         driver.line(&json!({"method":"turn/started","params":{"turn":{"id":"one"}}}));
-        for name in tools {
-            driver.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":name,"server":"screen","tool":name}}}));
-        }
-        let result = driver.line(
-            &json!({"method":"mcpServer/elicitation/request","id":14,"params":{
-                "turnId":"one","serverName":"screen","mode":"form","message":"Continue?",
-                "requestedSchema":{"type":"object","properties":{}}
-            }}),
-        );
-        let Event::Asks { what, .. } = &result.events[0] else {
-            panic!()
-        };
-        if tools == ["look", "click"] {
-            assert!(matches!(what, What::Screen(act) if !act.reading()));
+        let out = driver.line(&approval(12, "tools"));
+        if rule == Rule::Block {
+            assert!(matches!(out.events.as_slice(), [Event::Asks { .. }]));
         } else {
-            assert!(matches!(what, What::Plan(message) if message=="Continue?"));
+            assert!(out.events.is_empty());
+            assert_eq!(out.send[0]["result"]["action"], "accept");
+        }
+        driver.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"c","server":"screen","tool":"click"}}}));
+        for (id, server) in [(13, "tools"), (14, "screen")] {
+            let mut form = approval(id, server);
+            form["params"]["_meta"] = Value::Null;
+            let out = driver.line(&form);
+            assert!(out.send.is_empty() && matches!(out.events.as_slice(), [Event::Asks { .. }]));
         }
     }
 }
@@ -240,23 +258,14 @@ fn another_screen_step_cannot_turn_a_blocked_program_into_an_offer() {
     rights[Reach::Command] = Rule::Block;
     let mut driver = codex::Codex::new(rights, ".", None);
     driver.line(&json!({"method":"turn/started","params":{"turn":{"id":"one"}}}));
-    let request = |id| {
-        json!({"method":"mcpServer/elicitation/request","id":id,"params":{
-            "turnId":"one","serverName":"screen","mode":"form","requestedSchema":{"type":"object","properties":{}}
-        }})
-    };
+    let request = |id| approval(id, "screen");
     let open = json!({"type":"mcpToolCall","id":"app","server":"screen","tool":"open","arguments":{"what":"editor"}});
     driver.line(&json!({"method":"item/started","params":{"item":open}}));
     driver.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"active","server":"screen","tool":"look"}}}));
-    for (id, expected) in [(10, Rule::Block), (11, Rule::Ask)] {
+    for (id, expected) in [(10, "decline"), (11, "accept")] {
         let out = driver.line(&request(id));
-        let Event::Asks { what, reach, .. } = &out.events[0] else {
-            panic!()
-        };
-        if id == 11 {
-            assert!(matches!(what, What::Plan(_)));
-        }
-        assert_eq!(decide(rights, what, &[*reach]), expected);
+        assert!(out.events.is_empty());
+        assert_eq!(out.send[0]["result"]["action"], expected);
         driver.line(&json!({"method":"item/completed","params":{"item":open}}));
     }
 }

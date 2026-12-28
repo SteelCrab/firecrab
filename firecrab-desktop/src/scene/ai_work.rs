@@ -16,7 +16,7 @@ pub(super) fn scene() -> Scene {
 }
 fn draw() -> Vec<Part> {
     let b = out(0.1, 0.7);
-    let mine = out(10.7, 11.);
+    let focus = after(11.2);
     let form_at = |x, y| {
         form(
             x,
@@ -41,14 +41,13 @@ fn draw() -> Vec<Part> {
             ],
         ),
         form_at(344, 54).alpha(out(0.5, 1.)),
-        hold(344., 54., 200., 136., vis(4.4, 10.7), "hold", 9.),
-        hold(344., 54., 200., 136., mine.clone(), "ink2", 9.),
+        hold(344., 54., 200., 136., out(4.4, 4.6), "hold", 9.),
+        hold(340., 50., 208., 144., focus.clone(), "ink2", 12.),
     ];
     for (a, e, n) in [
         (0., 2.4, ""),
         (2.4, 4.4, "scene.work.looking"),
-        (4.4, 10.7, "scene.work.driving"),
-        (10.7, 14., "scene.all.waiting"),
+        (4.4, 14., "scene.work.driving"),
     ] {
         s.push(
             node(344, 220, [130., 46.], "claude", "Claude", n).alpha(out(0.8, 1.3) * during(a, e)),
@@ -85,11 +84,12 @@ fn draw() -> Vec<Part> {
             "hold",
             1.3,
         )
-        .alpha(vis(4.4, 10.6)),
+        .alpha(out(4.4, 4.6)),
         wire(&line, p(7.6, 8.)).edge("ink", 1.5),
-        rect(12, 34, 224, 196, 11.),
-        crab(31, 54, 22.),
-        text(48, 58.5, "Firecrab", "b", 72.),
+        rect(12, 12, 224, 266, 11.),
+        crab(31, 29, 22.),
+        text(48, 33., "Firecrab", "b", 100.),
+        screen_tab(24, 41),
         rect(24, 74, 200, 136, 8.)
             .tint("sunken")
             .dash("4 4")
@@ -98,10 +98,11 @@ fn draw() -> Vec<Part> {
             ap,
             vec![
                 form_at(24, 74),
-                hold(24., 74., 200., 136., mine.inv(), "hold", 10.),
-                hold(24., 74., 200., 136., mine, "ink2", 10.),
-                button(124, 42, 100, "scene.work.take", true).alpha(after(10.748).inv()),
-                button(124, 42, 100, "scene.work.give", true).alpha(after(10.748)),
+                hold(24., 74., 200., 136., 1.into(), "hold", 10.),
+                hold(20., 70., 208., 144., focus, "ink2", 13.),
+                sign(159, 118, "pointer", 16., "hold", 1.3),
+                chat_step(24, 227, "monitor", "scene.work.looking", 200.),
+                chat_step(24, 248, "pointer", "scene.work.input", 200.),
             ],
         ),
     ]);
@@ -116,8 +117,8 @@ fn draw() -> Vec<Part> {
         gate(300, 122, 34., 8., 9.5, b),
         pointer(
             &[
-                (10.6, 174., 56., true),
-                (11.2, 80., 152., true),
+                (10.6, 174., 125., false),
+                (11.2, 80., 148., true),
                 (12.2, 124., 182., true),
             ],
             16.,

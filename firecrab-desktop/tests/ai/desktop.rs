@@ -123,11 +123,10 @@ fn a_running_desk_receives_the_other_faces_table_without_reopening_settings() {
 }
 
 #[test]
-fn holding_a_sandbox_uses_the_same_words_in_korean() {
-    assert_eq!(Words::KO.t("ai.hold.return"), "에이전트가 다시 조작합니다.");
+fn clicking_the_screen_has_a_short_hint_in_korean() {
     assert_eq!(
-        Words::KO.t("ai.hold.blocked"),
-        "이 샌드박스를 직접 조작하고 있어서 에이전트가 시작할 수 없습니다."
+        Words::KO.t("ai.screen.click"),
+        "화면을 누르면 바로 조작합니다."
     );
     for words in [Words::KO, Words::EN] {
         assert!(

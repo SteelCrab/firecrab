@@ -82,11 +82,9 @@ pub enum Order {
 }
 private_debug!(Event, Order);
 
-pub const RESUME: &str = "A person used the sandbox in between. Look at the state again and go on.";
 pub(super) const MAX_TEXT: usize = 256 * 1024;
 
 pub struct Talk {
-    provider: Provider,
     rights: Rights,
     shown: Shown,
     saved: usize,
@@ -96,15 +94,10 @@ pub struct Talk {
     rows: HashMap<String, Vec<Reach>>,
     pending: HashMap<String, usize>,
     stopping: bool,
-    interrupted: bool,
     restart: bool,
-    first_waiting: bool,
     connecting: bool,
-    ready: bool,
     queued: Option<Order>,
-    returned: bool,
     turn_start: usize,
-    finished_held: bool,
 }
 
 impl Talk {
@@ -113,7 +106,6 @@ impl Talk {
     }
     pub(super) fn reconnect(&mut self) {
         self.seen.clear();
-        self.ready = false;
         self.connecting = true;
     }
     pub(super) fn wait_for_ready(&mut self, orders: &mut Vec<Order>) {
@@ -126,9 +118,8 @@ impl Talk {
     pub fn new(provider: Provider, rights: Rights) -> Self {
         Self::restore(provider, rights, Shown::default())
     }
-    pub fn restore(provider: Provider, rights: Rights, shown: Shown) -> Self {
+    pub fn restore(_provider: Provider, rights: Rights, shown: Shown) -> Self {
         Self {
-            provider,
             rights,
             saved: shown.items.len(),
             dirty: BTreeSet::new(),
@@ -138,15 +129,10 @@ impl Talk {
             rows: HashMap::new(),
             pending: HashMap::new(),
             stopping: false,
-            interrupted: false,
             restart: false,
-            first_waiting: false,
             connecting: false,
-            ready: false,
             queued: None,
-            returned: false,
             turn_start: 0,
-            finished_held: false,
         }
     }
     pub(super) fn saved(&mut self, success: bool) {
@@ -246,7 +232,7 @@ impl Talk {
         }
     }
     pub(super) fn tighten(&mut self) -> Vec<Order> {
-        if self.stopping || self.shown.holder != Holder::Agent {
+        if self.stopping || !self.shown.phase.running() {
             return vec![];
         }
         self.restart = true;
@@ -277,8 +263,6 @@ impl Talk {
     }
     fn start(&mut self, text: String, person: bool) -> Vec<Order> {
         self.turn_start = self.shown.items.len();
-        self.finished_held = false;
-        self.shown.holder = Holder::Agent;
         self.shown.phase = Phase::Starting;
         self.stopping = false;
         if person {
@@ -297,14 +281,8 @@ impl Talk {
     pub fn remove_waiting(&mut self, index: usize) {
         if index < self.shown.waiting.len() {
             self.shown.waiting.remove(index);
-            if index == 0 {
-                self.first_waiting = false;
-            }
             if self.shown.waiting.is_empty() {
                 self.shown.unsent = false;
-            }
-            if self.finished_held && self.shown.waiting.is_empty() {
-                self.end(EndOf::Done);
             }
         }
     }
@@ -323,7 +301,7 @@ impl Talk {
 
     pub fn add(&mut self, index: usize) -> Vec<Order> {
         if self.shown.unsent
-            || self.shown.holder != Holder::Agent
+            || !self.shown.phase.running()
             || self.stopping
             || index >= self.shown.waiting.len()
         {
@@ -344,7 +322,6 @@ impl Talk {
                 model,
                 effort,
             } => {
-                self.ready = true;
                 self.connecting = false;
                 if session.is_some() {
                     self.shown.session = session;
@@ -527,6 +504,17 @@ impl Talk {
         if self.stopping || !self.seen.insert(id.clone()) {
             return vec![];
         }
+        let decision = if manual || matches!(&what,What::Tool{server,..} if server.is_empty()) {
+            Rule::Ask
+        } else {
+            decide(self.rights, &what, &[reach])
+        };
+        if decision == Rule::Allow {
+            return vec![Order::Answer {
+                id,
+                choice: Choice::Once,
+            }];
+        }
         if self.pending.len() >= KEEP - 1 {
             self.push(Item::Note(Note::Cut));
             return self.stop();
@@ -549,39 +537,21 @@ impl Talk {
         self.pending.insert(id.clone(), self.shown.items.len());
         self.push(Item::Ask(ask));
         self.refresh();
-        self.auto(&id)
-    }
-    fn auto(&mut self, id: &str) -> Vec<Order> {
-        if self.shown.holder == Holder::Person {
-            return vec![];
-        }
-        let Some(rows) = self.rows.get(id) else {
-            return vec![];
-        };
-        let Some(Item::Ask(ask)) = self.pending.get(id).and_then(|i| self.shown.items.get(*i))
-        else {
-            return vec![];
-        };
-        if rows.is_empty() {
-            return vec![];
-        }
-        match decide(self.rights, &ask.what, rows) {
-            Rule::Ask => vec![],
-            Rule::Block => self.answer(id, Choice::No),
-            Rule::Allow => self.answer(id, Choice::Once),
+        if decision == Rule::Block {
+            self.answer(&id, Choice::No)
+        } else {
+            vec![]
         }
     }
     fn refresh(&mut self) {
-        self.shown.phase = if self.shown.holder == Holder::Person {
-            Phase::Held
-        } else if self.pending.is_empty() {
+        self.shown.phase = if self.pending.is_empty() {
             Phase::Working
         } else {
             Phase::Asking
         };
     }
     pub fn answer(&mut self, id: &str, choice: Choice) -> Vec<Order> {
-        if self.shown.holder != Holder::Agent || self.stopping {
+        if !self.shown.phase.running() || self.stopping {
             return vec![];
         }
         let Some(&i) = self.pending.get(id) else {
@@ -657,90 +627,12 @@ impl Talk {
             choice,
         }]
     }
-    pub(super) fn idle_holder(&mut self, person: bool) {
-        if !self.shown.phase.running() && self.shown.following.is_none() {
-            self.shown.holder = if person {
-                Holder::Person
-            } else {
-                Holder::Nobody
-            };
-        }
-    }
-    pub fn take(&mut self) -> Vec<Order> {
-        if self.shown.holder != Holder::Agent || self.stopping {
-            return vec![];
-        }
-        if !self.ready
-            && self.shown.phase == Phase::Starting
-            && matches!(self.shown.items.get(self.turn_start), Some(Item::Person(_)))
-            && let Item::Person(s) = self.shown.items.remove(self.turn_start)
-        {
-            self.gap(self.turn_start);
-            self.shown.waiting.insert(0, s.text);
-            self.first_waiting = true;
-        }
-        self.shown.holder = Holder::Person;
-        self.refresh();
-        self.interrupted = self.provider == Provider::Codex || self.first_waiting;
-        self.push(Item::Note(if self.interrupted && !self.first_waiting {
-            Note::Interrupted
-        } else {
-            Note::Held
-        }));
-        if self.interrupted && self.queued.take().is_none() {
-            self.stopping = true;
-            vec![Order::Stop]
-        } else {
-            vec![]
-        }
-    }
-    pub fn give(&mut self) -> Vec<Order> {
-        if self.shown.holder != Holder::Person || self.returned {
-            return vec![];
-        }
-        if self.interrupted && self.stopping {
-            self.returned = true;
-            return vec![];
-        }
-        self.shown.holder = Holder::Agent;
-        self.push(Item::Note(Note::Resumed));
-        if self.finished_held || self.first_waiting {
-            self.first_waiting = false;
-            self.interrupted = false;
-            self.finished_held = false;
-            let text = self.shown.waiting.remove(0);
-            self.push(Item::Person(Said {
-                text: text.clone(),
-                ..Said::default()
-            }));
-            return self.start(format!("{RESUME}\n{text}"), false);
-        }
-        if self.interrupted {
-            self.interrupted = false;
-            return self.start(RESUME.into(), false);
-        }
-        self.refresh();
-        let mut orders = vec![Order::Add {
-            text: RESUME.into(),
-        }];
-        let ids: Vec<_> = self.shown.asks().map(|a| a.id.clone()).collect();
-        for id in ids {
-            orders.extend(self.auto(&id));
-        }
-        orders
-    }
     pub fn stop(&mut self) -> Vec<Order> {
         if !self.shown.phase.running() {
             return vec![];
         }
         self.restart = false;
-        let finished = self.queued.take().is_some()
-            || self.finished_held
-            || self.interrupted && !self.stopping;
-        self.finished_held = false;
-        self.interrupted = false;
-        self.returned = false;
-        if finished {
+        if self.queued.take().is_some() {
             return self.end(EndOf::Stopped);
         }
         if self.stopping {
@@ -783,27 +675,9 @@ impl Talk {
                 false,
             );
         }
-        if self.interrupted && matches!(end, EndOf::Stopped | EndOf::Done) {
-            if self.returned {
-                self.returned = false;
-                return self.give();
-            }
-            return vec![];
-        }
-        self.first_waiting = false;
-        self.interrupted = false;
-        self.returned = false;
         if end != EndOf::Done && !self.shown.waiting.is_empty() {
             self.shown.unsent = true;
         }
-        self.finished_held = end == EndOf::Done
-            && !self.shown.unsent
-            && !self.shown.waiting.is_empty()
-            && self.shown.holder == Holder::Person;
-        if self.finished_held {
-            return vec![];
-        }
-        self.shown.holder = Holder::Nobody;
         if end == EndOf::Done && !self.shown.unsent && !self.shown.waiting.is_empty() {
             let text = self.shown.waiting.remove(0);
             return self.start(text, true);

@@ -525,7 +525,7 @@ fn the_preset_descriptions_agree_with_every_permission() {
             Preset::LookOnly,
             [Ask, Block, Block, Block, Block, Block, Block, Block],
         ),
-        (Preset::Ask, [Ask; 8]),
+        (Preset::Ask, [Allow, Ask, Ask, Ask, Ask, Ask, Ask, Ask]),
         (
             Preset::Approve,
             [Allow, Allow, Allow, Ask, Allow, Allow, Ask, Ask],
@@ -565,19 +565,18 @@ fn head() -> Head {
 }
 
 #[test]
-fn an_open_question_says_the_agent_is_waiting_and_keeps_the_takeover_action() {
+fn an_open_question_says_the_agent_is_waiting() {
     let s = Shown {
-        holder: Holder::Agent,
         phase: Phase::Asking,
         ..Shown::default()
     };
     assert_eq!(
-        view::holder(&s, Provider::Claude, Words::EN),
-        ("Claude is waiting for your answer".into(), "Take control")
+        view::status(&s, Provider::Claude, Words::EN),
+        "Claude is waiting for your answer"
     );
     assert_eq!(
-        view::holder(&s, Provider::Claude, Words::KO),
-        ("Claude가 대답을 기다립니다".into(), "내가 조작")
+        view::status(&s, Provider::Claude, Words::KO),
+        "Claude가 대답을 기다립니다"
     );
 }
 
@@ -605,18 +604,8 @@ fn the_sidebar_follows_the_current_turn_and_names_the_face_that_owns_it() {
     assert_eq!(view::row(&h, Some(&s), w).line, "허락 기다림");
     s.items.push(Item::Ask(ask(action("question"))));
     assert_eq!(view::row(&h, Some(&s), w).line, "답 기다림");
-    s.phase = Phase::Held;
-    s.holder = Holder::Person;
-    assert_eq!(
-        view::holder(&s, h.provider, w),
-        ("내가 조작 중".to_string(), "돌려주기")
-    );
-    assert_eq!(view::row(&h, Some(&s), w).line, "내가 조작 중");
-    s.holder = Holder::Agent;
-    assert_eq!(
-        view::holder(&s, h.provider, w),
-        ("Claude 조작 중".to_string(), "내가 조작")
-    );
+    s.phase = Phase::Working;
+    assert_eq!(view::status(&s, h.provider, w), "Claude 작업 중");
     for (face, line) in [
         ("web", "브라우저에서 쓰는 중"),
         ("tui", "터미널에서 쓰는 중"),
@@ -973,7 +962,10 @@ fn every_permission_and_account_state_has_a_label_in_both_languages() {
         assert_ne!(en.1, ko.1);
     }
     for r in [Rule::Allow, Rule::Ask, Rule::Block] {
-        assert_ne!(view::rule(r, Words::EN), view::rule(r, Words::KO));
+        assert_ne!(
+            view::rule_of(Reach::Command, r, Words::EN),
+            view::rule_of(Reach::Command, r, Words::KO)
+        );
     }
     for state in [
         Availability::Missing,
@@ -989,5 +981,47 @@ fn every_permission_and_account_state_has_a_label_in_both_languages() {
             email: None,
         };
         assert_ne!(view::agent(&a, Words::EN).0, view::agent(&a, Words::KO).0);
+    }
+}
+
+#[test]
+fn action_rows_put_the_target_after_the_label_and_keep_it_in_the_tooltip() {
+    for w in [Words::EN, Words::KO] {
+        for (what, value) in [
+            (
+                What::App {
+                    id: "my-editor".into(),
+                },
+                "my-editor",
+            ),
+            (
+                What::Tool {
+                    server: "lab".into(),
+                    name: "lookup".into(),
+                },
+                "lookup",
+            ),
+            (
+                What::Container {
+                    kind: ContainerKind::Container,
+                    act: "restart".into(),
+                    name: "web".into(),
+                },
+                "web",
+            ),
+            (
+                What::Fetch("https://example.com/page".into()),
+                "example.com",
+            ),
+        ] {
+            let step = Step::new("s", what);
+            let row = view::step_row(&step, &view::line(&step, w), w);
+            assert!(
+                !row.title.is_empty() && !row.title.contains(value),
+                "{}",
+                row.title
+            );
+            assert!(row.detail.contains(value) && row.tooltip.contains(value));
+        }
     }
 }

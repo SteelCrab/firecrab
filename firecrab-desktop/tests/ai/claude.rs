@@ -84,9 +84,9 @@ fn claude_replays_messages_and_does_not_treat_error_results_as_success() {
     }
 }
 #[test]
-fn holding_overrides_auto_approval_and_cancellation_discards_the_reply() {
+fn changing_the_table_overrides_auto_approval_and_cancellation_discards_the_reply() {
     let mut driver = claude::Claude::new("id".into(), Preset::All.rights());
-    driver.control(Preset::All.rights(), Holder::Person);
+    driver.control(Preset::Ask.rights());
     let hook = json!({"type":"control_request","request_id":"a","request":{"subtype":"hook_callback","input":{"tool_name":"Bash","tool_input":{"command":"echo ok"}}}});
     assert_eq!(
         driver.line(&hook).send[0]["response"]["response"]["hookSpecificOutput"]["permissionDecision"],
@@ -138,7 +138,7 @@ fn claude_checks_the_next_step_against_the_latest_table() {
     .into_iter()
     .enumerate()
     {
-        d.control(rights.rights(), Holder::Agent);
+        d.control(rights.rights());
         let hook = json!({"type":"control_request","request_id":n.to_string(),"request":{"subtype":"hook_callback","input":{"tool_name":"Bash","tool_input":{"command":"ls"}}}});
         assert_eq!(
             d.line(&hook).send[0]["response"]["response"]["hookSpecificOutput"]["permissionDecision"],
@@ -166,12 +166,6 @@ fn internal_tools_use_claudes_default_and_todos_become_a_plan() {
     let todo = json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"content":"one","status":"completed"},{"content":"two","status":"in_progress"},{"content":"three","status":"pending"}]}}]}});
     assert!(
         matches!(d.line(&todo).events.as_slice(),[Event::Plan(lines)] if lines.iter().map(|l|l.state).collect::<Vec<_>>()==[StepState::Done,StepState::Running,StepState::Waiting])
-    );
-    d.control(Preset::All.rights(), Holder::Person);
-    let hook = json!({"type":"control_request","request_id":"held","request":{"subtype":"hook_callback","input":{"tool_name":"Task"}}});
-    assert_eq!(
-        d.line(&hook).send[0]["response"]["response"]["hookSpecificOutput"]["permissionDecision"],
-        "ask"
     );
 }
 

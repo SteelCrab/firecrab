@@ -156,7 +156,6 @@ pub enum News {
     },
     Problem(&'static str),
     /// Refused because a person holds the screen. The input field says why: see `Desk::blocked`.
-    Held,
     Program(String),
     Prepared {
         vm: String,
@@ -213,6 +212,20 @@ pub struct Model {
     pub id: String,
     pub name: String,
     pub efforts: Vec<String>,
+    pub standard: bool,
+}
+
+impl Model {
+    pub fn selected<'a>(models: &'a [Self], id: Option<&str>) -> Option<&'a Self> {
+        models
+            .iter()
+            .find(|m| id.map_or(m.standard, |id| m.id == id))
+            .or_else(|| {
+                let id = id?;
+                let name = super::claude::model_name(id, id);
+                models.iter().find(|m| name != id && m.name == name)
+            })
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct Agent {
@@ -401,9 +414,7 @@ impl Note {
             Note::Older(n) => return words.fill("ai.older", &[("count", &n.to_string())]),
             Note::Damaged(n) => return words.fill("ai.damaged", &[("count", &n.to_string())]),
             Note::Cut => "ai.cut",
-            Note::Held => "ai.hold.next",
-            Note::Interrupted => "ai.hold.interrupt",
-            Note::Resumed => "ai.hold.return",
+            Note::LegacyControl => return String::new(),
             Note::UnknownRequest => "ai.unknown",
             Note::ProjectServers => "ai.project.servers",
             Note::NoIsolation => "ai.isolation",

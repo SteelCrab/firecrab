@@ -31,7 +31,6 @@ fn events(h: &mut Window, events: Vec<Event>) {
 fn running() -> Shown {
     Shown {
         phase: ai::Phase::Working,
-        holder: ai::Holder::Agent,
         ..Shown::default()
     }
 }
@@ -269,7 +268,7 @@ fn the_permissions_table_changes_for_one_sandbox_at_a_time() {
 }
 
 #[test]
-fn a_container_step_shows_its_image_in_the_work_view() {
+fn a_container_step_shows_its_image_only_after_expanding_in_the_chat() {
     let (_, mut h) = in_language(Mock::sample(), false);
     load(&mut h, running());
     let step = ai::Step::new(
@@ -281,6 +280,9 @@ fn a_container_step_shows_its_image_in_the_work_view() {
         },
     );
     events(&mut h, vec![Event::Step(step)]);
+    assert!(!h.shows("nginx:1.29"));
+    h.click_id(Id::of(("work-step", id(), "restart")));
+    h.repaint();
     assert!(h.shows("nginx:1.29"));
 }
 
@@ -558,27 +560,66 @@ fn the_question_banner_names_the_sandbox_and_reserves_room_for_its_dot() {
 }
 
 #[test]
-fn an_empty_work_view_explains_itself_only_in_the_panel() {
+fn starting_a_chat_leaves_the_right_page_in_place_and_steps_expand_inline() {
     let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(1250., 970.);
     load(&mut h, running());
-    let empty = Words::EN.t("ai.work.empty");
-    assert_eq!(h.texts().iter().filter(|s| *s == empty).count(), 1);
-    let chat = h.hitbox(Id::of("chat-toggle")).unwrap();
-    assert_eq!(chat.x - h.hitbox(Id::of("terminal")).unwrap().right(), 8.);
-    events(
-        &mut h,
-        vec![Event::Step(ai::Step::new(
-            "log",
+    let step = |i| Id::of(("work-step", id(), format!("s{i}")));
+    let mut rows = vec![];
+    for i in 0..9 {
+        let mut s = ai::Step::new(
+            format!("s{i}"),
             What::Command {
-                line: "printf sample".into(),
-                folder: "/root".into(),
+                line: format!("echo {i}\nnext"),
+                folder: "/".into(),
             },
-        ))],
-    );
-    assert!(!h.texts().iter().any(|s| s == "…"));
-    h.click_id(Id::of(("work-view", "scene.ctl.file")));
-    assert!(h.shows(empty));
-    assert!(h.hitbox(Id::of(("work-step", id(), "log"))).is_none());
+        );
+        s.state = match i {
+            1 => ai::StepState::Failed,
+            3 => ai::StepState::Refused,
+            _ => ai::StepState::Done,
+        };
+        s.output.text = format!("result {i}");
+        rows.push(Event::Step(s));
+    }
+    events(&mut h, rows);
+    let fold = Id::of(("history", id())).with(0usize).with("earlier");
+    assert!(h.hitbox(fold).is_some());
+    assert!(h.hitbox(step(0)).is_none());
+    for i in [1, 3, 6, 7, 8] {
+        assert_eq!(h.hitbox(step(i)).unwrap().h, 28.);
+    }
+    assert!(!h.shows("result 8"));
+    h.click_id(fold);
+    assert!(h.hitbox(step(0)).is_some());
+    let y = h.hitbox(step(0)).unwrap().y;
+    h.click_id(step(0));
+    assert_eq!(h.hitbox(step(0)).unwrap().y, y);
+    assert!(h.shows("result 0"));
+    h.click_id(step(1));
+    assert!(!h.shows("result 0"));
+    assert!(h.shows("result 1"));
+    h.click_id(step(1));
+    assert!(!h.shows("result 1"));
+    h.click_id(fold);
+    assert!(h.hitbox(step(0)).is_none());
+}
+
+#[test]
+fn two_thousand_steps_only_lay_out_visible_rows_when_expanded() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    let mut shown = running();
+    shown.items = (0..2000)
+        .map(|i| {
+            let mut s = ai::Step::new(format!("s{i}"), What::Search(format!("needle{i}")));
+            s.state = ai::StepState::Done;
+            Item::Step(s)
+        })
+        .collect();
+    load(&mut h, shown);
+    h.click_id(Id::of(("history", id())).with(0usize).with("earlier"));
+    assert!(h.texts().iter().filter(|t| t.contains("needle")).count() < 50);
+    assert!(h.hitbox(Id::of(("work-step", id(), "s0"))).is_some());
 }
 
 #[test]
@@ -618,6 +659,11 @@ fn models_and_effort_can_be_chosen_without_leaving_the_popup() {
     h.press_key(KeyPress::shortcut('j'));
     let chip = Id::of("chat-model");
     h.click_id(chip);
+    assert!(h.shows("Default · Opus 5.6"));
+    assert!(
+        h.hitbox(chip.with((Provider::Claude, None::<String>, "high")))
+            .is_some()
+    );
     h.click_id(chip.with("models"));
     h.press_key(KeyPress::named(NamedKey::ArrowDown));
     h.press_key(KeyPress::named(NamedKey::Enter));
@@ -720,7 +766,7 @@ fn the_model_chip_tracks_the_agent_when_it_reports_its_model_late() {
         &mut h,
         vec![Event::Ready {
             session: None,
-            model: Some("opus".into()),
+            model: Some("claude-opus-5-6".into()),
             effort: Some("high".into()),
         }],
     );
@@ -812,3 +858,127 @@ fn the_window_lists_each_permission_and_the_reason_before_allowing_access() {
 
 #[path = "screen.rs"]
 mod screen;
+
+#[test]
+fn chat_width_stops_at_the_page_and_returns_when_there_is_space() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    load(&mut h, running());
+    h.resize(1500., 700.);
+    let id = Id::of("chat-handle");
+    let x = h.hitbox(id).unwrap().x + 4.;
+    assert_eq!(x, 212. + 304.);
+    h.drag(Point::new(x, 250.), Point::new(x + 400., 250.));
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 640.);
+    h.resize(1000., 700.);
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 1000. - 480.);
+    h.resize(735., 700.);
+    assert!(h.hitbox(id).is_none());
+    h.resize(1500., 700.);
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 640.);
+    h.click_id(id);
+    h.press_key(KeyPress::named(NamedKey::Home));
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 304.);
+    h.press_key(KeyPress::named(NamedKey::ArrowRight));
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 320.);
+}
+
+#[test]
+fn command_detail_follows_until_scrolled_and_can_return_to_the_end() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    let mut step = ai::Step::new(
+        "stream",
+        What::Command {
+            line: "npm test".into(),
+            folder: "/workspace".into(),
+        },
+    );
+    step.output = ai::Tail::from("line\n".repeat(50).as_str());
+    step.output.push("output-last");
+    load(
+        &mut h,
+        Shown {
+            items: vec![Item::Step(step)],
+            ..running()
+        },
+    );
+    h.click_id(Id::of(("work-step", id(), "stream")));
+    let log = h.hitbox(Id::of(("work-log", "stream"))).unwrap();
+    let point = Point::new(log.x + 10., log.y + 10.);
+    assert!(h.shows("output-last"));
+    h.input(Synthetic::Scroll(point, ScrollDelta::Pixels(0., 4000.)));
+    assert!(!h.shows("output-last"));
+    events(
+        &mut h,
+        vec![Event::StepOutput {
+            id: "stream".into(),
+            add: "\nnext".into(),
+        }],
+    );
+    assert!(!h.shows("output-last"));
+    h.input(Synthetic::Scroll(point, ScrollDelta::Pixels(0., -4000.)));
+    events(
+        &mut h,
+        vec![Event::StepOutput {
+            id: "stream".into(),
+            add: format!("\n{}end", "more\n".repeat(30)),
+        }],
+    );
+    assert!(h.shows("end"));
+}
+
+#[test]
+fn finished_command_detail_opens_at_the_top_and_does_not_crop_the_stored_output() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    let mut step = ai::Step::new(
+        "past",
+        What::Command {
+            line: "ls".into(),
+            folder: "/workspace".into(),
+        },
+    );
+    step.state = ai::StepState::Done;
+    step.output =
+        ai::Tail::from(format!("first line\n{}last line", "line\n".repeat(7000)).as_str());
+    load(
+        &mut h,
+        Shown {
+            items: vec![Item::Step(step)],
+            ..running()
+        },
+    );
+    h.click_id(Id::of(("work-step", id(), "past")));
+    assert!(h.shows("first line"));
+    let log = h.hitbox(Id::of(("work-log", "past"))).unwrap();
+    h.input(Synthetic::Scroll(
+        Point::new(log.x + 10., log.y + 10.),
+        ScrollDelta::Pixels(0., -500_000.),
+    ));
+    assert!(h.shows("last line"));
+}
+
+#[test]
+fn opening_a_second_step_keeps_its_row_in_place_when_scrolled() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(1250., 970.);
+    let items = (0..50)
+        .map(|n| {
+            let mut step = ai::Step::new(format!("s{n}"), What::Search(format!("term-{n}")));
+            step.state = ai::StepState::Failed;
+            Item::Step(step)
+        })
+        .collect();
+    load(&mut h, Shown { items, ..running() });
+    h.input(Synthetic::Scroll(
+        Point::new(272., 76.),
+        ScrollDelta::Pixels(0., 300.),
+    ));
+    let row = |i| Id::of(("work-step", id(), format!("s{i}")));
+    let n = (0..49)
+        .find(|&i| h.hitbox(row(i)).is_some_and(|r| r.y > 110. && r.y < 230.))
+        .unwrap();
+    h.click_id(row(n));
+    let y = h.hitbox(row(n + 1)).unwrap().y;
+    h.click_id(row(n + 1));
+    h.repaint();
+    assert_eq!(h.hitbox(row(n + 1)).unwrap().y, y);
+}

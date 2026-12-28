@@ -216,3 +216,47 @@ fn a_second_install_keeps_the_running_steps_and_the_original_finish_time() {
         Availability::NoLogin
     ));
 }
+
+#[test]
+fn the_claude_list_names_each_version_and_shows_the_standard_model_once() {
+    use serde_json::json;
+    let rows = claude::models(&json!({"models":[
+        {"value":"default","displayName":"Default (recommended)","resolvedModel":"claude-opus-5-6"},
+        {"value":"fast","displayName":"Haiku","resolvedModel":"claude-3-5-haiku-20241022"},
+        {"value":"opus","displayName":"Opus","resolvedModel":"claude-opus-5-6"},
+        {"value":"long","displayName":"Opus (1M context)","resolvedModel":"us.anthropic.claude-opus-5-6[1m]"},
+        {"value":"small","displayName":"Haiku 4.5","resolvedModel":"claude-haiku-4-5-20251001"},
+        {"value":"odd","displayName":"Custom","resolvedModel":"other-v1"}
+    ]}));
+    assert_eq!(
+        rows.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+        [
+            "Haiku 3.5",
+            "Opus 5.6",
+            "Opus 5.6 (1M context)",
+            "Haiku 4.5",
+            "Custom"
+        ]
+    );
+    let only = claude::models(
+        &json!({"models":[{"value":"default","displayName":"Default","resolvedModel":"claude-fable-5"}]}),
+    );
+    assert_eq!(only[0].name, "Fable 5");
+    assert!(only[0].standard && rows[1].standard && !rows[0].standard);
+}
+
+#[test]
+fn the_default_uses_the_agents_choice_even_when_it_is_second() {
+    use serde_json::json;
+    let rows = codex::models(&json!({"data":[
+        {"id":"first","displayName":"First","isDefault":false},
+        {"id":"second","displayName":"Second","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"high"}]}
+    ]}));
+    assert_eq!(view::model_name(&rows, None, Words::EN), "Default · Second");
+    assert_eq!(Model::selected(&rows, None).unwrap().efforts, ["high"]);
+    assert_eq!(view::model_name(&rows, Some("first"), Words::EN), "First");
+    assert_eq!(
+        view::model_name(&[], Some("claude-sonnet-5-6"), Words::EN),
+        "Sonnet 5.6"
+    );
+}

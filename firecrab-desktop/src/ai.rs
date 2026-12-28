@@ -18,7 +18,7 @@ pub mod view;
 pub mod wire;
 mod worker;
 
-pub use desk::{Desk, Draft, Hold};
+pub use desk::Desk;
 pub use driver::Out;
 pub use host::*;
 pub use model::*;

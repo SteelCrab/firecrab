@@ -30,39 +30,43 @@ fn a_failed_first_save_retries_with_every_message() {
 
 #[cfg(fc_screen)]
 #[test]
-fn a_first_message_waits_for_the_check_but_a_takeover_has_no_deadline() {
-    for take in [false, true] {
-        let mut d = Desk::sample(false);
-        d.screens = screen::Screens::with_pending_check("dev");
-        d.start("dev", NewChat::new(Provider::Codex, "check"));
-        let id = d.chats("dev")[0].chat.clone();
-        let Some(Running::Checking(now)) = d.open[&id].driver else {
-            panic!()
-        };
-        d.frame(now + Duration::from_secs(2));
-        assert!(matches!(d.open[&id].driver, Some(Running::Checking(_))));
-        d.say(&id, "also check the title");
-        d.add(&id, 0);
-        assert_eq!(d.shown(&id).unwrap().waiting, ["also check the title"]);
-        if take {
-            d.take(&id);
-        }
-        d.frame(now + Duration::from_secs(3));
-        assert!(matches!(d.open[&id].driver, Some(Running::Sample(_))));
-        let mut orders = d.open.get_mut(&id).unwrap().talk.on(
-            Event::Ready {
-                session: None,
-                model: None,
-                effort: None,
-            },
-            SystemTime::UNIX_EPOCH,
-        );
-        if take {
-            assert_eq!(d.shown(&id).unwrap().holder, Holder::Person);
-            assert!(orders.is_empty());
-            orders = d.open.get_mut(&id).unwrap().talk.give();
-        }
-        assert!(matches!(orders.as_slice(),[Order::Say{text,..}] if text.ends_with("check")));
-        assert_eq!(d.shown(&id).unwrap().waiting, ["also check the title"]);
+fn a_first_message_waits_for_the_check() {
+    let mut d = Desk::sample(false);
+    d.screens = screen::Screens::with_pending_check("dev");
+    d.start("dev", NewChat::new(Provider::Codex, "check"));
+    let id = d.chats("dev")[0].chat.clone();
+    let Some(Running::Checking(now)) = d.open[&id].driver else {
+        panic!()
+    };
+    d.frame(now + Duration::from_secs(2));
+    assert!(matches!(d.open[&id].driver, Some(Running::Checking(_))));
+    d.say(&id, "also check the title");
+    d.add(&id, 0);
+    assert_eq!(d.shown(&id).unwrap().waiting, ["also check the title"]);
+    d.frame(now + Duration::from_secs(3));
+    assert!(matches!(d.open[&id].driver, Some(Running::Sample(_))));
+    let orders = d.open.get_mut(&id).unwrap().talk.on(
+        Event::Ready {
+            session: None,
+            model: None,
+            effort: None,
+        },
+        SystemTime::UNIX_EPOCH,
+    );
+    assert!(matches!(orders.as_slice(),[Order::Say{text,..}] if text.ends_with("check")));
+    assert_eq!(d.shown(&id).unwrap().waiting, ["also check the title"]);
+}
+
+#[test]
+fn a_terminal_login_slows_after_ten_minutes_and_stops_quietly() {
+    let mut desk = Desk::sample(false);
+    let now = Instant::now();
+    let at = |s| now + Duration::from_secs(s);
+    desk.logins.insert("dev".into(), (at(3), at(3600)));
+    for (time, next) in [(3, 6), (597, 600), (600, 615), (613, 615), (615, 630)] {
+        desk.poll_logins(at(time));
+        assert_eq!(desk.logins["dev"].0, at(next));
     }
+    desk.poll_logins(at(3600));
+    assert!(desk.logins.is_empty() && desk.news().is_empty());
 }

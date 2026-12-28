@@ -260,8 +260,6 @@ impl Tui {
             || w.fill("ai.new_title", &[("vm", &name)]),
             |h| view::name(&h.title, w),
         );
-        let field = d.blocked(&actions::place(&vm_id, c.id.as_ref()), &c.draft.edit.text);
-        let hold = field.or_else(|| Some(actions::unsent(d, c.id.as_ref()?)?.1));
         let provider = head.as_ref().map_or(c.draft.provider, |h| h.provider);
         let chip = view::provider(provider);
         let preset = view::preset(d.rights(&vm_id).preset(), w).0;
@@ -270,9 +268,13 @@ impl Tui {
         } else {
             None
         };
+        let models = match d.models(&vm_id, provider) {
+            ai::View::Ready(models) => models,
+            _ => vec![],
+        };
         let shown = c.id.as_ref().and_then(|id| d.shown(id));
         let ask = shown
-            .filter(|a| a.following.is_none() && a.holder == Holder::Agent)
+            .filter(|a| a.following.is_none() && a.phase.running())
             .and_then(|a| a.asks().next());
         if let (Some(a), Some(id)) = (ask, &c.id) {
             if self
@@ -302,15 +304,15 @@ impl Tui {
         button(s, s.w - 3, 0, "…", BOLD, Act::More);
         let model = shown
             .and_then(|a| a.model.as_deref())
-            .or(c.draft.model.as_deref())
-            .unwrap_or_else(|| w.t("ai.default"));
+            .or(c.draft.model.as_deref());
+        let model = view::model_name(&models, model, w);
         let effort = shown
             .and_then(|a| a.effort.as_deref())
             .or(c.draft.effort.as_deref())
             .unwrap_or_default();
         let left = button(s, 1, s.h - 1, preset, DIM, Act::Switch(Page::Scope));
         let agent = middle(
-            &format!("{chip} · {} {}", view::detail(model), view::detail(effort)),
+            &format!("{chip} · {} {}", model, view::detail(effort)),
             s.w.saturating_sub(left + 2),
         );
         if head.is_some() {
@@ -331,8 +333,6 @@ impl Tui {
             (w.t("ai.turn_on_send"), Act::Send)
         } else if active {
             (w.t("ai.stop"), Act::Stop)
-        } else if let Some(key) = field.and_then(|h| h.words().1) {
-            (w.t(key), Act::Send)
         } else {
             (w.t("ai.send"), Act::Send)
         };
@@ -364,20 +364,6 @@ impl Tui {
         } else {
             editor(s, &c.draft.edit, w.t("ai.chat_prompt"), false, focus)
         };
-        if let Some(hold) = hold {
-            let style = if hold == ai::Hold::Failed {
-                s.colors.error()
-            } else {
-                s.colors.attention()
-            };
-            for line in exact(w.t(hold.words().0), s.w - 4).iter().rev() {
-                if bottom <= 2 {
-                    break;
-                }
-                bottom -= 1;
-                s.put(2, bottom, line, style);
-            }
-        }
         if let Some(progress) = self.chat.setup.get(&(vm_id.clone(), provider)) {
             bottom -= 1;
             let text = progress.text(s.w - 4, w, self.now, self.reduced);

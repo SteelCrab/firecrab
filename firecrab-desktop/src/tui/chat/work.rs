@@ -122,18 +122,9 @@ impl Tui {
             x = button(s, x, y, w.t(key), style, Act::Tab(i));
         }
         y += 1;
-        let (holder, label) = view::holder(shown, head.provider, w);
-        if !holder.is_empty() {
-            let agent = shown.holder == Holder::Agent;
-            let x = s.put(2, y, &holder, if agent { s.colors.agent() } else { DIM }) + 2;
-            let end = button(
-                s,
-                x,
-                y,
-                label,
-                BOLD,
-                if agent { Act::Take } else { Act::Give },
-            );
+        if shown.phase.running() && shown.following.is_none() {
+            let label = view::status(shown, head.provider, w);
+            let end = s.put(2, y, &label, s.colors.agent()) + 2;
             button(s, end, y, w.t("ai.stop"), BOLD, Act::Stop);
             y += 1;
         }

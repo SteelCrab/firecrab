@@ -1,78 +1,8 @@
 use super::*;
-
-#[test]
-fn taking_one_sample_screen_pauses_only_that_sandbox() {
-    let mut screens = Screens::sample();
-    screens.prepare("dev");
-    screens.prepare("test");
-    screens.take("dev");
-    screens.point("dev", 73, 98);
-    let now = Instant::now();
-    for i in 0..40 {
-        screens.frame(now + Duration::from_millis(i * 200));
-        let View::On { picture, title, .. } = screens.view("test") else {
-            panic!()
-        };
-        assert_eq!(
-            picture.bgrx.len(),
-            usize::from(picture.w) * usize::from(picture.h) * 4
-        );
-        assert_eq!(title.ends_with("account"), i >= 37);
-    }
-    let View::On {
-        pointer: Some(p),
-        holder,
-        title,
-        ..
-    } = screens.view("dev")
-    else {
-        panic!()
-    };
-    assert!(title.ends_with("login"));
-    assert_eq!(holder, Holder::Person);
-    assert_eq!((p.x, p.y), (73, 98));
-    screens.give("dev");
-    assert!(matches!(
-        screens.view("dev"),
-        View::On {
-            holder: Holder::Agent,
-            ..
-        }
-    ));
-}
-
-use crate::ai::{Desk, NewChat, Provider};
-use crate::ai::{EndOf, Event, News, Preset, Reach, Rights, Rule, Talk, What, decide};
+#[cfg(fc_screen)]
+use crate::ai::Desk;
+use crate::ai::{EndOf, Event, NewChat, Preset, Provider, Reach, Rights, Rule, Talk, What, decide};
 use std::time::SystemTime;
-
-#[test]
-fn the_screen_and_the_chat_share_a_single_takeover() {
-    let mut desk = Desk::sample(false);
-    desk.start("dev", NewChat::new(Provider::Claude, "Check"));
-    let id = desk.chats("dev")[0].chat.clone();
-    let now = Instant::now();
-    desk.frame(now);
-    desk.screens.look("dev", true);
-    desk.screens.take("dev");
-    desk.frame(now + Duration::from_secs(1));
-    assert_eq!(desk.shown(&id).unwrap().holder, Holder::Person);
-    desk.give(&id);
-    assert!(matches!(
-        desk.screens.view("dev"),
-        View::On {
-            holder: Holder::Agent,
-            ..
-        }
-    ));
-    desk.take(&id);
-    assert!(matches!(
-        desk.screens.view("dev"),
-        View::On {
-            holder: Holder::Person,
-            ..
-        }
-    ));
-}
 
 #[test]
 fn a_disconnected_control_channel_does_not_replace_setup_advice() {
@@ -89,180 +19,6 @@ fn a_disconnected_control_channel_does_not_replace_setup_advice() {
         screens.look("d", false);
         assert!(!matches!(screens.view("d"), View::Lost));
     }
-}
-
-#[test]
-fn taking_over_chat_does_not_start_a_screen() {
-    let mut d = Desk::sample(false);
-    d.start("d", NewChat::new(Provider::Claude, "Check"));
-    let id = d.chats("d")[0].chat.clone();
-    d.take(&id);
-    assert!(d.screens.sandboxes.is_empty());
-    assert_eq!(d.shown(&id).unwrap().holder, Holder::Person);
-}
-
-#[test]
-fn the_screen_holds_even_without_a_turn_and_stop_does_not_give_it_back() {
-    let mut desk = Desk::sample(false);
-    desk.screens.take("d");
-    let t = Instant::now();
-    desk.frame(t);
-    assert!(matches!(
-        desk.start("d", NewChat::new(Provider::Claude, "Check"))
-            .as_slice(),
-        [News::Held]
-    ));
-    desk.screens.give("d");
-    desk.frame(t + Duration::from_secs(1));
-    desk.start("d", NewChat::new(Provider::Claude, "Check"));
-    let id = desk.chats("d")[0].chat.clone();
-    desk.take(&id);
-    desk.stop(&id);
-    for i in 2..12 {
-        desk.frame(t + Duration::from_secs(i));
-    }
-    assert_eq!(desk.shown(&id).unwrap().holder, Holder::Person);
-    assert!(matches!(desk.say(&id, "Again").as_slice(), [News::Held]));
-    let draft = Draft::Say(id.clone());
-    assert_eq!(desk.blocked(&draft, "Again"), Some(Hold::Mine));
-    desk.give(&id);
-    assert_ne!(desk.shown(&id).unwrap().holder, Holder::Person);
-    desk.frame(t + Duration::from_secs(13));
-    assert_eq!(desk.blocked(&draft, "Again"), None);
-}
-
-use crate::ai::{Draft, Hold};
-
-/// A person holds the sample screen of `d`, and a new task for it was refused.
-fn refused(t: Instant) -> (Desk, Draft) {
-    let mut desk = Desk::sample(false);
-    desk.screens.take("d");
-    desk.frame(t);
-    let news = desk.start("d", NewChat::new(Provider::Claude, "Check"));
-    assert!(matches!(news.as_slice(), [News::Held]));
-    (desk, Draft::New("d".into()))
-}
-
-/// The helper of `d` stops answering. Keep the receiver: a closed channel loses the screen.
-fn deaf(desk: &mut Desk) -> mpsc::Receiver<Control> {
-    let (send, helper) = mpsc::sync_channel(8);
-    desk.screens.sandboxes.get_mut("d").unwrap().send = Some(send);
-    helper
-}
-
-#[test]
-fn a_refused_task_waits_at_its_field_and_is_handed_over_once_the_screen_is_back() {
-    let t = Instant::now();
-    let (mut desk, draft) = refused(t);
-    assert!(desk.chats("d").is_empty());
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Mine));
-    assert_eq!(
-        Hold::Mine.words(),
-        ("ai.hold.blocked", Some("ai.hold.send"))
-    );
-    desk.give_back(&draft, "Check");
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Giving));
-    assert!(desk.frame(t + Duration::from_secs(1)));
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Ready));
-    assert!(desk.blocked_in("d").contains(&(draft.clone(), Hold::Ready)));
-    desk.start("d", NewChat::new(Provider::Claude, "Check"));
-    assert_eq!(desk.chats("d").len(), 1);
-    assert_eq!(desk.blocked(&draft, "Check"), None);
-    desk.frame(t + Duration::from_secs(2));
-    assert_eq!(desk.blocked(&draft, "Check"), None);
-    assert_eq!(desk.chats("d").len(), 1);
-}
-
-#[test]
-fn a_confirmation_nobody_picks_up_is_dropped_instead_of_sent_later() {
-    let t = Instant::now();
-    let (mut desk, draft) = refused(t);
-    desk.give_back(&draft, "Check");
-    desk.frame(t + Duration::from_secs(1));
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Ready));
-    desk.frame(t + Duration::from_millis(2900));
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Ready));
-    desk.frame(t + Duration::from_secs(3));
-    assert_eq!(desk.blocked(&draft, "Check"), None);
-    assert!(desk.chats("d").is_empty());
-}
-
-#[test]
-fn a_screen_that_does_not_confirm_in_five_seconds_keeps_the_text_and_sends_nothing() {
-    let t = Instant::now();
-    let (mut desk, draft) = refused(t);
-    let helper = deaf(&mut desk);
-    desk.give_back(&draft, "Check");
-    assert!(helper.try_iter().any(|c| c.0 == stream::HOLD));
-    desk.frame(t + Duration::from_millis(4900));
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Giving));
-    desk.frame(t + Duration::from_secs(5));
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Failed));
-    assert_eq!(
-        Hold::Failed.words(),
-        ("screen.input_failed", Some("ai.hold.send"))
-    );
-    {
-        let mut s = desk.screens.sandboxes["d"].shared.lock();
-        if let View::On { holder, .. } = &mut s.view {
-            *holder = Holder::Agent;
-        }
-        s.mine = false;
-        s.reported = Some(false);
-    }
-    desk.frame(t + Duration::from_secs(6));
-    assert_eq!(desk.blocked(&draft, "Check"), None);
-    assert!(desk.chats("d").is_empty());
-}
-
-#[test]
-fn a_screen_held_in_another_place_offers_no_button() {
-    let t = Instant::now();
-    let (mut desk, draft) = refused(t);
-    desk.screens.sandboxes["d"].shared.lock().mine = false;
-    let helper = deaf(&mut desk);
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Other));
-    assert_eq!(Hold::Other.words(), ("ai.screen.other", None));
-    assert!(desk.give_back(&draft, "Check").is_empty());
-    assert_eq!(helper.try_iter().count(), 0);
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Other));
-}
-
-#[test]
-fn giving_the_screen_back_elsewhere_clears_the_line() {
-    let t = Instant::now();
-    let (mut desk, draft) = refused(t);
-    desk.screens.give("d");
-    desk.frame(t + Duration::from_secs(1));
-    assert_eq!(desk.blocked(&draft, "Check"), None);
-    assert!(desk.blocked_in("d").is_empty());
-    assert!(desk.chats("d").is_empty());
-}
-
-#[test]
-fn a_new_text_or_a_sandbox_switched_off_cancels_the_wait() {
-    let t = Instant::now();
-    let (mut desk, draft) = refused(t);
-    let _helper = deaf(&mut desk);
-    desk.give_back(&draft, "Check");
-    assert_eq!(desk.blocked(&draft, "Check it"), Some(Hold::Giving));
-    assert_eq!(desk.blocked(&draft, "Check"), Some(Hold::Giving));
-    {
-        let mut s = desk.screens.sandboxes["d"].shared.lock();
-        if let View::On { holder, .. } = &mut s.view {
-            *holder = Holder::Agent;
-        }
-        s.reported = Some(false);
-    }
-    desk.frame(t + Duration::from_secs(1));
-    assert_eq!(desk.blocked(&draft, "Check"), None);
-    assert!(desk.chats("d").is_empty());
-
-    let (mut desk, draft) = refused(t);
-    let _helper = deaf(&mut desk);
-    desk.give_back(&draft, "Check");
-    desk.power("d", false);
-    assert_eq!(desk.blocked(&draft, "Check"), None);
 }
 
 #[test]
@@ -289,7 +45,10 @@ fn a_program_needs_command_rights_but_reading_needs_only_the_screen() {
     let mut rights = Preset::LookOnly.rights();
     let open = |what: &str| tool("open", &json!({"what":what}), &Value::Null);
     assert_eq!(decide(rights, &open("foot"), &[]), Rule::Block);
-    assert_eq!(decide(rights, &open("https://example.org"), &[]), Rule::Ask);
+    assert_eq!(
+        decide(rights, &open("https://example.org"), &[]),
+        Rule::Block
+    );
     for name in ["look", "wait", "windows"] {
         let read = tool(name, &json!({}), &Value::Null);
         assert_eq!(decide(rights, &read, &[]), Rule::Allow);
@@ -325,6 +84,19 @@ fn a_program_needs_command_rights_but_reading_needs_only_the_screen() {
                 },
                 &[]
             ),
+            Rule::Allow
+        );
+        let mut restricted = allow;
+        restricted[Reach::Screen] = Rule::Ask;
+        assert_eq!(
+            decide(
+                restricted,
+                &What::Command {
+                    line: line.into(),
+                    folder: "/".into()
+                },
+                &[]
+            ),
             Rule::Ask
         );
     }
@@ -354,20 +126,18 @@ fn the_windows_build_uses_two_whole_paths() {
 #[test]
 fn the_sample_keeps_the_phone_size_and_the_last_picture_after_a_disconnect() {
     let mut screens = Screens::sample();
-    screens.take("dev");
+    screens.prepare("dev");
     screens.size("dev", 390, 844);
+    let (tx, rx) = mpsc::sync_channel(1);
+    screens.sandboxes.get_mut("dev").unwrap().send = Some(tx);
     screens.point("dev", 1310, 865);
-    let View::On {
-        picture,
-        pointer: Some(pointer),
-        title,
-        ..
-    } = screens.view("dev")
-    else {
+    let Control(kind, data) = rx.try_recv().unwrap();
+    assert_eq!(kind, stream::MOVE);
+    assert_eq!(data, json!({"x":389, "y":843}));
+    let View::On { picture, title, .. } = screens.view("dev") else {
         panic!()
     };
     assert_eq!((picture.w, picture.h), (390, 844));
-    assert_eq!((pointer.x, pointer.y), (389, 843));
     screens.sandboxes["dev"].shared.set(View::Lost);
     assert!(matches!(screens.view("dev"), View::Lost));
     let last = screens.last_picture("dev").unwrap();
@@ -379,7 +149,7 @@ fn the_sample_keeps_the_phone_size_and_the_last_picture_after_a_disconnect() {
 #[test]
 fn pasting_across_a_chunk_boundary_preserves_one_return_and_the_next_letter() {
     let mut screens = Screens::sample();
-    screens.take("dev");
+    screens.prepare("dev");
     let (tx, rx) = mpsc::sync_channel(128);
     screens.sandboxes.get_mut("dev").unwrap().send = Some(tx);
     screens.text("dev", &format!("{}\r\n한", "a".repeat(1999)));
@@ -397,7 +167,7 @@ fn pasting_across_a_chunk_boundary_preserves_one_return_and_the_next_letter() {
 #[test]
 fn paste_can_stop_before_the_second_chunk_and_focus_loss_releases_every_key() {
     let mut screens = Screens::sample();
-    screens.take("dev");
+    screens.prepare("dev");
     let (tx, rx) = mpsc::sync_channel(128);
     screens.sandboxes.get_mut("dev").unwrap().send = Some(tx);
     screens.button("dev", "left", true);
@@ -640,7 +410,6 @@ fn a_visible_busy_screen_rechecks_the_package_manager_after_five_seconds() {
 fn an_agent_and_a_running_check_give_distinct_reasons_for_refusing_removal() {
     let mut s = Screens::sample();
     s.prepare("d");
-    s.give("d");
     assert!(!s.remove("d"));
     assert_eq!(s.problem("d"), Some("screen.agent_busy"));
     s.sandboxes["d"].shared.set(View::Preparing("screen.check"));
@@ -730,7 +499,11 @@ impl Screens {
     }
 
     pub(crate) fn sample_windows(&mut self, vm: &str, windows: Windows) {
-        self.sandboxes[vm].shared.lock().windows = windows;
+        let mut state = self.sandboxes[vm].shared.lock();
+        if !windows.opening {
+            state.clear_open();
+        }
+        state.windows = windows;
     }
 
     pub(crate) fn low_memory_screen(installed: bool) -> Self {
@@ -797,7 +570,7 @@ mod scope {
     }
 
     #[test]
-    fn opening_the_control_scope_checks_once_without_watching_or_taking_the_screen() {
+    fn opening_the_control_scope_checks_once_without_watching_the_screen() {
         use crate::{
             mock::Mock,
             session::{Jobs, Session},
@@ -822,7 +595,6 @@ mod scope {
         assert_eq!(host.0.load(Ordering::SeqCst), 1);
         let screens = &s.ai.as_ref().unwrap().screens;
         assert!(!screens.sandboxes["1"].watching);
-        assert!(!screens.person("1"));
         assert!(screens.review("1", "dev").is_none());
     }
 }
@@ -858,39 +630,13 @@ fn a_refused_removal_does_not_turn_into_a_package_check() {
 }
 
 #[test]
-fn removing_our_own_screen_first_requests_a_give_back() {
-    let mut s = Screens::sample();
-    s.prepare("dev");
-    s.take("dev");
-    s.look("dev", false);
-    let (tx, rx) = mpsc::sync_channel(16);
-    s.sandboxes.get_mut("dev").unwrap().send = Some(tx);
-    assert!(s.remove("dev"));
-    assert!(
-        rx.try_iter()
-            .any(|msg| msg.0 == stream::HOLD && msg.1["person"] == false)
-    );
-    assert!(matches!(
-        s.removal("dev", Words::EN),
-        Some(Removal::Running)
-    ));
-    let shared = s.sandboxes["dev"].shared.clone();
-    let mut state = shared.lock();
-    if let View::On { holder, .. } = &mut state.view {
+fn removing_a_screen_closes_its_stream_immediately() {
+    let mut screens = Screens::sample();
+    screens.prepare("dev");
+    let old = screens.sandboxes["dev"].shared.clone();
+    if let View::On { holder, .. } = &mut old.lock().view {
         *holder = Holder::Nobody;
     }
-    state.asked = None;
-    drop(state);
-    s.frame(Instant::now());
-    assert!(shared.lock().closed);
-}
-
-#[test]
-fn another_persons_hold_is_never_released_by_removal() {
-    let mut s = Screens::sample();
-    s.prepare("dev");
-    s.take("dev");
-    s.sandboxes["dev"].shared.lock().wanted = false;
-    assert!(!s.remove("dev"));
-    assert_eq!(s.problem("dev"), Some("screen.busy"));
+    assert!(screens.remove("dev"));
+    assert!(old.lock().closed);
 }

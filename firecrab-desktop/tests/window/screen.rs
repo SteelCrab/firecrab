@@ -18,41 +18,29 @@ fn screen() -> Window {
 fn frame() -> Id {
     Id::of(("screen", "1"))
 }
-fn take() -> Id {
-    frame().with("take")
-}
-fn give() -> Id {
-    frame().with("give")
-}
 
 #[test]
-fn a_picture_press_never_takes_control_and_only_the_button_focuses_the_screen() {
+fn the_picture_follows_focus_and_shows_the_trust_notice_only_while_focused() {
     let mut h = screen();
-    assert!(h.hitbox(take()).is_some());
+    assert!(h.hitbox(frame().with("take")).is_none());
+    assert!(!h.shows(Words::EN.t("ai.screen.trust")));
     h.click_id(frame());
-    assert!(h.hitbox(take()).is_some());
-    assert!(h.hitbox(give()).is_none());
-    h.click_id(take());
+    h.repaint();
     assert_eq!(h.focused(), Some(frame()));
-    assert!(h.shows(Words::EN.t("scene.work.mine")));
+    assert!(h.shows(Words::EN.t("ai.screen.keys")));
     assert!(h.shows(Words::EN.t("ai.screen.trust")));
     h.window_focus(false);
-    assert!(h.hitbox(give()).is_some());
+    assert!(!h.shows(Words::EN.t("ai.screen.keys")));
     h.window_focus(true);
-    h.click_id(give());
-    assert!(h.hitbox(take()).is_some());
-    h.view_mut()
-        .app
-        .advance_chats(std::time::Instant::now() + std::time::Duration::from_millis(50));
-    h.repaint();
-    assert!(!h.shows(Words::EN.t("scene.work.mine")));
+    h.click_id(frame().with("size"));
+    assert_ne!(h.focused(), Some(frame()));
 }
 
 #[test]
-fn a_chosen_work_view_stays_put_when_the_agent_touches_the_screen() {
+fn a_chosen_section_stays_put_when_the_agent_touches_the_screen() {
     let mut h = screen();
-    let file = Id::of(("work-view", "scene.ctl.file"));
-    let screen = Id::of(("work-view", "scene.all.screen"));
+    let file = Id::of(("section", firecrab_desktop::nav::Section::Overview));
+    let screen = Id::of("work");
     assert!(h.hitbox(frame()).is_some());
     h.click_id(file);
     events(
@@ -68,27 +56,23 @@ fn a_chosen_work_view_stays_put_when_the_agent_touches_the_screen() {
 }
 
 #[test]
-fn blocking_the_screen_removes_its_tab_and_stops_sending_input() {
+fn blocking_an_agent_does_not_remove_the_screen_for_a_person() {
     let mut h = screen();
-    h.click_id(take());
+    h.click_id(frame());
     let mut rights = ai::Rights::default();
     rights[ai::Reach::Screen] = ai::Rule::Block;
     h.message(Msg::Ai(ai::Msg::Rights("1".into(), rights)));
-    assert!(h.hitbox(frame()).is_none());
-    assert!(
-        h.hitbox(Id::of(("work-view", "scene.all.screen")))
-            .is_none()
-    );
+    assert!(h.hitbox(frame()).is_some());
 }
 
 #[test]
-fn the_holder_can_choose_a_size_and_open_an_address() {
+fn a_person_can_choose_a_size_and_open_an_address() {
     let mut h = screen();
     let size = frame().with("size");
-    let address = frame().with("address");
-    assert!(h.hitbox(size).is_none());
-    assert!(h.hitbox(address).is_none());
-    h.click_id(take());
+    let address = frame().with("add");
+    assert!(h.hitbox(size).is_some());
+    assert!(h.hitbox(address).is_some());
+    h.click_id(frame());
     h.click_id(size);
     assert!(h.shows("390 × 844"));
     h.press_key(KeyPress::named(NamedKey::Escape));
@@ -143,7 +127,7 @@ fn the_next_question_cannot_reuse_the_first_ones_button_or_reply() {
 fn korean_preedit_is_local_and_disappears_on_commit_blur_and_page_change() {
     use podbag_ui::winit::event::Ime;
     let mut h = screen();
-    h.click_id(take());
+    h.click_id(frame());
     let compose = Synthetic::Ime(Ime::Preedit("안녕".into(), Some((6, 6))));
     h.input(compose.clone());
     assert!(h.shows("안녕"));
@@ -156,21 +140,24 @@ fn korean_preedit_is_local_and_disappears_on_commit_blur_and_page_change() {
     h.click_id(frame());
     h.input(compose.clone());
     assert!(h.shows("안녕"));
-    h.click_id(Id::of(("work-view", "scene.ctl.file")));
-    h.click_id(Id::of(("work-view", "scene.all.screen")));
+    h.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Overview,
+    )));
+    h.click_id(Id::of("work"));
     assert!(!h.shows("안녕"));
-    assert!(h.hitbox(give()).is_some());
+    assert!(h.hitbox(frame()).is_some());
     h.input(compose);
     h.window_seen(false);
     h.window_seen(true);
     assert!(!h.shows("안녕"));
-    assert!(h.hitbox(give()).is_some());
+    assert!(h.hitbox(frame()).is_some());
 }
 
 #[test]
 fn a_focused_picture_keeps_escape_and_tab_but_search_stays_with_the_app() {
     let mut h = screen();
-    h.click_id(take());
+    h.click_id(frame());
     for key in [
         NamedKey::Tab,
         NamedKey::Enter,
@@ -180,7 +167,7 @@ fn a_focused_picture_keeps_escape_and_tab_but_search_stays_with_the_app() {
         h.press_key(KeyPress::named(key));
         h.input(Synthetic::KeyUp(KeyPress::named(key)));
         assert_eq!(h.focused(), Some(frame()));
-        assert!(h.hitbox(give()).is_some());
+        assert!(h.hitbox(frame()).is_some());
     }
     h.press_key(KeyPress::shortcut('k'));
     assert!(h.hitbox(frame()).is_none());
@@ -235,7 +222,7 @@ fn captured_screen_colours_match_the_sample_at_both_scales_in_both_themes() {
 #[test]
 fn pasting_finishes_after_the_last_chunk_and_can_be_cancelled_early() {
     let mut h = screen();
-    h.click_id(take());
+    h.click_id(frame());
     let paste = frame().with("paste");
     h.clipboard().write("abc\r\n".repeat(3000));
     h.press_key(KeyPress::shortcut('v'));
@@ -280,17 +267,16 @@ fn a_running_sandbox_without_chats_opens_on_overview_and_offers_work() {
         h.hitbox(Id::of(("work-view", "scene.ctl.command")))
             .is_none()
     );
-    assert!(!h.shows(Words::EN.t("ai.work.empty")));
-    h.click_id(Id::of("work-new-chat"));
-    assert!(h.hitbox(Id::of("chat-close")).is_some());
-    h.click_id(Id::of("chat-close"));
-    assert!(h.hitbox(frame()).is_some());
+    assert!(h.hitbox(Id::of("work-new-chat")).is_none());
     h.click_id(Id::of(("vm", "2")));
-    assert!(h.hitbox(Id::of("work")).is_none());
+    assert!(h.hitbox(Id::of("work")).is_some());
+    h.click_id(Id::of("work"));
+    assert!(h.hitbox(frame()).is_none());
+    assert!(h.hitbox(Id::of(("terminal-first", "2"))).is_some());
 }
 
 #[test]
-fn the_first_and_last_chat_change_the_work_view_in_place() {
+fn adding_and_removing_a_chat_preserves_the_work_view() {
     let mut h = without_chats();
     assert!(h.hitbox(Id::of("work")).is_some());
     h.click_id(Id::of("work"));
@@ -300,10 +286,13 @@ fn the_first_and_last_chat_change_the_work_view_in_place() {
     index.add(history(shown.clone()));
     h.message(Msg::Ai(ai::Msg::Catalog(index)));
     h.message(Msg::Ai(ai::Msg::Loaded(Box::new(history(shown)))));
-    assert!(h.hitbox(Id::of(("work-view", "scene.ctl.file"))).is_some());
+    assert!(h.hitbox(frame()).is_some());
+    assert!(h.hitbox(frame().with("stop")).is_none());
+    h.click_id(frame());
+    assert!(h.shows(Words::EN.t("ai.screen.keys")));
     assert!(h.hitbox(Id::of("work-new-chat")).is_none());
     h.message(Msg::Ai(ai::Msg::Removed(id())));
-    assert!(h.hitbox(Id::of("work-new-chat")).is_some());
+    assert!(h.hitbox(Id::of("work-new-chat")).is_none());
     assert!(h.hitbox(frame()).is_some());
 }
 
@@ -318,14 +307,51 @@ fn a_refused_removal_keeps_the_question_open_with_the_reason() {
 }
 
 #[test]
-fn a_bare_address_is_accepted_by_the_top_row() {
-    let mut h = screen();
-    h.click_id(take());
+fn a_bare_address_is_accepted_by_a_new_tab() {
     for address in ["example.org", "localhost:3000"] {
-        h.click_id(frame().with("address"));
+        let mut h = screen();
+        h.click_id(frame());
+        h.click_id(frame().with("add"));
         h.press_key(KeyPress::char(address));
         h.press_key(KeyPress::named(NamedKey::Enter));
         assert!(!h.shows(Words::EN.t("screen.input_invalid")));
-        assert_ne!(h.focused(), Some(frame().with("url")));
+        assert_ne!(h.focused(), Some(frame().with("empty-url")));
     }
+}
+
+#[test]
+fn a_screen_step_shows_the_picture_even_with_a_draft_tab_or_a_narrow_chat() {
+    for width in [1280., 500.] {
+        let mut h = screen();
+        h.click_id(frame().with("add"));
+        h.press_key(KeyPress::char("draft"));
+        assert!(h.shows("draft"));
+        h.resize(width, 820.);
+        h.click_id(Id::of(("work-step", id(), "look")));
+        assert!(h.hitbox(frame()).is_some(), "width {width}");
+        assert!(!h.shows("draft"));
+    }
+}
+
+#[test]
+fn a_step_that_finished_in_the_same_frame_still_shows_the_screen_once() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    load(&mut h, running());
+    assert!(h.hitbox(frame()).is_none());
+    let mut see = ai::Step::new("quick", What::Screen(ScreenAct::See));
+    see.state = ai::StepState::Done;
+    events(&mut h, vec![Event::Step(see)]);
+    assert!(h.hitbox(frame()).is_some());
+}
+
+#[test]
+fn escape_closes_the_chat_when_a_draft_tab_is_on_another_section() {
+    let mut h = screen();
+    h.click_id(frame().with("add"));
+    h.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Overview,
+    )));
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    assert!(h.hitbox(Id::of("chat-close")).is_none());
 }

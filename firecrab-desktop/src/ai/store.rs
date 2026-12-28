@@ -152,14 +152,14 @@ impl Store {
             rewrite: false,
         };
         if held.path.exists() && held.path.metadata()?.len() > 0 {
-            let (mut h, len) = read(&held.path)?;
+            let (mut h, len, migrated) = read(&held.path)?;
             private_file(&held.path)?.set_len(len)?;
             held.head = Some(h.head.clone());
-            held.rewrite = h
-                .shown
-                .items
-                .iter()
-                .any(|i| matches!(i, Item::Note(Note::Damaged(_))));
+            held.rewrite = migrated
+                || h.shown
+                    .items
+                    .iter()
+                    .any(|i| matches!(i, Item::Note(Note::Damaged(_))));
             if h.shown.phase.running() {
                 held.items = h.shown.items.clone();
                 h.lost();
@@ -172,7 +172,7 @@ impl Store {
     }
     pub fn follow(&self, vm: &str, id: &ChatId) -> io::Result<History> {
         let path = self.path(vm, id)?;
-        let (mut history, _) = read(&path)?;
+        let (mut history, _, _) = read(&path)?;
         let mut who = String::new();
         if let Ok(file) = File::open(path.with_extension("who")) {
             let _ = file.take(128).read_to_string(&mut who);
@@ -190,7 +190,7 @@ impl Store {
         Ok(index)
     }
     pub(super) fn catalog_entry(path: &Path) -> io::Result<History> {
-        let (mut h, _) = read(path)?;
+        let (mut h, _, _) = read(path)?;
         if h.head.phase.running()
             && let Ok(lock) = File::open(path.with_extension("lock"))
             && lock.try_lock().is_ok()
@@ -309,7 +309,7 @@ impl Drop for Lease {
 
 impl Held {
     pub fn history(&self) -> io::Result<History> {
-        read(&self.path).map(|(h, _)| h)
+        read(&self.path).map(|(h, _, _)| h)
     }
     pub fn save(&mut self, head: &Head, s: &Shown) -> io::Result<()> {
         let mut head = head.clone();
@@ -464,7 +464,7 @@ impl Held {
         Ok(())
     }
 }
-fn read(path: &Path) -> io::Result<(History, u64)> {
+fn read(path: &Path) -> io::Result<(History, u64, bool)> {
     if !path.symlink_metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -530,6 +530,9 @@ fn read(path: &Path) -> io::Result<(History, u64)> {
     let mut head = head.ok_or(io::ErrorKind::InvalidData)?;
     head.changed = head.changed.max(head.made);
     let mut lines = items.into_values().collect::<Vec<_>>();
+    let before = lines.len();
+    lines.retain(|i| !matches!(i, Item::Note(Note::LegacyControl)));
+    let migrated = lines.len() != before;
     text::head(&mut head);
     lines.iter_mut().for_each(text::item);
     if damaged > 0 {
@@ -545,7 +548,7 @@ fn read(path: &Path) -> io::Result<(History, u64)> {
         ..Shown::default()
     };
     head.update(&shown);
-    Ok((History { head, shown }, seen))
+    Ok((History { head, shown }, seen, migrated))
 }
 
 #[derive(Default)]
@@ -735,7 +738,7 @@ mod tests {
         let mut talk = Talk::new(h.provider, Rights::default());
         talk.say("start");
         for _ in 0..4000 {
-            talk.on(Event::Note(Note::Held), h.made);
+            talk.on(Event::Note(Note::Cut), h.made);
         }
         let _ = talk.delta(&h);
         talk.on(
@@ -758,6 +761,46 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_saved_during_manual_control_recovers_all_messages_without_control_notes() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path()).unwrap();
+        let mut h = head();
+        let mut writer = store.lock("dev", &h.chat, "window").unwrap().unwrap();
+        h.phase = Phase::Working;
+        let mut shown = Shown {
+            phase: Phase::Working,
+            ..Shown::default()
+        };
+        for n in 0..3 {
+            shown.items.push(Item::Note(Note::Cut));
+            shown.items.push(Item::Person(Said {
+                text: n.to_string(),
+                ..Said::default()
+            }));
+        }
+        writer.save(&h, &shown).unwrap();
+        let mut old = std::fs::read_to_string(&writer.path)
+            .unwrap()
+            .replace("Working", "Held");
+        for name in ["Held", "Interrupted", "Resumed"] {
+            old = old.replacen("Cut", name, 1);
+        }
+        std::fs::write(&writer.path, old).unwrap();
+        drop(writer);
+        assert_eq!(store.follow("dev", &h.chat).unwrap().shown.items.len(), 3);
+        let mut writer = store.lock("dev", &h.chat, "window").unwrap().unwrap();
+        let mut saved = writer.history().unwrap();
+        assert_eq!(saved.shown.phase, Phase::Ended(EndOf::Lost));
+        saved.shown.items.push(Item::Note(Note::Cut));
+        writer.save(&saved.head, &saved.shown).unwrap();
+        let items = writer.history().unwrap().shown.items;
+        for (n, item) in items.iter().take(3).enumerate() {
+            assert!(matches!(item,Item::Person(line) if line.text == n.to_string()));
+        }
+        assert_eq!(items.len(), 5);
+    }
+
+    #[test]
     fn a_failed_append_rolls_back_even_the_lines_written_before_the_error() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::new(root.path()).unwrap();
@@ -765,7 +808,7 @@ mod tests {
         let mut held = store.lock("dev", &head.chat, "window").unwrap().unwrap();
         held.save(&head, &Shown::default()).unwrap();
         let before = held.path.metadata().unwrap().len();
-        held.items.push(Item::Note(Note::Held));
+        held.items.push(Item::Note(Note::Cut));
         held.items.push(Item::Note(Note::Program("x".repeat(LINE))));
         held.dirty.extend([0, 1]);
         head.phase = Phase::Working;

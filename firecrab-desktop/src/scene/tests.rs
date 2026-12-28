@@ -371,8 +371,8 @@ fn translated_labels_fit_the_narrowest_stage() {
         ("ai/acct", 5., "scene.acct.one", 59.),
         ("ai/acct", 5., "scene.acct.fix", 66.),
         ("use/acct", 1., "scene.acct.add", 82.),
-        ("ai/work", 9., "scene.work.take", 91.),
-        ("use/work", 1., "scene.work.take", 91.),
+        ("ai/work", 9., "scene.work.looking", 110.),
+        ("use/work", 1., "scene.work.agent", 160.),
         ("use/all", 8., "scene.work.signin", 61.),
         ("use/work", 1., "scene.work.signin", 61.),
         ("network", 9., "scene.network.local", 111.),
@@ -407,5 +407,71 @@ fn the_moving_clock_leaves_the_hour_and_status_labels_clear() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_sign_in_film_keeps_the_agent_present_and_adds_focus_only_for_the_person() {
+    let scene = Scene::new("use/work").unwrap();
+    assert_eq!(scene.length, 10.6);
+    for (time, line, focus) in [
+        (0., "scene.work.login", false),
+        (3.5, "scene.work.together", false),
+        (4.8, "scene.work.together", true),
+        (6.6, "scene.work.together", true),
+        (8.5, "scene.work.resume", false),
+    ] {
+        let frame = scene.at(time);
+        let has =
+            |test: fn(&Kind<f64>) -> bool| frame.iter().any(|p| p.opacity > 0.9 && test(&p.kind));
+        assert!(has(|k| matches!(
+            k,
+            Kind::Sign {
+                name: "pointer",
+                colour: "hold",
+                ..
+            }
+        )));
+        assert!(has(|k| matches!(k, Kind::Rect { edge: "hold", .. })));
+        assert_eq!(has(|k| matches!(k, Kind::Rect { edge: "ink2", .. })), focus);
+        for key in [line, "scene.work.agent"] {
+            assert!(frame.iter().any(|p|p.opacity>0.9 && matches!(p.kind,Kind::Text{value,..} if value==key)));
+        }
+    }
+}
+
+#[test]
+fn the_three_screen_films_show_the_window_tab_and_the_chat_keeps_its_steps() {
+    for (key, time) in [("use/work", 6.), ("ai/work", 12.), ("ai/all", 13.)] {
+        let frame = Scene::new(key).unwrap().at(time);
+        assert!(
+            frame
+                .iter()
+                .any(|p| matches!(p.kind, Kind::Sign { name: "plus", .. }) && p.opacity > 0.9),
+            "{key}"
+        );
+        assert!(
+            frame.iter().any(|p| matches!(
+                p.kind,
+                Kind::Sign {
+                    name: "monitor",
+                    ..
+                }
+            ) && p.opacity > 0.9),
+            "{key}"
+        );
+        assert!(
+            frame
+                .iter()
+                .any(|p| matches!(p.kind, Kind::Rect { edge: "hold", .. }) && p.opacity > 0.9),
+            "{key}"
+        );
+        assert!(!frame.iter().any(|p| matches!(
+            p.kind,
+            Kind::Text {
+                value: "scene.all.waiting",
+                ..
+            }
+        ) && p.opacity > 0.9));
     }
 }

@@ -27,6 +27,15 @@ fn field<'a, T: Deserialize<'a>>(value: &'a Value, key: &str) -> Option<T> {
     T::deserialize(value.get(key)?).ok()
 }
 
+fn saved_rights(value: &Value, current: bool) -> Option<crate::ai::Rights> {
+    use crate::ai::{Preset, Reach, Rights, Rule};
+    let mut rules = Rights::deserialize(value).ok()?;
+    if !current && rules[Reach::Screen] == Rule::Ask && rules != Preset::LookOnly.rights() {
+        rules[Reach::Screen] = Rule::Allow;
+    }
+    Some(rules)
+}
+
 pub(super) fn read(file: &Path) -> Option<Saved> {
     let data: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
     let sidebar = &data["sidebar"];
@@ -38,6 +47,9 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
             guided: field(&data, "guided").unwrap_or(false),
             tips: field(&data, "tips").unwrap_or(true),
             next_tip: field(&data, "nextTip").unwrap_or_default(),
+            chat_width: field::<u16>(&data, "chatWidth")
+                .unwrap_or(crate::nav::CHAT_MIN)
+                .clamp(crate::nav::CHAT_MIN, crate::nav::CHAT_MAX),
             sidebar: Sidebar {
                 width,
                 narrow: field(sidebar, "narrow").unwrap_or(false),
@@ -53,7 +65,7 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
     };
     if let Some(rights) = data["ai"]["rights"].as_object() {
         for (vm, value) in rights {
-            if let Ok(rules) = crate::ai::Rights::deserialize(value) {
+            if let Some(rules) = saved_rights(value, data["ai"].get("screenRule").is_some()) {
                 saved.ai.rights.insert(vm.clone(), rules);
             }
         }
@@ -80,6 +92,9 @@ fn preferences(data: &mut Object, before: Settings, after: Settings) {
     }
     if before.films != after.films {
         data.insert("films".into(), after.films.into());
+    }
+    if before.chat_width != after.chat_width {
+        data.insert("chatWidth".into(), after.chat_width.into());
     }
     if before.sidebar != after.sidebar {
         let mut sidebar = nested(data, "sidebar");
@@ -207,6 +222,14 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
         Change::Rights(vm, rules) => {
             let mut ai = nested(&mut data, "ai");
             let mut rights = nested(&mut ai, "rights");
+            if !ai.contains_key("screenRule") {
+                for value in rights.values_mut() {
+                    if let Some(row) = saved_rights(value, false) {
+                        *value = json!(row);
+                    }
+                }
+                ai.insert("screenRule".into(), json!(2));
+            }
             rights.insert(vm, json!(rules));
             ai.insert("rights".into(), Value::Object(rights));
             data.insert("ai".into(), Value::Object(ai));

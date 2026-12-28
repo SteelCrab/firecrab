@@ -28,7 +28,6 @@ pub(super) struct Worker {
 }
 pub(super) struct Act {
     pub rights: Rights,
-    pub holder: Holder,
     pub orders: Vec<Order>,
 }
 
@@ -369,7 +368,7 @@ fn exchange(
                     .chain(rx.try_iter())
                 {
                     if let Driver::Claude(d) = &mut driver {
-                        d.control(act.rights, act.holder);
+                        d.control(act.rights);
                     }
                     for order in act.orders {
                         let out = match &mut driver {
