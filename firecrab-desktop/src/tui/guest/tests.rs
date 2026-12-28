@@ -361,3 +361,23 @@ fn the_sandbox_tab_has_no_install_rows_and_an_empty_one_goes_to_add() {
     assert_eq!(app.nav.page(), &Page::Apps(Shelf::Add));
     assert_eq!(app.nav.filter(), Some("1"));
 }
+
+#[test]
+fn a_different_host_keeps_the_previous_container_and_scroll_position() {
+    let mut app = open();
+    app.guest.places.insert(
+        Some("1".into()),
+        Place {
+            vm: "1".into(),
+            name: "db".into(),
+            detail: Some(Do::Logs),
+            offset: 4,
+        },
+    );
+    let mut other = app.session.snapshot().unwrap().clone();
+    other.vms.retain(|v| v.id != "1");
+    app.apply(crate::session::Msg::Snapshot(Ok(other)));
+    let saved = &app.guest.places[&Some("1".into())];
+    assert_eq!(saved.name, "db");
+    assert_eq!(saved.offset, 4);
+}

@@ -142,6 +142,29 @@ pub fn datadir() -> PathBuf {
     PathBuf::from(std::env::var("DATADIR").unwrap_or_else(|_| "/var/lib/firecrab".to_owned()))
 }
 
+/// The desktop has already downloaded this bundle. The helper checks it again.
+pub fn staged(bundle: &std::path::Path, digest: &str) -> Result<(), UpdateError> {
+    let folder = datadir().join("updates");
+    if bundle.is_symlink()
+        || !bundle.is_file()
+        || folder.is_symlink()
+        || !folder
+            .canonicalize()
+            .ok()
+            .zip(bundle.canonicalize().ok())
+            .is_some_and(|(root, file)| file.starts_with(root))
+        || bundle::file_sha256(bundle)? != digest
+    {
+        return Err(UpdateError::Check("invalid staged bundle".into()));
+    }
+    helper::send_apply_self_update(
+        &helper::helper_socket_path(),
+        bundle,
+        digest,
+        resolve_layout(),
+    )
+}
+
 /// Runs the release check. Never fails: a failure is reported *in* the report
 /// (`latest: None` + `error`), because the API handler parses this same shape
 /// out of stdout regardless of the exit code.

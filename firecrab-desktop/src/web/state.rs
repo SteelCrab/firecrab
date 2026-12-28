@@ -174,35 +174,7 @@ impl State {
         if catalog && let Some(catalog) = self.session.commands.catalog() {
             self.tabs.keep(catalog);
         }
-        for news in news {
-            match news {
-                News::Read => {
-                    self.terminals_read();
-                    if let Some(snapshot) = self.session.snapshot() {
-                        self.hints.read(snapshot);
-                        self.messages.retain_mut(|m| {
-                            m.issue.refresh(&self.session);
-                            !m.issue.resolved(snapshot)
-                        });
-                        if let Some(previous) = self.view["vms"].as_array() {
-                            for id in previous.iter().filter_map(|row| row["id"].as_str()) {
-                                if self.session.vm(id).is_none() {
-                                    self.tabs.forget(id);
-                                }
-                            }
-                        }
-                    }
-                }
-                News::Choices(choices) => {
-                    self.loading = false;
-                    self.choices = Some(choices);
-                }
-                News::Said(text, failed) => self.say(text, failed),
-                News::Failed(issue) => self.issue(issue, true),
-                News::Picked { .. } => {}
-                News::Ai(news) => self.chat_news(news),
-            }
-        }
+        self.notices(news);
         if let Some(path) = change {
             self.run_news(&path);
             if self.quitting.is_some() {
@@ -216,12 +188,40 @@ impl State {
         self.publish();
     }
 
+    pub(super) fn notices(&mut self, news: Vec<News>) {
+        for news in news {
+            match news {
+                News::Deleted(id) => self.tabs.forget(&id),
+                News::Read => {
+                    self.terminals_read();
+                    if let Some(snapshot) = self.session.snapshot() {
+                        self.hints.read(snapshot);
+                        self.messages.retain_mut(|m| {
+                            m.issue.refresh(&self.session);
+                            !m.issue.resolved(snapshot)
+                        });
+                    }
+                }
+                News::Choices(choices) => {
+                    self.loading = false;
+                    self.choices = Some(choices);
+                }
+                News::Said(text, failed) => self.say(text, failed),
+                News::Failed(issue) => self.issue(issue, true),
+                News::Picked { .. } => {}
+                News::Ai(news) => self.chat_news(news),
+            }
+        }
+    }
+
     pub fn expire(&mut self, now: Instant) {
         let before = self.messages.len();
         self.messages
             .retain(|message| message.expires.is_none_or(|end| now < end));
         let terminals = self.terminals_tick(now);
+        let update = self.session.update_tick(crate::session::updates::now());
         if self.inside.tick(&mut self.session, now)
+            || update
             || self.session.start_tick(now)
             || self.messages.len() != before
             || terminals
@@ -316,6 +316,13 @@ impl State {
         let making = s.making();
         let store = self.hints.store();
         let settings = store.get();
+        let updates = json!({
+            "updates":s.updates,
+            "updateCard":s.updates.card(crate::session::updates::now()),
+            "updateWork":s.unfinished(),"updateProblem":s.update_problem(),
+            "updateTitle":s.updates.title(w), "updateDetail":s.updates.detail(w),
+            "updateAction":s.updates.action(w), "updateStatus":s.updates.status(w),
+        });
         let folder_issue = snapshot
             .filter(|s| s.abilities.folder)
             .and_then(|snap| snap.folder_error.as_deref())
@@ -359,6 +366,9 @@ impl State {
         view["open_films"] = json!(settings.open_films);
         view["seen_films"] = json!(settings.seen_films);
         view["films_rev"] = json!(self.films().revision());
+        if let (Some(view), Value::Object(info)) = (view.as_object_mut(), updates) {
+            view.extend(info)
+        }
         if self.view != view {
             self.version += 1;
             self.view = view;
@@ -485,6 +495,34 @@ mod tests {
     use crate::mock::Mock;
 
     #[test]
+    fn a_different_host_keeps_the_section_in_each_browser_tab() {
+        use crate::web::navigation::Destination;
+        let mut state = State::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let _ = state.session.refresh();
+        let all = state.session.snapshot().unwrap().clone();
+        let mut other = all.clone();
+        other.vms.retain(|v| v.id != "1");
+        let visit = |tab| Destination::Sandbox {
+            vm: "1".into(),
+            tab,
+        };
+        state
+            .navigate("tab".into(), visit(Some("images".into())))
+            .unwrap();
+        state.publish();
+        state.hear(Msg::Snapshot(Ok(other)));
+        assert_eq!(state.navigate("tab".into(), visit(None)), Err(409));
+        state.hear(Msg::Snapshot(Ok(all)));
+        let answer = state.navigate("tab".into(), visit(None)).unwrap();
+        assert_eq!(answer["tab"], "images");
+    }
+
+    #[test]
     fn navigating_publishes_the_panel_without_waiting_for_another_event() {
         use crate::web::navigation::Destination;
         let mut state = State::new(
@@ -504,6 +542,41 @@ mod tests {
             assert!(panel["detail"].as_str().is_some_and(|s| !s.is_empty()));
         }
         assert_eq!(state.view["hasUpdate"], true);
+    }
+
+    #[test]
+    fn update_progress_outlives_the_tab_and_only_the_update_page_can_install() {
+        use crate::web::navigation::Destination;
+        let mut state = State::new(
+            Arc::new(Mock::interactive()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let _ = state.session.refresh();
+        state.session.load_catalog();
+        let install = || Destination::Updater {
+            action: "install".into(),
+            place: Some("chat".into()),
+        };
+        assert_eq!(state.navigate("wrong".into(), install()), Err(400));
+        state
+            .navigate(
+                "one".into(),
+                Destination::Manage {
+                    key: "update".into(),
+                },
+            )
+            .unwrap();
+        let data = state
+            .navigate("one".into(), Destination::Updates {})
+            .unwrap();
+        assert_eq!(data[0]["features"][0]["place"], "chat");
+        state.navigate("one".into(), install()).unwrap();
+        assert_eq!(state.view["updates"]["step"], 0);
+        state.navigate("one".into(), Destination::Back {}).unwrap();
+        assert_eq!(state.view["updateCard"], true);
+        assert_eq!(state.session.updates.destination.as_deref(), Some("chat"));
     }
 
     #[test]

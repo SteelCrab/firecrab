@@ -594,19 +594,55 @@ impl Host for Cli {
         Some(self.effective(command))
     }
 
+    fn updater(&self) -> Option<PathBuf> {
+        self.path().ok()
+    }
     fn update_check(&self) -> Result<crate::host::UpdateCheck, String> {
+        use crate::session::updates::bootstrap;
         let words = self.words();
         let path = self.path()?;
-        let output = run(
-            words,
-            &path,
-            &["update", "--check", "--json"],
-            Some(READ_LIMIT),
-        )?;
+        let mut args = vec![OsString::from("update"), "--check".into(), "--json".into()];
+        if let Some(exe) = crate::session::updates::desktop_path() {
+            args.push("--app".into());
+            args.push("--desktop-path".into());
+            args.push(exe.into_os_string());
+        }
+        let mut output = run(words, &path, &args, Some(Duration::from_secs(50)))?;
+        let legacy = !output.ok && output.err.contains("--app");
+        let mut parsed = serde_json::from_str::<serde_json::Value>(&output.out);
+        let no_app = args.len() == 3
+            && bootstrap::managed(&path)
+            && !parsed.as_ref().is_ok_and(|r| r["versions"].is_object());
+        if (legacy || no_app)
+            && let Some(report) = version(&path, words).and_then(|v| bootstrap::report(&path, &v))
+        {
+            return Ok(crate::host::UpdateCheck {
+                path,
+                report,
+                applied: None,
+            });
+        }
+        if legacy {
+            output = run(
+                words,
+                &path,
+                &["update", "--check", "--json"],
+                Some(READ_LIMIT),
+            )?;
+            parsed = serde_json::from_str(&output.out);
+        }
         // A failed network check still writes a report before exiting with status 1.
-        match serde_json::from_str::<serde_json::Value>(&output.out) {
-            Ok(report) => {
-                if let Some(old) = report["current"].as_str().and_then(old_version) {
+        match parsed {
+            Ok(mut report) => {
+                if legacy && report.is_object() {
+                    report["commandManaged"] = false.into();
+                    report["serviceOnly"] = true.into();
+                }
+                if let Some(old) = report["versions"]["service"]
+                    .as_str()
+                    .or_else(|| report["current"].as_str())
+                    .and_then(old_version)
+                {
                     self.old_service.store(old, Ordering::Relaxed);
                 }
                 Ok(crate::host::UpdateCheck {

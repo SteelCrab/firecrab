@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 use super::artifact::HashAlgorithm;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 use super::manifest::{Artifact, Firecrab};
 
 #[derive(Debug, thiserror::Error)]
@@ -13,8 +15,18 @@ use super::manifest::{Artifact, Firecrab};
 pub struct Error(String);
 
 #[derive(Deserialize)]
-struct Payload {
-    tag_name: String,
+pub(crate) struct Asset {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct Payload {
+    pub tag_name: String,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+    pub body: Option<String>,
+    pub html_url: Option<String>,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -22,6 +34,7 @@ struct Payload {
 }
 
 /// One selected tag and its own checksum catalog; never a floating asset URL.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub struct Release {
     pub tag: String,
     base: String,
@@ -36,7 +49,7 @@ fn setting(name: &str, default: String) -> String {
 }
 
 /// Look up the latest stable release and fetch only that tag's checksums.
-pub fn latest() -> Result<Release, Error> {
+fn endpoints() -> (String, String) {
     let repository = setting("FIRECRAB_RELEASE_REPO", "SteelCrab/firecrab".into());
     let api = setting(
         "FIRECRAB_RELEASE_API",
@@ -46,34 +59,93 @@ pub fn latest() -> Result<Release, Error> {
         "FIRECRAB_RELEASE_BASE",
         format!("https://github.com/{repository}/releases"),
     );
+    (api, base.trim_end_matches('/').to_owned())
+}
+
+pub(crate) fn lookup_tag(version: &str) -> Result<(Payload, String), Error> {
+    let (api, base) = endpoints();
+    let api = api
+        .strip_suffix("/latest")
+        .map(|path| format!("{path}/tags/v{version}"))
+        .unwrap_or(api);
+    let payload = metadata(&api)?;
+    if payload.tag_name != format!("v{version}") {
+        return Err(Error("the release tag changed".into()));
+    }
+    Ok((payload, base))
+}
+
+pub(crate) fn lookup() -> Result<(Payload, String), Error> {
+    let (api, base) = endpoints();
+    Ok((metadata(&api)?, base))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+pub fn latest() -> Result<Release, Error> {
+    let (api, base) = endpoints();
     resolve(&api, &base)
 }
 
-fn resolve(api: &str, base: &str) -> Result<Release, Error> {
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .user_agent(concat!("firecrab/", env!("CARGO_PKG_VERSION")))
+pub(crate) fn get(url: &str, limit: u64) -> Result<Vec<u8>, Error> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12))
+        .user_agent("firecrab")
         .build()
-        .map_err(|error| Error(error.to_string()))?;
-    let get = |url: &str| {
-        client
-            .get(url)
-            .send()
-            .and_then(reqwest::blocking::Response::error_for_status)
-            .and_then(reqwest::blocking::Response::text)
-            .map_err(|error| Error(format!("{url}: {error}")))
-    };
-    let payload: Payload =
-        serde_json::from_str(&get(api)?).map_err(|error| Error(error.to_string()))?;
+        .and_then(|client| client.get(url).send())
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|_| Error("could not reach the release".into()))?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error("incomplete response".into()))?;
+    if bytes.len() as u64 > limit {
+        return Err(Error("response too large".into()));
+    }
+    Ok(bytes)
+}
+
+fn metadata(api: &str) -> Result<Payload, Error> {
+    let payload = serde_json::from_slice(&get(api, 2_000_000)?)
+        .map_err(|_| Error("invalid release".into()))?;
     validate_release(&payload)?;
+    Ok(payload)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn resolve(api: &str, base: &str) -> Result<Release, Error> {
+    let payload = metadata(api)?;
     let base = base.trim_end_matches('/').to_owned();
-    let checksums = get(&format!("{base}/download/{}/SHA256SUMS", payload.tag_name))?;
+    let checksums = String::from_utf8(get(
+        &format!("{base}/download/{}/SHA256SUMS", payload.tag_name),
+        1_000_000,
+    )?)
+    .map_err(|_| Error("invalid checksum list".into()))?;
     Ok(Release {
         tag: payload.tag_name,
         base,
         checksums,
     })
+}
+
+pub(crate) fn digest(checksums: &str, name: &str) -> Result<String, Error> {
+    let mut matches = checksums.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let hash = fields.next()?;
+        let entry = fields.next()?.trim_start_matches('*');
+        (entry.strip_prefix("./").unwrap_or(entry) == name).then_some(hash)
+    });
+    let digest = matches
+        .next()
+        .ok_or_else(|| Error(format!("SHA256SUMS has no {name}")))?;
+    if matches.next().is_some()
+        || digest.len() != 64
+        || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(Error(format!("invalid or duplicate SHA-256 for {name}")));
+    }
+    Ok(digest.to_ascii_lowercase())
 }
 
 fn validate_release(payload: &Payload) -> Result<(), Error> {
@@ -95,24 +167,11 @@ fn validate_release(payload: &Payload) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 impl Release {
     /// Resolve a required asset, rejecting missing or duplicate checksum entries.
     pub fn artifact(&self, name: &str, filename: String) -> Result<Artifact, Error> {
-        let mut matches = self.checksums.lines().filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let hash = fields.next()?;
-            let entry = fields.next()?.trim_start_matches('*');
-            (entry.strip_prefix("./").unwrap_or(entry) == name).then_some(hash)
-        });
-        let digest = matches
-            .next()
-            .ok_or_else(|| Error(format!("{} SHA256SUMS has no {name}", self.tag)))?;
-        if matches.next().is_some()
-            || digest.len() != 64
-            || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(Error(format!("invalid or duplicate SHA-256 for {name}")));
-        }
+        let digest = digest(&self.checksums, name)?;
         Ok(Artifact {
             filename,
             url: format!("{}/download/{}/{name}", self.base, self.tag),
@@ -191,7 +250,8 @@ mod tests {
                 validate_release(&Payload {
                     tag_name: tag.into(),
                     draft: false,
-                    prerelease: false
+                    prerelease: false,
+                    ..Default::default()
                 })
                 .is_err()
             );
@@ -200,7 +260,8 @@ mod tests {
             validate_release(&Payload {
                 tag_name: "v0.4.1".into(),
                 draft: false,
-                prerelease: true
+                prerelease: true,
+                ..Default::default()
             })
             .is_err()
         );

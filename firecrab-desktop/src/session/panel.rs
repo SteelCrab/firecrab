@@ -5,7 +5,7 @@ use crate::words::Words;
 use serde::Serialize;
 use serde_json::Value;
 
-mod update;
+pub(crate) mod update;
 pub use update::Line;
 
 #[derive(Default)]
@@ -76,6 +76,20 @@ impl Session {
         match reply {
             Reply::Version(version) => panel.version = Some(version),
             Reply::Update(result) => {
+                if !panel.update.again
+                    && let Ok(update::Release::Version {
+                        current,
+                        latest,
+                        report,
+                        ..
+                    }) = &result
+                {
+                    self.updates
+                        .checked(current, latest.as_deref(), report, self.words)
+                }
+                if matches!(result, Ok(update::Release::OlderCopy(_))) {
+                    self.updates.latest = None;
+                }
                 let again = panel.update.receive(result);
                 self.sync_abilities();
                 if again {
@@ -149,7 +163,13 @@ impl Session {
 
     pub fn open_panel(&mut self, page: &str) {
         if page == "update" {
-            self.check_update(false);
+            if self.updates.editions.is_empty() {
+                self.updates.reload(self.words)
+            }
+            self.updates.manual = false;
+            if !self.updates.done {
+                self.check_update(false);
+            }
         }
         if page != "service" {
             return;

@@ -372,6 +372,16 @@ pub fn card(
         .map_or(0., |film| film.draw(ui, area, words, dark, visible) + 8.)
 }
 
+pub(super) fn news_frame(ui: &mut Ui, area: Rect, film: &crate::news::Film, time: f64, dark: bool) {
+    Stage {
+        area,
+        words: film,
+        dark,
+        ai: false,
+    }
+    .draw(ui, &film.scene.at(time))
+}
+
 pub(crate) fn install() {
     paint::install()
 }

@@ -359,6 +359,9 @@ pub trait Host: Send + Sync + 'static {
     fn catalog(&self) -> Result<Catalog, String>;
     fn version(&self) -> Option<String>;
     fn resources(&self) -> Option<serde_json::Value>;
+    fn updater(&self) -> Option<PathBuf> {
+        None
+    }
     fn update_check(&self) -> Result<UpdateCheck, String>;
     /// Cached only. The session reads this on the UI thread after an update check.
     fn cached_abilities(&self) -> Option<Abilities> {

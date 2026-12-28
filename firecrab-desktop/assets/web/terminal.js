@@ -905,7 +905,7 @@ export function terminalPage(context) {
     }
   }
 
-  function update(sandbox) {
+  function update(sandbox, start = true) {
     if (vm?.id !== sandbox.id) {
       stop()
       current = null
@@ -919,7 +919,7 @@ export function terminalPage(context) {
       entered = true
       if (tabFocus(document.activeElement)) focusWanted.add(vm.id)
       // The tab opens the first terminal by itself, but not after the person closed the last one.
-      if (!list.length && !expect) open()
+      if (start && !list.length && !expect) open()
     }
     // Back after a sign-in, if the person still looks at it.
     if (back?.vm === vm.id && current?.id === back.id && !list.some(row => row.id === back.id)) {

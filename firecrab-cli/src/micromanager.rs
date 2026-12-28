@@ -22,8 +22,7 @@ mod managed_home;
 mod manifest;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod os_repair;
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
-mod release;
+pub(crate) mod release;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod resource;
 mod resource_error;
@@ -41,8 +40,7 @@ mod skills;
 mod sleepy;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod snapshot;
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
-mod update;
+
 // Everything but the `wsl.exe` and `schtasks.exe` calls is plain Rust, so the
 // Windows backend also builds and runs its tests on the Linux CI runner.
 #[cfg(any(target_os = "windows", test))]
@@ -64,21 +62,25 @@ pub(crate) use macos::run_guest_command;
 #[cfg(target_os = "windows")]
 pub use windows::run;
 #[cfg(target_os = "windows")]
-pub(crate) use windows::run_guest_command;
+pub(crate) use windows::{guest_running, run_guest_command};
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) use self::platform::guest_process;
+#[cfg(target_os = "macos")]
+use macos as platform;
 #[cfg(target_os = "macos")]
 pub(crate) use resource::controller_id;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) use resource::home as managed_directory;
 pub(crate) use resource_error::Error as ResourceError;
+#[cfg(windows)]
+use windows as platform;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) fn hold_for_ssh(home: &std::path::Path) -> Result<Option<std::net::TcpStream>, String> {
     controller::active(home)
         .then(|| controller::hold(home).map_err(|e| e.to_string()))
         .transpose()
 }
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub use update::run as run_update;
 
 /// Use the activated controller port, preserving the old port until settings
 /// are applied. Explicit API flags and saved remote hosts take precedence.

@@ -220,6 +220,9 @@ impl Desktop {
             side.cut_bottom(30.).pad(10., 0.)
         };
         side.cut_bottom(6.);
+        if !narrow {
+            self.update_sidebar(ui, &mut side)
+        }
         let mut scroll = std::mem::take(&mut self.sidebar.scroll);
         scroll_view(
             ui,
@@ -242,7 +245,10 @@ impl Desktop {
                 let current = self.nav.origin().unwrap_or_else(|| self.nav.page());
                 let extra = MANAGE
                     .iter()
-                    .filter(|(key, _)| open || matches!(current,Page::Manage(group) if group==key))
+                    .filter(|(key, _)| {
+                        open || (*key == "update" && self.session.has_update())
+                            || matches!(current,Page::Manage(group) if group==key)
+                    })
                     .copied()
                     .collect::<Vec<_>>();
                 let mut items = PINNED.to_vec();
@@ -298,7 +304,7 @@ impl Desktop {
                         ui.p.rounded(
                             Rect::new(row.x + row.w - 10., row.y + 6., 6., 6.),
                             3.,
-                            ui.theme.green,
+                            ui.theme.red,
                         );
                     }
                     if !narrow {
@@ -356,32 +362,12 @@ impl Desktop {
             .words
             .t(if open { "scene.card.fold" } else { "word.more" });
         let id = Id::of("manage-more");
-        let mut row = if narrow {
+        let row = if narrow {
             list.with_h(34.).center(36., 34.)
         } else {
             list.with_h(30.).pad(10., 0.)
         };
         list.y += if narrow { 37. } else { 31. };
-        if self.session.has_update() && !open {
-            let text = self.words.t("group.update.name");
-            let update = Id::of("manage-update");
-            let style = ui.style().with_size(12.).weight(500);
-            let area = if narrow {
-                let area = list.with_h(34.).center(36., 34.);
-                list.y += 37.;
-                ui.p.icon(Icon::Up.id(), area.center(17., 17.), ui.theme.green);
-                area
-            } else {
-                let width = (ui.text(text, style).width.ceil() + 14.).min(row.w * 0.6);
-                let area = row.cut_right(width);
-                let short = cut(ui, text, width - 10., style);
-                ui.label(area.pad(5., 0.), &short, style, ui.theme.green);
-                area
-            };
-            if hit(ui, update, area, text) {
-                self.open_group("update");
-            }
-        }
         let ink = highlight(ui, id, row, false, self.dark(ui));
         if narrow {
             ui.p.icon(icon.id(), row.center(18., 18.), ink);

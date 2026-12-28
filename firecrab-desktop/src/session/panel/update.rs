@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 #[derive(Default)]
 pub(super) struct Check {
     last: Option<(Instant, SystemTime)>,
-    again: bool,
+    pub(super) again: bool,
     busy: bool,
     applied: Option<String>,
     result: Option<Result<Release, String>>,
@@ -19,6 +19,7 @@ pub enum Release {
         current: String,
         latest: Option<String>,
         notes: Vec<Line>,
+        report: Box<Value>,
     },
     Offline(String),
     OlderCopy(PathBuf),
@@ -53,17 +54,29 @@ impl Check {
 }
 
 impl Session {
-    pub fn has_update(&self) -> bool {
+    pub fn update_problem(&self) -> bool {
         matches!(
             &self.panel.update.result,
-            Some(Ok(Release::Version {
-                latest: Some(_),
-                ..
-            }))
+            Some(Err(_) | Ok(Release::Offline(_) | Release::OlderCopy(_)))
         )
     }
 
+    pub fn has_update(&self) -> bool {
+        !self.updates.done
+            && (self.updates.latest.is_some()
+                || (self.updates.manual_command.is_none()
+                    && !self.updates.command
+                    && matches!(
+                        &self.panel.update.result,
+                        Some(Ok(Release::Version {
+                            latest: Some(_),
+                            ..
+                        }))
+                    )))
+    }
+
     pub(crate) fn update_applied(&mut self) {
+        self.updates.latest = None;
         let check = &mut self.panel.update;
         if let Some(Ok(Release::Version { current, .. })) = check.result.take() {
             check.applied = Some(current);
@@ -87,7 +100,10 @@ impl Session {
 
     pub fn check_update(&mut self, manual: bool) {
         let check = &mut self.panel.update;
-        if check.busy || (!manual && check.fresh()) {
+        if self.updates.running()
+            || check.busy
+            || (!manual && (!self.updates.automatic || check.fresh()))
+        {
             return;
         }
         check.last = Some((Instant::now(), SystemTime::now()));
@@ -97,18 +113,25 @@ impl Session {
         if self.panel.version.is_none() {
             self.job(|h| Msg::Panel(Reply::Version(h.version().unwrap_or_default())));
         }
+        let folder = self.updates.folder.clone();
+        let window = self.updates.window;
         self.job(move |host| {
-            let result = host
-                .update_check()
-                .and_then(|check| {
-                    release(
-                        &check.report,
-                        check.path,
-                        applied.as_deref().or(check.applied.as_deref()),
-                    )
-                    .ok_or_else(|| w.t("update.invalid").into())
-                })
-                .map_err(|e| plain(crate::ai::mask(&e).lines().next().unwrap_or_default(), 160));
+            let result = crate::session::updates::check(
+                host,
+                folder.as_deref(),
+                manual,
+                crate::session::updates::now(),
+            )
+            .and_then(|mut check| {
+                crate::session::updates::for_face(&mut check.report, window);
+                release(
+                    &check.report,
+                    check.path,
+                    applied.as_deref().or(check.applied.as_deref()),
+                )
+                .ok_or_else(|| w.t("update.invalid").into())
+            })
+            .map_err(|e| plain(crate::ai::mask(&e).lines().next().unwrap_or_default(), 160));
             Msg::Panel(Reply::Update(result))
         });
     }
@@ -153,6 +176,7 @@ impl Session {
                 current: version,
                 latest,
                 notes,
+                ..
             })) => {
                 if let Some(latest) = latest {
                     card.title = current(version);
@@ -205,6 +229,7 @@ fn release(v: &Value, path: PathBuf, applied: Option<&str>) -> Option<Release> {
         } else {
             None
         },
+        report: Box::new(v.clone()),
         notes: notes(v["notes"].as_str().unwrap_or_default()),
     })
 }
@@ -216,7 +241,7 @@ fn plain(text: &str, limit: usize) -> String {
         .collect()
 }
 
-fn notes(markdown: &str) -> Vec<Line> {
+pub(crate) fn notes(markdown: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut heading = false;
     let mut bullet = false;

@@ -313,7 +313,8 @@ impl State {
                     .deletion(&vm)
                     .filter(|r| r.stop && r.name == name)
                     .ok_or(400_u16)?;
-                let _ = s.confirm_delete(&request);
+                let news = s.confirm_delete(&request);
+                self.notices(news);
             }
             Ask::AnswerStop { number, yes } => {
                 if s.stop_prompt().is_none_or(|(n, ..)| n != number) {
@@ -398,7 +399,8 @@ impl State {
             return Err(409);
         }
         let creation = matches!(action, Action::Create(_)).then_some(self.creations + 1);
-        let _ = self.session.act(action);
+        let news = self.session.act(action);
+        self.notices(news);
         self.publish();
         Ok(json!(creation))
     }
@@ -559,4 +561,31 @@ fn confirming_a_changed_sandbox_reports_the_error_and_clears_the_card() {
     assert_eq!(state.view["messages"][0]["failed"], true);
     assert!(state.view["runs"][path].is_null());
     assert!(state.session.commands.can_run(path));
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_confirmed_deletion_forgets_all_browser_tabs_for_that_sandbox() {
+    use crate::nav::Section;
+    let host = std::sync::Arc::new(crate::mock::Mock::sample());
+    let mut state = State::new(
+        host.clone(),
+        crate::session::Jobs::Inline,
+        crate::settings::Store::sample(),
+        crate::words::Words::EN,
+    );
+    let _ = state.session.refresh();
+    for tab in ["a", "b"] {
+        state.tabs.open(tab.into()).show("2", Section::Images);
+    }
+    for (error, expected) in [
+        (Some("busy".into()), Section::Images),
+        (None, Section::Overview),
+    ] {
+        *host.failure.lock().unwrap() = error;
+        state.ask(Ask::Delete { vm: "2".into() }).unwrap();
+        for tab in ["a", "b"] {
+            assert_eq!(state.tabs.open(tab.into()).section("2"), expected);
+        }
+    }
 }

@@ -11,22 +11,25 @@ impl Desktop {
         if self.waiting_for_windows {
             return false;
         }
+        let allow = self.session.updates.before_quit();
         if !self.session.sample
             && let Jobs::Threads { send, .. } = &self.session.jobs
         {
             self.waiting_for_windows = true;
             let send = send.clone();
             std::thread::spawn(move || {
-                let closed = crate::guest::apps::quit_windows(std::time::Duration::from_secs(5));
+                let closed =
+                    crate::guest::apps::quit_windows(std::time::Duration::from_secs(5), allow);
                 send(Msg::Window(WindowEvent::WindowsClosed(closed)));
             });
             return false;
         }
-        self.answer_quit(true)
+        self.answer_quit(allow())
     }
 
     pub(super) fn answer_quit(&mut self, yes: bool) -> bool {
         self.waiting_for_windows = false;
+        self.session.updates.close = false;
         if yes {
             self.cleanup();
             if !self.session.sample {
@@ -65,7 +68,7 @@ impl Desktop {
         let browser = self.browser.clone();
         std::thread::spawn(move || {
             for signal in signals.forever() {
-                if !crate::guest::apps::quit_windows(std::time::Duration::from_secs(5)) {
+                if !crate::guest::apps::quit_windows(std::time::Duration::from_secs(5), || true) {
                     continue;
                 }
                 window.shutdown_with(browser.get());

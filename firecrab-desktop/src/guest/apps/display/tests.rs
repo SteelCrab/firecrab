@@ -240,7 +240,9 @@ while :; do :; done"#
         let saved = start("exit 0");
         let prompt = start(r#"echo 'fc: {"event":"question","open":true}' >&2"#);
         for _ in 0..2 {
-            assert!(!quit_windows(Duration::from_secs(5)));
+            assert!(!quit_windows(Duration::from_secs(5), || panic!(
+                "save question still open"
+            )));
             assert!(
                 prompt
                     ._viewer
@@ -264,7 +266,8 @@ while :; do :; done"#
                 .success()
         );
         drop(prompt);
-        assert!(quit_windows(Duration::from_secs(5)));
+        assert!(!quit_windows(Duration::from_secs(5), || false));
+        assert!(quit_windows(Duration::from_secs(5), || true));
     }
 
     #[test]

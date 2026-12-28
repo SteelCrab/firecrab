@@ -7,6 +7,7 @@ use std::sync::{LazyLock, OnceLock};
 #[derive(Debug)]
 pub struct Mark {
     pub key: &'static str,
+    #[cfg(feature = "window")]
     pub(crate) models: &'static str,
     pub(crate) index: u8,
     pub(crate) layers: Vec<Layer>,
@@ -71,12 +72,13 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| {
         .filter_map(|symbol| {
             let (key, rest) = symbol.split_once('"')?;
             let (attrs, rest) = rest.split_once('>')?;
-            let models = attrs.split_once("data-models=\"")?.1.split_once('"')?.0;
+            let _models = attrs.split_once("data-models=\"")?.1.split_once('"')?.0;
             let body = rest.split_once("</symbol>")?.0;
             let layers = layers(body);
             let mark = Mark {
                 key,
-                models,
+                #[cfg(feature = "window")]
+                models: _models,
                 index,
                 layers,
                 body,

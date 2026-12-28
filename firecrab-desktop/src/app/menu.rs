@@ -122,7 +122,7 @@ pub(super) fn start(
     Opener::Background(open)
 }
 
-fn page(address: &str, w: Words) -> Result<(), String> {
+pub(super) fn page(address: &str, w: Words) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let opened = objc2::rc::autoreleasepool(|_| {
         use objc2_foundation::{NSString, NSURL};

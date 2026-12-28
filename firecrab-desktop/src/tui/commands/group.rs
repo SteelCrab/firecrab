@@ -55,6 +55,10 @@ impl Tui {
                 w.of(group.name)
             }
         };
+        if self.on_updates() {
+            self.draw_updates(s);
+            return;
+        }
         let list = self.cmd.view == View::List;
         let mut top = s.top().max(if self.cmd.view == View::Find { 3 } else { 2 });
         if list && let Some(group) = self.cmd.group(&self.session) {

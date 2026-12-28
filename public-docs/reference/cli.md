@@ -237,30 +237,17 @@ Path defaults follow the installer and the same-named environment overrides.
 `status` reports systemd service states plus `/api/host`; it still prints service states when the API is down.
 An unavailable API produces `host: null` with `hostError`.
 
-## Linux updates
+## Updates
 
-```sh
-firecrab update --check
-firecrab update --check --json
-sudo firecrab update --apply
-```
+Use `firecrab update --check` to check for a release.
+Run `firecrab update --apply --app` as a normal user to include the desktop app.
+Finish terminal and AI work before you update.
+See [Update options and JSON events](updates.md).
 
-With no flag, `update` performs a check without downloads or elevated privilege. A successful check exits `0` whether or not a newer release exists.
-Failed checks exit `1`; JSON retains an `error` and omits `latest`. JSON includes release notes when available.
+### Linux updates
 
-Apply stages a SHA-256-verified host bundle under `$DATADIR/updates/<uuid>`.
-`--apply` displays each stage with a gauge and overall percent.
-The helper rechecks it and replaces binaries/dashboard in the installed layout.
-Systemd unit files require an installer rerun; see [Operations](../guides/operations.md#upgrade).
-
-| Variable | Default |
-| --- | --- |
-| `FIRECRAB_RELEASE_REPO` | `SteelCrab/firecrab` |
-| `FIRECRAB_RELEASE_API` | GitHub latest-release endpoint |
-| `FIRECRAB_RELEASE_BASE` | GitHub release asset root |
-| `FIRECRAB_LIBC` | Build target (`gnu` or `musl`) |
-
-On macOS and Windows, the same `update --check` and `update --apply` flags target the running managed guest. Apply verifies the latest release installer, upgrades API/CLI/helper/dashboard/units together, and removes development overrides. An active development build blocks apply. Failed installation restores previous development settings; VM data is kept. Native CLI updates use the separate CLI installer. See [macOS](../getting-started/macos.md#service-commands) and [Windows](../getting-started/windows.md#known-limitation).
+On a server, run `sudo firecrab update --apply`.
+See [Linux installation and release settings](updates.md#linux-updates).
 
 ## Related
 

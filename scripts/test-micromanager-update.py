@@ -36,12 +36,12 @@ class ManagedUpdateTest(unittest.TestCase):
         path.write_text(f"#!/bin/sh\nset -eu\n{body}\n")
         path.chmod(0o755)
 
-    def run_update(self, installer, digest=None):
+    def run_update(self, installer, digest=None, extra=(), payload=b""):
         script = SCRIPT.read_text().replace("/var/lib/firecrab/dev", str(self.data / "dev"))
         script = script.replace("/etc/systemd/system", str(self.units))
         return subprocess.run(
-            ["bash", "-c", script, "--", "v0.4.1", digest or hashlib.sha256(installer).hexdigest()],
-            input=installer,
+            ["bash", "-c", script, "--", "v0.4.1", digest or hashlib.sha256(installer).hexdigest(), *extra],
+            input=installer + payload,
             capture_output=True,
             env=self.environment,
             timeout=10,
@@ -68,6 +68,19 @@ class ManagedUpdateTest(unittest.TestCase):
         self.assertEqual(self.override.read_bytes(), before)
         self.assertTrue(list((self.data / "dev").glob("update.*/install.sh")))
         self.assertIn(b"[ROLLBACK]", result.stderr)
+
+    def test_a_truncated_host_bundle_never_starts_the_installer(self):
+        installer = b"#!/bin/bash\nexit 0\n"
+        result = self.run_update(installer, extra=[str(len(installer)), hashlib.sha256(b"complete").hexdigest()], payload=b"part")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.override.exists())
+        self.assertFalse((self.root / "systemctl.log").exists())
+
+    def test_a_verified_bundle_reaches_the_installer_without_a_second_download(self):
+        installer = b'#!/bin/bash\ntest "$(cat "$FIRECRAB_UPDATE_BUNDLE")" = complete\n'
+        payload = b"complete"
+        result = self.run_update(installer, extra=[str(len(installer)), hashlib.sha256(payload).hexdigest()], payload=payload)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
 
     def test_corrupt_installer_does_not_change_running_services(self):
         before = self.override.read_bytes()

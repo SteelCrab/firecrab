@@ -61,8 +61,8 @@ See [Linux shell on macOS](../guides/shell.md).
 Update the managed guest from the Mac with `firecrab update --check` and
 `firecrab update --apply`. Apply installs the release API, CLI, helper,
 dashboard and units together and removes development service overrides.
-It keeps VM disks and application data. The native Mac CLI and signed helper
-are installed separately with the CLI installer.
+It keeps VM disks and application data. The installed Mac command and signed helper
+update together. Add `--app` to include Firecrab Desktop.
 
 | Command | Effect |
 | --- | --- |

@@ -1,6 +1,7 @@
 import { announce, remedies, copyButton, mark, attr, button, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, request, state, text, visible, words } from './app.js'
 import { providerMark } from './ai.js'
+import './updater.js'
 import { scene } from './scenes.js'
 import { demonstration } from './film.js'
 import { questions } from './plan.js'
@@ -112,6 +113,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
   }
 
   function panel() {
+    if (group?.key === 'update' && state.updates) return detail.querySelector('update-page')?.refresh()
     const node = detail.querySelector('.status-panel')
     const card = state[group?.key + 'Panel']
     if (!node || !card) return
@@ -187,6 +189,12 @@ export function commandPage(catalog, onPage, openChat, visit) {
     const where = element('p', 'elsewhere')
     destination(where, item.elsewhere)
     detail.replaceChildren(heading)
+    if (item.key === 'update' && state.updates) {
+      const page = element('update-page')
+      page.go = place => visit({ place })
+      detail.append(page)
+      return
+    }
     if (item.key === 'service' || item.key === 'update') {
       detail.append(element('section', 'status-panel'))
       panel()

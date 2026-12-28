@@ -29,6 +29,16 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
 
+### Added
+
+- Firecrab Desktop checks for updates and shows the download size. One action
+  updates the service, the installed command and the app. You can wait for
+  open terminals and other work to finish.
+- The Update page shows the changes since 0.5.0 by version. Each new feature
+  has a short animation. Use **Go there** to open the feature.
+- `firecrab update --apply --app` includes the desktop app. Add `--json`
+  for progress events. `firecrab-desktop --news` prints the release history.
+
 ### Changed
 
 - Firecrab Desktop opens Linux apps in separate windows on macOS, Windows

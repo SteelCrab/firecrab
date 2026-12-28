@@ -122,6 +122,11 @@ jobs:
       - name: Build for a release
         if: env.PACKAGE == 'true'
         run: python packaging/build.py
+      - name: Export release history
+        if: env.PACKAGE == 'true' && runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          target/release/firecrab-desktop --news > dist/whats-new.json
       - name: Make the disk image
         if: env.PACKAGE == 'true' && runner.os == 'macOS'
         env:

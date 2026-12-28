@@ -63,8 +63,7 @@ case "$*" in
      touch "$0.waiting"
      while [ ! -f "$0.release" ]; do sleep 0.02; done
      echo "ready guest" ;;
-esac"#
-            .to_owned(),
+esac"#,
     );
     let target = Target::fixture(root.into(), vm.id, "127.0.0.1".parse().unwrap(), ssh);
     std::thread::scope(|scope| {

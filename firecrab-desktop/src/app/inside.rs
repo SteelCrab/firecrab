@@ -48,6 +48,15 @@ pub(super) struct State {
     report: Option<(Id, ScrollState)>,
 }
 
+impl State {
+    pub(super) fn forget(&mut self, id: &str) {
+        self.places
+            .retain(|filter, _| filter.as_deref() != Some(id));
+        self.here
+            .take_if(|(_, filter)| filter.as_deref() == Some(id));
+    }
+}
+
 pub(super) fn input(id: Id, hint: &str) -> TextInput {
     TextInput::new(
         id,
@@ -228,9 +237,6 @@ impl Desktop {
                     .snapshot()
                     .is_some_and(|s| s.vms.iter().any(|v| v.id == id))
             };
-            self.guest
-                .places
-                .retain(|filter, _| filter.as_deref().is_none_or(current));
             let place = if what == What::Podbag(Tab::Containers) {
                 self.guest.places.remove(&here.1).unwrap_or_default()
             } else {

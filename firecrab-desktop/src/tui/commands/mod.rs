@@ -7,6 +7,7 @@ mod group;
 mod output;
 mod panel;
 mod popup;
+mod updater;
 
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,9 @@ pub(super) struct Page {
     row: usize,
     expanded: bool,
     notes: Option<usize>,
+    pub(super) edition: usize,
+    update_top: usize,
+    update_notes: bool,
     search: Edit,
     found: usize,
     before_search: Option<Form>,
@@ -334,6 +338,10 @@ impl Tui {
     }
 
     pub(super) fn command_key(&mut self, key: KeyCode) -> Option<Effect> {
+        if self.on_updates() && !matches!(key, Tab | BackTab | Char('?' | '/' | 'q' | 'n')) {
+            self.update_key(key);
+            return Some(Effect::Redraw);
+        }
         if matches!(key, Char('d' | 'u'))
             && let Some(issue) = self.cmd.list_issue(&self.session)
             && (key == Char('d') && issue.details.is_some()

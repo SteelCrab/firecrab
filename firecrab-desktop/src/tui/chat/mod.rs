@@ -286,6 +286,10 @@ impl State {
 
     pub(super) fn forget(&mut self, vm: &str) {
         self.columns.remove(vm);
+        self.disconnect(vm);
+    }
+
+    pub(super) fn disconnect(&mut self, vm: &str) {
         if self.work.as_deref() == Some(vm) {
             self.leave_work();
         }

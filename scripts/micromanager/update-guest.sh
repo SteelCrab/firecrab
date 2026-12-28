@@ -37,7 +37,15 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
-cat >"$stage/install.sh"
+if [ "$#" -eq 4 ]; then
+  dd bs=1 count="$3" 2>/dev/null >"$stage/install.sh"
+  export FIRECRAB_UPDATE_BUNDLE="$stage/host.tar.gz"
+  cat >"$FIRECRAB_UPDATE_BUNDLE"
+  printf '%s  %s\n' "$4" "$FIRECRAB_UPDATE_BUNDLE" | sha256sum -c -
+  export FIRECRAB_UPDATE_SHA256="$4"
+else
+  cat >"$stage/install.sh"
+fi
 printf '%s  %s\n' "$digest" "$stage/install.sh" | sha256sum -c -
 helper=firecrab-helper
 if [ "$(systemctl show --property=LoadState --value firecrab-helper.service)" = not-found ]; then

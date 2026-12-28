@@ -1,13 +1,13 @@
 use super::{colour::ink, marks, visibility::seen_parts};
+use crate::scene::Texts;
 use crate::scene::{Kind, Point, Shape, fit};
-use crate::words::Words;
 use podbag_ui::ui::Ui;
 use podbag_ui::{Color, Image, ImageData, Rect, TextStyle};
 use std::sync::OnceLock;
 
-pub(super) struct Stage {
+pub(super) struct Stage<T> {
     pub area: Rect,
-    pub words: Words,
+    pub words: T,
     pub dark: bool,
     pub ai: bool,
 }
@@ -70,7 +70,7 @@ pub(super) fn fitted(
     ui.text(&crate::look::isolate(&value), style.with_size(size as f32))
 }
 
-impl Stage {
+impl<T: Texts> Stage<T> {
     pub(super) fn draw(&self, ui: &mut Ui, shapes: &[Shape]) {
         ui.clip(self.area, |ui| {
             // Boxes are batched before pictures and glyphs, even when drawn later.
@@ -387,7 +387,7 @@ mod tests {
     fn every_label_fits_at_the_narrowest_width_in_each_available_language() {
         let mut fonts = TextSystem::new(load_fonts());
         for lang in Lang::available() {
-            let words = Words { lang };
+            let words = crate::words::Words { lang };
             for key in KEYS {
                 let scene = Scene::new(key).unwrap();
                 for step in 0..scene.steps.len() {

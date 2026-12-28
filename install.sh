@@ -511,15 +511,20 @@ download_host_bundle() {
     PAYLOAD_TMP=$(mktemp -d)
     url=$(firecrab_release_asset_url "$RELEASE_VERSION" "$tarball")
     sums_url=$(firecrab_release_asset_url "$RELEASE_VERSION" SHA256SUMS)
-    step "downloading $tarball"
-    if ! curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$PAYLOAD_TMP/$tarball"; then
-        die "failed to download $url
+    if [ -n "${FIRECRAB_UPDATE_BUNDLE:-}" ]; then
+        cp -- "$FIRECRAB_UPDATE_BUNDLE" "$PAYLOAD_TMP/$tarball"
+        printf '%s  %s\n' "${FIRECRAB_UPDATE_SHA256:?}" "$tarball" >"$PAYLOAD_TMP/SHA256SUMS"
+    else
+        step "downloading $tarball"
+        if ! curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$PAYLOAD_TMP/$tarball"; then
+            die "failed to download $url
 Tag a GitHub Release, or install local binaries:
   cargo build --release -p firecrab-api -p firecrab-helper -p firecrab-cli
   ./install.sh --bin-dir target/release --dashboard-dir firecrab-frontend/dist"
-    fi
-    if ! curl --proto '=https' --tlsv1.2 -fsSL "$sums_url" -o "$PAYLOAD_TMP/SHA256SUMS"; then
-        die "failed to download $sums_url"
+        fi
+        if ! curl --proto '=https' --tlsv1.2 -fsSL "$sums_url" -o "$PAYLOAD_TMP/SHA256SUMS"; then
+            die "failed to download $sums_url"
+        fi
     fi
     firecrab_verify_sha256 "$PAYLOAD_TMP/SHA256SUMS" "$PAYLOAD_TMP/$tarball" \
         || die "checksum mismatch for $tarball"

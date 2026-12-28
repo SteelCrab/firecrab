@@ -2,6 +2,7 @@ import { act, attr, button, closeMenu, element, enabled, failure, iconButton, ma
   newSandbox, remedies, request, rows, state, stopSandbox, svg, text, visible, words } from './app.js'
 import { agents, chats, chatRow, pages, touching } from './ai.js'
 import { edge } from './edge.js'
+import { updateCard } from './updater.js'
 import { commandPage } from './commands.js'
 import { inside, count } from './inside.js'
 import { sshPage } from './ssh.js'
@@ -400,10 +401,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const moreLabel = element('span')
   const more = button(sign('more'), (_, node) => act('manageMore', { open: !state.manageMore }, node), 'side-row')
   more.append(moreLabel)
-  const updateLink = button(sign('update'), () => manage('update'), 'side-row')
-  updateLink.append(element('span', '', t['ai.update']))
-  updateLink.title = t['ai.update']
-  const toggleGroups = element('div', 'side-more', more, updateLink)
+  const toggleGroups = element('div', 'side-more', more)
   const extra = element('div', 'side-groups')
   const aiGroup = element('div', 'side-groups side-ai')
   const scroll = element('div', 'side-scroll', heading, vms, all, creating,
@@ -418,7 +416,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   children.observe(scroll, { childList: true, subtree: true })
   scroll.addEventListener('scroll', fade, { signal })
   menu.firstChild.append(element('span', '', words.MENU))
-  const side = element('aside', '', top, search, scroll, menu)
+  const release = updateCard(() => manage('update'))
+  const side = element('aside', '', top, search, scroll, release, menu)
   side.id = 'sidebar'
   const phone = iconButton('menu', words.MENU, key => size.flip(key))
   phone.classList.add('phone-menu')
@@ -442,7 +441,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const command = () => active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
   const badge = sample()
 
-  let pointed, shown
+  let pointed, shown, fromUpdate
   async function choose(vm, tab, pointer = false) {
     if (tab) ai.picked(vm)
     size.close()
@@ -471,7 +470,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     const label = element('span')
     const row = button(sign(key), () => manage(key), 'side-row')
     row.append(label)
-    const waiting = element('small', 'side-waiting')
+    const waiting = element('small', key === 'update' ? 'update-dot' : 'side-waiting')
     if (key === 'ai/all' || key === 'update') row.append(waiting)
     row.update = item => {
       text(label, item.name)
@@ -533,8 +532,21 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     return true
   }
 
-  function visit({ vm, page }) {
+  function visit({ vm, page, place }) {
     if (page === 'back') return back()
+    if (place) {
+      if (place !== 'new' && (shown || place === 'containers' || place === 'ai' || place === 'ssh-keys')) {
+        history.pushState({ feature: true }, '', location.href)
+        window.addEventListener('popstate', () => manage('update'), { once: true, signal })
+      }
+      fromUpdate = place === 'terminal' ? shown : null
+      if (place === 'containers') return manage('containers')
+      if (place === 'ai') return manage('ai/all')
+      if (place === 'ssh-keys') return manage('ssh')
+      if (place === 'new' || !shown) return newSandbox(true)
+      if (place === 'chat') return ai.open(shown)
+      return choose(shown, place)
+    }
     if (vm) return choose(vm)
     if (page === 'sandbox.new') return newSandbox(true)
     if (page === 'ai.new_chat') return manage('ai/new')
@@ -575,6 +587,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     ai.update(guide ? 'guide' : active, vm, section, pointed === vm?.id)
     pointed = null
     size.update()
+    release.refresh()
     desk.classList.toggle('plain', guide)
     if ((guide || active !== 'ssh') && ssh) { ssh.dispose(); ssh = null }
     if (guide) {
@@ -628,13 +641,12 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     const others = []
     const current = commands?.current ?? active
     visible(toggleGroups, Boolean(catalog))
-    visible(updateLink, state.hasUpdate && !state.manageMore && current !== 'update')
     attr(more, 'aria-expanded', Boolean(state.manageMore))
     more.title = t[state.manageMore ? 'scene.card.fold' : 'word.more']
     text(moreLabel, more.title)
     for (const key of ['image', 'network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
       const item = catalog?.groups.find(group => group.key === key)
-      if (item && (state.manageMore || key === current)) others.push(item)
+      if (item && (state.manageMore || key === current || (key === 'update' && state.hasUpdate))) others.push(item)
     }
     rows(aiGroup, Object.entries(pages).map(([key, name]) => ({ key, name: t[name] })), item => item.key, groupRow)
     rows(groups, items, item => item.key, groupRow)
@@ -689,7 +701,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       main.id = 'sandbox'
       attr(main, 'role', 'tabpanel')
       if (main.firstChild !== term.node) main.replaceChildren(term.node)
-      term.show(vm)
+      term.show(vm, fromUpdate !== vm.id)
+      fromUpdate = null
       return
     }
     if (active === 'sandbox' && (!vm || section === 'overview')) {

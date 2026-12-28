@@ -341,6 +341,7 @@ mod container;
 mod host;
 mod image;
 mod network;
+pub(crate) mod news;
 mod pool;
 mod schedule;
 mod service;
@@ -487,7 +488,8 @@ fn is_text(value: &str) -> bool {
         || value == "word.copy"
         || matches!(
             value,
-            "terminal.open"
+            "command.busy"
+                | "terminal.open"
                 | "state.starting"
                 | "group.service.name"
                 | "guide.browser"

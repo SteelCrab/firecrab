@@ -227,14 +227,16 @@ impl Tui {
             && matches!(&message, Msg::Snapshot(state) if Some(state) == self.session.state());
         let before = self.session.chosen().map(|vm| vm.id.clone());
         let catalog = matches!(&message, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Catalog(..)));
-        if let Msg::Snapshot(Ok(snapshot)) = &message
+        if let Msg::Snapshot(Ok(snapshot)) | Msg::Refreshed(_, Ok(snapshot)) = &message
             && let Some(old) = self.session.snapshot()
         {
             for vm in &old.vms {
                 if !snapshot.vms.iter().any(|new| new.id == vm.id) {
-                    self.nav.forget(&vm.id);
-                    self.guest.forget(&vm.id);
-                    self.chat.forget(&vm.id);
+                    if self.nav.filter() == Some(&vm.id) {
+                        self.nav.narrow_to(None);
+                    }
+                    self.guest.disconnect(&vm.id);
+                    self.chat.disconnect(&vm.id);
                 }
             }
         }
@@ -288,6 +290,11 @@ impl Tui {
         self.pending_stop();
         for item in news {
             match item {
+                News::Deleted(id) => {
+                    self.nav.forget(&id);
+                    self.guest.forget(&id);
+                    self.chat.forget(&id);
+                }
                 News::Read => self.read(),
                 News::Choices(choices) => {
                     if let Some(Dialog::New(form)) = &mut self.dialog {
@@ -469,6 +476,26 @@ impl Tui {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[test]
+    fn updates_show_history_and_keys_for_install_and_cancel() {
+        use ratatui::crossterm::event::KeyCode::*;
+        let mut app = Tui::new(
+            Arc::new(crate::mock::Mock::interactive()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        app.refresh();
+        app.session.load_catalog();
+        app.manage("update");
+        app.command_key(Right);
+        assert_eq!(app.cmd.edition, 1);
+        app.command_key(Char('u'));
+        assert!(app.session.updates.cancellable());
+        app.command_key(Char('x'));
+        assert!(!app.session.updates.running());
+    }
 
     #[test]
     fn a_waiting_stop_preserves_the_open_dialog_until_it_closes() {

@@ -10,6 +10,7 @@ import tomllib
 def check(folder):
     version = tomllib.loads((Path(__file__).parents[1] / "Cargo.toml").read_text())["package"]["version"]
     expected = {
+        r"^whats-new\.json$": "whats-new.json",
         r"(?:arm64|aarch64|universal).*\.dmg$": "firecrab-desktop-aarch64-macos.dmg",
         r"(?:amd64|x86_64).*\.deb$": f"firecrab-desktop_{version}_amd64.deb",
         r"(?:arm64|aarch64).*\.deb$": f"firecrab-desktop_{version}_arm64.deb",
@@ -22,7 +23,7 @@ def check(folder):
         matches = [name for name in names if re.search(pattern, name, re.I)]
         if matches != [wanted]:
             raise SystemExit(f"Expected only {wanted}, found {matches}")
-    print("Verified all six desktop download names")
+    print("Verified all six desktop downloads and release news")
 
 
 if __name__ == "__main__":

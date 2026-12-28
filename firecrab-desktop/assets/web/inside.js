@@ -317,7 +317,6 @@ export function inside({ scene, look, section, manage, signal }) {
     if (!page) return
     const vms = state.vms ?? []
     if (context.manage && !vms.some(vm => vm.id === filters[page].vm)) filters[page].vm = null
-    for (const id of places.keys()) if (id && !vms.some(vm => vm.id === id)) places.delete(id)
     const selected = shown()
     watch(selected, force === true)
     node.classList.toggle('managing', context.manage)

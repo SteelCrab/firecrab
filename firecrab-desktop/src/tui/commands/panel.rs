@@ -5,6 +5,10 @@ use crate::tui::screen::{BOLD, DIM, NORMAL, Screen, wrap};
 
 impl Tui {
     pub(super) fn panel_action(&mut self, key: char) -> Option<Effect> {
+        if self.on_updates() {
+            self.update_key(ratatui::crossterm::event::KeyCode::Char(key));
+            return Some(Effect::Redraw);
+        }
         let group = self.cmd.group(&self.session)?;
         let b = self
             .session

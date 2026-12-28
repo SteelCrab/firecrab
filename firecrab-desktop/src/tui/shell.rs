@@ -195,6 +195,7 @@ fn events(
                 break 'events;
             }
         }
+        dirty |= app.session.update_tick(crate::session::updates::now());
         let tick = app.session.setup.tick();
         dirty |= tick != setup_tick;
         setup_tick = tick;

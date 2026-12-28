@@ -167,6 +167,10 @@ impl State {
 
     pub(super) fn forget(&mut self, id: &str) {
         self.places.retain(|_, place| place.vm != id);
+        self.disconnect(id);
+    }
+
+    pub(super) fn disconnect(&mut self, id: &str) {
         self.plans.retain(|(key, _)| key.vm != id);
         if self.secret.as_ref().is_some_and(|s| s.vm == id) {
             self.secret = None;

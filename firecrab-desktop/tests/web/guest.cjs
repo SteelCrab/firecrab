@@ -65,13 +65,14 @@ test('a failed clipboard write never announces success or reveals the value', as
 
 test('the sandbox restores the chosen container, detail tab and scroll position', () => {
   const src = fs.readFileSync('assets/web/inside.js', 'utf8')
+  const vms = [{ id: 'a' }, { id: 'b' }]
   const items = ['web', 'db'].map(name => ({ id: name, name, state: 'running' }))
   let context, scroll, frame
   const area = { scrollY: 0, scrollTo(x, y) { this.scrollY = y }, addEventListener(key, fn) { scroll = fn } }
   const inside = vm.runInNewContext(src.slice(src.indexOf('export function inside(')).replace('export ', '') + '\ninside', {
     element: () => ({ replaceChildren() {}, classList: { toggle() {} } }),
     offGroup: () => ({update() {}}), clearPasswords() {}, hear() {}, visible() {}, attr() {},
-    state: { vms: [{id:'a'}, {id:'b'}], inside: { vms: { a: {containers: {state:'known', rows: items}}, b: { containers: {state:'known', rows: items}} } } },
+    state: { vms, inside: { vms: { a: {containers: {state:'known', rows: items}}, b: { containers: {state:'known', rows: items}} } } },
     rows: (node, vms, key, row) => row(vms[0].id), sandboxGroup: (id, ctx) => { context = ctx },
     window: area, requestAnimationFrame: fn => { frame = fn },
   })({ look() {} })
@@ -80,7 +81,9 @@ test('the sandbox restores the chosen container, detail tab and scroll position'
   context.select('a', items[1], 'info')
   area.scrollY = 160
   scroll?.()
+  const previous = vms.shift()
   inside.show('sandbox', 'b', 'containers')
+  vms.unshift(previous)
   area.scrollY = 0
   inside.show('sandbox', 'a', 'containers')
   scroll()

@@ -30,6 +30,7 @@ struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Model {
     entries: Vec<Entry>,
+    update: Option<String>,
     questions: Vec<String>,
     words: Words,
 }
@@ -50,6 +51,7 @@ impl Model {
                 .collect()
         });
         Self {
+            update: None,
             entries,
             words,
             questions: Vec::new(),
@@ -60,6 +62,7 @@ impl Model {
 /// The choice behind a menu item id.
 fn choice(id: &str) -> Option<MenuChoice> {
     match id {
+        "update" => return Some(MenuChoice::Update),
         "open" => return Some(MenuChoice::Open),
         "quit" => return Some(MenuChoice::Quit),
         _ => {}
@@ -124,6 +127,14 @@ fn menu(model: &Model) -> Result<Menu, tray_icon::menu::Error> {
     if !model.entries.is_empty() {
         menu.append(&PredefinedMenuItem::separator())?;
     }
+    if let Some(version) = &model.update {
+        menu.append(&MenuItem::with_id(
+            "update",
+            words.fill("update.tray", &[("version", version)]),
+            true,
+            None,
+        ))?;
+    }
     menu.append(&MenuItem::with_id("open", words.t("tray.open"), true, None))?;
     menu.append(&MenuItem::with_id("quit", words.t("word.quit"), true, None))?;
     Ok(menu)
@@ -171,6 +182,7 @@ impl Item {
 }
 
 pub struct Tray {
+    update: Option<String>,
     #[cfg(not(target_os = "linux"))]
     item: Item,
     #[cfg(target_os = "linux")]
@@ -183,7 +195,10 @@ impl Tray {
     /// On the main thread, once the event loop runs.
     #[cfg(not(target_os = "linux"))]
     pub fn start() -> Result<Self, String> {
-        Ok(Self { item: Item::new()? })
+        Ok(Self {
+            update: None,
+            item: Item::new()?,
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -226,11 +241,18 @@ impl Tray {
         ready
             .recv()
             .map_err(|_| "the tray thread ended".to_owned())??;
-        Ok(Self { to_item, visible })
+        Ok(Self {
+            update: None,
+            to_item,
+            visible,
+        })
     }
 }
 
 impl TrayView for Tray {
+    fn update_version(&mut self, version: Option<String>) {
+        self.update = version
+    }
     #[cfg(target_os = "linux")]
     fn visible(&self) -> bool {
         self.visible.load(Ordering::Relaxed)
@@ -247,6 +269,7 @@ impl TrayView for Tray {
         questions: Vec<String>,
     ) {
         let mut model = Model::of(snapshot, words);
+        model.update = self.update.clone();
         model.questions = questions;
         #[cfg(not(target_os = "linux"))]
         self.item.update(model);

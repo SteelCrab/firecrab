@@ -43,6 +43,9 @@ nix = { version = "0.31", features = ["user"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization"] }
+
 [dev-dependencies]
 socket2 = "0.6"
 tower = { version = "0.5.3", features = ["util"] }

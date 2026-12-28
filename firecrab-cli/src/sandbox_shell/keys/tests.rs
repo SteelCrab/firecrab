@@ -252,8 +252,8 @@ fn revoking_a_key_restores_the_service_line() {
 fn only_github_can_confirm_a_user_or_a_deploy_key_and_only_with_exit_one() {
     let root = tempfile::tempdir().unwrap();
     crate::test_program::write_program(
-        &root.path().join("ssh"),
-        "#!/bin/sh\nprintf '%s\\n' \"$ANSWER\" >&2\nexit \"$CODE\"\n".to_owned(),
+        root.path().join("ssh"),
+        "#!/bin/sh\nprintf '%s\\n' \"$ANSWER\" >&2\nexit \"$CODE\"\n",
     );
     for (line, code, result) in [
         (
@@ -648,6 +648,8 @@ fn a_legacy_name_override_is_not_used_for_a_replacement_sandbox() {
     other.id = old_id;
     other.name = "dev".into();
     assert!(!state.stale_login(&other, "root"));
-    files.inventory(&mut state, &[vm.clone()]).unwrap();
+    files
+        .inventory(&mut state, std::slice::from_ref(&vm))
+        .unwrap();
     assert!(!files.state().unwrap().stale_login(&vm, "root"));
 }

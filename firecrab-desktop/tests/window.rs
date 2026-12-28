@@ -3017,6 +3017,27 @@ fn both_container_pages_offer_tabs_and_return_to_the_selected_details() {
 }
 
 #[test]
+fn a_different_host_keeps_the_sandbox_container_detail_tab() {
+    use firecrab_desktop::nav::Section;
+    let (mock, mut h) = in_language(Mock::sample(), false);
+    h.resize(1200., 1300.);
+    let section = |s| Id::of(("section", s));
+    h.click_id(section(Section::Containers));
+    h.click_id(Id::of(("container", "1", "mock-db", "db")));
+    h.click_id(Id::of(("detail", "1", "db", 1usize)));
+    assert!(h.shows("mock-db"));
+    h.click_id(section(Section::Images));
+    let mut other = mock.snapshot().unwrap();
+    other.vms.retain(|v| v.id != "1");
+    h.message(Msg::Snapshot(Ok(other)));
+    h.click_id(section(Section::Containers));
+    h.message(Msg::Snapshot(mock.snapshot()));
+    h.click_id(Id::of(("vm", "1")));
+    h.click_id(section(Section::Containers));
+    assert!(h.shows("mock-db"));
+}
+
+#[test]
 fn an_update_shows_the_app_and_both_versions() {
     use firecrab_desktop::{nav::Shelf, session::inside::What};
     let (_, mut h) = open(Mock::sample());

@@ -89,6 +89,12 @@ impl Tui {
         } else if let Some(guide) = self.hints.guide() {
             self.guide(&mut s, guide);
         } else {
+            let banner = s.h >= 16
+                && !self.on_updates()
+                && self.session.updates.card(crate::session::updates::now());
+            if banner {
+                s.h -= 1;
+            }
             self.sidebar(&mut s);
             s.left = self.bar.width;
             s.w -= s.left;
@@ -164,6 +170,20 @@ impl Tui {
             }
             s.left = 0;
             s.w = area.width.into();
+            if banner {
+                s.h += 1;
+                let u = &self.session.updates;
+                let label = if u.running() {
+                    u.status(self.words)
+                } else {
+                    self.words.fill(
+                        "update.new",
+                        &[("version", u.latest.as_deref().unwrap_or(&u.current))],
+                    )
+                };
+                let end = s.fit(2, s.h - 1, s.w - 3, &format!("{label} · u"), BOLD);
+                s.hit(2, s.h - 1, end, Hit::Link(Link::Group("update")));
+            }
             self.chat_menu(&mut s);
         }
         if !self.small

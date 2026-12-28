@@ -1,0 +1,76 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const vm = require('node:vm')
+const source = require('node:fs').readFileSync('assets/web/updater.js', 'utf8')
+
+function player(reduced) {
+  const events = {}, scheduled = new Map(), drawn = []
+  let next = 1
+  const listen = (name, run) => { events[name] = run }
+  const play = vm.runInNewContext(
+    source.slice(source.indexOf('function newer('), source.indexOf('let edition,')) + '\nplay',
+    {
+      window: { addEventListener: listen }, document: { addEventListener: listen },
+      innerHeight: 600, AbortController,
+      ResizeObserver: class {
+        constructor(run) { events.resize = run }
+        observe() {}
+        disconnect() {}
+      },
+      matchMedia: () => ({ matches: reduced, addEventListener() {} }),
+      requestAnimationFrame: run => { scheduled.set(++next, run); return next },
+      cancelAnimationFrame: id => scheduled.delete(id),
+      Film: { draw: (canvas, _, time) => drawn.push([canvas, time]) },
+      attr() {}, words: { text: {} },
+    },
+  )
+  const items = [0, 200, 400].map((top, i) => ({
+    canvas: i, time: 0, film: { scene: { length: 8 } },
+    node: {
+      top, getBoundingClientRect() { return { top: this.top, bottom: this.top + 200 } },
+      addEventListener(name, run) { this[name] = run },
+    },
+  }))
+  const stop = play(items)
+  events.resize()
+  function frame(at) {
+    assert.equal(scheduled.size, 1)
+    const [id, tick] = scheduled.entries().next().value
+    scheduled.delete(id)
+    tick(at)
+    return drawn.at(-1)
+  }
+  return { items, events, scheduled, drawn, frame, stop }
+}
+
+test('only the film nearest the middle runs, and a click pauses and resumes it', () => {
+  const p = player(false)
+  assert.deepEqual(p.frame(100), [1, 0])
+  assert.deepEqual(p.frame(200), [1, 0.1])
+  p.items[1].node.click()
+  assert.equal(p.scheduled.size, 0)
+  p.items[1].node.click()
+  assert.deepEqual(p.frame(300), [1, 0.1])
+  for (const item of p.items) item.node.top -= 200
+  p.events.scroll()
+  assert.deepEqual(p.frame(400), [2, 0])
+  p.stop()
+  assert.equal(p.scheduled.size, 0)
+})
+
+test('reduced motion leaves all three films at the last step', () => {
+  const p = player(true)
+  assert.deepEqual(p.drawn, [[0, 8], [1, 8], [2, 8]])
+  p.events.scroll()
+  assert.equal(p.scheduled.size, 0)
+  p.stop()
+})
+
+test('a version dot compares the full numbers and marks every skipped release', () => {
+  const newer = vm.runInNewContext(source.slice(source.indexOf('function newer('), source.indexOf('function play(')) + '\nnewer')
+  assert.equal(newer('0.5.10', '0.5.9'), true)
+  assert.equal(newer('0.5.3', '0.5.1'), true)
+  assert.equal(newer('0.5.2', '0.5.1'), true)
+  assert.equal(newer('0.5.1', '0.5.1'), false)
+  assert.equal(newer('0.5.0', '0.5.1'), false)
+})

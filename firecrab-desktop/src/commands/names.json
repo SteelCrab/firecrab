@@ -1139,6 +1139,13 @@
    "title": "option.--check.label"
   },
   {
+   "name": "update:--app",
+   "kind": "flag",
+   "required": false,
+   "title": "option.update:--app.label",
+   "help": "option.update:--app.help"
+  },
+  {
    "name": "update:--apply",
    "kind": "danger flag",
    "required": false,

@@ -51,7 +51,7 @@ Current releases use `netdev` rules and keep dnsmasq off loopback.
 Run `firecrab update --check`, then `firecrab update --apply` from Windows
 to update the managed guest. Apply installs matching API, CLI, helper,
 dashboard and units and removes development overrides without deleting VM data.
-The native Windows CLI is installed separately with the CLI installer.
+The installed Windows command also updates. Add `--app` to include Firecrab Desktop.
 Source lab passes do not establish stock-release or physical-Windows compatibility.
 
 ## Service commands

@@ -37,6 +37,7 @@ mod test_program;
 mod tls;
 #[cfg(target_os = "linux")]
 mod update;
+mod upgrade;
 mod vm;
 mod vm_console;
 mod volume;
@@ -159,6 +160,11 @@ enum Command {
         /// Emit the report as JSON instead of the human format.
         #[arg(long)]
         json: bool,
+        /// Include Firecrab Desktop.
+        #[arg(long)]
+        app: bool,
+        #[command(flatten)]
+        desktop: upgrade::Desktop,
         /// Keep a record of the run's progress at PATH, which the API serves as
         /// `GET /api/update/progress`. The API's updater passes it.
         #[arg(long, value_name = "PATH", hide = true, requires = "apply")]
@@ -205,6 +211,8 @@ enum Command {
 }
 
 fn main() {
+    #[cfg(any(windows, target_os = "macos"))]
+    upgrade::finish_previous();
     std::process::exit(run(Cli::parse()));
 }
 
@@ -278,22 +286,37 @@ fn run(cli: Cli) -> i32 {
         Command::Status { json } => {
             finish_api_command(run_status(json, api.as_deref(), host.as_deref()))
         }
-        #[cfg(target_os = "linux")]
         Command::Update {
             check,
             apply,
             json,
+            app,
+            desktop,
+            #[cfg(target_os = "linux")]
             progress_file,
-        } => run_update(check, apply, json, progress_file),
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        Command::Update { check, apply, json } => {
-            match micromanager::run_update(check, apply, json) {
-                Ok(code) => code,
-                Err(error) => {
-                    eprintln!("[ERROR] {error}");
-                    1
+        } => {
+            #[cfg(target_os = "linux")]
+            if !desktop.includes_app(app) && apply {
+                if let (Some(bundle), Some(digest)) = (&desktop.staged_bundle, &desktop.digest) {
+                    return i32::from(update::staged(bundle, digest).is_err());
                 }
+                if progress_file.is_none() && json {
+                    return upgrade::run(false, true, true, desktop);
+                }
+                let Ok(_guard) = upgrade::cache().and_then(|dir| upgrade::lock(&dir)) else {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::json!({"event":"failure","step":"fetch","error":"busy","bytes":0,"total":0})
+                        )
+                    } else {
+                        eprintln!("Another update is running.")
+                    }
+                    return 1;
+                };
+                return run_update(check, apply, json, progress_file);
             }
+            upgrade::run(app, apply && !check, json, desktop)
         }
         Command::Volume { command } => {
             run_with_api_client(api.as_deref(), host.as_deref(), |client| {
@@ -573,6 +596,12 @@ mod tests {
     }
 
     #[test]
+    fn one_press_requests_the_command_service_and_app() {
+        assert!(Cli::try_parse_from(["firecrab", "update", "--apply", "--app", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["firecrab", "update", "--check", "--app", "--json"]).is_ok());
+    }
+
+    #[test]
     fn cli_rejects_unknown_subcommand() {
         assert!(Cli::try_parse_from(["firecrab", "bogus"]).is_err());
     }
@@ -587,6 +616,7 @@ mod tests {
                 apply,
                 json,
                 progress_file,
+                ..
             } => {
                 assert!(!check);
                 assert!(apply);
@@ -630,7 +660,8 @@ mod tests {
                 check: false,
                 apply: false,
                 json: false,
-                progress_file: None
+                progress_file: None,
+                ..
             }
         ));
     }
@@ -649,7 +680,8 @@ mod tests {
             Command::Update {
                 check: false,
                 apply: false,
-                json: false
+                json: false,
+                ..
             }
         ));
         assert!(matches!(
@@ -659,7 +691,8 @@ mod tests {
             Command::Update {
                 check: false,
                 apply: true,
-                json: true
+                json: true,
+                ..
             }
         ));
         assert!(Cli::try_parse_from(["firecrab", "update", "--check", "--apply"]).is_err());

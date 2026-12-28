@@ -25,6 +25,7 @@ pub mod panel;
 pub mod ssh;
 mod starting;
 mod stopping;
+pub mod updates;
 pub use commands::{CommandNews, CommandState, Reply, Run, Shutdown};
 
 /// Between two looks at the sandboxes, so changes from elsewhere show too.
@@ -54,6 +55,7 @@ pub(crate) fn exit_signals() -> std::io::Result<&'static [i32]> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuChoice {
     Open,
+    Update,
     Terminal(String),
     Start(String),
     Stop(String),
@@ -62,6 +64,7 @@ pub enum MenuChoice {
 
 pub enum Msg {
     Ssh(Box<ssh::Reply>),
+    Update(updates::Event),
     Setup(crate::first::Event),
     Panel(panel::Reply),
     Around(Box<around::Answer>),
@@ -164,6 +167,8 @@ pub fn watch(host: &dyn Host, asked: &Receiver<()>, mut send: impl FnMut(Msg) ->
 pub enum News {
     /// The sandboxes were read again.
     Read,
+    /// Only a successful delete confirms removal. A snapshot covers just one host.
+    Deleted(String),
     Choices(Result<Choices, String>),
     /// The folder to connect to the sandbox `vm`, called `name`.
     Picked {
@@ -202,6 +207,7 @@ pub struct Session {
     pub ai: Option<crate::ai::Desk>,
     pub words: Words,
     pub commands: CommandState,
+    pub updates: updates::Updates,
     panel: panel::State,
     pub inside: inside::Pages,
     pub terminals: crate::terminals::Terminals,
@@ -298,6 +304,9 @@ impl Session {
 
     pub fn set_words(&mut self, words: Words) {
         self.words = words;
+        if !self.updates.editions.is_empty() {
+            self.updates.reload(words)
+        }
         self.around.words = Some(words);
         self.inside.set_words(words);
         if let Some(desk) = &mut self.ai {
@@ -341,6 +350,7 @@ impl Session {
             words,
             commands: CommandState::default(),
             setup: crate::first::State::default(),
+            updates: updates::Updates::new(),
             panel: panel::State::default(),
             state: None,
             selected: None,
@@ -376,10 +386,15 @@ impl Session {
 
     /// There is one as long as there is a sandbox.
     pub fn chosen(&self) -> Option<&Vm> {
-        self.vm(self.selected.as_ref()?)
+        let vms = &self.snapshot()?.vms;
+        vms.iter()
+            .find(|vm| Some(&vm.id) == self.selected.as_ref())
+            .or_else(|| vms.iter().find(|vm| vm.state == VmState::Running))
+            .or_else(|| vms.first())
     }
 
     pub(crate) fn restore_selection(&mut self, store: &crate::settings::Store) {
+        self.updates.restore(store.data_folder());
         self.selected = store.last_sandbox();
         self.settings = Some(store.clone());
     }
@@ -401,8 +416,8 @@ impl Session {
             return;
         };
         let count = snapshot.vms.len();
-        let chosen = |vm: &Vm| self.selected.as_ref() == Some(&vm.id);
-        let Some(now) = snapshot.vms.iter().position(chosen) else {
+        let chosen = self.chosen().map(|vm| &vm.id);
+        let Some(now) = snapshot.vms.iter().position(|vm| Some(&vm.id) == chosen) else {
             return;
         };
         let next = (now + if back { count - 1 } else { 1 }) % count;
@@ -664,10 +679,17 @@ impl Session {
 
     #[must_use]
     pub fn apply(&mut self, message: Msg) -> Vec<News> {
+        if matches!(message, Msg::Snapshot(_) | Msg::Refreshed(..)) {
+            self.update_tick(updates::now());
+        }
         match message {
             Msg::Ssh(answer) => {
                 self.ssh.finish(*answer);
                 Vec::new()
+            }
+            Msg::Update(event) => {
+                self.update_event(event);
+                vec![]
             }
             Msg::Around(answer) => {
                 self.remember_around(*answer);
@@ -743,8 +765,10 @@ impl Session {
                     Ok(()) => {
                         self.finished.push((key, self.requested + 1));
                         news.extend(self.words.done(&action).map(|text| News::Said(text, false)));
-                        if let Action::Create(new) = &action {
-                            self.awaited = Some(new.name.clone());
+                        match &action {
+                            Action::Create(new) => self.awaited = Some(new.name.clone()),
+                            Action::Delete(id) => news.push(News::Deleted(id.clone())),
+                            _ => {}
                         }
                     }
                     Err(error) => {
@@ -778,7 +802,8 @@ impl Session {
             }
             Msg::Menu(MenuChoice::Stop(vm)) => self.act(Action::Stop(vm)),
             // These need the window.
-            Msg::Menu(MenuChoice::Open | MenuChoice::Quit) | Msg::Terminals => Vec::new(),
+            Msg::Menu(MenuChoice::Open | MenuChoice::Update | MenuChoice::Quit)
+            | Msg::Terminals => Vec::new(),
             #[cfg(feature = "window")]
             Msg::Window(_) => Vec::new(),
         }
@@ -859,11 +884,8 @@ impl Session {
             self.awaited = None;
             self.inside.first_start(&vm.id);
             self.choose(vm.id.clone());
-        } else if self.chosen().is_none()
-            && let Some(vm) = vms
-                .iter()
-                .find(|vm| vm.state == VmState::Running)
-                .or_else(|| vms.first())
+        } else if self.selected.is_none()
+            && let Some(vm) = self.chosen()
         {
             self.choose(vm.id.clone());
         }
@@ -1242,6 +1264,32 @@ mod tests {
         session.choose_next(false);
         assert_eq!(session.chosen().unwrap().state, VmState::Stopped);
         assert_eq!(open().chosen().unwrap().id, session.chosen().unwrap().id);
+    }
+
+    #[test]
+    fn a_different_host_does_not_replace_the_last_chosen_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let host = Arc::new(Mock::sample());
+        let all = host.snapshot().unwrap();
+        let mut other = all.clone();
+        other.vms.retain(|v| v.id != "2");
+        let mut session = Session::new(host, Jobs::Inline, Words::EN);
+        session.restore_selection(&crate::settings::Store::at(file.clone()));
+        session.read(Ok(all.clone()));
+        session.choose("2".into());
+        session.read(Ok(other.clone()));
+        assert_eq!(session.chosen().unwrap().id, "1");
+        assert_eq!(
+            crate::settings::Store::at(file).last_sandbox().as_deref(),
+            Some("2")
+        );
+        session.read(Ok(all.clone()));
+        assert_eq!(session.chosen().unwrap().id, "2");
+        session.read(Ok(other));
+        session.choose_next(false);
+        session.read(Ok(all));
+        assert_eq!(session.chosen().unwrap().id, "3");
     }
 
     #[test]

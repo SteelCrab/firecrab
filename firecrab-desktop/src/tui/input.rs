@@ -532,6 +532,14 @@ impl Tui {
         if self.hints.guide().is_none() {
             if !self.editing() {
                 match key {
+                    Char('u')
+                        if !matches!(self.nav.page(),Route::Manage(key) if key=="update")
+                            && self.session.updates.card(crate::session::updates::now()) =>
+                    {
+                        self.bar.focus = None;
+                        self.manage("update");
+                        return Some(Effect::Redraw);
+                    }
                     Char('b') => {
                         self.toggle_sidebar();
                         return Some(Effect::Redraw);
@@ -589,7 +597,7 @@ impl Tui {
                 return Some(effect);
             }
             if (matches!(key, Tab | BackTab) && !self.in_form())
-                || (key == Left && (!self.cmd.active || self.in_list()))
+                || (key == Left && !self.on_updates() && (!self.cmd.active || self.in_list()))
             {
                 self.focus_sidebar();
                 return Some(Effect::Redraw);

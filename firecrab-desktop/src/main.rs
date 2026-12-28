@@ -23,6 +23,13 @@ pub(crate) fn main() {
     {
         return firecrab_desktop::appwin::run();
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--news")
+    {
+        println!("{}", firecrab_desktop::news::export());
+        return;
+    }
     let sample = std::env::args_os().skip(1).any(|arg| arg == "--mock");
     let mut store = if sample {
         Store::sample()
@@ -124,6 +131,7 @@ pub(crate) fn main() {
         let remap = wayland.then(|| send.clone());
         let mut desktop =
             Desktop::with_store(host, Jobs::Threads { send, refresh }, words, store, sample);
+        desktop.update_launch();
         if request != instance::Request::Show {
             desktop.apply(request.message());
         }

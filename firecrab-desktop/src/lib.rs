@@ -25,6 +25,7 @@ pub mod lang;
 pub mod marks;
 pub mod mock;
 pub mod nav;
+pub mod news;
 pub mod plans;
 #[cfg(all(test, unix))]
 #[path = "../tests/program/mod.rs"]

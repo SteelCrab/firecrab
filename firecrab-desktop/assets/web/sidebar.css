@@ -139,7 +139,4 @@ dialog.new { --wide: 500px; padding: 20px 22px; }
 .side-more .side-row { flex: auto; width: auto; min-width: 0; margin-inline: 0; }
 .side-more span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .side-more [aria-expanded=true] svg { transform: rotate(180deg); }
-.side-more button + button { flex: none; max-width: 60%; color: light-dark(#237c48, #70dc94); font-size: 12px; }
-#desk:not(.strip) .side-more button + button svg { display: none; }
 .strip .side-more { display: block; margin-inline: 0; }
-.strip .side-more button + button { max-width: none; }

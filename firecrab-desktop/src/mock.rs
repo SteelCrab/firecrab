@@ -136,6 +136,10 @@ impl Mock {
     pub fn interactive() -> Self {
         Self {
             interactive: true,
+            release: Ok(
+                serde_json::json!({"current":"0.5.2","latest":"0.5.3","updateAvailable":true,"total":59000000,
+                "news":crate::news::export(),"appManaged":true,"commandManaged":true}),
+            ),
             ..Self::sample()
         }
     }

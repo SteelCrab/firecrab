@@ -31,6 +31,7 @@ mod sidebar;
 mod ssh;
 mod tabs;
 mod terminal;
+mod updater;
 mod work;
 
 use std::collections::VecDeque;
@@ -103,6 +104,8 @@ pub trait TrayView {
         self.show(snapshot, words);
     }
 
+    fn update_version(&mut self, _version: Option<String>) {}
+
     fn visible(&self) -> bool {
         true
     }
@@ -174,6 +177,7 @@ pub struct Desktop {
     ignore_guide_enter: bool,
     open: menu::Opener,
     browser: Arc<OnceLock<Shutdown>>,
+    updater: updater::State,
     sidebar: sidebar::Bar,
     nav: Nav,
     guest: inside::State,
@@ -329,6 +333,7 @@ impl Desktop {
         let open = menu::start(&jobs, host.clone(), sample, browser.clone());
         let mut session = Session::new(host, jobs, words);
         session.restore_selection(&store);
+        session.updates.window = true;
         session.sample = sample;
         let mut desktop = Self {
             motion,
@@ -355,6 +360,7 @@ impl Desktop {
             hints: Hints::new(store),
             shown_tip: None,
             ignore_guide_enter: false,
+            updater: updater::State::default(),
             sidebar,
             nav: Nav::default(),
             guest: inside::State::default(),
@@ -438,6 +444,7 @@ impl Desktop {
                     }
                 }
             }
+            tray.update_version(self.session.updates.latest.clone());
             tray.show_with_questions(snapshot, self.words, questions);
         }
     }
@@ -457,6 +464,9 @@ impl Desktop {
     // ----- Work -----
 
     pub fn apply(&mut self, message: Msg) {
+        if matches!(message, Msg::Snapshot(_) | Msg::Refreshed(..)) {
+            self.update_exit_request();
+        }
         if let Msg::Menu(MenuChoice::Stop(id)) = &message
             && !self.can_stop(id)
         {
@@ -478,7 +488,7 @@ impl Desktop {
         {
             self.terminal_opened();
         }
-        let chat = matches!(message, Msg::Ai(_));
+        let chat = matches!(message, Msg::Ai(_) | Msg::Panel(_) | Msg::Update(_));
         let catalog = matches!(&message, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Catalog(..)));
         let news = self.session.apply(message);
         if catalog && let Some(catalog) = self.session.commands.catalog() {
@@ -499,6 +509,10 @@ impl Desktop {
     fn hear(&mut self, news: Vec<News>) {
         for one in news {
             match one {
+                News::Deleted(id) => {
+                    self.nav.forget(&id);
+                    self.guest.forget(&id);
+                }
                 News::Read => {
                     self.terminals_read();
                     self.chat_service();
@@ -1421,6 +1435,7 @@ impl UiApp for Desktop {
 
     fn ui(&mut self, ui: &mut Ui) {
         self.fonts.apply(ui, self.words.lang);
+        self.update_frame(ui);
         #[cfg(target_os = "linux")]
         {
             let inside = ui.pointer().is_some();
@@ -1530,6 +1545,7 @@ impl UiApp for Desktop {
                 self.guest.icons.insert(key, image);
             }
             Msg::ReducedMotion(reduced) => {
+                self.updater.reduced = Some(reduced);
                 for card in [
                     &mut self.commands.film,
                     &mut self.ssh.film,
@@ -1558,6 +1574,10 @@ impl UiApp for Desktop {
                     cx.quit();
                 }
             }
+            Msg::Menu(MenuChoice::Update) => {
+                self.open_group("update");
+                self.show_again(cx);
+            }
             Msg::Menu(MenuChoice::Open) => self.show_again(cx),
             Msg::Menu(MenuChoice::Quit) => self.ask_to_quit(cx),
             Msg::Menu(MenuChoice::Terminal(vm)) if self.terminals_here() => {
@@ -1576,6 +1596,10 @@ impl UiApp for Desktop {
                     _ => None,
                 };
                 self.apply(other);
+                if self.session.updates.close && self.close_windows() {
+                    cx.quit();
+                    return;
+                }
                 let waiting = tray.is_some_and(|id| self.session.mark_tray_stop(&id));
                 if self.wake_for_stop() || waiting {
                     self.show_again(cx);
@@ -1822,6 +1846,25 @@ fn a_hidden_window_comes_back_once_for_each_stop_question() {
     app.session.foreign_write("1", None);
     assert!(app.wake_for_stop());
     assert!(!app.wake_for_stop());
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_confirmed_deletion_forgets_the_sandbox_section() {
+    use crate::nav::Section;
+    let host = Arc::new(crate::mock::Mock::sample());
+    let mut app = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
+    app.nav.show("2", Section::Images);
+    for (error, expected) in [
+        (Some("busy".into()), Section::Images),
+        (None, Section::Overview),
+    ] {
+        *host.failure.lock().unwrap() = error;
+        let request = app.session.deletion("2").unwrap();
+        let news = app.session.confirm_delete(&request);
+        app.hear(news);
+        assert_eq!(app.nav.section("2"), expected);
+    }
 }
 
 #[cfg(test)]

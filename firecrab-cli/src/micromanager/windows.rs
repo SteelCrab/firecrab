@@ -557,19 +557,28 @@ fn shell_arguments(command: &[String]) -> Vec<String> {
     arguments
 }
 
+pub(crate) fn guest_running() -> bool {
+    wsl::is_running(DISTRO_NAME)
+}
+
+pub(crate) fn guest_process(command: &[String]) -> Result<std::process::Command, Error> {
+    if !wsl::contains(&wsl::distributions(), DISTRO_NAME) {
+        return Err(Error::NotInstalled);
+    }
+    let mut process = std::process::Command::new("wsl.exe");
+    process.args(shell_arguments(command));
+    Ok(process)
+}
+
 /// Non-interactive stdin transport; PowerShell never converts credential bytes.
 pub(crate) fn run_guest_command(
     command: &[String],
     input: Option<std::fs::File>,
 ) -> Result<i32, Error> {
-    if !wsl::contains(&wsl::distributions(), DISTRO_NAME) {
-        return Err(Error::NotInstalled);
-    }
     let stdin = input
         .map(std::process::Stdio::from)
         .unwrap_or_else(std::process::Stdio::null);
-    let status = std::process::Command::new("wsl.exe")
-        .args(shell_arguments(command))
+    let status = guest_process(command)?
         .stdin(stdin)
         .status()
         .map_err(Error::Console)?;

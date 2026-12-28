@@ -343,6 +343,12 @@ impl Desktop {
                 return;
             }
         }
+        if self.session.updates.has_history()
+            && matches!(self.nav.page(), Route::Manage(key) if key == "update")
+        {
+            self.update_page(ui, body);
+            return;
+        }
         let Some(result) = &self.session.commands.catalog else {
             ui.label(
                 body.with_h(30.),

@@ -1020,3 +1020,18 @@ fn earlier_steps_fold_in_the_terminal_and_enter_opens_the_selected_command() {
     let frame = screen(&mut app, now, 110, 39);
     assert!(frame.contains("output 8"), "{frame}");
 }
+
+#[test]
+fn a_different_host_does_not_remove_the_chat_draft_or_section() {
+    let (mut app, id, _) = chatting(vec![]);
+    app.nav.show("1", Section::Apps);
+    app.chat.columns.get_mut("1").unwrap().draft.edit = Edit::new("unfinished".into());
+    let all = app.session.snapshot().unwrap().clone();
+    let mut other = all.clone();
+    other.vms.retain(|v| v.id != "1");
+    app.apply(crate::session::Msg::Snapshot(Ok(other)));
+    app.apply(crate::session::Msg::Snapshot(Ok(all)));
+    assert_eq!(app.chat.current("1"), Some(&id));
+    assert_eq!(app.chat.columns["1"].draft.edit.text, "unfinished");
+    assert_eq!(app.nav.section("1"), Section::Apps);
+}

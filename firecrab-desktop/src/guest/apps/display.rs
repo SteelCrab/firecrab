@@ -191,6 +191,7 @@ struct Control {
 
 struct Entry {
     child: Weak<Mutex<Child>>,
+    #[cfg(any(test, feature = "window"))]
     viewer: Option<Arc<Control>>,
 }
 
@@ -207,7 +208,7 @@ static CHILDREN: Mutex<Option<Children>> = Mutex::new(Some(Children {
 struct Process(Shared);
 
 impl Process {
-    fn spawn(mut command: Command, viewer: Option<Arc<Control>>) -> Result<Self, Problem> {
+    fn spawn(mut command: Command, _viewer: Option<Arc<Control>>) -> Result<Self, Problem> {
         let mut children = CHILDREN.lock().map_err(|_| Problem::Busy)?;
         let children = children
             .as_mut()
@@ -218,7 +219,8 @@ impl Process {
         children.list.retain(|p| p.child.strong_count() != 0);
         children.list.push(Entry {
             child: Arc::downgrade(&child),
-            viewer,
+            #[cfg(any(test, feature = "window"))]
+            viewer: _viewer,
         });
         Ok(Self(child))
     }
@@ -403,11 +405,11 @@ mod tests;
 
 // No new bridge may appear between the last reply and the end of the session.
 #[cfg(any(test, feature = "window"))]
-pub(crate) fn quit_windows(wait: Duration) -> bool {
+pub(crate) fn quit_windows(wait: Duration, allow: impl FnOnce() -> bool) -> bool {
     let mut pending = {
         let mut guard = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
         let Some(children) = guard.as_mut() else {
-            return true;
+            return allow();
         };
         if children.closing {
             return false;
@@ -439,7 +441,7 @@ pub(crate) fn quit_windows(wait: Duration) -> bool {
             true
         });
         if !waiting || Instant::now() >= until {
-            if blocked {
+            if blocked || !allow() {
                 if let Some(children) = CHILDREN.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
                 {
                     children.closing = false;
