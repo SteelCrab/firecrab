@@ -174,12 +174,11 @@ impl Tui {
                 s.h += 1;
                 let u = &self.session.updates;
                 let label = if u.running() {
-                    u.status(self.words)
+                    self.session
+                        .update_work()
+                        .unwrap_or_else(|| u.status(self.words))
                 } else {
-                    self.words.fill(
-                        "update.new",
-                        &[("version", u.latest.as_deref().unwrap_or(&u.current))],
-                    )
+                    u.latest.as_ref().unwrap_or(&u.current).clone()
                 };
                 let end = s.fit(2, s.h - 1, s.w - 3, &format!("{label} · u"), BOLD);
                 s.hit(2, s.h - 1, end, Hit::Link(Link::Group("update")));

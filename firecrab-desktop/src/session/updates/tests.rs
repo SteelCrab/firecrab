@@ -103,11 +103,13 @@ fn before_the_first_check_the_build_is_known_but_the_latest_version_is_not() {
 }
 
 #[test]
-fn the_card_uses_the_singular_for_one_feature() {
+fn the_card_status_does_not_repeat_the_number_of_features() {
     let (_, mut s) = sample();
     s.check_update(true);
+    let status = s.updates.status(Words::EN);
     s.updates.editions[0].features.truncate(1);
-    assert_eq!(s.updates.status(Words::EN), "1 new feature");
+    assert_eq!(s.updates.status(Words::EN), status);
+    assert!(!status.contains("feature"));
 }
 
 #[test]
@@ -408,4 +410,35 @@ fn the_app_step_on_the_terminal_and_web_does_not_promise_a_restart() {
     assert_eq!(u.status(Words::KO), "앱에서 업데이트");
     u.window = true;
     assert_eq!(u.status(Words::KO), Words::KO.t("update.reopen"));
+}
+
+#[test]
+fn the_update_line_reports_both_kinds_of_work_and_the_current_step() {
+    assert_eq!(
+        work(Words::EN, (2, 1), false).as_deref(),
+        Some("2 terminals and 1 AI task will end")
+    );
+    assert_eq!(
+        work(Words::EN, (2, 0), true).as_deref(),
+        Some("Waiting for 2 terminals")
+    );
+    assert_eq!(
+        work(Words::KO, (2, 1), false).as_deref(),
+        Some("터미널 2개와 AI 작업 1개 종료 예정")
+    );
+    assert_eq!(work(Words::EN, (0, 0), true), None);
+    let mut u = Updates::new();
+    u.latest = Some("0.5.3".into());
+    u.current = "0.5.2".into();
+    u.total = 59_000_000;
+    assert_eq!(u.title(Words::EN), "0.5.2 → 0.5.3");
+    assert_eq!(u.status(Words::EN), "59 MB");
+    assert_eq!(u.progress(), None);
+    u.step = Some(0);
+    u.bytes = 23_000_000;
+    assert_eq!(u.status(Words::EN), "Fetching 23 / 59 MB");
+    assert!(u.progress().unwrap() > 0.);
+    u.step = Some(1);
+    assert_eq!(u.status(Words::EN), "Checking");
+    assert!(u.progress().unwrap() >= 0.25);
 }

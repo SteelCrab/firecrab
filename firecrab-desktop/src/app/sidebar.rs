@@ -1,6 +1,7 @@
 //! The bar keeps the requested width separate from the space the window can give it.
 
 use super::*;
+use crate::look::grid::Caption;
 use crate::nav::{self, Shelf, Sidebar, Tab};
 use std::time::{Duration, Instant};
 
@@ -145,7 +146,7 @@ impl Desktop {
                 _ => 20.,
             });
             if let Some(label) = self.session.sample_label() {
-                ui.label(head, label, ui.style().with_size(11.), t.muted);
+                ui.caption(head, label, ui.style().with_size(11.), t.muted);
             }
             button
         };
@@ -206,9 +207,9 @@ impl Desktop {
             });
             let small = ui.style().with_size(11.);
             let width = ui.text(shortcut, small).width.ceil() + 1.;
-            ui.label(field.cut_right(width), shortcut, small, t.muted);
+            ui.caption(field.cut_right(width), shortcut, small, t.muted);
             field.cut_right(4.);
-            ui.label(field, label, ui.style().with_size(12.5), t.muted);
+            ui.caption(field, label, ui.style().with_size(12.5), t.muted);
             if hit(ui, find, at, label) {
                 self.open_commands(ui);
             }
@@ -309,7 +310,7 @@ impl Desktop {
                     }
                     if !narrow {
                         inner.cut_left(9.);
-                        ui.label(
+                        ui.caption(
                             inner,
                             name,
                             ui.style().weight(if selected { 500 } else { 400 }),
@@ -376,7 +377,7 @@ impl Desktop {
             ui.p.icon(icon.id(), line.cut_left(15.).center_v(15.), ink);
             line.cut_left(9.);
             let name = cut(ui, label, line.w, ui.style());
-            ui.label(line, &name, ui.style(), ink);
+            ui.caption(line, &name, ui.style(), ink);
         }
         if hit(ui, id, row, label) {
             self.save(menu::Preference::ManageMore(!open));
@@ -442,7 +443,7 @@ impl Desktop {
                     let text = self.short_state(vm);
                     let small = ui.style().with_size(11.5);
                     let w = (ui.text(text, small).width.ceil() + 1.).min(line.w * 0.55);
-                    ui.label(
+                    ui.caption(
                         line.cut_right(w),
                         text,
                         small,
@@ -455,7 +456,7 @@ impl Desktop {
                 }
                 line.cut_right(6.);
                 let name = cut(ui, &vm.name, line.w, name_style);
-                ui.label(line, &name, name_style, ink);
+                ui.caption(line, &name, name_style, ink);
                 if hit(ui, id, row, &vm.name) {
                     choice = Some(vm.id.clone());
                 }
@@ -476,7 +477,7 @@ impl Desktop {
         }
         if let Some(name) = self.session.making() {
             let row = list.with_h(30.).pad(20., 0.);
-            ui.label(
+            ui.caption(
                 row,
                 &self.session.making_text(name),
                 ui.style().with_size(12.),
@@ -500,8 +501,8 @@ impl Desktop {
 fn caption(ui: &mut Ui, list: &mut Rect, text: &str) -> Rect {
     let row = list.with_h(30.);
     list.y += 30.;
-    ui.label(
-        row.inset(20., 5., 0., 0.),
+    ui.caption(
+        row.inset(20., 5., 40., 0.),
         text,
         ui.style().with_size(11.5),
         ui.theme.muted,

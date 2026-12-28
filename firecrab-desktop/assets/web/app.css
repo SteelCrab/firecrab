@@ -81,6 +81,39 @@ main[tabindex="-1"]:focus, [role="region"][tabindex="-1"]:focus { outline: none;
   .icon:hover:enabled { color: var(--ink); background: var(--hover); }
 }
 
+/* List columns stay put when a row has no action or menu. */
+.list-rows {
+  container-type: inline-size;
+  --row-height: 44px;
+  --picture-height: 52px;
+  --first: 44px;
+  --last: 40px;
+  --picture: 28px;
+  --action: clamp(72px, var(--control, 96px), 104px);
+  --state: clamp(110px, 20cqi, 170px);
+}
+.list-row {
+  display: grid; align-items: center;
+  grid-template-columns: var(--first) minmax(0, 3fr) minmax(0, 2fr) var(--state) var(--action) var(--last);
+  min-height: var(--row-height);
+}
+.list-row + .list-row { border-block-start: 1px solid var(--line); }
+.list-row.with-picture { min-height: var(--picture-height); }
+.list-row > .row-icon { grid-column: 1; width: var(--picture); height: var(--picture); }
+.list-row > .row-name { grid-column: 2; }
+.list-row > .row-title { grid-column: 2 / 4; }
+.list-row > .row-detail { grid-column: 3; color: var(--muted); }
+.list-row > .row-state { grid-column: 4; display: flex; gap: 6px; align-items: center; }
+.list-row > .row-action { grid-column: 5; justify-self: stretch; height: 30px; padding-inline: 4px; }
+.list-row > .row-end { grid-column: 6; justify-self: end; }
+.list-row > :is(.row-name, .row-title, .row-detail, .row-state) {
+  min-width: 0; padding-inline-end: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@container (max-width: 560px) {
+  .list-row { grid-template-columns: var(--first) minmax(0, 1fr) 0 var(--state) var(--action) var(--last); }
+  .list-row > .row-detail { display: none; }
+}
+
 /* ----- The bar with a tab for each sandbox ----- */
 
 .bar { position: sticky; top: 0; z-index: 2; background: var(--sunken); }

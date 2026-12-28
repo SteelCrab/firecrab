@@ -1,4 +1,5 @@
 use super::*;
+use crate::look::grid::Caption;
 
 impl Desktop {
     /// The title bar with a tab for each sandbox.
@@ -131,7 +132,7 @@ impl Desktop {
         let mut x = view.right() + arrow;
         if let Some(text) = making {
             let at = Rect::new(x, view.y, making_width, view.h - 1.);
-            ui.label(at.inset(13., 0., 0., 0.), &text, style, t.muted);
+            ui.caption(at.inset(13., 0., 0., 0.), &text, style, t.muted);
             x = at.right();
         }
         if self.session.snapshot().is_none() {

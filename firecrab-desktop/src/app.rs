@@ -58,6 +58,7 @@ use crate::host::{
     Action, Choices, Folder, Host, Keep, NewSandbox, Snapshot, Trouble, Vm, VmState, short_path,
 };
 use crate::icons::Icon;
+use crate::look::grid::INSET;
 use crate::look::{self, Entry, Kind, MenuState};
 use crate::nav::{Nav, Page, Section};
 use crate::session::{CREATE, News, SERVICE, Session, Shutdown, key_of};
@@ -85,7 +86,6 @@ const FADE: f32 = 24.;
 const GRIP: f32 = 40.;
 /// One window button (Windows and Linux).
 const CAPTION: f32 = 46.;
-const INSET: f32 = 24.;
 /// In a wide window the contents stay in its middle: a folder and its state belong together.
 const WIDEST: f32 = 960.;
 /// The part that looks like a terminal: what the sandbox is, and the line below it.

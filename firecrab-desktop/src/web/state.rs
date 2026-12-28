@@ -322,8 +322,9 @@ impl State {
         let updates = json!({
             "updates":s.updates,
             "updateCard":s.updates.card(crate::session::updates::now()),
-            "updateWork":s.unfinished(),"updateProblem":s.update_problem(),
-            "updateTitle":s.updates.title(w), "updateDetail":s.updates.detail(w),
+            "updateWork":s.update_work(),"updateProblem":s.update_problem(),
+            "updateTitle":s.updates.title(w), "updateProgress":s.updates.progress(),
+            "updateReplacesApp":s.updates.replacing_app(),
             "updateAction":s.updates.action(w), "updateStatus":s.updates.status(w),
         });
         let folder_issue = snapshot

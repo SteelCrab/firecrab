@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const STEPS: [&str; 4] = [
     "update.fetch",
     "update.verify",
-    "update.service",
+    "update.changing_service",
     "update.reopen",
 ];
 pub const DOWNLOAD: &str = "https://github.com/SteelCrab/firecrab/releases/latest";
@@ -434,50 +434,27 @@ impl Updates {
             .flatten();
         self.reload(w);
     }
-    pub fn count(&self) -> usize {
-        self.editions.first().map_or(0, |v| v.features.len())
-    }
-
     pub fn title(&self, w: Words) -> String {
-        let version = self.latest.as_deref().unwrap_or(&self.current);
-        let key = if self.done {
-            "update.done"
-        } else if self.running() {
-            "update.installing"
-        } else if self.latest.is_some() {
-            "update.ready"
-        } else if self.checked {
-            "update.latest"
+        if let Some(version) = &self.latest {
+            return format!("{} → {version}", self.current);
+        }
+        if self.checked || self.done {
+            self.current.clone()
         } else {
-            "update.current"
-        };
-        w.fill(key, &[("version", version)])
+            w.fill("update.current", &[("version", &self.current)])
+        }
     }
 
-    pub fn detail(&self, w: Words) -> String {
-        if self.waiting {
-            return w.t("update.waiting").into();
-        }
-        if self.step.is_some() {
-            return w.t("update.continues").into();
-        }
-        if self.done {
-            return w.t("update.after").into();
-        }
-        if self.latest.is_none() {
-            return String::new();
-        }
-        if self.total == 0 {
-            return w.fill("update.current", &[("version", &self.current)]);
-        }
-        w.fill(
-            "update.size",
-            &[
-                ("version", &self.current),
-                ("size", &self.total.div_ceil(1_000_000).to_string()),
-            ],
-        )
+    pub fn progress(&self) -> Option<f32> {
+        let step = self.step?;
+        let fraction = if step == 0 {
+            (self.bytes as f32 / self.total.max(1) as f32).min(1.)
+        } else {
+            0.4
+        };
+        Some(((step as f32 + fraction) / STEPS.len() as f32).min(1.))
     }
+
     pub fn action(&self, w: Words) -> &'static str {
         w.t(if self.method == Method::ServiceOnly {
             "update.service"
@@ -486,7 +463,7 @@ impl Updates {
         } else if self.failure.is_some() {
             "word.try_again"
         } else {
-            "update.now"
+            "command.update.name"
         })
     }
     pub fn step_key(&self, index: usize) -> &'static str {
@@ -502,20 +479,66 @@ impl Updates {
         if self.waiting {
             return w.t("update.waiting").into();
         }
+        let size = || {
+            w.fill(
+                "update.size",
+                &[("size", &self.total.div_ceil(1_000_000).to_string())],
+            )
+        };
         if let Some(i) = self.step {
-            return w.t(self.step_key(i)).into();
+            let text = w.t(self.step_key(i));
+            return if i == 0 && self.total > 0 {
+                format!("{text} {} / {}", self.bytes / 1_000_000, size())
+            } else {
+                text.into()
+            };
         }
-        if self.manual {
-            return w.t("update.look").into();
+        if self.latest.is_none() && (self.checked || self.done) {
+            return w.t("update.newest").into();
         }
-        if self.count() == 0 {
-            return w.t("command.update.name").into();
+        if self.total > 0 && self.latest.is_some() {
+            return size();
         }
-        w.count("update.count", self.count() as u64)
+        String::new()
     }
 }
 
+pub(crate) fn work(w: Words, (terminals, tasks): (u64, u64), waiting: bool) -> Option<String> {
+    let items = match (terminals, tasks) {
+        (0, 0) => return None,
+        (_, 0) => w.count("update.terminals", terminals),
+        (0, _) => w.count("update.tasks", tasks),
+        _ => w.fill(
+            "update.both",
+            &[
+                ("a", &w.count("update.terminals", terminals)),
+                ("b", &w.count("update.tasks", tasks)),
+            ],
+        ),
+    };
+    Some(w.fill(
+        if waiting {
+            "update.wait_for"
+        } else {
+            "update.ends"
+        },
+        &[("work", &items)],
+    ))
+}
+
 impl Session {
+    pub fn update_work(&self) -> Option<String> {
+        let u = &self.updates;
+        if !u.replacing_app() || u.step.is_some() {
+            return None;
+        }
+        let count = work(self.words, self.work_counts(), u.waiting);
+        match (self.unfinished_command(), count) {
+            (Some(command), Some(count)) => Some(format!("{command} {count}")),
+            (command, count) => command.or(count),
+        }
+    }
+
     pub fn set_automatic(&mut self, auto: bool) {
         self.updates.automatic = auto;
         self.updates.persist();

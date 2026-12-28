@@ -4,6 +4,8 @@
 //! Only two things have a color: the logo of what a sandbox runs, and what needs attention.
 //! Everything else is ink on paper, so those two stand out.
 
+pub mod grid;
+
 use podbag_ui::ui::{Theme, Ui};
 use podbag_ui::{
     Color, CursorIcon, FocusKind, Id, Image, NamedKey, Rect, TextStyle, layer, rgb, rgba,

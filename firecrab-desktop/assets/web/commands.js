@@ -192,18 +192,18 @@ export function commandPage(catalog, onPage, openChat, visit) {
       return
     }
     const item = group
+    if (item.key === 'update' && state.updates) {
+      const page = element('update-page')
+      page.go = place => visit({ place })
+      detail.replaceChildren(page)
+      return
+    }
     const heading = header(item.name, item.root)
     const create = item.commands.find(c => / (create|add|import)$/.test(c.path))
     if (create) heading.append(button(create.name, () => open(create.path), 'button strong'))
     const where = element('p', 'elsewhere')
     destination(where, item.elsewhere)
     detail.replaceChildren(heading)
-    if (item.key === 'update' && state.updates) {
-      const page = element('update-page')
-      page.go = place => visit({ place })
-      detail.append(page)
-      return
-    }
     if (item.key === 'service' || item.key === 'update') {
       detail.append(element('section', 'status-panel'))
       panel()

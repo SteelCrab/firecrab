@@ -3,7 +3,7 @@ use crate::distro::{Distro, Logo};
 use crate::session::inside::View;
 use crate::tui::input::Hit;
 use crate::tui::pictures::Picture;
-use crate::tui::screen::{BOLD, Button, DIM, NORMAL, REVERSE, Screen, Width, wrap};
+use crate::tui::screen::{BOLD, Button, Columns, DIM, NORMAL, REVERSE, Screen, Width, wrap};
 use crate::tui::sidebar::middle;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -307,18 +307,26 @@ impl Tui {
         if self.guest.rows.is_empty() {
             s.put(2, y, w.t("containers.none"), DIM);
         }
-        let program_width = if matches!(what, What::Apps(_)) {
-            self.guest
-                .rows
-                .iter()
-                .filter(|r| !r.name.starts_with('@'))
-                .map(|r| r.title.width())
-                .max()
-                .unwrap_or_default()
-                .min(s.w / 2)
-        } else {
-            0
-        };
+        let action_width = self
+            .guest
+            .rows
+            .iter()
+            .filter(|r| s.w >= 56 || r.name == "@off")
+            .filter_map(|r| r.actions.first())
+            .map(|(key, _)| w.t(key).width())
+            .filter(|n| *n < s.w / 3)
+            .max()
+            .unwrap_or_default();
+        let mut columns = Columns::new(s.w, action_width);
+        let longest = self
+            .guest
+            .rows
+            .iter()
+            .filter(|r| !r.name.starts_with('@'))
+            .map(|r| r.title.width())
+            .max()
+            .unwrap_or(0);
+        columns.detail = columns.detail.min(columns.name + longest.max(10) + 2);
         let mut line = y;
         for (i, row) in self.guest.rows.iter().enumerate().skip(offset).take(room) {
             if line >= y + room {
@@ -329,7 +337,7 @@ impl Tui {
                 && self.bar.focus.is_none()
                 && self.dialog.is_none();
             if notices[i].is_empty() {
-                self.draw_guest_row(s, row, i, line, on, program_width);
+                self.draw_guest_row(s, row, i, line, on, columns);
                 line += 1;
                 continue;
             }
@@ -400,7 +408,7 @@ impl Tui {
         i: usize,
         y: usize,
         on: bool,
-        program_width: usize,
+        columns: Columns,
     ) {
         let ink = if on {
             REVERSE
@@ -420,25 +428,30 @@ impl Tui {
         };
         let off = r.name == "@off";
         let enabled = !r.actions.is_empty() && !r.busy && r.name != "@stopped";
+        let group = r.name == "@vm" && !enabled;
+        let columns = if group { Columns::new(s.w, 0) } else { columns };
         let primary = r
             .actions
             .first()
             .map(|(key, _)| self.words.t(key))
             .filter(|label| enabled && (off || s.w >= 56) && label.width() < s.w / 3);
-        let right = s.row(
+        let right = s.list_row(
             y,
             on,
             ink,
             enabled.then_some(Hit::Guest(i, Null)),
-            primary.map(|label| (label, Hit::Guest(i, Enter))),
-            (enabled && !off).then_some(Hit::Guest(i, Char(' '))),
+            columns,
+            (
+                primary.map(|label| (label, Hit::Guest(i, Enter))),
+                (enabled && !off).then_some(Hit::Guest(i, Char(' '))),
+            ),
         );
         if r.name == "@stopped" {
             s.fit(2, y, s.w - 4, &r.title, ink);
             s.hit(0, y, s.w, Hit::Guest(i, Enter));
             return;
         }
-        let mut x = if r.heading { 2 } else { 3 };
+        let mut x = 3;
         if r.name == "@engine"
             && matches!(self.guest_page(), Some(What::Podbag(_)))
             && s.picture(x, y, Picture::Podbag)
@@ -492,27 +505,22 @@ impl Tui {
                 x += 2;
             }
         }
-        let program = program_width > 0 && !r.name.starts_with('@');
-        let max = if program {
-            program_width.min(right.saturating_sub(x + 2))
-        } else if r.detail.is_empty() {
-            right - x
+        x = x.max(columns.name);
+        let max = if r.detail.is_empty() || group {
+            right.saturating_sub(x)
         } else {
-            (right - x) / 2
+            columns.detail.saturating_sub(x + 1)
         };
         let name = if r.name == "@vm" || off {
-            let room = right.saturating_sub(x + r.detail.width() + 2);
-            crate::cells::shorten(&r.title, max.max(room))
+            crate::cells::shorten(&r.title, max)
         } else {
             middle(&r.title, max)
         };
         let end = s.put(x, y, &name, ink);
-        let next = if program {
-            x + max + 2
-        } else if s.w >= 64 {
-            (x + 15).max(end + 2)
+        let next = if group {
+            columns.detail.max(end + 1)
         } else {
-            end + 1
+            columns.detail
         };
         let room = right.saturating_sub(next);
         let touching = self.touching(&r.vm, &r.name);
@@ -523,6 +531,7 @@ impl Tui {
             sub
         };
         let mut detail = touching.as_deref().unwrap_or(r.detail.as_str());
+        let program = matches!(self.guest_page(), Some(What::Apps(_))) && !r.name.starts_with('@');
         if s.w < 56 && !off && !program {
             while detail.width() > room {
                 let Some((rest, _)) = detail.rsplit_once("  ") else {

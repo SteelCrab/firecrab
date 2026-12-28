@@ -1,33 +1,53 @@
-.update-card { flex: none; margin: 8px 10px 2px; padding: 9px 11px; background: var(--page); border: 1px solid var(--line); border-radius: 10px; }
+.update-card {
+  position: relative; flex: none; padding: 7px 10px; margin: 4px 9px;
+  border-radius: 9px; border: 1px solid var(--line); background: var(--page);
+}
 .strip .update-card { display: none; }
-.update-card > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.update-card > div button:first-child { font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.update-card small { display: block; color: var(--muted); margin-bottom: 8px; }
-.update-card > .button { width: 100%; justify-content: center; }
+.update-card > div { height: 24px; display: flex; align-items: center; justify-content: space-between; }
+.update-card > div button:first-child { font-weight: 600; }
+.update-card > :is(.button, .update-status) {
+  display: block; height: 30px; width: 100%; margin-top: 8px; text-align: center;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+body:not(:has(update-page)) .update-card > .button { background: var(--ink); color: var(--page); }
+.update-card > .update-status { text-align: start; font-size: 12px; }
 @media (max-height: 510px) {
-  .update-card small, .update-card > .button { display: none; }
+  .update-card > .button { display: none; }
   .update-card { padding-block: 4px; }
 }
-update-page { display: block; max-width: 760px; margin: auto; padding-bottom: 36px; }
-update-page .update-row { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
-.update-row > :first-child { flex: 1 1 270px; }
-.update-row h2, .update-row h3 { margin: 0; line-height: 1.5; }
-.update-row h2 { font-size: 19px; }
-.update-row h3 { font-size: 15px; }
-update-page p { line-height: 1.5; color: var(--ink2); margin: 3px 0 6px; overflow-wrap: anywhere; }
-.update-head { padding-block: 10px; }
-.update-head ol { line-height: 1.8; color: var(--muted); background: var(--sunken); border-radius: 10px; padding-block: 12px; }
-.update-head li[aria-current] { color: var(--ink); font-weight: 600; }
-.update-head progress { width: 100%; height: 6px; accent-color: var(--ink); }
-.update-tabs { display: flex; gap: 4px; overflow-x: auto; }
-.update-tabs button { padding: 9px 12px; color: var(--muted); border-bottom: 2px solid transparent; }
+
+update-page { display: block; padding-bottom: 36px; word-break: keep-all; }
+.update-head { position: relative; display: flex; align-items: start; gap: 12px; }
+.update-head > .menu-at { margin-block-start: 16px; }
+.update-row { display: flex; align-items: center; gap: 8px; }
+.update-head > .update-row { flex: 1; min-height: 60px; flex-wrap: wrap; padding-block: 12px; }
+.update-info { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; flex: 1 1 min-content; }
+.update-info h1 { margin: 0; font-size: 16px; color: var(--ink); white-space: nowrap; }
+.update-status { color: var(--muted); }
+.update-status.warning { color: var(--amber); }
+.update-row .button { height: 30px; }
+.update-row .button.quiet:last-child { margin-inline-end: -12px; }
+.update-messages p, .update-notes p { color: var(--ink2); margin-block: 4px; }
+.update-messages .problem { color: var(--red); }
+:is(.update-head, .update-card) progress {
+  position: absolute; inset: auto 0 0; width: 100%; height: 3px; border: 0;
+  appearance: none; background: var(--line); color: var(--ink);
+}
+.update-card progress { inset-inline: 7px; width: calc(100% - 14px); }
+:is(.update-head, .update-card) progress::-webkit-progress-bar { background: var(--line); }
+:is(.update-head, .update-card) progress::-webkit-progress-value { background: var(--ink); }
+:is(.update-head, .update-card) progress::-moz-progress-bar { background: var(--ink); }
+.update-tabs { display: flex; gap: 22px; overflow-x: auto; }
+.update-tabs button {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 42px;
+  border-bottom: 2px solid transparent; color: var(--muted); direction: ltr;
+}
 .update-tabs button[aria-selected=true] { color: var(--ink); font-weight: 600; border-color: currentColor; }
-.update-tabs span, .update-dot { color: var(--red); }
-.update-dot { margin-inline-start: auto; font-size: 16px; }
+.edition-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
+.update-dot { color: var(--red); margin-inline-start: auto; font-size: 16px; }
 .strip .side-row:has(.update-dot) { position: relative; }
 .strip .update-dot { position: absolute; inset-block-start: 0; inset-inline-end: 3px; }
-.features .update-row { border-top: 1px solid var(--line); padding: 17px 0 10px; }
-.features .film-card { display: block; width: 100%; background: var(--sunken); }
-update-page details { margin-block: 14px; }
-update-page summary { cursor: pointer; padding: 5px 0; }
-update-page label { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.features .update-row { border-top: 1px solid var(--line); padding: 18px 0 8px; justify-content: space-between; }
+.features h3 { font-size: 14.5px; margin: 0; line-height: 1.45; }
+.features .film-card { display: block; width: 100%; background: var(--sunken); margin-block-end: 18px; }
+.update-notes { padding-block-end: 12px; }

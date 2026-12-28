@@ -583,13 +583,17 @@ impl Session {
         }
     }
 
+    pub(super) fn work_counts(&self) -> (u64, u64) {
+        let tasks = self.ai.as_ref().map_or(0, |desk| desk.quit().len());
+        (self.terminals.open_count() as u64, tasks as u64)
+    }
+
     pub fn unfinished(&self) -> Option<String> {
-        let count = self.ai.as_ref().map_or(0, |desk| desk.quit().len());
-        let terminals = self.terminals.open_count();
+        let (terminals, count) = self.work_counts();
         let lines: Vec<String> = [
             self.unfinished_command(),
-            (count > 0).then(|| self.words.count("ai.all_quit", count as u64)),
-            (terminals > 0).then(|| self.words.count("term.quit", terminals as u64)),
+            (count > 0).then(|| self.words.count("ai.all_quit", count)),
+            (terminals > 0).then(|| self.words.count("term.quit", terminals)),
         ]
         .into_iter()
         .flatten()
@@ -597,7 +601,7 @@ impl Session {
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
-    fn unfinished_command(&self) -> Option<String> {
+    pub(super) fn unfinished_command(&self) -> Option<String> {
         if let Some(Action::Create(new)) = self.doing(CREATE) {
             return Some(self.words.unfinished_sandbox(&new.name));
         }

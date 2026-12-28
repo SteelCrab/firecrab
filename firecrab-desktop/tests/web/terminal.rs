@@ -779,17 +779,11 @@ fn the_update_warning_counts_a_sandbox_and_a_command_terminal_once_each() {
     let body = json!({"path":"shell","values":{"[NAME]":"dev"}});
     let result = page.command("run", body).json();
     let reply = page.wait(|s| s["runs"]["shell"]["running"] == true);
-    assert_eq!(
-        reply["state"]["updateWork"],
-        Words::EN.count("term.quit", 2)
-    );
+    assert_eq!(reply["state"]["updateWork"], "2 terminals will end");
     let stop = json!({"path":"shell","id":result["id"]});
     assert_eq!(page.command("stop", stop).status, 200);
     let reply = page.wait(|s| s["runs"]["shell"]["running"] == false);
-    assert_eq!(
-        reply["state"]["updateWork"],
-        Words::EN.count("term.quit", 1)
-    );
+    assert_eq!(reply["state"]["updateWork"], "1 terminal will end");
     events(&page, "a", id, json!([{"type":"close"}]));
     page.wait(|s| s["updateWork"].is_null());
 }

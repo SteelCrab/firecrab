@@ -106,6 +106,30 @@ pub(super) fn button_rows<'a>(
     })
 }
 
+/// A blank menu or action cell still separates the detail from the next row's buttons.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    pub name: usize,
+    pub detail: usize,
+    pub action: usize,
+    pub more: usize,
+}
+
+impl Columns {
+    pub fn new(width: usize, action: usize) -> Self {
+        let more = width.saturating_sub(2);
+        let action = more.saturating_sub(2 + action);
+        let name = 6;
+        let detail = name + action.saturating_sub(name) / 2;
+        Self {
+            name,
+            detail,
+            action,
+            more,
+        }
+    }
+}
+
 impl Screen<'_> {
     pub fn wide(&self) -> bool {
         self.w >= 64 && self.h >= 20
@@ -169,30 +193,37 @@ impl Screen<'_> {
         action: Option<(&str, Hit)>,
         more: Option<Hit>,
     ) -> usize {
+        let columns = Columns::new(
+            self.w,
+            action.as_ref().map_or(0, |(label, _)| label.width()),
+        );
+        self.list_row(y, selected, style, hit, columns, (action, more))
+    }
+
+    pub fn list_row(
+        &mut self,
+        y: usize,
+        selected: bool,
+        style: Style,
+        hit: Option<Hit>,
+        cols: Columns,
+        (action, more): (Option<(&str, Hit)>, Option<Hit>),
+    ) -> usize {
         if selected {
             self.put(0, y, &" ".repeat(self.w), REVERSE);
         }
         if let Some(hit) = hit {
             self.hit(0, y, self.w, hit);
         }
-        let mut right = self.w - 2;
         if let Some(more) = more {
-            self.put(right, y, "…", style);
-            self.hit(right - 1, y, self.w, more);
-            right -= 2;
+            self.put(cols.more, y, "…", style);
+            self.hit(cols.more - 1, y, self.w, more);
         }
         if let Some((label, hit)) = action {
-            let end = if right == self.w - 2 {
-                self.w
-            } else {
-                right + 1
-            };
-            right = right.saturating_sub(label.width());
-            self.put(right, y, label, style.patch(BOLD));
-            self.hit(right, y, end, hit);
-            right = right.saturating_sub(2);
+            self.put(cols.action, y, label, style.patch(BOLD));
+            self.hit(cols.action, y, cols.more - 1, hit);
         }
-        right
+        cols.action.saturating_sub(2)
     }
 
     pub fn button(&mut self, x: usize, y: usize, button: &Button<'_>) -> usize {

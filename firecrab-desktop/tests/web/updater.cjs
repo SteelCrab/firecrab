@@ -114,10 +114,31 @@ test('the icon story stays under Other changes and opens the overview', () => {
   let place
   page.go = target => { place = target }
   page.show(0)
-  const [first, details] = page.features.children
+  const [notes, first] = page.features.children
   assert.equal(first.tag, 'div')
-  assert.equal(details.tag, 'details')
-  assert.equal(details.open, false)
-  details.children[1].children[1].click()
+  assert.equal(notes, page.notes)
+  assert.equal(notes.hidden, true)
+  notes.children[0].children[1].click()
   assert.equal(place, 'overview')
+})
+
+
+test('uninstalled features show their explanation only as help and never offer a jump', () => {
+  const element = (tag, cls, ...children) => ({
+    tag, children, append(child) { this.children.push(child) }, replaceChildren() { this.children = [] },
+  })
+  const code = source.slice(source.indexOf('let edition,'), source.indexOf('customElements.define'))
+  const Update = vm.runInNewContext(code + '\nUpdatePage', {
+    HTMLElement: class {}, element, attr() {}, play() {}, newer: () => true, scrollY: 0,
+    words: { text: {} }, state: { updates: {}, updatePanel: { notes: [] } },
+    button: label => element('button', '', label),
+  })
+  const page = new Update()
+  page.features = element()
+  page.tablist = element()
+  page.list = [{ version: '0.5.3', features: [{ title: 'Tabs', sentence: 'Open new tabs', place: 'work' }] }]
+  page.show(0)
+  const row = page.features.children[0]
+  assert.equal(row.children.length, 1)
+  assert.equal(row.children[0].title, 'Open new tabs')
 })

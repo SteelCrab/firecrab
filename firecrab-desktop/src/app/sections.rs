@@ -1,4 +1,5 @@
 use super::*;
+use crate::look::grid::Caption;
 use crate::nav::{Shelf, Tab};
 use crate::session::inside::{Look, What};
 
@@ -236,7 +237,7 @@ impl Desktop {
         let name = cut(ui, &vm.name, head.w - reserve - state_width, style);
         let width = ui.text(&name, style).width.ceil() + 1.;
         let at = head.cut_left(width);
-        ui.label(at, &name, style, t.ink);
+        ui.caption(at, &name, style, t.ink);
         if name != vm.name {
             ui.tooltip(Id::of(("section-name", &vm.id)), at, &vm.name);
         }
@@ -245,7 +246,7 @@ impl Desktop {
             sidebar::dot(ui, head.cut_left(6.), dark);
             head.cut_left(6.);
         }
-        ui.label(head.cut_left(state_width), state, small, t.muted);
+        ui.caption(head.cut_left(state_width), state, small, t.muted);
         head.cut_left(9.);
         self.power_button(
             ui,
@@ -389,10 +390,10 @@ fn section_tab(
     } else {
         t.muted
     };
-    ui.label(at.cut_left(width), text, style, ink);
+    ui.caption(at.cut_left(width), text, style, ink);
     if let Some(n) = count {
         at.cut_left(6.);
-        ui.label(at, n, small, t.muted);
+        ui.caption(at, n, small, t.muted);
     }
     clicked
 }

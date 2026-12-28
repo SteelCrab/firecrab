@@ -1,5 +1,5 @@
 use super::{Target, Tui};
-use crate::session::updates::{DOWNLOAD, STEPS};
+use crate::session::updates::DOWNLOAD;
 use crate::tui::{
     input::Hit,
     screen::{BOLD, DIM, NORMAL, Screen, wrap},
@@ -65,17 +65,17 @@ impl Tui {
                 }
             }
         };
-        let title = if u.latest.is_none()
+        let work = self.session.update_work().filter(|_| u.latest.is_some());
+        let status = work.as_deref().map_or_else(|| u.status(w), str::to_owned);
+        let title = u.title(w);
+        add(&format!("{title}  {status}"), BOLD, None);
+        if !u.running()
             && !u.done
-            && (u.automatic || self.session.update_problem())
-            && !panel.title.is_empty()
+            && (self.session.update_problem()
+                || u.automatic && panel.title == w.t("update.checking"))
         {
-            panel.title
-        } else {
-            u.title(w)
-        };
-        add(&title, BOLD, None);
-        add(&u.detail(w), NORMAL, None);
+            add(&panel.title, NORMAL, None)
+        }
         if let Some(error) = &u.failure {
             add(error, NORMAL, None)
         }
@@ -88,33 +88,13 @@ impl Tui {
         if u.in_app && u.step.is_none() {
             add(w.t("update.in_app"), NORMAL, None)
         }
-        if let Some(current) = u.step {
-            for i in 0..STEPS.len() {
-                let detail = if i == 0 {
-                    format!(
-                        " · {} / {} MB",
-                        u.bytes / 1_000_000,
-                        u.total.div_ceil(1_000_000)
-                    )
-                } else {
-                    String::new()
-                };
-                add(
-                    &format!(
-                        "{} {}{detail}",
-                        if i < current {
-                            "✓"
-                        } else if i == current {
-                            "›"
-                        } else {
-                            "·"
-                        },
-                        w.t(u.step_key(i))
-                    ),
-                    if i == current { BOLD } else { DIM },
-                    None,
-                );
-            }
+        if let Some(progress) = u.progress() {
+            let cells = (progress * width as f32).round() as usize;
+            add(
+                &format!("{}{}", "━".repeat(cells), "─".repeat(width - cells)),
+                DIM,
+                None,
+            );
         }
         if u.cancellable() {
             add(&format!("[x] {}", w.t("word.cancel")), BOLD, Some('x'))
@@ -123,8 +103,7 @@ impl Tui {
             if u.download {
                 add(DOWNLOAD, NORMAL, None);
             } else {
-                if let Some(work) = self.session.unfinished() {
-                    add(&work, NORMAL, None);
+                if work.is_some() {
                     add(&format!("[w] {}", w.t("update.wait")), BOLD, Some('w'));
                 }
                 add(&format!("[u] {}", u.action(w)), BOLD, Some('u'));
@@ -153,7 +132,9 @@ impl Tui {
         if let Some(edition) = u.editions.get(self.cmd.edition) {
             for feature in &edition.features {
                 add(&feature.title, BOLD, None);
-                add(&feature.sentence, NORMAL, None);
+                if self.cmd.update_notes {
+                    add(&feature.sentence, NORMAL, None);
+                }
             }
             let local = crate::news::changelog(&edition.version)
                 .and_then(|s| s.split_once('\n'))
@@ -163,7 +144,7 @@ impl Tui {
             } else {
                 local.as_ref().unwrap_or(&panel.notes)
             };
-            if !notes.is_empty() || edition.other.is_some() {
+            if !notes.is_empty() || edition.other.is_some() || !edition.features.is_empty() {
                 add(&format!("[d] {}", w.t("update.other")), BOLD, Some('d'));
                 if self.cmd.update_notes || edition.features.is_empty() {
                     if let Some(other) = &edition.other {

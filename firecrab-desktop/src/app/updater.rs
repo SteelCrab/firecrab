@@ -1,5 +1,6 @@
 mod arrival;
 use super::*;
+use crate::look::grid::Caption;
 use crate::news::{self, Film};
 use crate::session::updates::{self, STEPS};
 use std::time::{Duration, Instant};
@@ -22,9 +23,12 @@ pub(super) struct State {
     usage: Option<super::film::Player>,
 }
 
-fn button(ui: &mut Ui, id: Id, r: Rect, text: &str, kind: Kind) -> bool {
-    let width = look::button_width(ui, text).min(r.w);
-    look::button(ui, id, r.with_w(width).with_h(30.), text, kind, true)
+fn progress(ui: &mut Ui, at: Rect, u: &updates::Updates) {
+    if let Some(fraction) = u.progress() {
+        let rail = Rect::new(at.x, at.bottom() - 3., at.w, 3.);
+        ui.p.fill(rail, ui.theme.line);
+        ui.p.fill(rail.with_w(rail.w * fraction), ui.theme.ink);
+    }
 }
 
 impl Desktop {
@@ -87,6 +91,18 @@ impl Desktop {
         }
     }
 
+    fn update_work(&self) -> Option<String> {
+        if self.session.updates.step.is_some() {
+            None
+        } else if self.updater.sample_busy {
+            updates::work(self.words, (2, 1), self.session.updates.waiting)
+        } else if self.updater.example.is_some() {
+            None
+        } else {
+            self.session.update_work()
+        }
+    }
+
     pub(super) fn update_sidebar(&mut self, ui: &mut Ui, side: &mut Rect) {
         let u = &self.session.updates;
         if !u.card(updates::now()) {
@@ -94,58 +110,60 @@ impl Desktop {
         }
         let w = self.words;
         let compact = side.h < 455.;
-        let at = side
-            .cut_bottom(if compact { 48. } else { 112. })
-            .pad(9., 4.);
+        let at = side.cut_bottom(if compact { 48. } else { 86. }).pad(9., 4.);
         ui.p.bordered(at, 9., ui.theme.page, 1., ui.theme.line);
         let mut body = at.pad(10., 7.);
-        let mut row = body.cut_top(if compact { 26. } else { 22. });
-        let heading = w.fill(
-            if u.manual {
-                "update.newin"
-            } else {
-                "update.new"
-            },
-            &[("version", u.latest.as_deref().unwrap_or(&u.current))],
-        );
+        let mut row = body.cut_top(24.);
         let dismiss = !u.running()
             && look::icon_button(
                 ui,
                 Id::of("update-later"),
-                row.cut_right(21.).center_v(21.),
+                row.cut_right(22.).center_v(22.),
                 Icon::Close,
                 w.t("update.later"),
                 false,
                 true,
             );
-        let style = ui.style().weight(600).with_size(12.5);
-        let title = if compact && u.running() {
-            u.status(w)
+        let version = u.latest.as_deref().unwrap_or(&u.current);
+        let status = if u.running() {
+            self.update_work().unwrap_or_else(|| u.status(w))
         } else {
-            heading
+            String::new()
         };
-        let label = cut(ui, &title, row.w, style);
-        ui.label(row, &label, style, ui.theme.ink);
-        let mut visit = sidebar::hit(ui, Id::of("update-link"), row, &title);
+        let title = if compact && u.running() {
+            &status
+        } else {
+            version
+        };
+        let style = ui.style().weight(600).with_size(13.);
+        let text = cut(ui, title, row.w, style);
+        ui.caption(row, &text, style, ui.theme.ink);
+        let mut visit = sidebar::hit(ui, Id::of("update-link"), row, title);
         if !compact {
-            let status = u.status(w);
-            let style = ui.style().with_size(12.);
-            let text = cut(ui, &status, body.w, style);
-            ui.label(body.cut_top(20.), &text, style, ui.theme.muted);
-            let name = if u.running() || u.manual {
-                "update.look"
+            let at = body.cut_bottom(30.);
+            if u.running() {
+                let style = ui.style().with_size(12.);
+                let line = cut(ui, &status, at.w, style);
+                ui.caption(at, &line, style, ui.theme.muted);
+                visit |= sidebar::hit(ui, Id::of("update-card"), at, &status);
             } else {
-                "command.update.name"
-            };
-            visit |= look::button(
-                ui,
-                Id::of("update-card"),
-                body.cut_bottom(29.),
-                w.t(name),
-                Kind::Strong,
-                true,
-            );
+                let label = if u.manual {
+                    "update.look"
+                } else {
+                    "command.update.name"
+                };
+                let selected = matches!(self.nav.page(), Page::Manage(key) if key == "update");
+                visit |= look::button(
+                    ui,
+                    Id::of("update-card"),
+                    at,
+                    w.t(label),
+                    if selected { Kind::Quiet } else { Kind::Strong },
+                    true,
+                );
+            }
         }
+        progress(ui, at.pad(7., 0.), u);
         if dismiss {
             self.session.updates.later(updates::now());
             ui.repaint()
@@ -232,294 +250,208 @@ impl Desktop {
         ui.repaint();
     }
 
-    pub(super) fn update_page(&mut self, ui: &mut Ui, area: Rect) {
-        let mut scroll = std::mem::take(&mut self.updater.scroll);
-        let mut jump = None;
-        let mut install = None;
-        let mut top = false;
-        scroll_view(ui, Id::of("updates"), area, &mut scroll, |ui, area| {
-            let mut r = area.inset(0., 12., 8., 0.);
-            let w = self.words;
-            let t = ui.theme;
-            let warning = if self.updater.sample_busy {
-                Some(format!(
-                    "{} {}",
-                    w.count("term.quit", 2),
-                    w.count("ai.all_quit", 1)
-                ))
-            } else if self.updater.example.is_some() {
-                None
-            } else {
-                self.session.unfinished()
-            };
-            let card = self.session.panel("update").unwrap_or_default();
-            let u = &self.session.updates;
-            let active = u.latest.is_some() && !u.running();
-            let offer = active || u.cancellable();
-            let label = if u.cancellable() {
-                w.t("word.cancel")
-            } else {
-                u.action(w)
-            };
-            let width = look::button_width(ui, label);
-            let beside = offer && r.w - width > 290.;
-            let room = if beside { r.w - width - 16. } else { r.w };
-            let start = r.y;
-            let issue = self.session.update_problem() && !u.running() && !u.done;
-            let title = if !u.done
-                && u.latest.is_none()
-                && (issue || u.automatic && card.title == w.t("update.checking"))
-            {
-                card.title.clone()
-            } else {
-                u.title(w)
-            };
+    fn update_menu(&mut self, ui: &mut Ui, at: Rect) {
+        let w = self.words;
+        let u = &self.session.updates;
+        let check = Id::of("check-update");
+        let auto = Id::of("automatic-update");
+        let other = Id::of("update-other");
+        let help = Id::of("how-update");
+        let entries = [
+            Entry::new(check, w.t("update.again"), !u.running()),
+            Entry {
+                checked: Some(u.automatic),
+                ..Entry::new(auto, w.t("update.automatic"), true)
+            },
+            Entry {
+                line_above: true,
+                checked: Some(self.updater.notes),
+                ..Entry::new(other, w.t("update.other"), !u.editions.is_empty())
+            },
+            Entry {
+                checked: Some(self.updater.help),
+                ..Entry::new(help, w.t("update.how"), true)
+            },
+        ];
+        if let Some(choice) = look::menu(
+            ui,
+            Id::of("update-menu"),
+            at,
+            (Icon::More, w.t("word.more")),
+            &entries,
+            self.appearance,
+            &mut self.menu,
+        ) {
+            if choice == check {
+                self.session.check_update(true);
+            } else if choice == auto {
+                self.session.set_automatic(!u.automatic);
+            } else if choice == other {
+                self.updater.notes = !self.updater.notes;
+                self.updater.help = false;
+            } else if choice == help {
+                self.updater.help = !self.updater.help;
+                self.updater.notes = false;
+            }
+            ui.repaint();
+        }
+    }
+
+    fn update_heading(&mut self, ui: &mut Ui, r: &mut Rect, check: &str) {
+        let w = self.words;
+        let t = ui.theme;
+        let menu = Rect::new(r.right() - 28., r.y + 16., 28., 28.);
+        self.update_menu(ui, menu);
+        let u = &self.session.updates;
+        let active = u.latest.is_some() && !u.running();
+        let cancel = u.cancellable();
+        let work = self.update_work().filter(|_| u.latest.is_some());
+        let wait = active && work.is_some();
+        let label = if cancel {
+            w.t("word.cancel")
+        } else {
+            u.action(w)
+        };
+        let title = u.title(w);
+        let title_style = ui.style().with_size(16.).weight(650);
+        let title_width = ui.text(&title, title_style).width.ceil() + 2.;
+        let mut at = r.with_h(60.);
+        let mut line = at;
+        line.cut_right(40.);
+        let action_width = if active || cancel {
+            look::button_width(ui, label)
+        } else {
+            0.
+        };
+        let wait_width = if wait {
+            look::button_width(ui, w.t("update.wait")) + 6.
+        } else {
+            0.
+        };
+        let below = line.w < title_width + action_width + wait_width + 8.;
+        let status = work.as_deref().map_or_else(|| u.status(w), str::to_owned);
+        let width = ui.text(&status, ui.style()).width.ceil();
+        let inline =
+            line.w > title_width + width + 24. + if below { 0. } else { action_width + wait_width };
+        ui.caption(line.cut_left(title_width), &title, title_style, t.ink);
+        let color = if work.is_some() { t.amber } else { t.muted };
+        if inline {
+            line.cut_left(12.);
+            ui.caption(line, &status, ui.style(), color);
+        } else if !status.is_empty() {
+            let text = look::paragraph(
+                ui,
+                (at.x, at.bottom() - 6.),
+                at.w,
+                &status,
+                ui.style(),
+                color,
+            );
+            at.h += text + 6.;
+        }
+        let mut actions = if below {
+            at.h += 38.;
+            Rect::new(at.x, at.bottom() - 38., at.w, 30.)
+        } else {
+            r.with_h(60.).inset(0., 0., 40., 0.).center_v(30.)
+        };
+        let button = actions.cut_right(action_width);
+        let later = wait.then(|| actions.cut_right(wait_width).inset(0., 0., 6., 0.));
+        progress(ui, at, u);
+        r.y = at.bottom();
+        if !check.is_empty() {
             r.y += look::paragraph(
                 ui,
                 (r.x, r.y),
-                room,
-                &title,
-                ui.style().with_size(18.).weight(650).line_height(25.),
-                t.ink,
-            ) + 3.;
-            let detail = u.detail(w);
-            if !detail.is_empty() {
-                r.y += look::paragraph(ui, (r.x, r.y), room, &detail, ui.style(), t.muted) + 6.
-            }
-            if offer {
-                let at = if beside {
-                    Rect::new(r.right() - width, start + 5., width, 31.)
+                r.w,
+                check,
+                ui.style(),
+                if self.session.update_problem() {
+                    t.red
                 } else {
-                    let at = r.with_h(31.);
-                    r.y += 38.;
-                    at
-                };
-                if u.cancellable() {
-                    if button(ui, Id::of("cancel-update"), at, label, Kind::Soft) {
-                        self.session.cancel_update();
-                        ui.repaint();
-                        return r.h;
+                    t.muted
+                },
+            ) + 6.;
+        }
+        if let Some(message) = &u.failure {
+            r.y += look::paragraph(ui, (r.x, r.y), r.w, message, ui.style(), t.red) + 6.;
+        }
+        if u.command || u.manual_command.is_some() {
+            let message = if let Some(command) = &u.manual_command {
+                format!("{} {command}", w.t("update.hand"))
+            } else {
+                w.t("update.hand").to_owned()
+            };
+            r.y += look::paragraph(ui, (r.x, r.y), r.w, &message, ui.style(), t.amber) + 6.;
+        }
+        if u.download {
+            r.y += look::paragraph(
+                ui,
+                (r.x, r.y),
+                r.w,
+                w.t("update.location"),
+                ui.style(),
+                t.amber,
+            ) + 6.;
+        }
+        if cancel {
+            if look::button(
+                ui,
+                Id::of("cancel-update"),
+                button,
+                label,
+                Kind::Quiet,
+                true,
+            ) {
+                self.session.cancel_update();
+                ui.repaint();
+            }
+        } else if active {
+            let id = Id::of("install-now");
+            if u.replacing_app() {
+                ui.tooltip(id, button, w.t("update.notice"));
+            }
+            if look::button(ui, id, button, label, Kind::Strong, true) {
+                if u.download {
+                    if !self.session.sample {
+                        let _ = menu::page(updates::DOWNLOAD, w);
                     }
-                } else if button(ui, Id::of("install-now"), at, label, Kind::Strong) {
-                    if u.download {
-                        if !self.session.sample {
-                            let _ = menu::page(updates::DOWNLOAD, w);
-                        }
-                    } else {
-                        install = Some(None);
-                    }
+                } else {
+                    self.session.start_update(false, None);
                 }
-            }
-            if issue && u.latest.is_some() {
-                r.y += look::paragraph(ui, (r.x, r.y), r.w, &card.title, ui.style(), t.amber) + 6.;
-            }
-            if let Some(message) = &u.failure {
-                r.y += look::paragraph(ui, (r.x, r.y), r.w, message, ui.style(), t.amber) + 8.;
-            }
-            if u.command {
-                r.y +=
-                    look::paragraph(ui, (r.x, r.y), r.w, w.t("update.hand"), ui.style(), t.amber)
-                        + 6.;
-            }
-            if let Some(command) = &u.manual_command {
-                let message = format!("{} {command}", w.t("update.hand"));
-                r.y += look::paragraph(ui, (r.x, r.y), r.w, &message, ui.style(), t.amber) + 6.;
-            }
-            if u.download {
-                r.y += look::paragraph(
+                ui.repaint();
+            } else if later.is_some_and(|at| {
+                look::button(
                     ui,
-                    (r.x, r.y),
-                    r.w,
-                    w.t("update.location"),
-                    ui.style(),
-                    t.amber,
-                ) + 6.;
+                    Id::of("wait-update"),
+                    at,
+                    w.t("update.wait"),
+                    Kind::Quiet,
+                    true,
+                )
+            }) {
+                self.session.start_update(true, None);
+                ui.repaint();
             }
-            if active && u.replacing_app() {
-                r.y += look::paragraph(
-                    ui,
-                    (r.x, r.y),
-                    r.w,
-                    w.t("update.notice"),
-                    ui.style(),
-                    t.ink2,
-                ) + 6.;
-                if let Some(work) = warning {
-                    r.y += look::paragraph(ui, (r.x, r.y), r.w, &work, ui.style(), t.amber) + 6.;
-                    if button(ui, Id::of("wait-update"), r, w.t("update.wait"), Kind::Soft) {
-                        self.session.start_update(true, None);
-                        ui.repaint();
-                        return r.h;
-                    }
-                    r.y += 36.;
-                }
-            }
-            if let Some(step) = u.step {
-                progress(ui, &mut r, w, step, u);
-            }
-            r.y += 10.;
+        }
+    }
+
+    pub(super) fn update_page(&mut self, ui: &mut Ui, area: Rect) {
+        let mut scroll = std::mem::take(&mut self.updater.scroll);
+        let mut jump = None;
+        scroll_view(ui, Id::of("updates"), area, &mut scroll, |ui, area| {
+            let mut r = area;
+            let w = self.words;
+            let t = ui.theme;
+            let card = self.session.panel("update").unwrap_or_default();
+            let u = &self.session.updates;
+            let show_check = !u.running()
+                && !u.done
+                && (self.session.update_problem()
+                    || u.automatic && card.title == w.t("update.checking"));
+            self.update_heading(ui, &mut r, if show_check { &card.title } else { "" });
+            let u = &self.session.updates;
             let state = &mut self.updater;
-            if !u.editions.is_empty() {
-                state.selected = state.selected.min(u.editions.len() - 1);
-                let mut row = r.with_h(36.);
-                let visible = (row.w / 72.).floor().max(1.) as usize;
-                let first = state.selected.saturating_sub(visible - 1);
-                for (i, edition) in u.editions.iter().enumerate().skip(first).take(visible) {
-                    let id = Id::of(("edition", i));
-                    let at = row.cut_left(72.);
-                    let selected = i == state.selected;
-                    let style = ui.style().weight(if selected { 600 } else { 400 });
-                    let text = cut(ui, &edition.version, 54., style);
-                    ui.label(
-                        at.pad(8., 0.),
-                        &text,
-                        style,
-                        if selected { t.ink } else { t.muted },
-                    );
-                    if selected {
-                        ui.p.fill(at.with_h(2.).translate(0., 34.), t.ink)
-                    }
-                    if news::number(&edition.version) > news::number(&u.current) {
-                        ui.p.rounded(Rect::new(at.right() - 12., at.y + 13., 6., 6.), 3., t.red)
-                    }
-                    let choose = if sidebar::press(ui, id, at) {
-                        Some(i)
-                    } else if ui.key_for(id, NamedKey::ArrowRight) {
-                        Some((i + 1) % u.editions.len())
-                    } else if ui.key_for(id, NamedKey::ArrowLeft) {
-                        Some((i + u.editions.len() - 1) % u.editions.len())
-                    } else {
-                        None
-                    };
-                    if let Some(which) = choose {
-                        state.selected = which;
-                        state.notes = false;
-                        state.visible = None;
-                        state.paused = false;
-                        ui.focus(Some(Id::of(("edition", which))));
-                        ui.repaint();
-                    }
-                }
-                r.y += 36.;
-                let edition = &u.editions[state.selected];
-                let future = news::number(&edition.version) > news::number(&u.current);
-                let mut frames = vec![];
-                let mut show = |ui: &mut Ui, r: &mut Rect, i: usize| {
-                    let feature = edition.features.get(i).or(edition.other.as_ref()).unwrap();
-                    ui.p.fill(r.with_h(1.), t.line);
-                    r.y += 18.;
-                    let go = w.t(if future {
-                        "update.upgrade_go"
-                    } else {
-                        "update.go"
-                    });
-                    let action = feature
-                        .place
-                        .filter(|_| !u.running() && (!future || !u.download));
-                    let width = look::button_width(ui, go);
-                    let beside = action.is_some() && r.w - width > 276.;
-                    let room = if beside { r.w - width - 14. } else { r.w };
-                    let start = r.y;
-                    r.y += look::paragraph(
-                        ui,
-                        (r.x, r.y),
-                        room,
-                        &feature.title,
-                        ui.style().weight(600).with_size(14.5).line_height(21.),
-                        t.ink,
-                    ) + 3.;
-                    r.y += look::paragraph(
-                        ui,
-                        (r.x, r.y),
-                        room,
-                        &feature.sentence,
-                        ui.style().line_height(19.),
-                        t.ink2,
-                    );
-                    if let Some(place) = action {
-                        let at = if beside {
-                            Rect::new(r.right() - width, start + 3., width, 30.)
-                        } else {
-                            let at = r.translate(0., 7.);
-                            r.y += 37.;
-                            at
-                        };
-                        if button(ui, Id::of(("go-feature", i)), at, go, Kind::Soft) {
-                            if future {
-                                install = Some(Some(place));
-                            } else {
-                                jump = Some(place)
-                            }
-                        }
-                    }
-                    r.y += 11.;
-                    if let Some(film) = &feature.film {
-                        let h = (r.w * 0.48).min(322.);
-                        frames.push((r.with_h(h), film));
-                        r.y += h;
-                    }
-                    r.y += 18.;
-                };
-                for i in 0..edition.features.len() {
-                    show(ui, &mut r, i);
-                }
-                if edition.known && edition.features.is_empty() && edition.other.is_none() {
-                    let text =
-                        if state.selected == 0 && u.latest.is_some() && !card.notes.is_empty() {
-                            ""
-                        } else {
-                            w.t("update.repairs")
-                        };
-                    r.y +=
-                        look::paragraph(ui, (r.x, r.y + 8.), r.w, text, ui.style(), t.muted) + 14.;
-                }
-                let notes = if state.selected == 0 && self.session.sample && card.notes.is_empty() {
-                    crate::session::panel::update::notes(w.t("update.notice"))
-                } else if state.selected == 0 && !card.notes.is_empty() {
-                    card.notes
-                } else {
-                    crate::session::panel::update::notes(
-                        news::changelog(&edition.version)
-                            .and_then(|s| s.split_once('\n'))
-                            .map_or("", |(_, notes)| notes),
-                    )
-                };
-                if !notes.is_empty() || edition.other.is_some() {
-                    if button(
-                        ui,
-                        Id::of("update-other"),
-                        r,
-                        w.t("update.other"),
-                        Kind::Quiet,
-                    ) {
-                        state.notes = !state.notes;
-                        ui.repaint()
-                    }
-                    r.y += 36.;
-                    if state.notes || edition.features.is_empty() {
-                        if edition.other.is_some() {
-                            show(ui, &mut r, edition.features.len());
-                        }
-                        for line in notes {
-                            r.y += look::paragraph(
-                                ui,
-                                (r.x, r.y),
-                                r.w,
-                                &line.text,
-                                ui.style().weight(if line.heading { 600 } else { 400 }),
-                                t.ink2,
-                            ) + 5.;
-                        }
-                    }
-                }
-                let dark = t.page == look::window(true).page;
-                state.films(ui, &frames, w, dark, !self.hidden && self.dialog.is_none());
-            }
-            if button(ui, Id::of("how-update"), r, w.t("update.how"), Kind::Quiet) {
-                state.help = !state.help;
-                ui.repaint()
-            }
-            r.y += 36.;
             if state.help {
                 r.y += scene::card(
                     ui,
@@ -543,50 +475,129 @@ impl Desktop {
                     player.draw(ui, &mut r, w, dark, !self.hidden && self.dialog.is_none());
                 }
             }
-            if !u.running() {
-                if button(
-                    ui,
-                    Id::of("check-update"),
-                    r,
-                    w.t("update.again"),
-                    Kind::Soft,
-                ) {
-                    self.session.check_update(true);
-                    top = true;
-                    ui.repaint();
+            if !u.editions.is_empty() {
+                state.selected = state.selected.min(u.editions.len() - 1);
+                let mut row = r.with_h(42.);
+                let visible = (row.w / 72.).floor().max(1.) as usize;
+                let first = state.selected.saturating_sub(visible - 1);
+                for (i, edition) in u.editions.iter().enumerate().skip(first).take(visible) {
+                    let id = Id::of(("edition", i));
+                    let at = row.cut_left(72.);
+                    let selected = i == state.selected;
+                    let style = ui.style().weight(if selected { 600 } else { 400 });
+                    let text = cut(ui, &edition.version, 54., style);
+                    let text_width = ui.text(&text, style).width.ceil();
+                    ui.label(at, &text, style, if selected { t.ink } else { t.muted });
+                    if selected {
+                        ui.p.fill(at.with_w(text_width).with_h(2.).translate(0., 40.), t.ink)
+                    }
+                    if news::number(&edition.version) > news::number(&u.current) {
+                        ui.p.rounded(
+                            Rect::new(at.x + text_width + 5., at.y + 15., 6., 6.),
+                            3.,
+                            t.red,
+                        )
+                    }
+                    let choose = if sidebar::press(ui, id, at) {
+                        Some(i)
+                    } else if ui.key_for(id, NamedKey::ArrowRight) {
+                        Some((i + 1) % u.editions.len())
+                    } else if ui.key_for(id, NamedKey::ArrowLeft) {
+                        Some((i + u.editions.len() - 1) % u.editions.len())
+                    } else {
+                        None
+                    };
+                    if let Some(which) = choose {
+                        state.selected = which;
+                        state.notes = false;
+                        state.visible = None;
+                        state.paused = false;
+                        ui.focus(Some(Id::of(("edition", which))));
+                        ui.repaint();
+                    }
                 }
                 r.y += 42.;
+                let edition = &u.editions[state.selected];
+                let future = news::number(&edition.version) > news::number(&u.current);
+                let mut frames = vec![];
+                let mut show = |ui: &mut Ui, r: &mut Rect, i: usize| {
+                    let feature = edition.features.get(i).or(edition.other.as_ref()).unwrap();
+                    ui.p.fill(r.with_h(1.), t.line);
+                    r.y += 18.;
+                    let go = w.t("update.go");
+                    let action = feature.place.filter(|_| !u.running() && !future);
+                    let mut line = r.with_h(30.);
+                    let right = action.map(|_| line.cut_right(look::button_width(ui, go)));
+                    let style = ui.style().weight(600).with_size(14.5).line_height(21.);
+                    let height = look::paragraph(
+                        ui,
+                        (line.x, line.y + 4.),
+                        line.w,
+                        &feature.title,
+                        style,
+                        t.ink,
+                    );
+                    let tip = Id::of(("feature-title", state.selected, i));
+                    let title = line.with_h(height.max(30.));
+                    ui.p.hitbox(title, tip, CursorIcon::Default);
+                    ui.tooltip(tip, title, &feature.sentence);
+                    if let (Some(at), Some(place)) = (right, action)
+                        && look::button(ui, Id::of(("go-feature", i)), at, go, Kind::Quiet, true)
+                    {
+                        jump = Some(place);
+                    }
+                    r.y += (height + 8.).max(30.) + 8.;
+                    if let Some(film) = &feature.film {
+                        let h = (r.w * 0.48).min(322.);
+                        frames.push((r.with_h(h), film));
+                        r.y += h;
+                    }
+                    r.y += 18.;
+                };
+                let has_notes = state.selected == 0 && !card.notes.is_empty();
+                let notes = if state.selected == 0 && self.session.sample && card.notes.is_empty() {
+                    crate::session::panel::update::notes(w.t("update.notice"))
+                } else if has_notes {
+                    card.notes
+                } else {
+                    crate::session::panel::update::notes(
+                        news::changelog(&edition.version)
+                            .and_then(|s| s.split_once('\n'))
+                            .map_or("", |(_, notes)| notes),
+                    )
+                };
+                if state.notes || edition.features.is_empty() {
+                    if edition.other.is_some() {
+                        show(ui, &mut r, edition.features.len());
+                    }
+                    for line in notes {
+                        r.y += look::paragraph(
+                            ui,
+                            (r.x, r.y),
+                            r.w,
+                            &line.text,
+                            ui.style().weight(if line.heading { 600 } else { 400 }),
+                            t.ink2,
+                        ) + 5.;
+                    }
+                }
+                for i in 0..edition.features.len() {
+                    show(ui, &mut r, i);
+                }
+                if edition.known && edition.features.is_empty() && edition.other.is_none() {
+                    let text = if has_notes && u.latest.is_some() {
+                        ""
+                    } else {
+                        w.t("update.repairs")
+                    };
+                    r.y +=
+                        look::paragraph(ui, (r.x, r.y + 8.), r.w, text, ui.style(), t.muted) + 14.;
+                }
+                let dark = t.page == look::window(true).page;
+                state.films(ui, &frames, w, dark, !self.hidden && self.dialog.is_none());
             }
-            let mut auto = self.session.updates.automatic;
-            let mut switch = r.with_h(28.);
-            if podbag_ui::widgets::switch::switch(
-                ui,
-                Id::of("automatic-update"),
-                switch.cut_left(40.),
-                &mut auto,
-                true,
-            ) {
-                self.session.set_automatic(auto);
-            }
-            r.y += look::paragraph(
-                ui,
-                (r.x + 52., r.y + 4.),
-                r.w - 52.,
-                w.t("update.automatic"),
-                ui.style(),
-                t.ink,
-            )
-            .max(24.);
-            r.y + 34. - area.y
+            r.y + 30. - area.y
         });
-        if let Some(place) = install {
-            self.session.start_update(false, place);
-            top = true;
-            ui.repaint()
-        }
-        if top {
-            scroll.to_top()
-        }
         self.updater.scroll = scroll;
         if let Some(place) = jump {
             self.feature_place(ui, place)
@@ -650,57 +661,6 @@ impl State {
     }
 }
 
-fn progress(ui: &mut Ui, r: &mut Rect, w: Words, step: usize, u: &updates::Updates) {
-    let (bytes, total) = (u.bytes, u.total);
-    let t = ui.theme;
-    let mut rows = r.with_h(148.);
-    ui.p.rounded(rows, 10., t.sunken);
-    rows = rows.pad(15., 12.);
-    for i in 0..STEPS.len() {
-        let key = u.step_key(i);
-        let mut line = rows.cut_top(28.);
-        let ink = if i == step { t.ink } else { t.muted };
-        ui.label(
-            line.cut_left(22.),
-            if i < step {
-                "✓"
-            } else if i == step {
-                "›"
-            } else {
-                "·"
-            },
-            ui.style(),
-            if i < step { t.green } else { ink },
-        );
-        if i == 0 && step == 0 {
-            let size = format!("{} / {} MB", bytes / 1_000_000, total.div_ceil(1_000_000));
-            let style = ui.style().with_size(12.);
-            let width = ui.text(&size, style).width.ceil() + 2.;
-            ui.label(line.cut_right(width), &size, style, t.muted);
-            line.cut_right(12.);
-        }
-        ui.label(
-            line,
-            w.t(key),
-            ui.style().weight(if step == i { 600 } else { 400 }),
-            ink,
-        );
-    }
-    let track = rows.cut_bottom(4.);
-    let fraction = if step == 0 {
-        bytes as f32 / total.max(1) as f32
-    } else {
-        0.4
-    };
-    ui.p.rounded(track, 2., t.line);
-    ui.p.rounded(
-        track.with_w(track.w * (step as f32 + fraction.min(1.)) / 4.),
-        2.,
-        t.ink,
-    );
-    r.y += 158.;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,7 +676,9 @@ mod tests {
         );
         d.sample_update("ready", 0, 0.);
         let mut h = Harness::new(UiView::new(d), 1000., 660.);
-        assert!(h.shows("New version 0.5.3 is ready"));
+        assert!(h.shows("0.5.2 → 0.5.3"));
+        assert!(h.shows("59 MB"));
+        assert!(h.hitbox(Id::of(("go-feature", 0usize))).is_none());
         h.click_id(Id::of("install-now"));
         assert!(h.hitbox(Id::of("cancel-update")).is_some());
         h.view_mut().app.close_commands();
@@ -729,6 +691,39 @@ mod tests {
     }
 
     #[test]
+    fn the_update_menu_keeps_all_four_controls_and_the_explicit_wait_choice() {
+        let mut d = Desktop::new(
+            Arc::new(crate::mock::Mock::interactive()),
+            Jobs::Inline,
+            Words::EN,
+        );
+        d.sample_update("busy", 0, 0.);
+        let mut h = Harness::new(UiView::new(d), 500., 850.);
+        assert!(h.shows("2 terminals and 1 AI task will end"));
+        assert!(h.hitbox(Id::of("check-update")).is_none());
+        h.click_id(Id::of("update-menu"));
+        for key in [
+            "check-update",
+            "automatic-update",
+            "update-other",
+            "how-update",
+        ] {
+            assert!(h.hitbox(Id::of(key)).is_some(), "{key}");
+        }
+        h.click_id(Id::of("automatic-update"));
+        assert!(!h.view().app.session.updates.automatic);
+        h.click_id(Id::of("update-menu"));
+        h.click_id(Id::of("update-other"));
+        assert!(h.view().app.updater.notes);
+        let wait = h.hitbox(Id::of("wait-update")).unwrap();
+        let install = h.hitbox(Id::of("install-now")).unwrap();
+        assert!(wait.right() <= install.x);
+        h.click_id(Id::of("wait-update"));
+        assert!(h.view().app.session.updates.waiting);
+        assert!(h.hitbox(Id::of("cancel-update")).is_some());
+    }
+
+    #[test]
     fn a_current_version_matches_the_first_tab() {
         let mut d = Desktop::new(
             Arc::new(crate::mock::Mock::interactive()),
@@ -737,7 +732,9 @@ mod tests {
         );
         d.sample_update("latest", 0, 0.);
         let h = Harness::new(UiView::new(d), 500., 660.);
-        assert!(h.shows("Up to date · 0.5.3"));
+        assert!(h.shows("0.5.3"));
+        assert!(h.shows("Newest version"));
+        assert!(h.hitbox(Id::of("install-now")).is_none());
         assert_eq!(h.view().app.session.updates.editions[0].version, "0.5.3");
     }
 

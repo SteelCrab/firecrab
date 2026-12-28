@@ -2866,6 +2866,9 @@ fn the_three_agent_pages_are_above_management_in_both_sidebars() {
     }
 }
 
+#[path = "window/grid.rs"]
+mod grid;
+
 #[path = "window/accounts.rs"]
 mod accounts;
 
