@@ -51,7 +51,9 @@ impl What {
             Self::App { .. } | Self::Setup(_) => Reach::App,
             Self::Screen(_) => Reach::Screen,
             Self::Fetch(_) => Reach::Internet,
-            Self::Tool { .. } | Self::Question(_) | Self::Plan(_) => Reach::Command,
+            Self::CommandTitle { .. } | Self::Tool { .. } | Self::Question(_) | Self::Plan(_) => {
+                Reach::Command
+            }
         }
     }
 
@@ -90,6 +92,7 @@ impl What {
     pub(super) fn rows(&self, extra: &[Reach]) -> Vec<Reach> {
         let mut rows = match self {
             Self::Question(_)
+            | Self::CommandTitle { .. }
             | Self::Plan(_)
             | Self::Tool { .. }
             | Self::Grant { .. }

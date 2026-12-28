@@ -1,5 +1,8 @@
 //! Sandbox chats shared by the window, terminal and browser.
 
+mod account;
+pub mod acp;
+pub mod catalog;
 pub mod claude;
 pub mod codex;
 mod desk;
@@ -18,7 +21,8 @@ pub mod view;
 pub mod wire;
 mod worker;
 
-pub use desk::Desk;
+pub use catalog::{Engine, Provider, SignIn};
+pub use desk::{CodeState, Desk};
 pub use driver::Out;
 pub use host::*;
 pub use model::*;

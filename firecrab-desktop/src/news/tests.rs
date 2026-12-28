@@ -34,14 +34,32 @@ fn every_release_since_desktop_started_has_an_entry() {
         }
     }
     let original = &versions[versions.len() - 4..];
+    let notes = changelog("0.5.3").unwrap();
+    for feature in ["icon", "updates", "Podbag", "separate windows"] {
+        assert!(notes.contains(feature), "{feature}");
+    }
     assert_eq!(
         original
             .iter()
             .map(|v| v["features"].as_array().unwrap().len())
             .collect::<Vec<_>>(),
-        [4, 2, 2, 4]
+        [5, 2, 2, 4]
     );
-    let edit = &original[0]["features"][1];
+    for (i, (film, place)) in [
+        ("chat", "chat"),
+        ("providers", "accounts"),
+        ("edit", "overview"),
+        ("inside", "terminal"),
+        ("ssh", "ssh-keys"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let feature = &original[0]["features"][i];
+        assert_eq!(feature["film"]["key"], film);
+        assert_eq!(feature["place"], place);
+    }
+    let edit = &original[0]["features"][2];
     assert_eq!(edit["film"]["key"], "edit");
     assert_eq!(edit["place"], "overview");
     let film = read::film(&edit["film"], &edit["words"], Words::EN.lang).unwrap();
@@ -77,6 +95,11 @@ fn every_release_since_desktop_started_has_an_entry() {
         assert_eq!(editions.len(), versions.len());
         for edition in &editions {
             if edition.version == "0.5.3" {
+                for (feature, label) in edition.features.iter().zip(["ai.work", "ai.model"]) {
+                    let words = &feature.film.as_ref().unwrap().words;
+                    assert!(words.values().any(|value| value == Words { lang }.t(label)));
+                    assert!(words.values().all(|value| value != label));
+                }
                 let other = edition.other.as_ref().unwrap();
                 assert_eq!(other.title, Words { lang }.t("feature.icon"));
                 assert_eq!(other.place, Some("overview"));

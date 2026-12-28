@@ -202,7 +202,7 @@ fn run(
                     stale |= vm == head.vm && Reach::ALL.iter().any(|&r| latest[r] > rights[r]);
                     let _ = tx.send(Msg::Rights(vm, latest));
                 }
-                if stale && head.provider == Provider::Codex {
+                if stale && head.provider.first() == Provider::Codex {
                     let _ = events.send(vec![Event::End(EndOf::Stopped)]);
                 } else if let Some(lock) = held.get(&head.chat) {
                     let host = host.clone();
@@ -241,12 +241,14 @@ exec env {program}"#
 enum Driver {
     Codex(codex::Codex),
     Claude(claude::Claude),
+    Acp(Box<acp::Acp>),
 }
 impl Driver {
     fn control(&mut self, rights: Rights) {
         match self {
             Self::Claude(d) => d.control(rights),
             Self::Codex(d) => d.control(rights),
+            Self::Acp(d) => d.control(rights),
         }
     }
 }
@@ -257,8 +259,18 @@ fn drive(
     rx: mpsc::Receiver<Act>,
     tx: &mpsc::SyncSender<Vec<Event>>,
 ) -> io::Result<()> {
-    let (program, driver, init) = match head.provider {
-        Provider::Codex => {
+    let tunnel = match setup::local::tunnel(host, &head.vm, head.provider) {
+        Ok(t) => t,
+        Err(_) => {
+            let _ = tx.send(vec![
+                Event::Note(Note::Forwarding),
+                Event::End(EndOf::Failed(String::new())),
+            ]);
+            return Ok(());
+        }
+    };
+    let (program, driver, init) = match head.provider.program().engine {
+        Engine::Codex => {
             let d = codex::Codex::new(rights, &head.folder, head.session);
             (
                 codex::program(rights),
@@ -266,7 +278,7 @@ fn drive(
                 codex::initialize(),
             )
         }
-        Provider::Claude => {
+        Engine::Claude => {
             let resume = head.session.is_some();
             let session = if let Some(id) = head.session {
                 id
@@ -285,7 +297,25 @@ fn drive(
                 claude::initialize(),
             )
         }
-        _ => return Err(io::ErrorKind::Unsupported.into()),
+        Engine::Acp => (
+            account::agent(
+                head.provider,
+                tunnel.as_ref().map(|t| t.config.clone()),
+                false,
+            ),
+            Driver::Acp(Box::new(acp::Acp::new(
+                head.provider,
+                rights,
+                &head.folder,
+                head.session,
+            ))),
+            acp::initialize(),
+        ),
+    };
+    let program = if head.provider.program().engine == Engine::Acp {
+        program
+    } else {
+        account::command(head.provider, &program)
     };
     let line = wire::remote_line(&head.folder, &program);
     let until = Instant::now() + Duration::from_secs(60);
@@ -299,7 +329,11 @@ fn drive(
         Err(mpsc::RecvTimeoutError::Disconnected) => false,
     };
     let wire = loop {
-        match host.open(&head.vm, &line) {
+        match host.open_tunnel(
+            &head.vm,
+            &line,
+            tunnel.as_ref().map(|t| t.argument.as_str()),
+        ) {
             Ok(child) => {
                 let wire = Wire::child(child)?;
                 while !wire.marked() && !wire.exited() && Instant::now() < until {
@@ -313,6 +347,13 @@ fn drive(
                 }
                 let ended = wire.take(1).pop();
                 wire.wait();
+                if tunnel.is_some() {
+                    let _ = tx.send(vec![
+                        Event::Note(Note::Forwarding),
+                        Event::End(EndOf::Failed(String::new())),
+                    ]);
+                    return Ok(());
+                }
                 if !matches!(
                     ended,
                     Some(Got::Ended {
@@ -380,6 +421,7 @@ fn exchange(
                         let out = match &mut driver {
                             Driver::Codex(d) => d.order(order),
                             Driver::Claude(d) => d.order(order),
+                            Driver::Acp(d) => d.order(order),
                         };
                         deliver(wire, &mut batch, out)?;
                     }
@@ -387,6 +429,11 @@ fn exchange(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Err(_) => {}
+        }
+        if let Driver::Acp(d) = &mut driver
+            && let Some(out) = d.retry(Instant::now())
+        {
+            deliver(wire, &mut batch, out)?;
         }
         for got in wire.take(128) {
             match got {
@@ -397,8 +444,14 @@ fn exchange(
                             Out::event(Event::Note(Note::ProjectServers))
                         }
                         Driver::Claude(d) => d.line(&v),
+                        Driver::Acp(d) => d.line(&v),
                     };
-                    let failed = out.events.contains(&Event::Note(Note::NoIsolation));
+                    let failed = out.events.contains(&Event::Note(Note::NoIsolation))
+                        || matches!(driver, Driver::Acp(_))
+                            && out
+                                .events
+                                .iter()
+                                .any(|event| matches!(event, Event::End(EndOf::Failed(_))));
                     deliver(wire, &mut batch, out)?;
                     if failed {
                         let _ = tx.send(batch);
@@ -410,11 +463,17 @@ fn exchange(
                 Got::Ended { why, code } => {
                     if !wire.marked() {
                         batch.push(Event::Note(Note::StartFailed));
-                        batch.push(Event::End(EndOf::Failed(why)));
+                        batch.push(Event::End(EndOf::Failed(
+                            if matches!(driver, Driver::Acp(_)) {
+                                String::new()
+                            } else {
+                                why
+                            },
+                        )));
                         let _ = tx.send(batch);
                         return Ok(());
                     }
-                    if !why.is_empty() {
+                    if !why.is_empty() && !matches!(driver, Driver::Acp(_)) {
                         batch.push(Event::Note(Note::Program(why)));
                     }
                     batch.push(Event::Note(match code {

@@ -1,320 +1,245 @@
-import { act, attr, button, copy, element, enabled, icon, mark, menuButton, newSandbox, rows,
-  state, text, visible, words } from './app.js'
+import { act, attr, button, copy, element, icon, newSandbox, state, words } from './app.js'
 import { action, label, providerMark } from './ai.js'
 import { openTerminal } from './terminal.js'
-import { panel } from './guest-actions.js'
-import { sign } from './sidebar.js'
 
-function gauge() {
-  const name = element('span')
-  const amount = element('b')
-  const fill = element('i')
-  const meter = element('span', 'ai-meter', fill)
-  const reset = element('small')
-  const node = element('div', 'ai-gauge', name, meter, amount, reset)
-  attr(meter, 'aria-hidden', true)
-  node.update = item => {
-    text(name, item.label)
-    text(amount, item.value)
-    text(reset, item.reset ?? '')
-    node.dataset.tone = item.tone
-    visible(meter, item.percent != null)
-    if (item.percent != null) fill.style.width = Math.min(100, Math.max(0, item.percent)) + '%'
-  }
-  return node
+function arrow(open) {
+  const mark = icon('right', 15)
+  mark.style.transform = open ? 'rotate(-90deg)' : 'rotate(90deg)'
+  return mark
 }
 
-function progress() {
-  const title = element('span')
-  const status = element('span')
-  const time = element('small')
-  const row = element('li', '', status, title, time)
-  row.update = step => {
-    text(title, step.label)
-    text(time, step.took ?? '')
-    if (row.dataset.state === step.state) return
-    row.dataset.state = step.state
-    if (step.state === 'Done') status.replaceChildren(icon('check', 14))
-    else if (step.state === 'Failed') status.replaceChildren(icon('warning', 14))
-    else status.replaceChildren(element('i'))
-  }
-  return row
+function field(name, type) {
+  const input = element('input')
+  input.type = type
+  input.placeholder = label(name)
+  input.autocomplete = 'off'
+  input.spellcheck = false
+  attr(input, 'aria-label', input.placeholder)
+  return input
 }
 
-function copyLine(title) {
-  const value = element('code')
-  const control = button(title, (_, node) => {
-    if (value.isConnected && value.textContent) copy(value.textContent, node)
-  }, 'button')
-  const row = element('div', 'ai-code', value, control)
-  row.update = content => {
-    text(value, content ?? '')
-    visible(row, content)
-  }
-  return row
+function link(url, name) {
+  const anchor = element('a', '', label(name))
+  anchor.href = url
+  anchor.rel = 'noreferrer noopener'
+  anchor.target = '_blank'
+  return anchor
 }
 
-function login(cancel) {
-  const guide = element('p')
-  const address = copyLine(label('sandbox.copy_address'))
-  const code = copyLine(label('ai.login.copy'))
-  const status = element('p')
-  attr(status, 'role', 'status')
-  const node = element('div', 'ai-login', guide, address, code, status, cancel)
-  node.update = agent => {
-    const data = agent.login
-    visible(guide, data?.url)
-    text(guide, label(data?.code ? 'ai.login.enter' : 'ai.login_browser'))
-    address.update(data?.url)
-    code.update(data?.code)
-    text(status, agent.error || label('ai.login.wait'))
-    status.classList.toggle('problem', Boolean(agent.error))
-  }
-  return node
-}
-
-function offer(provider, op, run, cancel) {
-  const install = op === 'prepare'
-  const prompt = element('b', '', install ? label('ai.install_here', { agent: provider }) : label('ai.update'))
-  const program = element('p')
-  const terms = element('a', '', label('ai.terms'))
-  terms.target = '_blank'
-  terms.rel = 'noopener noreferrer'
-  const confirm = button(install ? label('ai.install.agent', { agent: provider }) : label('ai.update'), (_, node, clicks) => {
-    if (clicks < 2) run(op, node)
-  }, 'button strong')
-  const steps = element('ul', 'ai-progress')
-  attr(steps, 'role', 'status')
-  const node = element('div', 'ai-offer', prompt, program, terms, steps,
-    element('div', 'ai-confirm', cancel, confirm))
-  node.update = (agent, busy) => {
-    const facts = agent.install
-    text(program, [facts.program + ' ' + facts.version, facts.size,
-      label('ai.install.source', { host: facts.host })].join(' · '))
-    program.title = facts.url
-    terms.href = agent.terms
-    rows(steps, agent.progress, (_, index) => index, progress)
-    visible(confirm, !busy)
-  }
-  return node
-}
-
-function installing(agent) {
-  const steps = agent?.progress
-  if (!steps?.length || steps.some(step => ['Unknown', 'Failed'].includes(step.state))) return false
-  // Check, download and installation arrive separately, with a gap between them.
-  return steps.length < 3 || steps.some(step => step.state !== 'Done')
-}
-
-function detailMode(kind, signing, busy, updating) {
-  if (signing) return 'login'
-  if (kind === 'Missing') return 'prepare'
-  if (kind === 'Old' || busy || (updating && kind === 'Ready')) return 'update'
-  if (kind === 'NoLogin') return 'signin'
-}
-
-function account(vm, provider, page) {
-  const name = element('bdi')
-  const status = element('small')
-  const details = element('div', 'ai-account-title', name, status)
-  const usage = element('div', 'ai-usage')
-  const buttons = element('div', 'ai-account-controls')
-  const line = element('div', 'ai-account-row', details, usage, buttons)
-  const extra = element('div', 'ai-account-detail')
-  const node = element('section', 'ai-account', line, extra)
-  let pending = false
-
-  async function run(op, control) {
-    if ((pending && op !== 'cancel') || !node.isConnected) return
-    pending = true
-    const result = await action({ op, vm, provider }, control)
-    pending = false
-    if (!node.isConnected) return
-    if (result?.needsOn) page.select(vm, provider)
-    if (result?.terminal) openTerminal(result.terminal, true)
-  }
-  function select() { page.select(vm, provider) }
-  function startLogin(_, control, clicks) {
-    if (clicks > 1) return
-    select()
-    if (!page.agent(vm, provider)?.signingIn) run('login', control)
-  }
-  function cancel() {
-    const agent = page.agent(vm, provider)
-    if (agent?.signingIn || installing(agent)) run('cancel')
-    page.clear()
-  }
-  function controls(kind) {
-    switch (kind) {
-      case 'Ready':
-        return menuButton(false, () => [
-          { id: 'update', label: label('ai.update'), run: () => page.select(vm, provider, true) },
-          { id: 'logout', label: label('ai.logout'), separate: true, run: () => run('logout') },
-        ])
-      case 'Off':
-        return button(words.TURN_ON, (_, node) => act('start', { vm }, node), 'button')
-      case 'Failed':
-        return button(words.TRY_AGAIN, (_, node) => run('refresh', node), 'button')
-      case 'Missing':
-        return button(label('ai.install'), select, 'button')
-      case 'Old':
-        return button(label('ai.update'), select, 'button')
-      case 'NoLogin':
-        return button(label('ai.login'), startLogin, 'button')
-      case 'active':
-        return button(label('word.open'), select, 'button')
-      default:
-        return element('span')
-    }
-  }
-  node.update = sandbox => {
-    const agent = page.agent(vm, provider)
-    const kind = agent?.state ?? 'Loading'
-    const active = page.selected(vm, provider)
-    const busy = installing(agent)
-    const signing = agent?.signingIn
-    if (active && busy) page.updating = false
-    const mode = active && detailMode(kind, signing, busy, page.updating)
-
-    attr(node, 'aria-label', provider + ' · ' + sandbox.name)
-    mark(line, sandbox, 16)
-    text(name, sandbox.shortName)
-    name.title = sandbox.name
-    const stateText = signing ? label('ai.login.wait') : agent?.label || label('guest.checking')
-    text(status, [stateText, agent?.version].filter(Boolean).join(' · '))
-    status.dataset.tone = agent?.tone ?? 'Quiet'
-    rows(usage, agent?.gauges ?? [], (_, index) => index, gauge)
-    const key = mode ? 'none' : signing || busy ? 'active' : kind
-    const control = panel(buttons, key, () => controls(key))
-    if (key === 'Off') enabled(control, sandbox.can.start)
-    if (key === 'Ready') {
-      const title = label('word.more_for', { item: sandbox.name })
-      attr(control.firstChild, 'aria-label', title)
-      control.firstChild.title = title
-    }
-    if (!mode || document.hidden) {
-      extra.replaceChildren()
-      return
-    }
-    const detail = panel(extra, mode, () => {
-      const close = button(words.CANCEL, cancel, 'button')
-      if (mode === 'login') return login(close)
-      if (mode === 'signin') {
-        const guide = label(provider === 'Claude' ? 'ai.login.claude' : 'ai.login.device', { provider })
-        return element('div', 'ai-confirm', element('p', '', guide), close,
-          button(label('ai.login'), startLogin, 'button strong'))
-      }
-      return offer(provider, mode, run, close)
-    })
-    detail.update?.(agent, busy)
-  }
-  return node
-}
-
-function group(provider, page) {
-  const count = element('span')
-  const head = button(providerMark(provider, 17), () => {
-    if (!list.hidden && page.provider === provider) page.clear()
-    toggle(list.hidden)
-  }, 'ai-provider-head')
-  head.append(element('b', '', provider), count, icon('right', 15))
-  const active = element('div')
-  const inactive = element('div')
-  const amount = element('small')
-  const fold = button(label('manage.off'), () => {
-    if (!inactive.hidden && Array.from(inactive.children).some(row => page.selected(row.key, provider))) page.clear()
-    expand(inactive.hidden)
+function toggle(values, selected, set) {
+  const choices = element('div', 'chat-efforts')
+  values.forEach((value, i) => {
+    const item = button(value, () => set(Boolean(i)))
+    attr(item, 'aria-pressed', selected === Boolean(i))
+    choices.append(item)
   })
-  fold.append(amount)
-  const off = element('section', 'guest-off', fold, inactive)
-  const list = element('div', '', active, off)
-  const node = element('section', 'ai-provider', head, list)
-  function toggle(open) {
-    visible(list, open)
-    attr(head, 'aria-expanded', open)
-  }
-  function expand(open) {
-    visible(inactive, open)
-    attr(fold, 'aria-expanded', open)
-  }
-  toggle(true)
-  expand(false)
-  node.update = vms => {
-    const on = vms.filter(vm => vm.running)
-    const stopped = vms.filter(vm => !vm.running)
-    const signed = on.filter(vm => page.agent(vm.id, provider)?.state === 'Ready').length
-    text(count, signed ? signed.toLocaleString(words.lang) : '')
-    visible(count, signed)
-    visible(off, stopped.length)
-    text(amount, stopped.length.toLocaleString(words.lang))
-    const make = vm => account(vm, provider, page)
-    rows(active, on, vm => vm.id, make)
-    rows(inactive, stopped, vm => vm.id, make)
-    if (page.provider !== provider) return
-    toggle(true)
-    if (stopped.some(vm => vm.id === page.vm)) expand(true)
-    return [...active.children, ...inactive.children].find(row => row.key === page.vm)
-  }
-  return node
+  return choices
 }
 
 export function accounts(context) {
-  const notice = element('div', 'ai-account-notice', sign('image'),
-    element('div', '', element('b', '', label('ai.accounts.where')), element('p', '', label('ai.accounts.private'))))
-  const empty = element('div', 'ai-account-empty', element('p', '', label('containers.none')),
-    button(words.NEW, key => newSandbox(key), 'button strong'))
-  let askedVm, askedProvider, resume = false, reveal = false, disposed = false
-  const page = {
-    agent: context.agent,
-    selected(vm, provider) { return vm === page.vm && provider === page.provider },
-    select(vm, provider, updating = false) {
-      if (askedVm !== vm || askedProvider !== provider) resume = false
-      page.vm = vm
-      page.provider = provider
-      page.updating = updating
-      reveal = true
-      draw()
-    },
-    clear() { page.select(null, null) },
+  const vmPicker = element('select')
+  attr(vmPicker, 'aria-label', label('option.--sandbox.label'))
+  const query = field('ai.find_provider', 'search')
+  const lock = providerMark('lock')
+  const note = element('span', 'provider-lock', lock)
+  note.title = label('ai.sandbox_keys')
+  attr(note, 'aria-label', note.title)
+  const list = element('div', 'provider-list')
+  const top = element('div', 'provider-top', note, query, vmPicker)
+  const node = element('div', 'ai-accounts', top, list)
+  let vm, selected, all = false, asked, resume, last, china = false, api = false, disposed = false
+  let error, secret, checked, nextCheck = 0
+  function clear() {
+    if (secret) secret.value = ''
+    secret = null
+    error = null
+    china = api = false
   }
-  const groups = ['Codex', 'Claude'].map(name => group(name, page))
-  const list = element('div', 'ai-account-list', ...groups)
-  const node = element('div', 'ai-accounts', notice, list, empty)
+  function select(provider) {
+    clear()
+    selected = provider
+    draw()
+  }
+  vmPicker.onchange = () => { vm = vmPicker.value; select(null) }
+  query.oninput = draw
+
+  function busy(a) {
+    return a.waiting || a.signingIn || a.login || a.progress?.some(s => s.state === 'Running')
+  }
+
+  function expanded(a) {
+    const provider = a.provider
+    const box = element('div', 'provider-detail')
+    const add = (...items) => box.append(element('div', 'provider-step', ...items))
+    const run = async (op, control, data = {}) => {
+      if (op === 'cancel') clear()
+      const result = await action({ op, vm, provider, ...data }, control)
+      if (result?.terminal) openTerminal(result.terminal, true)
+      if (result?.provider) {
+        all = true
+        select(result.provider)
+      }
+      if (!result && selected === provider) { error = true; draw() }
+    }
+    const task = (name, op, data) => button(label(name), (_, el) => run(op, el, data), 'button')
+    const progress = a.progress ?? []
+    const failed = error || a.error || progress.some(s => s.state === 'Failed')
+    const credentials = key => {
+      const address = a.method === 'Address'
+      const input = secret ??= field(address ? 'sandbox.address' : key ? 'ai.api_key' : 'scene.acct.enter', address ? 'url' : 'password')
+      if (address) {
+        input.placeholder = 'http://127.0.0.1:11434/v1'
+        action({ op: 'localAddresses', vm }).then(result => {
+          if (disposed || secret !== input || !box.contains(input) || !result?.addresses?.length) return
+          add(...result.addresses.map(url => button(url, () => { input.value = url; input.focus() }, 'button')))
+        })
+      }
+      const submit = button(label(address ? 'folder.connect' : key ? 'ai.add' : 'ai.confirm_code'), (_, control) => {
+        const value = input.value.trim()
+        input.value = ''
+        if (value) {
+          secret = null
+          run('credentials', control, { value, china, api })
+        }
+      }, 'button')
+      input.disabled = submit.disabled = Boolean(a.rejected)
+      input.onkeydown = e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit.click() }
+      }
+      const url = key && a.keys[Number(china)]
+      add(input, submit, ...(url ? [link(url, 'ai.create_key')] : []))
+    }
+    if (failed) {
+      add(element('span', 'provider-error', a.error || label('ai.login.failed')), button(words.TRY_AGAIN, (_, control) => {
+        error = false
+        run('refresh', control)
+      }, 'button'))
+    } else if (a.login) {
+      const { url, code } = a.login
+      if (code) add(element('code', '', code), button(label('word.copy'), (_, el) => copy(code, el), 'button'), link(url, 'ai.open_login'))
+      else add(link(url, 'ai.open_login'))
+      if (a.badCode) add(element('span', 'provider-error', a.badCode))
+      if (a.method === 'Paste') credentials(false)
+      add(element('i', 'provider-ring'), task('word.cancel', 'cancel'))
+    } else if (busy(a)) {
+      add(element('i', 'provider-ring'), task('word.cancel', 'cancel'))
+    } else if (a.rejected) {
+      add(element('span', 'provider-error', label('ai.bad_key')), task('ai.logout', 'logout'))
+      credentials(true)
+    } else if (a.state === 'Ready') {
+      if (a.modelsFailed) add(element('span', 'provider-error', a.modelsFailed), task('word.try_again', 'refreshModels'))
+      const chips = element('div', 'provider-chips')
+      for (const model of a.models.slice(0, 8)) chips.append(element('span', '', model.name))
+      box.append(chips)
+      add(task('ai.another', 'another'), task('ai.logout', 'logout'))
+    } else if (a.state === 'Off') {
+      add(button(words.TURN_ON, (_, control) => act('start', { vm }, control), 'button'))
+    } else if (a.state === 'Failed') {
+      add(button(words.TRY_AGAIN, (_, control) => run('refresh', control), 'button'))
+    } else if (['Missing', 'Old', 'Unsupported'].includes(a.state)) {
+      const install = a.state === 'Old' ? task('ai.update', 'update') : task('ai.install_login', 'addProvider')
+      install.disabled = a.state === 'Unsupported'
+      install.title = install.disabled ? label('ai.unsupported') : [a.install?.host, a.install?.size].join(' · ')
+      add(install)
+    } else if (a.state === 'NoLogin') {
+      if (a.region) {
+        const region = toggle([label('ai.global'), label('ai.china')], china, value => { china = value; draw() })
+        const plan = toggle([label('ai.plan_key'), 'API'], api, value => { api = value; draw() })
+        add(region, ...(a.plan ? [plan] : []))
+      }
+      if (!['Key', 'Address'].includes(a.method)) {
+        add(a.region ? task('ai.login', 'credentials', { value: '', china, api }) : task('ai.login', 'login'))
+      }
+      if (['Key', 'DeviceOrKey', 'Address'].includes(a.method)) credentials(a.method !== 'Address')
+    } else add(element('i', 'provider-ring'))
+    return box
+  }
+
   function draw() {
     if (disposed) return
     const vms = state.vms ?? []
-    visible(empty, !vms.length)
-    visible(list, vms.length)
-    let selected
-    for (const group of groups) selected = group.update(vms) ?? selected
-    if (!selected || document.hidden) return
-    if (reveal) {
-      reveal = false
-      requestAnimationFrame(() => {
-        if (!disposed && selected.isConnected) selected.scrollIntoView({ block: 'nearest' })
-      })
+    if (!vms.some(v => v.id === vm)) {
+      clear()
+      vm = (vms.find(v => v.on) ?? vms[0])?.id
     }
-    const agent = page.agent(page.vm, page.provider)
-    if (resume && agent?.state === 'Ready' && !installing(agent)) {
-      resume = false
-      const { vm, provider } = page
-      queueMicrotask(() => {
-        if (!disposed && page.selected(vm, provider)) context.ready(vm, provider)
-      })
+    if (vm && (checked !== vm || Date.now() >= nextCheck)) {
+      checked = vm
+      nextCheck = Date.now() + 600000
+      action({ op: 'refreshAccounts', vm })
+    }
+    const rows = state.ai?.vms[vm]?.agents ?? []
+    const filter = query.value.toLowerCase().trim()
+    const stamp = JSON.stringify([vms.map(v => [v.id, v.name, v.on]), vm, selected, all, filter, china, api, error, rows],
+      (key, value) => key === 'reset' || key === 'took' ? undefined : value)
+    if (last === stamp) return
+    last = stamp
+    const focused = secret && document.activeElement === secret
+    const selection = focused && [secret.selectionStart, secret.selectionEnd, secret.selectionDirection]
+    vmPicker.replaceChildren(...vms.map(v => new Option(v.name, v.id, false, vm === v.id)))
+    top.hidden = !vm
+    if (!vm) {
+      list.replaceChildren(button(words.NEW, key => newSandbox(key), 'button'))
+      return
+    }
+    const items = []
+    for (const a of rows) {
+      const added = a.state === 'Ready'
+      if (!filter && a.extra && !added && !all && a.provider !== selected) continue
+      if (filter && ![a.name, a.email].join(' ').toLowerCase().includes(filter)) continue
+      const title = element('bdi', '', a.name)
+      const open = a.provider === selected
+      const sub = added ? (!open && a.modelsFailed) || a.email || (rows.some(b => b.id === a.id && b !== a) ? '#' + a.number : '') : a.how
+      const line = button(providerMark(a.mark, 28), () => select(open ? null : a.provider), 'provider-line')
+      attr(line, 'aria-expanded', open)
+      const gauges = element('span', 'provider-limits')
+      for (const gauge of a.gauges.filter(g => g.percent != null).slice(0, 2)) {
+        const meter = element('progress')
+        meter.max = 100
+        meter.value = gauge.percent
+        meter.title = gauge.label
+        gauges.append(element('span', '', meter, gauge.value))
+      }
+      line.append(title, element('small', '', sub), gauges,
+        element('span', added || busy(a) ? '' : 'provider-add', added || busy(a) ? '' : label('ai.add')), arrow(open))
+      if (a.state === 'Unsupported') {
+        line.disabled = true
+        line.title = label('ai.unsupported')
+      }
+      const section = element('section', 'provider-entry', line)
+      if (open) {
+        const detail = expanded(a)
+        if (secret && !detail.contains(secret)) clear()
+        section.append(detail)
+        if (resume && added) {
+          resume = false
+          queueMicrotask(() => { if (!disposed) context.ready(vm, a.provider) })
+        }
+      }
+      items.push(section)
+    }
+    if (!filter) {
+      const more = button(label('ai.more_providers'), () => { all = !all; draw() }, 'provider-more')
+      more.append(arrow(all))
+      attr(more, 'aria-expanded', all)
+      items.push(more)
+    }
+    list.replaceChildren(...items)
+    if (focused && secret && list.contains(secret)) {
+      secret.focus({ preventScroll: true })
+      secret.setSelectionRange(...selection)
     }
   }
-  function update(vm, provider) {
-    if (askedVm === vm && askedProvider === provider) return draw()
-    askedVm = vm
-    askedProvider = provider
-    resume = Boolean(vm && provider)
-    page.select(vm, provider)
+  function update(id, provider) {
+    const key = JSON.stringify([id, provider])
+    if (asked !== key) {
+      asked = key
+      vm = id ?? vm
+      clear()
+      selected = provider
+      resume = Boolean(id && provider)
+    }
+    draw()
   }
-  document.addEventListener('visibilitychange', draw)
-  function dispose() {
-    disposed = true
-    document.removeEventListener('visibilitychange', draw)
-    list.replaceChildren()
-  }
+  function dispose() { disposed = true; clear(); list.replaceChildren() }
   return { node, update, dispose }
 }

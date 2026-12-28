@@ -1,3 +1,4 @@
+mod accounts;
 use super::worker::{Act, Job, Worker};
 use super::*;
 use std::collections::{HashMap, HashSet};
@@ -45,7 +46,7 @@ impl Open {
         }
         // Codex reads both the sandbox mode and the rules file at startup.
         let changed = matches!(&self.driver, Some(Running::Program { started_with:old,has_screen:available, .. })
-            if (head.provider == Provider::Codex && *old != started_with)
+            if (head.provider.first() == Provider::Codex && *old != started_with)
                || old[Reach::Screen] != started_with[Reach::Screen] || *available!=has_screen);
         if matches!(self.driver, Some(Running::Checking(_)))
             || (self.driver.is_none() || changed)
@@ -85,16 +86,32 @@ impl Open {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CodeState {
+    Checking,
+    Rejected,
+}
+
 enum Check {
     Waiting,
     Repeat,
+}
+
+struct ModelRead {
+    job: setup::Running,
+    replies: mpsc::Receiver<Msg>,
+    preview: bool,
 }
 
 pub struct Desk {
     pub screens: screen::Screens,
     worker: Option<Worker>,
     examples: sample::Tasks,
-    logins: HashMap<String, (Instant, Instant)>,
+    after_install: HashSet<(String, Provider)>,
+    codes: HashMap<(String, Provider), CodeState>,
+    logins: HashMap<(String, Provider), (Instant, Instant)>,
+    fetched: HashMap<(String, Provider), Instant>,
+    reading: HashMap<(String, Provider), ModelRead>,
     checking: HashMap<String, Check>,
     tasks: HashMap<(String, setup::Task), setup::Running>,
     index: Index,
@@ -105,6 +122,8 @@ pub struct Desk {
     off: HashSet<String>,
     known: Option<HashSet<String>>,
     rights: HashMap<String, Rights>,
+    allowances: HashMap<(String, Provider), Usage>,
+    rejected: HashSet<(String, Provider)>,
     models: HashMap<(String, Provider), View<Models>>,
     agents: HashMap<String, View<Vec<Agent>>>,
     news: Vec<News>,
@@ -127,7 +146,11 @@ impl Desk {
             },
             worker: None,
             examples: sample::Tasks::new(),
+            after_install: HashSet::new(),
+            codes: HashMap::new(),
             logins: HashMap::new(),
+            fetched: HashMap::new(),
+            reading: HashMap::new(),
             checking: HashMap::new(),
             tasks: HashMap::new(),
             index: Index::default(),
@@ -138,6 +161,8 @@ impl Desk {
             off: HashSet::new(),
             known: None,
             rights: HashMap::new(),
+            allowances: HashMap::new(),
+            rejected: HashSet::new(),
             models: HashMap::new(),
             agents: HashMap::new(),
             news: vec![],
@@ -230,10 +255,9 @@ impl Desk {
                 ..
             }) = &o.driver
             {
-                if self.heads[vm]
-                    .iter()
-                    .any(|h| &h.chat == id && h.provider == Provider::Codex && h.phase.running())
-                    && Reach::ALL.iter().any(|&r| rights[r] > started_with[r])
+                if self.heads[vm].iter().any(|h| {
+                    &h.chat == id && h.provider.first() == Provider::Codex && h.phase.running()
+                }) && Reach::ALL.iter().any(|&r| rights[r] > started_with[r])
                 {
                     restart.push(id.clone());
                 } else {
@@ -331,15 +355,15 @@ impl Desk {
     pub fn start(&mut self, vm: &str, new: NewChat) -> Vec<News> {
         self.start_at(vm, new, SystemTime::now())
     }
-    pub(super) fn start_at(&mut self, vm: &str, new: NewChat, made: SystemTime) -> Vec<News> {
+    pub(super) fn start_at(&mut self, vm: &str, mut new: NewChat, made: SystemTime) -> Vec<News> {
         if !self.on(vm) {
             return vec![News::AiNeedsOn { vm: vm.into() }];
         }
-        if self.host.is_some()
-            && (!matches!(new.provider, Provider::Codex | Provider::Claude)
-                || new.account.is_some())
-        {
-            return vec![News::Problem("ai.offline")];
+        if let Some(value) = new.account.take() {
+            let Some(p) = value.parse().ok().and_then(|n| new.provider.numbered(n)) else {
+                return vec![News::Problem("ai.offline")];
+            };
+            new.provider = p;
         }
         if new.first.trim().is_empty() {
             return vec![];
@@ -508,6 +532,16 @@ impl Desk {
         else {
             return vec![];
         };
+        // Resolve the account default for this turn only. Persist the person's choice.
+        if head.provider.program().engine == Engine::Acp
+            && let Some(Order::Say { model, .. }) = orders
+                .iter_mut()
+                .find(|o| matches!(o, Order::Say { model: None, .. }))
+            && let Some(View::Ready(models)) = self.models.get(&(vm.clone(), head.provider))
+        {
+            *model = Model::selected(models, None).map(|m| m.id.clone());
+            o.talk.running_model(model.clone());
+        }
         let s = o.talk.shown();
         let mut news = vec![];
         if s.asks().count() > head.asks {
@@ -569,6 +603,25 @@ impl Desk {
         news
     }
     fn event(&mut self, id: &ChatId, e: Event) -> Vec<News> {
+        if matches!(e, Event::Note(Note::InvalidKey))
+            && let Some(o) = self.open.get(id)
+            && let Some(h) = self.chats(&o.vm).iter().find(|h| h.chat == *id)
+            && matches!(
+                h.provider.entry().sign_in,
+                SignIn::Key | SignIn::DeviceOrKey
+            )
+        {
+            self.rejected.insert((o.vm.clone(), h.provider));
+        }
+        if let Event::Models(models) = e {
+            if !models.is_empty()
+                && let Some(o) = self.open.get(id)
+                && let Some(h) = self.chats(&o.vm).iter().find(|h| h.chat == *id)
+            {
+                self.learn_models((o.vm.clone(), h.provider), models);
+            }
+            return vec![];
+        }
         self.act(id, |t| t.on(e, SystemTime::now()))
     }
     pub fn apply(&mut self, msg: Msg) -> Vec<News> {
@@ -643,6 +696,14 @@ impl Desk {
             }
             Msg::Notice(n) => {
                 match &*n {
+                    News::Login { vm, provider, .. } => {
+                        if let Some(code) = self.codes.get_mut(&(vm.clone(), *provider)) {
+                            *code = CodeState::Rejected;
+                        }
+                    }
+                    News::LoginFailed { vm, provider, .. } => {
+                        self.codes.remove(&(vm.clone(), *provider));
+                    }
                     News::LoggedIn { vm, provider } => self.account_changed(vm, *provider),
                     News::Prepared { vm, provider, step }
                         if step.state == StepState::Done
@@ -661,7 +722,10 @@ impl Desk {
                 message,
             } => {
                 if let Some(p) = provider {
-                    self.models.insert((vm, p), View::Failed(message));
+                    let key = (vm, p);
+                    if self.on(&key.0) && !matches!(self.models.get(&key), Some(View::Ready(_))) {
+                        self.models.insert(key, View::Failed(message));
+                    }
                 } else if self.finish_check(&vm)
                     && !matches!(self.agents.get(&vm), Some(View::Ready(_)))
                 {
@@ -673,25 +737,51 @@ impl Desk {
                     news.extend(self.event(&chat, event));
                 }
             }
+            Msg::Limits(vm, provider, limits) => {
+                self.allowances.insert(
+                    (vm, provider),
+                    Usage {
+                        limits,
+                        ..Default::default()
+                    },
+                );
+            }
             Msg::Models {
                 vm,
                 provider,
                 models,
             } => {
-                self.models.insert((vm, provider), View::Ready(models));
+                let key = (vm, provider);
+                if models.is_empty() {
+                    if !matches!(self.models.get(&key), Some(View::Ready(_))) {
+                        self.models.insert(key, View::Failed(String::new()));
+                    }
+                } else {
+                    let mut models = models;
+                    if let Some(View::Ready(old)) = self.models.get(&key) {
+                        for m in models.iter_mut().filter(|m| m.efforts.is_empty()) {
+                            if let Some(prev) = old.iter().find(|prev| prev.id == m.id) {
+                                m.efforts.clone_from(&prev.efforts);
+                            }
+                        }
+                    }
+                    self.models.insert(key, View::Ready(models));
+                }
             }
             Msg::Agents { vm, mut agents } => {
                 if !self.finish_check(&vm) {
                     return news;
                 }
-                if agents.iter().any(|a| {
-                    a.provider == Provider::Claude && matches!(a.state, Availability::Ready(_))
-                }) && self.logins.remove(&vm).is_some()
-                {
-                    news.push(News::LoggedIn {
-                        vm: vm.clone(),
-                        provider: Provider::Claude,
-                    });
+                for agent in &agents {
+                    if agent.provider.first() == Provider::Claude
+                        && matches!(agent.state, Availability::Ready(_))
+                        && self.logins.remove(&(vm.clone(), agent.provider)).is_some()
+                    {
+                        news.push(News::LoggedIn {
+                            vm: vm.clone(),
+                            provider: agent.provider,
+                        });
+                    }
                 }
                 if let Some(View::Ready(known)) = self.agents.get(&vm) {
                     for row in &mut agents {
@@ -713,15 +803,16 @@ impl Desk {
             id != vm
                 || match task {
                     Task::Prepare(p) | Task::Logout(p) | Task::Models(p) => *p != provider,
-                    Task::Login => provider != Provider::Codex,
+                    Task::Login(p) => *p != provider,
                     Task::Discover => true,
                 }
         });
-        if provider == Provider::Claude {
-            self.logins.remove(vm);
-        }
+        self.logins.remove(&(vm.to_owned(), provider));
         let key = (vm.to_owned(), provider);
+        self.after_install.remove(&key);
+        self.codes.remove(&key);
         self.examples.remove(&key);
+        self.reading.remove(&key);
         if matches!(self.models.get(&key), Some(View::Loading)) {
             self.models.remove(&key);
         }
@@ -732,10 +823,14 @@ impl Desk {
         if matches!(self.agents.get(vm), Some(View::Loading)) {
             self.agents.remove(vm);
         }
-        self.logins.remove(vm);
+        self.logins.retain(|(name, _), _| name != vm);
+        self.codes.retain(|(name, _), _| name != vm);
+        self.after_install.retain(|(name, _)| name != vm);
         self.tasks.retain(|(name, _), _| name != vm);
         self.examples.retain(|(name, _), _| name != vm);
         self.models.retain(|(name, _), _| name != vm);
+        self.reading.retain(|(name, _), _| name != vm);
+        self.fetched.retain(|(name, _), _| name != vm);
     }
     fn setup(&mut self, vm: &str, task: setup::Task) -> Vec<News> {
         if !self.on(vm) {
@@ -755,6 +850,17 @@ impl Desk {
             return vec![News::Problem("ai.offline")];
         }
         self.agents(vm);
+        if let Some(View::Ready(agents)) = self.agents.get_mut(vm)
+            && !agents.iter().any(|a| a.provider == provider)
+        {
+            agents.push(Agent {
+                provider,
+                known: SystemTime::now(),
+                state: Availability::Missing,
+                path: None,
+                email: None,
+            });
+        }
         self.examples.insert(
             (vm.into(), provider),
             sample::Pending::new(action, self.last),
@@ -778,6 +884,28 @@ impl Desk {
                 .get(&(vm.into(), provider))
                 .is_some_and(sample::Pending::installing)
     }
+    pub fn add_provider(&mut self, vm: &str, p: Provider) -> Vec<News> {
+        if self.preparing(vm, p) || self.busy_signing_in(vm, p) {
+            return vec![];
+        }
+        if matches!(self.agents.get(vm), Some(View::Ready(rows)) if rows.iter().any(|a| a.provider==p && a.state!=Availability::Missing))
+        {
+            return self.prepare(vm, p);
+        }
+        if matches!(
+            p.entry().sign_in,
+            SignIn::ChatGpt
+                | SignIn::Claude
+                | SignIn::Paste
+                | SignIn::Device
+                | SignIn::Matching
+                | SignIn::DeviceOrKey
+        ) && p.first() != Provider::Kimi
+        {
+            self.after_install.insert((vm.to_owned(), p));
+        }
+        self.prepare(vm, p)
+    }
     pub fn prepare(&mut self, vm: &str, provider: Provider) -> Vec<News> {
         if self.preparing(vm, provider) {
             return vec![];
@@ -791,17 +919,20 @@ impl Desk {
         self.setup(vm, setup::Task::Prepare(provider))
     }
     pub fn login(&mut self, vm: &str, provider: Provider) -> Vec<News> {
+        if self.busy_signing_in(vm, provider) {
+            return vec![];
+        }
         if self.worker.is_none() {
             return self.example(vm, provider, sample::Action::Login);
         }
         if !self.on(vm) {
             return vec![News::AiNeedsOn { vm: vm.into() }];
         }
-        match provider {
+        match provider.first() {
             Provider::Claude => {
                 let now = self.last.unwrap_or_else(Instant::now);
                 self.logins.insert(
-                    vm.into(),
+                    (vm.into(), provider),
                     (
                         now + Duration::from_secs(3),
                         now + Duration::from_secs(3600),
@@ -810,14 +941,60 @@ impl Desk {
                 vec![News::Terminal {
                     vm: vm.into(),
                     provider,
-                    command: setup::login_line(provider).unwrap_or_default().into(),
+                    command: setup::login_line(provider).unwrap_or_default(),
                 }]
             }
-            Provider::Codex => self.setup(vm, setup::Task::Login),
-            _ => vec![News::Problem("ai.offline")],
+            Provider::Codex => self.setup(vm, setup::Task::Login(provider)),
+            _ => self.sign_in(vm, provider, setup::Credentials::default()),
         }
     }
+    pub fn sign_in(
+        &mut self,
+        vm: &str,
+        provider: Provider,
+        input: setup::Credentials,
+    ) -> Vec<News> {
+        if !self.on(vm) {
+            return vec![News::AiNeedsOn { vm: vm.into() }];
+        }
+        let paste = provider.entry().sign_in == SignIn::Paste && !input.value.is_empty();
+        if !paste && self.busy_signing_in(vm, provider) {
+            return vec![];
+        }
+        let key = (vm.to_owned(), setup::Task::Login(provider));
+        if paste {
+            let pair = (vm.to_owned(), provider);
+            if self.codes.get(&pair) == Some(&CodeState::Checking) {
+                return vec![];
+            }
+            if self.worker.is_none()
+                || self
+                    .tasks
+                    .get(&key)
+                    .and_then(|job| job.input.as_ref())
+                    .is_some_and(|tx| tx.try_send(input.value).is_ok())
+            {
+                self.codes.insert(pair, CodeState::Checking);
+                return vec![];
+            }
+            return vec![News::Problem("ai.login.failed")];
+        }
+        self.codes.remove(&(vm.to_owned(), provider));
+        let (Some(host), Some(worker)) = (&self.host, &self.worker) else {
+            return self.example(vm, provider, sample::Action::Login);
+        };
+        let job = setup::login::spawn(
+            host.clone(),
+            vm.into(),
+            provider,
+            input,
+            worker.send.clone(),
+        );
+        self.tasks.insert(key, job);
+        vec![]
+    }
     fn account_changed(&mut self, vm: &str, provider: Provider) {
+        self.codes.remove(&(vm.to_owned(), provider));
         if let Some(View::Ready(rows)) = self.agents.get_mut(vm)
             && let Some(row) = rows.iter_mut().find(|a| a.provider == provider)
         {
@@ -825,11 +1002,14 @@ impl Desk {
             row.email = None;
         }
         self.models.remove(&(vm.into(), provider));
+        self.reading.remove(&(vm.into(), provider));
+        self.fetched.remove(&(vm.into(), provider));
+        self.rejected.remove(&(vm.into(), provider));
+        self.allowances.remove(&(vm.into(), provider));
         self.recheck(vm);
     }
     fn recheck(&mut self, vm: &str) {
         if self.on(vm) && self.worker.is_some() {
-            self.models.retain(|(name, _), _| name != vm);
             // A result already queued before an install or login describes the old state.
             if self.tasks.contains_key(&(vm.into(), setup::Task::Discover)) {
                 self.checking.insert(vm.into(), Check::Repeat);
@@ -867,12 +1047,13 @@ impl Desk {
     }
     pub fn models(&mut self, vm: &str, provider: Provider) -> View<Models> {
         if self.worker.is_none() {
-            return View::Ready(sample::models(provider));
+            return self
+                .models
+                .get(&(vm.into(), provider))
+                .cloned()
+                .unwrap_or_else(|| View::Ready(sample::models(provider)));
         }
-        if self.on(vm) && !self.models.contains_key(&(vm.into(), provider)) {
-            self.models.insert((vm.into(), provider), View::Loading);
-            self.setup(vm, setup::Task::Models(provider));
-        }
+        self.request_models(vm, provider, false);
         self.models
             .get(&(vm.into(), provider))
             .cloned()
@@ -896,11 +1077,11 @@ impl Desk {
     fn poll_logins(&mut self, now: Instant) -> bool {
         let mut due = vec![];
         let mut changed = false;
-        self.logins.retain(|vm, (next, end)| {
+        self.logins.retain(|(vm, provider), (next, end)| {
             if now >= *end {
                 self.news.push(News::LoginStopped {
                     vm: vm.clone(),
-                    provider: Provider::Claude,
+                    provider: *provider,
                 });
                 changed = true;
                 return false;
@@ -947,8 +1128,25 @@ impl Desk {
             draw |= done || before != self.news.len();
             !done
         });
+        let mut proceed = vec![];
         for msg in messages {
             let news = self.apply(msg);
+            self.news.extend(news);
+        }
+        draw |= self.model_replies();
+        for event in &self.news {
+            if let News::Prepared { vm, provider, step } = event
+                && (step.state == StepState::Failed
+                    || (step.state == StepState::Done
+                        && matches!(step.what, What::Setup(SetupPhase::Install))))
+                && self.after_install.remove(&(vm.clone(), *provider))
+                && step.state == StepState::Done
+            {
+                proceed.push((vm.clone(), *provider));
+            }
+        }
+        for (vm, p) in proceed {
+            let news = self.login(&vm, p);
             self.news.extend(news);
         }
         // Discover is retired with its reply, including a queued recheck.

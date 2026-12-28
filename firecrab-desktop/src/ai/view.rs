@@ -63,7 +63,7 @@ pub fn step_row(step: &Step, line: &Line, words: Words) -> StepRow {
     let mut title = line.label.clone();
     let mut detail = line.mono.clone().unwrap_or_default();
     let mut tooltip = title.clone();
-    let command = matches!(step.what, What::Command { .. });
+    let command = matches!(step.what, What::Command { .. } | What::CommandTitle { .. });
     if command {
         tooltip = format!("{}\n{detail}", words.t("ai.step.command"));
         title = detail
@@ -320,7 +320,9 @@ pub fn line_at(step: &Step, now: SystemTime, words: Words) -> Line {
     let mut minus = 0usize;
     match &step.what {
         What::Screen(ScreenAct::Action(a)) => mono = Some(visible(&a.text)),
-        What::Command { line, .. } => mono = Some(visible(line)),
+        What::Command { line, .. } | What::CommandTitle { title: line, .. } => {
+            mono = Some(visible(line))
+        }
         What::Search(query) | What::Fetch(query) => mono = Some(detail(query)),
         What::Files(changes) => {
             for change in changes {
@@ -395,6 +397,10 @@ fn caption(what: &What, reach: Reach, vm: Option<&str>, words: Words) -> Caption
                 .into(),
         ),
         What::Command { line, .. } => return command_caption(line, reach, vm, words),
+        What::CommandTitle { .. } => (
+            Icon::Terminal,
+            here(key("ai.step.command", "ai.ask.command")),
+        ),
         What::Grant { .. } => {
             return Caption {
                 icon: Icon::Question,
@@ -682,7 +688,11 @@ pub fn card(ask: &Ask, vm: &str, words: Words) -> Card {
         action.risk = Some(words.t("ai.risk.port"));
     }
     let body = match &ask.what {
-        What::Command { line, folder } => Body::Command {
+        What::Command { line, folder }
+        | What::CommandTitle {
+            title: line,
+            folder,
+        } => Body::Command {
             line: visible(line),
             folder: detail(folder),
         },
@@ -889,15 +899,7 @@ pub fn file(change: &Change) -> File {
 }
 
 pub fn provider(p: Provider) -> Text {
-    match p {
-        Provider::Codex => "Codex",
-        Provider::Claude => "Claude",
-        Provider::Gemini => "Gemini",
-        Provider::Grok => "Grok",
-        Provider::OpenCode => "OpenCode",
-        Provider::Copilot => "Copilot",
-        Provider::Cursor => "Cursor",
-    }
+    p.entry().name
 }
 
 pub fn status(shown: &Shown, p: Provider, words: Words) -> String {
@@ -1033,6 +1035,13 @@ pub fn blocked(head: &Head, reason: Blocker, words: Words) -> End {
     }
 }
 
+pub(crate) fn combine_drafts(new: &str, old: &str) -> String {
+    match (new, old) {
+        ("", s) | (s, "") => s.to_owned(),
+        _ => format!("{new}\n\n{old}"),
+    }
+}
+
 pub fn end(shown: &Shown, head: &Head, words: Words) -> Option<End> {
     let Phase::Ended(how) = &shown.phase else {
         return None;
@@ -1086,6 +1095,7 @@ pub fn agent(a: &Agent, words: Words) -> (String, Tone) {
     let (key, tone) = match a.state {
         Availability::Unchecked => ("ai.accounts.unchecked", Tone::Warn),
         Availability::Missing => ("ai.accounts.missing", Tone::Quiet),
+        Availability::Unsupported => ("ai.unsupported", Tone::Warn),
         Availability::Old => ("ai.accounts.old", Tone::Warn),
         Availability::NoLogin => ("ai.accounts.login", Tone::Warn),
         Availability::Ready(_) => ("scene.all.ready", Tone::Good),
@@ -1124,6 +1134,9 @@ pub fn offline_at(a: &Agent, now: SystemTime, words: Words) -> String {
     let Ok(age) = now.duration_since(a.known) else {
         return words.t(AGENT_OFF).into();
     };
+    if age.as_secs() < 60 {
+        return words.t("ai.accounts.just_now").into();
+    }
     words.fill(
         "ai.accounts.off",
         &[("time", &elapsed(age.as_secs(), words))],

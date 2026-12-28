@@ -41,7 +41,11 @@ impl Tui {
             }
             return;
         }
-        if let Some(vm) = self.session.chosen().filter(|_| page == Page::Scope) {
+        if let Some(vm) = self
+            .session
+            .chosen()
+            .filter(|_| matches!(page, Page::Scope | Page::Accounts))
+        {
             let name = crate::cells::shorten(&vm.name, s.w.saturating_sub(x + 7));
             button(s, x, y, &format!("f ‹ {name} ›"), DIM, Act::Sandboxes);
         }
@@ -273,6 +277,20 @@ impl Tui {
             let (name, meaning) = view::reach(reach, w);
             let line = rows.row("word.change", Act::Rules(reach), vec![], false);
             line.put(2, middle(name, start - 3), NORMAL);
+            if self
+                .head()
+                .is_some_and(|h| h.provider.program().silent.contains(&reach))
+            {
+                line.put(
+                    0,
+                    "●",
+                    if rights[reach] == ai::Rule::Block {
+                        s.colors.attention()
+                    } else {
+                        DIM
+                    },
+                );
+            }
             for (i, r) in view::rules(reach).into_iter().enumerate() {
                 let style = if rights[reach] == r { REVERSE } else { DIM };
                 line.button(
@@ -420,6 +438,26 @@ impl Tui {
 
     pub(in crate::tui) fn ai_page_key(&mut self, key: KeyCode) -> Option<Effect> {
         if let Some(page) = self.ai_page() {
+            if page == Page::Accounts {
+                if let Some(query) = self.chat.provider_find.as_mut()
+                    && matches!(key, Esc | Backspace | Char(_))
+                {
+                    match key {
+                        Esc => self.chat.provider_find = None,
+                        Backspace => {
+                            query.pop();
+                        }
+                        Char(c) => query.push(c),
+                        _ => {}
+                    }
+                    self.chat.page_at = 0;
+                    return Some(Effect::Redraw);
+                }
+                if key == Char('/') {
+                    self.chat.provider_find = Some(String::new());
+                    return Some(Effect::Redraw);
+                }
+            }
             match key {
                 Esc => {
                     self.chat.gate = None;
@@ -453,7 +491,9 @@ impl Tui {
                     return self.chat_action(self.chat.actions.get(self.chat.page_at)?.run.clone());
                 }
                 Char('S') if page == Page::All => return self.chat_action(Act::StopAll),
-                Char('f') if page == Page::Scope => return self.chat_action(Act::Sandboxes),
+                Char('f') if matches!(page, Page::Scope | Page::Accounts) => {
+                    return self.chat_action(Act::Sandboxes);
+                }
                 Left | Right if page == Page::Scope => return self.change_scope(key),
                 Enter => {
                     let row = self.chat.actions.get(self.chat.page_at)?;

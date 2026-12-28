@@ -196,10 +196,7 @@ mod tests {
         let symbols = include_str!("../../../assets/web/scene.svg");
         assert_eq!(crate::marks::MARKS[0].key, "custom");
         for p in crate::ai::Provider::ALL {
-            assert_eq!(
-                Mark::provider(p).key,
-                crate::ai::view::provider(p).to_ascii_lowercase()
-            );
+            assert_eq!(Mark::provider(p).key, p.entry().mark);
         }
         for dark in [false, true] {
             let mut ids = std::collections::HashSet::new();

@@ -302,9 +302,7 @@ impl Tui {
         button(s, 3, 0, &middle(&title, s.w - 10), BOLD, Act::Chats);
         button(s, s.w - 6, 0, "+", BOLD, Act::New);
         button(s, s.w - 3, 0, "…", BOLD, Act::More);
-        let model = shown
-            .and_then(|a| a.model.as_deref())
-            .or(c.draft.model.as_deref());
+        let model = shown.map_or(c.draft.model.as_deref(), |a| a.model.as_deref());
         let model = view::active_model(
             &models,
             model,
@@ -312,19 +310,14 @@ impl Tui {
             w,
         );
         let effort = shown
-            .and_then(|a| a.effort.as_deref())
-            .or(c.draft.effort.as_deref())
+            .map_or(c.draft.effort.as_deref(), |a| a.effort.as_deref())
             .unwrap_or_default();
         let left = button(s, 1, s.h - 1, preset, DIM, Act::Switch(Page::Scope));
         let agent = middle(
             &format!("{chip} · {} {}", model, view::detail(effort)),
             s.w.saturating_sub(left + 2),
         );
-        if head.is_some() {
-            s.put(left, s.h - 1, &agent, BOLD);
-        } else {
-            button(s, left, s.h - 1, &agent, BOLD, Act::Model);
-        }
+        button(s, left, s.h - 1, &agent, BOLD, Act::Model);
         let active = shown.is_some_and(|a| a.phase.running());
         if let (Some(h), Some(shown)) = (head.as_ref(), shown)
             && shown.following.is_some()

@@ -287,6 +287,15 @@ impl Store {
         Some(settings)
     }
 
+    pub(crate) fn set_endpoint(&mut self, key: String, value: Option<String>) {
+        if let Some(url) = &value {
+            self.now.ai.endpoints.insert(key.clone(), url.clone());
+        } else {
+            self.now.ai.endpoints.remove(&key);
+        }
+        self.save(Change::Endpoint(key, value));
+    }
+
     pub fn set_ai_rights(&mut self, vm: &str, rights: crate::ai::Rights) {
         self.now.ai.rights.insert(vm.into(), rights);
         self.save(Change::Rights(vm.into(), rights));

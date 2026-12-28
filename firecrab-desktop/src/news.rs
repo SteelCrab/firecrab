@@ -56,6 +56,7 @@ pub fn place(name: &str) -> Option<Key> {
         "new",
         "containers",
         "ai",
+        "accounts",
     ]
     .into_iter()
     .find(|known| *known == name)
@@ -81,8 +82,19 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
             "0.5.3",
             &[
                 ("chat", "news.chat.title", "news.chat.sentence", "chat"),
+                (
+                    "providers",
+                    "news.providers.title",
+                    "news.providers.sentence",
+                    "accounts",
+                ),
                 crate::scene::EDIT_FEATURE,
-                ("tabs", "news.tabs.title", "news.tabs.sentence", "work"),
+                (
+                    "inside",
+                    "news.inside.title",
+                    "news.inside.sentence",
+                    "terminal",
+                ),
                 ("ssh", "news.ssh.title", "news.ssh.sentence", "ssh-keys"),
             ],
         ),
@@ -133,10 +145,17 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
 }
 
 pub fn changelog(version: &str) -> Option<&'static str> {
-    LOG.split_once(&format!("\n## [{version}] - "))?
-        .1
-        .split("\n## ")
-        .next()
+    let entry = LOG
+        .split_once(&format!("\n## [{version}] - "))
+        .or_else(|| {
+            // The development build has the next edition before it has a release date.
+            if version == "0.5.3" && number(CURRENT) < number(version) {
+                LOG.split_once("\n## [Unreleased]")
+            } else {
+                None
+            }
+        })?;
+    entry.1.split("\n## ").next()
 }
 
 fn translations(key: Key) -> Value {

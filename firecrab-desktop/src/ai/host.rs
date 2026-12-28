@@ -17,10 +17,21 @@ use std::time::{Duration, SystemTime};
 #[serde(default)]
 pub struct Settings {
     pub rights: BTreeMap<String, Rights>,
+    pub endpoints: BTreeMap<String, String>,
 }
 
 pub trait Host: Send + Sync {
     fn open(&self, vm: &str, line: &str) -> io::Result<Child>;
+    fn open_tunnel(&self, vm: &str, line: &str, forward: Option<&str>) -> io::Result<Child> {
+        if forward.is_some() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        self.open(vm, line)
+    }
+    fn endpoint(&self, _vm: &str, _p: Provider) -> Option<String> {
+        None
+    }
+    fn save_endpoint(&self, _vm: &str, _p: Provider, _address: Option<String>) {}
     fn update(&self, _snapshot: &Snapshot) {}
     fn on(&self, vm: &str) -> bool;
     fn rights(&self, vm: &str) -> Rights;
@@ -190,6 +201,7 @@ pub enum Msg {
         chat: ChatId,
         events: Vec<Event>,
     },
+    Limits(String, Provider, Vec<Limit>),
     Models {
         vm: String,
         provider: Provider,
@@ -220,6 +232,18 @@ pub struct Model {
 }
 
 impl Model {
+    pub fn keep_selected(models: &mut [Self], id: Option<&str>) {
+        if models.len() <= 8 {
+            return;
+        }
+        if let Some(selected) = Self::selected(models, id)
+            && let Some(at) = models.iter().position(|m| m.id == selected.id)
+            && at >= 8
+        {
+            models.swap(7, at);
+        }
+    }
+
     pub fn selected<'a>(models: &'a [Self], id: Option<&str>) -> Option<&'a Self> {
         models
             .iter()
@@ -241,6 +265,7 @@ pub struct Agent {
 }
 #[derive(Clone, PartialEq, Eq)]
 pub enum Availability {
+    Unsupported,
     Unchecked,
     Missing,
     Old,
@@ -352,7 +377,23 @@ impl Host for DesktopHost {
         }
     }
 
+    fn save_endpoint(&self, vm: &str, p: Provider, address: Option<String>) {
+        if let Ok(mut store) = self.settings.lock() {
+            store.set_endpoint(format!("{vm}/{}", p.folder()), address)
+        }
+    }
+    fn endpoint(&self, vm: &str, p: Provider) -> Option<String> {
+        let store = self.settings.lock().ok()?;
+        store
+            .ai()
+            .endpoints
+            .get(&format!("{vm}/{}", p.folder()))
+            .cloned()
+    }
     fn open(&self, vm: &str, line: &str) -> io::Result<Child> {
+        self.open_tunnel(vm, line, None)
+    }
+    fn open_tunnel(&self, vm: &str, line: &str, forward: Option<&str>) -> io::Result<Child> {
         let shell = self.shell()?;
         let place = self
             .places
@@ -372,11 +413,15 @@ impl Host for DesktopHost {
                 Lack::Timeout => io::ErrorKind::TimedOut,
                 _ => io::ErrorKind::NotConnected,
             })?;
-        ssh(&base, line).spawn()
+        ssh_with_forward(&base, line, forward).spawn()
     }
 }
 
+#[cfg(test)]
 fn ssh(base: &Command, line: &str) -> Command {
+    ssh_with_forward(base, line, None)
+}
+fn ssh_with_forward(base: &Command, line: &str, forward: Option<&str>) -> Command {
     let mut command = Command::new(base.get_program());
     for (name, value) in base.get_envs() {
         if let Some(value) = value {
@@ -390,7 +435,19 @@ fn ssh(base: &Command, line: &str) -> Command {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    command.args(wire::SSH_OPTIONS);
+    if let Some(target) = forward {
+        command.args([
+            "-oClearAllForwardings=no",
+            "-oExitOnForwardFailure=yes",
+            "-R",
+            target,
+        ]);
+    }
+    command.args(
+        wire::SSH_OPTIONS
+            .iter()
+            .filter(|s| forward.is_none() || !s.contains("ClearAllForwardings")),
+    );
     for arg in base.get_args() {
         if arg != "-tt" {
             command.arg(arg);
@@ -421,6 +478,11 @@ impl Note {
             Note::LegacyControl => return String::new(),
             Note::UnknownRequest => "ai.unknown",
             Note::ProjectServers => "ai.project.servers",
+            Note::AskingMode => "ai.asking_mode",
+            Note::InvalidKey => "ai.bad_key",
+            Note::Quota => "ai.quota",
+            Note::RequestFailed => "ai.request_failed",
+            Note::Forwarding => "ai.forwarding",
             Note::NoIsolation => "ai.isolation",
             Note::Program(message) => return message.clone(),
         };
@@ -444,6 +506,24 @@ pub const INSTALL_PROGRAM: &str = "ai.install.install";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_collapsed_group_of_three_hundred_models_keeps_the_current_choice_visible() {
+        let mut models: Models = (0..300)
+            .map(|n| Model {
+                id: n.to_string(),
+                name: n.to_string(),
+                standard: n == 299,
+                efforts: vec![],
+            })
+            .collect();
+        Model::keep_selected(&mut models, None);
+        assert_eq!(models[7].id, "299");
+        Model::keep_selected(&mut models, Some("88"));
+        assert_eq!(models[7].id, "88");
+        assert_eq!(models[6].id, "6");
+        assert_eq!(models.len(), 300);
+    }
 
     #[test]
     fn the_desktop_uses_the_current_service_and_reports_a_missing_connection() {

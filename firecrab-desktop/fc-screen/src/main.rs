@@ -73,21 +73,26 @@ fn run() -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("Use WIDTHxHEIGHT up to 1920x1200."))?;
             serve(size)
         }
-        [cmd] if cmd == "mcp" => {
+        [cmd, flags @ ..] if cmd == "mcp" && (flags.is_empty() || flags == ["--view-only"]) => {
             let mut socket = None;
-            mcp::run(io::stdin().lock(), io::stdout().lock(), |body| {
-                if socket.is_none() {
-                    socket = Some(connect()?);
-                }
-                let Some(peer) = socket.as_mut() else {
-                    return Err(io::ErrorKind::NotConnected.into());
-                };
-                let result = call(peer, TOOL, body);
-                if result.is_err() {
-                    socket = None;
-                }
-                result
-            })
+            mcp::run(
+                !flags.is_empty(),
+                io::stdin().lock(),
+                io::stdout().lock(),
+                |body| {
+                    if socket.is_none() {
+                        socket = Some(connect()?);
+                    }
+                    let Some(peer) = socket.as_mut() else {
+                        return Err(io::ErrorKind::NotConnected.into());
+                    };
+                    let result = call(peer, TOOL, body);
+                    if result.is_err() {
+                        socket = None;
+                    }
+                    result
+                },
+            )
         }
         [cmd] if cmd == "stream" => relay(connect()?),
         [cmd, what] if cmd == "open" => {

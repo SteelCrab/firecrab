@@ -223,6 +223,7 @@ impl Desktop {
             "new" => self.open_new(Size::default()),
             "containers" => self.nav.containers(crate::nav::Tab::Containers),
             "ai" => self.nav.manage("ai.all"),
+            "accounts" => self.nav.manage("ai.accounts"),
             "ssh-keys" => self.open_group("ssh"),
             _ => {
                 let Some(vm) = self.session.chosen().map(|v| v.id.clone()) else {
@@ -555,9 +556,7 @@ impl Desktop {
                     r.y += 18.;
                 };
                 let has_notes = state.selected == 0 && !card.notes.is_empty();
-                let notes = if state.selected == 0 && self.session.sample && card.notes.is_empty() {
-                    crate::session::panel::update::notes(w.t("update.notice"))
-                } else if has_notes {
+                let notes = if has_notes {
                     card.notes
                 } else {
                     crate::session::panel::update::notes(
@@ -766,8 +765,22 @@ mod tests {
                 .unwrap();
             Id::of(("go-feature", index))
         };
-        let (overview, work, ssh) = (link("overview"), link("work"), link("ssh-keys"));
-        let mut h = Harness::new(UiView::new(d), 1000., 2000.);
+        let (overview, accounts, ssh, terminal) = (
+            link("overview"),
+            link("accounts"),
+            link("ssh-keys"),
+            link("terminal"),
+        );
+        // Earlier release documents can still link directly to Work.
+        d.session.updates.editions[0].features[0].place = Some("work");
+        let work = Id::of(("go-feature", 0usize));
+        let mut h = Harness::new(UiView::new(d), 1000., 2400.);
+        h.click_id(accounts);
+        assert_eq!(h.view().app.nav.page(), &Page::Manage("ai.accounts".into()));
+        h.press_key(podbag_ui::KeyPress::named(NamedKey::Escape));
+        h.click_id(terminal);
+        assert_eq!(h.view().app.nav.section("1"), Section::Terminal);
+        h.press_key(podbag_ui::KeyPress::named(NamedKey::Escape));
         h.click_id(overview);
         assert_eq!(h.view().app.nav.page(), &Page::Sandbox);
         assert_eq!(h.view().app.nav.section("1"), Section::Overview);

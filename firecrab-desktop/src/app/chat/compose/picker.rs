@@ -4,8 +4,6 @@ use super::*;
 use ai::{Model, Preset};
 
 const W: f32 = 272.;
-const ROW: f32 = 42.;
-const AGENTS: [Provider; 2] = [Provider::Claude, Provider::Codex];
 
 pub(super) struct Context<'a> {
     pub vm: &'a Vm,
@@ -13,7 +11,7 @@ pub(super) struct Context<'a> {
     pub models: &'a [Model],
     pub preset: Option<Preset>,
     pub running: bool,
-    pub existing: bool,
+    pub chat: Option<&'a ChatId>,
 }
 
 impl Context<'_> {
@@ -26,7 +24,9 @@ impl Context<'_> {
 #[derive(Default)]
 pub(super) struct Picker {
     cursor: usize,
-    list: bool,
+    initial: bool,
+    search: Option<TextInput>,
+    expanded: std::collections::HashSet<Provider>,
     reveal: bool,
     scroll: ScrollState,
 }
@@ -163,15 +163,6 @@ fn divider(ui: &mut Ui, r: &mut Rect) {
     ui.p.fill(r.cut_top(9.).pad(3., 4.), ui.theme.line);
 }
 
-fn heading(ui: &mut Ui, r: &mut Rect, text: &str) {
-    ui.label(
-        r.cut_top(22.).pad(7., 0.),
-        text,
-        ui.style().with_size(11.5),
-        ui.theme.muted,
-    );
-}
-
 impl Picker {
     pub(super) fn paint(
         &mut self,
@@ -214,7 +205,8 @@ impl Picker {
                         .position(|p| Some(*p) == ctx.preset)
                         .unwrap_or(4)
                 } else {
-                    usize::from(draft.provider == Provider::Codex)
+                    self.initial = true;
+                    0
                 };
                 ui.focus(Some(popup.id));
                 ui.open_popup((!ui.popup_open(popup.id)).then_some(popup.id));
@@ -224,11 +216,7 @@ impl Picker {
         if ui.popup_open(scope.id) {
             self.rights(ui, app, scope, &ctx);
         } else if ui.popup_open(agent.id) {
-            if self.list && !ctx.running {
-                self.models(ui, app, agent, draft, &ctx);
-            } else {
-                self.agents(ui, app, agent, draft, &ctx);
-            }
+            self.models(ui, app, agent, draft, &ctx);
         }
     }
 
@@ -313,265 +301,311 @@ impl Picker {
         ctx: &Context,
     ) {
         let w = app.words;
-        let n = ctx.models.len() + 1;
-        let choose = self.keys(ui, popup.id, n);
-        let height = 22. + n as f32 * 31.;
-        let reveal = std::mem::take(&mut self.reveal).then(|| {
-            let top = 22. + self.cursor as f32 * 31.;
-            (top, top + 31.)
-        });
-        popup.show(ui, &mut self.scroll, height, reveal, |ui, mut r| {
-            heading(ui, &mut r, w.t("ai.model"));
-            for (i, model) in std::iter::once(None)
-                .chain(ctx.models.iter().map(Some))
+        let mut groups = app
+            .session
+            .ai
+            .as_mut()
+            .map(|d| d.groups(&ctx.vm.id))
+            .unwrap_or_default();
+        let search = groups.iter().map(|(_, m)| m.len()).sum::<usize>() > 8;
+        let query = self
+            .search
+            .as_ref()
+            .map(|s| s.content().trim().to_lowercase())
+            .unwrap_or_default();
+        let mut height = if search { 40. } else { 0. };
+        let mut rows = vec![];
+        let mut positions = vec![];
+        if query.is_empty()
+            && !self.expanded.contains(&draft.provider)
+            && let Some((_, models)) = groups
+                .iter_mut()
+                .find(|(a, _)| a.provider == draft.provider)
+        {
+            Model::keep_selected(models, draft.model.as_deref());
+        }
+        for (a, models) in &groups {
+            let p = a.provider;
+            let name = p.title(w);
+            let multi = groups
+                .iter()
+                .filter(|(b, _)| b.provider.first() == p.first())
+                .count()
+                > 1;
+            let label = if multi {
+                format!(
+                    "{} · {}",
+                    name,
+                    a.email
+                        .clone()
+                        .unwrap_or_else(|| format!("#{}", p.number()))
+                )
+            } else {
+                name.to_owned()
+            };
+            let all = query.is_empty() || label.to_lowercase().contains(&query);
+            if all && models.is_empty() {
+                rows.push((height, Line::Header(p, label)));
+                height += 29.;
+                rows.push((height, Line::Retry(p, positions.len())));
+                positions.push(height);
+                height += 31.;
+                continue;
+            }
+            let selected = Model::selected(models, draft.model.as_deref());
+            for (count, m) in models
+                .iter()
+                .filter(|m| {
+                    all || m.name.to_lowercase().contains(&query)
+                        || m.id.to_lowercase().contains(&query)
+                })
                 .enumerate()
             {
-                let value = model.map(|m| m.id.as_str());
-                let label = view::model_name(ctx.models, value, w);
-                let at = r.cut_top(31.);
-                let id = popup.id.with(("model", value));
-                if row(
-                    ui,
-                    at,
-                    id,
-                    draft.model.as_deref() == value,
-                    self.cursor == i,
-                    true,
-                ) || choose == Some(i)
-                {
-                    self.list = false;
-                    self.reveal = true;
-                    self.cursor = usize::from(draft.provider == Provider::Codex);
-                    if draft.model.as_deref() != value {
-                        let target = app.agent_draft(ui, ctx, draft);
-                        target.model = value.map(str::to_owned);
-                        target.effort = None;
-                    }
-                    ui.repaint();
+                if count == 0 {
+                    rows.push((height, Line::Header(p, label.clone())));
+                    height += 29.;
                 }
-                let mut inner = at.inset(9., 0., 26., 0.);
-                let icon = inner.cut_left(14.).center_v(14.);
-                model_mark(
-                    ui,
-                    icon,
-                    draft.provider,
-                    ctx.mark_name(value),
-                    popup.dark,
-                    ui.theme.ink,
-                );
-                inner.cut_left(6.);
-                ui.label(inner, &label, ui.style(), ui.theme.ink);
+                if count == 8 && query.is_empty() && !self.expanded.contains(&p) {
+                    rows.push((height, Line::More(p, positions.len())));
+                    positions.push(height);
+                    height += 31.;
+                    break;
+                }
+                let chosen =
+                    draft.provider == p && selected.is_some_and(|selected| selected.id == m.id);
+                if chosen && self.initial {
+                    self.cursor = positions.len();
+                }
+                rows.push((
+                    height,
+                    Line::Model(p, m, positions.len(), chosen, count == 0),
+                ));
+                positions.push(height);
+                height += 31.;
+                if chosen && !m.efforts.is_empty() {
+                    rows.push((height, Line::Levels(&m.efforts)));
+                    height += 35.;
+                }
             }
-        });
-    }
-
-    fn agents(
-        &mut self,
-        ui: &mut Ui,
-        app: &mut Desktop,
-        popup: Popup,
-        draft: &mut Draft,
-        ctx: &Context,
-    ) {
-        let w = app.words;
-        let enabled = !ctx.running;
-        let model = Model::selected(ctx.models, draft.model.as_deref());
-        let efforts = model.map_or(&[][..], |m| m.efforts.as_slice());
-        let has_models = !ctx.models.is_empty();
-        let count = 2 + efforts.len() + usize::from(has_models);
-        let choose = if enabled {
-            self.keys(ui, popup.id, count)
-        } else {
+        }
+        self.initial = false;
+        positions.push(height);
+        rows.push((height, Line::Add(positions.len() - 1)));
+        height += 35.;
+        if ctx.running {
+            height += 26.;
+        }
+        let choose = if ctx.running {
             None
+        } else {
+            self.keys(ui, popup.id, positions.len())
         };
-        let mut height = 22. + 2. * ROW;
-        if has_models {
-            height += 9. + 31.;
-        }
-        if !efforts.is_empty() {
-            height += 53.;
-        }
-        if !enabled {
-            height += 25.;
-        }
+        self.cursor = self.cursor.min(positions.len() - 1);
         let reveal = std::mem::take(&mut self.reveal).then(|| {
-            if self.cursor < 2 {
-                let top = 22. + self.cursor as f32 * ROW;
-                (top, top + ROW)
-            } else if self.cursor == count - 1 {
-                (height - 31., height)
-            } else {
-                (22. + 2. * ROW + 9., height - 31.)
-            }
+            let y = positions[self.cursor];
+            (y, y + 31.)
         });
-        popup.show(ui, &mut self.scroll, height, reveal, |ui, mut r| {
+        let mut chosen = None;
+        popup.show(ui, &mut self.scroll, height, reveal, |ui, area| {
             let t = ui.theme;
-            let ink = if enabled { t.ink } else { t.muted };
-            heading(
-                ui,
-                &mut r,
-                w.t(if ctx.existing && enabled {
-                    "ai.new_chat"
-                } else {
-                    "ai.agent"
-                }),
-            );
-            for (i, p) in AGENTS.into_iter().enumerate() {
-                let selected = p == draft.provider;
-                let at = r.cut_top(ROW);
-                let id = popup.id.with(p);
-                let label = if selected {
-                    view::active_model(ctx.models, draft.model.as_deref(), ctx.running_model, w)
-                } else if let Some(d) = &mut app.session.ai
-                    && let View::Ready(models) = d.models(&ctx.vm.id, p)
-                {
-                    view::model_name(&models, None, w)
-                } else {
-                    w.t("ai.default").into()
-                };
-                if (row(ui, at, id, selected, self.cursor == i, enabled) || choose == Some(i))
-                    && !selected
-                {
-                    let target = app.agent_draft(ui, ctx, draft);
-                    target.provider = p;
-                    target.model = None;
-                    target.effort = None;
-                    self.cursor = i;
+            if search {
+                let input = self.search.get_or_insert_with(|| {
+                    TextInput::new(popup.id.with("query"), w.t("word.find"), ui.style(), t.ink)
+                });
+                if text_field(ui, input, area.with_h(32.), Some(Icon::Search.id()), true) {
+                    self.cursor = 0;
                     ui.repaint();
                 }
-                let mut inner = at.inset(7., 3., 26., 3.);
-                let icon = inner.cut_left(16.).center_v(16.);
-                model_mark(ui, icon, p, "", popup.dark, ink);
-                inner.cut_left(8.);
-                ui.label(
-                    inner.cut_top(19.),
-                    view::provider(p),
-                    ui.style().weight(if selected { 600 } else { 500 }),
-                    ink,
-                );
-                ui.label(inner, &label, ui.style().with_size(11.5), t.muted);
+                ui.popup_hitbox(input.id);
             }
-            if has_models {
-                divider(ui, &mut r);
-            }
-            if !efforts.is_empty() {
-                heading(ui, &mut r, w.t("ai.effort"));
-                let texts = efforts.iter().map(|s| view::detail(s)).collect::<Vec<_>>();
-                let parts = texts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| {
-                        (
-                            popup.id.with((draft.provider, &draft.model, &efforts[i])),
-                            s.as_str(),
-                            None,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let active = efforts
-                    .iter()
-                    .position(|s| Some(s) == draft.effort.as_ref());
-                let bar = r.cut_top(31.).center_v(28.);
-                let mode = if enabled {
-                    choices::Mode::Popup(self.cursor.checked_sub(2))
-                } else {
-                    choices::Mode::Busy
-                };
-                let pick = choices::segments(ui, bar, &parts, active, mode);
-                if let Some(i) = pick.or_else(|| choose.and_then(|n| n.checked_sub(2)))
-                    && let Some(value) = efforts.get(i)
-                    && active != Some(i)
-                {
-                    self.cursor = i + 2;
-                    app.agent_draft(ui, ctx, draft).effort = Some(value.clone());
-                    ui.repaint();
+            for (offset, line) in rows {
+                let mut at = area.translate(0., offset).with_h(31.);
+                if ui.p.current_clip().intersect(&at).h <= 0. {
+                    continue;
                 }
-            }
-            if has_models {
-                let at = r.cut_top(31.);
-                if row(
-                    ui,
-                    at,
-                    popup.id.with("models"),
-                    false,
-                    self.cursor == count - 1,
-                    enabled,
-                ) || choose == Some(count - 1)
-                {
-                    self.list = true;
-                    self.reveal = true;
-                    self.cursor = ctx
-                        .models
-                        .iter()
-                        .position(|m| Some(&m.id) == draft.model.as_ref())
-                        .map_or(0, |i| i + 1);
-                    ui.repaint();
-                }
-                let mut inner = at.pad(7., 0.);
-                ui.label(
-                    inner.cut_left(78.),
-                    w.t("ai.model"),
-                    ui.style().with_size(12.),
-                    t.muted,
-                );
-                ui.p.icon(
-                    Icon::Right.id(),
-                    inner.cut_right(16.).center_v(16.),
-                    t.muted,
-                );
-                let label =
-                    view::active_model(ctx.models, draft.model.as_deref(), ctx.running_model, w);
                 let style = ui.style().with_size(12.);
-                let width = ui.text(&label, style).width.ceil() + 3.;
-                let mut value = inner.cut_right(14. + 6. + width);
-                let icon = value.cut_left(14.).center_v(14.);
-                model_mark(
-                    ui,
-                    icon,
-                    draft.provider,
-                    ctx.mark_name(draft.model.as_deref()),
-                    popup.dark,
-                    ink,
-                );
-                value.cut_left(6.);
-                ui.label(value, &label, style, ink);
+                match line {
+                    Line::Header(p, label) => {
+                        at.cut_left(7.);
+                        model_mark(
+                            ui,
+                            at.cut_left(15.).center_v(15.),
+                            p,
+                            "",
+                            popup.dark,
+                            t.ink2,
+                        );
+                        at.cut_left(7.);
+                        let s = cut(ui, &label, at.w, style.weight(600));
+                        ui.label(at, &s, style.weight(600), t.muted);
+                    }
+                    Line::Model(p, m, i, selected, first) => {
+                        let id = if first {
+                            popup.id.with(p)
+                        } else {
+                            popup.id.with(("model", p, &m.id))
+                        };
+                        if row(ui, at, id, selected, i == self.cursor, !ctx.running)
+                            || choose == Some(i)
+                        {
+                            self.cursor = i;
+                            chosen = Some((
+                                p,
+                                Some(m.id.clone()),
+                                if selected { draft.effort.clone() } else { None },
+                            ));
+                        }
+                        if ctx.chat.is_some() && draft.provider != p {
+                            ui.tooltip(id, at, w.t("ai.opens_new"));
+                        }
+                        at.cut_left(16.);
+                        model_mark(
+                            ui,
+                            at.cut_left(14.).center_v(14.),
+                            p,
+                            &m.name,
+                            popup.dark,
+                            t.ink,
+                        );
+                        at.cut_left(7.);
+                        let name = cut(ui, &m.name, at.w - 26., ui.style());
+                        ui.label(
+                            at,
+                            &name,
+                            ui.style(),
+                            if ctx.running { t.muted } else { t.ink },
+                        );
+                    }
+                    Line::Levels(levels) => {
+                        let parts = levels
+                            .iter()
+                            .map(|e| {
+                                (
+                                    popup.id.with((draft.provider, &draft.model, e)),
+                                    e.as_str(),
+                                    None,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let active = levels.iter().position(|s| Some(s) == draft.effort.as_ref());
+                        if let Some(i) = choices::segments(
+                            ui,
+                            at.pad(6., 0.).center_v(27.),
+                            &parts,
+                            active,
+                            if ctx.running {
+                                choices::Mode::Busy
+                            } else {
+                                choices::Mode::Popup(None)
+                            },
+                        ) {
+                            chosen = Some((
+                                draft.provider,
+                                draft.model.clone(),
+                                Some(levels[i].clone()),
+                            ));
+                        }
+                    }
+                    Line::Retry(p, i) => {
+                        if row(
+                            ui,
+                            at,
+                            popup.id.with(("retry", p)),
+                            false,
+                            self.cursor == i,
+                            true,
+                        ) || choose == Some(i)
+                        {
+                            app.tell(|d| {
+                                d.refresh_models(&ctx.vm.id, p);
+                                vec![]
+                            });
+                            ui.repaint();
+                        }
+                        let mut at = at.pad(8., 0.);
+                        let retry = w.t("word.try_again");
+                        let button = at.cut_right(ui.text(retry, style).width + 5.);
+                        let reason = cut(ui, w.t("ai.models_failed"), at.w - 4., style);
+                        ui.label(at, &reason, style, t.muted);
+                        ui.label(button, retry, style.weight(600), t.accent);
+                    }
+                    Line::More(p, i) => {
+                        if row(
+                            ui,
+                            at,
+                            popup.id.with(("all", p)),
+                            false,
+                            self.cursor == i,
+                            true,
+                        ) || choose == Some(i)
+                        {
+                            self.expanded.insert(p);
+                            ui.repaint();
+                        }
+                        ui.label(at.pad(16., 0.), w.t("window.show_all"), style, t.ink2);
+                    }
+                    Line::Add(i) => {
+                        let id = popup.id.with("add");
+                        if row(ui, at, id, false, self.cursor == i, true) || choose == Some(i) {
+                            popup.close(ui);
+                            app.nav.manage("ai.accounts");
+                            ui.focus(None);
+                        }
+                        at.cut_left(7.);
+                        ui.p.icon(Icon::Plus.id(), at.cut_left(16.).center_v(16.), t.ink2);
+                        at.cut_left(7.);
+                        ui.label(at, w.t("ai.add_provider"), style.weight(500), t.ink);
+                    }
+                }
             }
-            if !enabled {
+            if ctx.running {
                 ui.label(
-                    r.pad(7., 0.),
+                    area.translate(0., height - 26.).with_h(26.).pad(6., 0.),
                     w.t("ai.model.busy"),
                     ui.style().with_size(11.5),
                     t.muted,
                 );
             }
         });
+        if let Some((p, model, effort)) = chosen {
+            if (ctx.chat.is_none() || draft.provider != p)
+                && let Some(model) = model.as_deref()
+                && let Some(d) = app.session.ai.as_mut()
+            {
+                d.preview_model(&ctx.vm.id, p, model)
+            }
+            if let Some(id) = ctx.chat {
+                if p != draft.provider {
+                    app.open_chat(ui, &ctx.vm.id, None);
+                    let next = app
+                        .chats
+                        .drafts
+                        .entry((ctx.vm.id.clone(), None))
+                        .or_insert_with(|| Draft::new(ui, ctx.vm, None, w));
+                    let text = view::combine_drafts(next.text.content(), draft.text.content());
+                    next.text.set_content(&text);
+                    draft.text.set_content("");
+                    next.provider = p;
+                    next.model = model;
+                    next.effort = effort;
+                    popup.close(ui);
+                    return;
+                }
+                app.tell(|d| d.select_model(id, model.clone(), effort.clone()));
+            }
+            draft.provider = p;
+            draft.model = model;
+            draft.effort = effort;
+            ui.focus(Some(popup.id));
+            ui.repaint();
+        }
     }
 }
-
-impl Desktop {
-    // A saved conversation belongs to its provider. Start a new draft for a different setup.
-    fn agent_draft<'a>(
-        &'a mut self,
-        ui: &mut Ui,
-        ctx: &Context,
-        draft: &'a mut Draft,
-    ) -> &'a mut Draft {
-        if !ctx.existing {
-            return draft;
-        }
-        self.open_chat(ui, &ctx.vm.id, None);
-        let target = self
-            .chats
-            .drafts
-            .entry((ctx.vm.id.clone(), None))
-            .or_insert_with(|| {
-                let mut next = Draft::new(ui, ctx.vm, None, self.words);
-                next.folder.set_content(draft.folder.content());
-                next
-            });
-        target.provider = draft.provider;
-        target.model.clone_from(&draft.model);
-        target.effort.clone_from(&draft.effort);
-        target
-    }
+enum Line<'a> {
+    Header(Provider, String),
+    Model(Provider, &'a Model, usize, bool, bool),
+    Levels(&'a [String]),
+    More(Provider, usize),
+    Retry(Provider, usize),
+    Add(usize),
 }

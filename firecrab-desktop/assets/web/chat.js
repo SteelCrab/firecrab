@@ -43,6 +43,7 @@ export function showPicker(anchor, popup) {
       anchor.focus({ preventScroll: true })
       return
     }
+    if (popup.moveModel?.(event)) return
     const choices = Array.from(popup.querySelectorAll('button:enabled')).filter(b => !b.closest('[hidden]'))
     const next = move(event, choices, 'ArrowUp', 'ArrowDown')
     if (next) next.focus()
@@ -64,8 +65,9 @@ export function showPicker(anchor, popup) {
     popup.style.maxHeight = Math.max(60, innerHeight - rect.bottom - 12) + 'px'
     popup.style.top = rect.bottom + 5 + 'px'
   }
-  const first = popup.querySelector('button[aria-pressed=true]:enabled') ?? popup.querySelector('button:enabled')
   popup.tabIndex = -1
+  if (popup.focusModel?.()) return
+  const first = popup.querySelector('button[aria-pressed=true]:enabled') ?? popup.querySelector('button:enabled')
   const focus = first ?? popup
   focus.focus({ preventScroll: true })
 }
@@ -74,118 +76,173 @@ function models(context, vm, draft, update) {
   const node = element('div', 'chat-models')
   attr(node, 'role', 'dialog')
   attr(node, 'aria-label', label('ai.agent'))
-  const controls = element('div')
-  const choices = element('div')
-  node.append(choices, controls)
-  let head, shown
-  const selected = () => head?.provider ?? context.provider()
-  const available = name => context.agent(vm.id, name)?.models ?? []
-  const standard = name => context.agent(vm.id, name)?.defaultModel ?? label('ai.default')
+  const search = element('input', 'model-search')
+  search.type = 'search'
+  search.placeholder = label('word.find')
+  attr(search, 'aria-label', search.placeholder)
+  const list = element('div', 'model-viewport')
+  const content = element('div')
+  const levels = element('div', 'chat-efforts')
+  const expanded = new Set()
+  const add = button(label('ai.add_provider'), () => {
+    node.hidePopover()
+    context.setup(vm.id, null)
+  }, 'chat-model-row')
+  add.prepend(icon('plus'))
+  list.append(content)
+  node.append(search, levels, list, add)
+  let head, shown, groups, items, selected, model, effort
+  const height = 34
 
-  function choose(name) {
-    if (name === selected() || head) return
-    draft.model = draft.effort = null
-    context.selectProvider(name)
-    update()
-  }
-
-  for (const name of ['Claude', 'Codex']) {
-    const option = button(providerMark(name), () => choose(name), 'chat-model-row')
-    option.provider = name
-    option.append(element('span', '', name, element('small')), icon('check', 14))
-    choices.append(option)
-  }
-
-  function efforts(model) {
-    const bar = element('div', 'chat-efforts')
-    attr(bar, 'role', 'group')
-    attr(bar, 'aria-label', label('ai.effort'))
-    for (const value of model.efforts) {
-      const option = button(value, () => {
-        draft.effort = draft.effort === value ? null : value
-        update()
-        const selected = [...controls.querySelectorAll('.chat-efforts button')].find(b => b.textContent === value)
-        selected?.focus()
-      })
-      attr(option, 'aria-pressed', value === draft.effort)
-      bar.append(option)
+  async function choose(provider, id, level) {
+    node.hidePopover()
+    if (head?.provider === provider) {
+      if (!head.running) await action({ op: 'selectModel', chat: head.id, model: id, effort: level })
+      return
     }
-    bar.addEventListener('keydown', event => {
-      const rtl = bar.matches(':dir(rtl)')
-      const next = move(event, [...bar.children], rtl ? 'ArrowRight' : 'ArrowLeft', rtl ? 'ArrowLeft' : 'ArrowRight')
-      if (next) {
-        event.stopPropagation()
-        next.focus()
-      }
+    action({ op: 'previewModel', vm: vm.id, provider, model: id })
+    const choice = { provider, model: id, effort: level }
+    if (head) {
+      const next = JSON.stringify([vm.id, null])
+      const target = drafts.get(next) ?? { text: draftText(next) }
+      target.text = [target.text, draft.text].filter(Boolean).join('\n\n')
+      drafts.set(next, Object.assign(target, choice))
+      saveDraft(next, target.text)
+      draft.text = ''
+      saveDraft(JSON.stringify([vm.id, head.id]), '')
+      context.selectProvider(provider, vm.id)
+      context.newChat(vm.id)
+    } else {
+      Object.assign(draft, choice)
+      context.selectProvider(provider, vm.id)
+      update()
+    }
+  }
+
+  function row({ group, item, more, retry }) {
+    if (retry) return button(group.modelsFailed + ' · ' + label('word.try_again'), () =>
+      action({ op: 'refreshModels', vm: vm.id, provider: group.provider }), 'chat-model-row')
+    if (more) return button(label('window.show_all'), () => {
+      expanded.add(group.provider)
+      filter()
+      node.focusModel()
+    }, 'chat-model-row')
+    if (!item) {
+      const duplicate = groups.some(a => a !== group && a.id === group.id)
+      const name = duplicate ? group.name + ' · ' + (group.email || group.number) : group.name
+      return element('strong', 'chat-model-row', providerMark(group.mark), element('span', '', name))
+    }
+    const active = group.provider === selected && item.id === model
+    const option = button(modelMark(group.mark, item.name),
+      () => choose(group.provider, item.id, active ? effort : null), 'chat-model-row')
+    option.append(element('span', '', item.name), icon('check', 14))
+    attr(option, 'aria-pressed', active)
+    if (head && head.provider !== group.provider) option.title = label('ai.opens_new')
+    else if (head?.running) option.disabled = true
+    return option
+  }
+
+  let first, last
+  function draw(force = false) {
+    const start = Math.max(0, Math.floor(list.scrollTop / height) - 2)
+    const end = start + Math.ceil((list.clientHeight || 340) / height) + 4
+    if (!force && start === first && end === last) return
+    first = start
+    last = end
+    const active = document.activeElement?.modelIndex
+    const visible = items.slice(first, last).map((item, offset) => {
+      const el = row(item)
+      el.modelIndex = first + offset
+      return el
     })
-    controls.append(element('p', 'chat-note', label('ai.effort')), bar)
+    content.style.paddingTop = first * height + 'px'
+    content.style.paddingBottom = Math.max(0, items.length - last) * height + 'px'
+    content.replaceChildren(...visible)
+    if (active != null) visible[active - first]?.focus({ preventScroll: true })
   }
 
-  function modelMenu(models, model, fallback) {
-    const name = model?.name ?? standard(selected())
-    const value = element('span', '', modelMark(selected(), model?.name ?? fallback?.name), element('bdi', '', name))
-    const toggle = button(label('ai.model'), () => {
-      if (list.hidden) {
-        list.hidden = false
-        attr(toggle, 'aria-expanded', true)
-        list.querySelector('[aria-pressed=true]')?.focus()
-      } else {
-        list.hidden = true
-        attr(toggle, 'aria-expanded', false)
+  function selectable(entry) {
+    return entry.more || entry.retry || (entry.item && !(head?.running && head.provider === entry.group.provider))
+  }
+
+  function reveal(index) {
+    if (index < 0) return false
+    const y = index * height
+    const view = list.clientHeight || 340
+    if (y < list.scrollTop) list.scrollTop = y
+    if (y + height > list.scrollTop + view) list.scrollTop = y + height - view
+    draw()
+    content.children[index - first]?.focus({ preventScroll: true })
+    return true
+  }
+
+  node.focusModel = () => {
+    const current = items.findIndex(entry => entry.item && entry.group.provider === selected &&
+      entry.item.id === model && selectable(entry))
+    return reveal(current < 0 ? items.findIndex(selectable) : current)
+  }
+
+  node.moveModel = event => {
+    const { key, target } = event
+    if (target === search && !['ArrowUp', 'ArrowDown'].includes(key)) return true
+    if (target !== search && target.modelIndex == null) return false
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return false
+    const step = key === 'ArrowUp' || key === 'End' ? -1 : 1
+    let index = key === 'Home' || key === 'End' || target === search
+      ? (step < 0 ? items.length - 1 : 0)
+      : target.modelIndex + step
+    while (items[index] && !selectable(items[index])) index += step
+    if (!items[index]) return false
+    event.preventDefault()
+    return reveal(index)
+  }
+
+  function filter() {
+    const query = search.value.toLowerCase().trim()
+    items = []
+    for (const group of groups) {
+      if (group.modelsFailed && group.name.toLowerCase().includes(query)) {
+        items.push({ group }, { group, retry: true })
+        continue
       }
-    }, 'chat-model-row chat-pick')
-    const list = element('div', 'chat-options')
-    list.hidden = true
-    toggle.append(value, icon('right', 14))
-    attr(toggle, 'aria-expanded', false)
-    for (const item of [{ id: null, name: standard(selected()) }, ...models]) {
-      const option = button(element('span', '', item.name), () => {
-        draft.model = item.id
-        draft.effort = null
-        shown = null
-        update()
-        controls.querySelector('.chat-pick')?.focus()
-      }, 'chat-model-row')
-      option.prepend(modelMark(selected(), item.id ? item.name : fallback?.name))
-      option.append(icon('check', 14))
-      attr(option, 'aria-pressed', item.id === draft.model)
-      list.append(option)
+      const matches = group.models.filter(m => [group.name, group.email, m.id, m.name]
+        .some(s => s?.toLowerCase().includes(query)))
+      if (!matches.length) continue
+      items.push({ group })
+      const limit = query || expanded.has(group.provider) ? matches.length : 8
+      const visible = matches.slice(0, limit)
+      if (matches.length > limit && group.provider === selected) {
+        const chosen = matches.find(item => item.id === model)
+        if (chosen && !visible.includes(chosen)) visible[limit - 1] = chosen
+      }
+      for (const item of visible) items.push({ group, item })
+      if (matches.length > limit) items.push({ group, more: true })
     }
-    controls.append(toggle, list)
+    draw(true)
   }
 
+  list.addEventListener('scroll', () => draw())
+  search.addEventListener('input', () => { list.scrollTop = 0; filter() })
   node.refresh = chat => {
     head = chat
-    const provider = selected()
-    const id = head ? head.model : draft.model
-    const models = available(provider)
-    const model = models.find(m => m.id === id)
-    for (const choice of choices.children) {
-      const active = choice.provider === provider
-      const known = standard(choice.provider)
-      text(choice.querySelector('small'), active ? head?.runningModel ?? (id ? model?.name ?? head?.modelName ?? id : known) : known)
-      choice.disabled = Boolean(head)
-      attr(choice, 'aria-pressed', active)
-    }
-    const next = JSON.stringify([provider, models, id, draft.effort, head?.running])
+    selected = head?.provider ?? context.provider(vm.id)
+    groups = (state.ai.vms[vm.id]?.agents ?? []).filter(a => !a.rejected && (a.models?.length || a.modelsFailed))
+    const choices = groups.find(a => a.provider === selected)?.models ?? []
+    const current = choices.find(m => m.id === (head ? head.model : draft.model)) ?? choices.find(m => m.standard)
+    model = current?.id
+    effort = head ? head.effort : draft.effort
+    const next = JSON.stringify([selected, groups.map(a => [a.provider, a.models, a.modelsFailed]), model, effort, head?.running])
     if (next === shown) return
     shown = next
-    controls.replaceChildren()
-    if (head?.running) {
-      controls.append(element('p', 'chat-note', label('ai.model.busy')))
-    } else if (head) {
-      const another = button(label('ai.new_chat'), () => {
-        node.hidePopover()
-        context.newChat(vm.id)
-      }, 'chat-model-row')
-      another.prepend(icon('plus'))
-      controls.append(another)
-    } else if (models.length) {
-      const fallback = models.find(m => m.standard)
-      const offered = model ?? fallback
-      if (offered?.efforts.length) efforts(offered)
-      modelMenu(models, model, fallback)
+    search.hidden = groups.reduce((count, a) => count + a.models.length, 0) <= 8
+    levels.replaceChildren()
+    for (const value of current?.efforts ?? []) {
+      const option = button(value, () => choose(selected, model, value === effort ? null : value))
+      option.disabled = Boolean(head?.running)
+      attr(option, 'aria-pressed', value === effort)
+      levels.append(option)
     }
+    filter()
   }
   return node
 }
@@ -226,7 +283,7 @@ export function composer(context) {
   const alert = element('div', 'chat-setup', info, setup)
   const node = element('div', 'chat-compose', alert, box)
 
-  function provider() { return head?.provider ?? context.provider() }
+  function provider() { return head?.provider ?? context.provider(vm.id) }
 
   function open() {
     if (menu) return menu.hidePopover()
@@ -268,10 +325,10 @@ export function composer(context) {
     }
     const rights = state.ai.vms[vm.id]?.rights
     const model = head ? head.model : draft.model
-    const effort = head?.effort ?? draft.effort
+    const effort = head ? head.effort : draft.effort
     const modelName = head?.runningModel ?? data?.models?.find(m => m.id === model)?.name ?? head?.modelName ?? model ?? data?.defaultModel ?? label('ai.default')
-    const title = [name, modelName, effort].filter(Boolean).join(' · ')
-    const maker = model ? modelName : data?.models?.find(m => m.standard)?.name
+    const title = [data?.name ?? name, modelName, effort].filter(Boolean).join(' · ')
+    const maker = model || head?.runningModel ? modelName : data?.models?.find(m => m.standard)?.name
     if (agent.title !== title || agent.markName !== maker) {
       agent.markName = maker
       const display = model ? [modelName, effort].filter(Boolean).join(' · ') : title
@@ -312,7 +369,7 @@ export function composer(context) {
     send.disabled = true
     const ok = await context.send(vm, head, {
       text: value, provider: name, folder: head?.folder ?? context.folder(),
-      model: head ? head.model : current.model, effort: head?.effort ?? current.effort,
+      model: head ? head.model : current.model, effort: head ? head.effort : current.effort,
     })
     sending = false
     if (ok && current.text === value) {
@@ -343,7 +400,12 @@ export function composer(context) {
       menu = null
       attr(agent, 'aria-expanded', false)
       key = next
-      draft = drafts.get(key) ?? { text: draftText(key), model: null, effort: null }
+      const last = state.ai.vms[vm.id]?.heads[0]
+      const keep = !head && last && last.provider === provider()
+      draft = drafts.get(key) ?? {
+        text: draftText(key), provider: provider(),
+        model: keep ? last.model : null, effort: keep ? last.effort : null,
+      }
       drafts.set(key, draft)
       field.value = draft.text
       composing = false

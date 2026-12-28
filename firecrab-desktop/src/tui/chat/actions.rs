@@ -9,6 +9,7 @@ impl Tui {
             g.visible = false;
         }
         self.chat.menu = Some(Menu {
+            search: None,
             source: false,
             title,
             entries,
@@ -43,13 +44,18 @@ impl Tui {
             menu.draw_install(s, provider, self.words);
             return;
         }
+        let limit = s.h.saturating_sub(6).max(1);
+        let start = menu
+            .at
+            .saturating_sub(limit / 2)
+            .min(menu.entries.len().saturating_sub(limit));
         let mut p = Panel::new(s, 70);
-        for (i, (text, _)) in menu.entries.iter().enumerate() {
+        for (i, (text, _)) in menu.entries.iter().enumerate().skip(start).take(limit) {
             let style = if i == menu.at { REVERSE } else { NORMAL };
             let text = middle(text, p.room());
             p.row(Span::styled(text, style), Some(Hit::Chat(Act::Menu(i))));
         }
-        p.focus = Some(menu.at);
+        p.focus = Some(menu.at - start);
         let w = self.words;
         p.draw(
             s,
@@ -151,49 +157,99 @@ impl Tui {
         self.menu_ai(w.t("word.more").into(), entries);
     }
 
-    fn models_menu(&mut self, vm: &str, provider: Option<Provider>) {
+    fn models_menu(&mut self, vm: &str, search: String, expanded: Option<Provider>) {
         let w = self.words;
+        let current = self
+            .head()
+            .map(|h| (h.provider, h.model.clone(), h.effort.clone()));
+        let draft = &self.chat.columns.entry(vm.into()).or_default().draft;
+        let (selected, id, effort) =
+            current.unwrap_or_else(|| (draft.provider, draft.model.clone(), draft.effort.clone()));
+        let Some(d) = &mut self.session.ai else {
+            return;
+        };
+        let mut groups = d.groups(vm);
+        if search.is_empty()
+            && expanded != Some(selected)
+            && let Some((_, models)) = groups.iter_mut().find(|(a, _)| a.provider == selected)
+        {
+            ai::Model::keep_selected(models, id.as_deref());
+        }
+        let query = search.to_lowercase();
         let mut entries = vec![];
-        if let Some(p) = provider {
-            let Some(desk) = &mut self.session.ai else {
-                return;
-            };
-            let column = self.chat.columns.entry(vm.into()).or_default();
-            column.draft.provider = p;
-            column.draft.model = None;
-            column.draft.effort = None;
-            entries.push((w.t("ai.default").into(), Act::Back));
-            match desk.models(vm, p) {
-                ai::View::Ready(models) => {
-                    entries.clear();
-                    for id in
-                        std::iter::once(None).chain(models.iter().map(|m| Some(m.id.as_str())))
-                    {
-                        let name = view::model_name(&models, id, w);
-                        let pick = |effort| Act::PickModel(id.map(str::to_owned), effort);
-                        entries.push((name.clone(), pick(None)));
-                        if let Some(model) = ai::Model::selected(&models, id) {
-                            for effort in &model.efforts {
-                                let label = format!(
-                                    "{name} · {}  {}",
-                                    w.t("ai.effort"),
-                                    view::detail(effort)
-                                );
-                                entries.push((label, pick(Some(effort.clone()))));
-                            }
-                        }
+        let mut at = 0;
+        let find = groups.iter().map(|(_, m)| m.len()).sum::<usize>() > 8;
+        for (a, models) in &groups {
+            let p = a.provider;
+            let mut title = p.title(w).to_owned();
+            if groups
+                .iter()
+                .any(|(b, _)| b.provider != p && b.provider.first() == p.first())
+            {
+                title.push_str(&format!(
+                    " · {}",
+                    a.email.clone().unwrap_or_else(|| p.number().to_string())
+                ));
+            }
+            if models.is_empty() && title.to_lowercase().contains(&query) {
+                entries.push((
+                    format!(
+                        "{title} · {} · {}",
+                        w.t("ai.models_failed"),
+                        w.t(ai::AGENT_RETRY)
+                    ),
+                    Act::Account(vm.into(), p, Account::RefreshModels),
+                ));
+            }
+            let matches = models.iter().filter(|m| {
+                format!("{title} {} {}", m.name, m.id)
+                    .to_lowercase()
+                    .contains(&query)
+            });
+            for (n, model) in matches.enumerate() {
+                if n == 8 && expanded != Some(p) && search.is_empty() {
+                    entries.push((w.t("window.show_all").into(), Act::ExpandModels(p)));
+                    break;
+                }
+                let active =
+                    selected == p && id.as_ref().map_or(model.standard, |id| id == &model.id);
+                let mark = if active { "✓" } else { " " };
+                if active {
+                    at = entries.len()
+                }
+                let name = format!("{mark} {title}  ·  {}", view::detail(&model.name));
+                let pick = |level| Act::PickModel(p, model.id.clone(), level);
+                entries.push((name, pick(None)));
+                if active {
+                    for level in &model.efforts {
+                        let mark = if effort.as_ref() == Some(level) {
+                            "✓"
+                        } else {
+                            " "
+                        };
+                        entries.push((
+                            format!("   {mark} {} · {}", w.t("ai.effort"), view::detail(level)),
+                            pick(Some(level.clone())),
+                        ));
                     }
                 }
-                ai::View::Failed(error) => entries.push((view::detail(&error), Act::Back)),
-                ai::View::Off => entries.push((w.t(ai::AGENT_OFF).into(), Act::Back)),
-                ai::View::Loading => entries.push((w.t("guest.checking").into(), Act::Agent(p))),
             }
-            self.menu_ai(w.t("ai.model").into(), entries);
+        }
+        entries.push((
+            format!("＋ {}", w.t("ai.add_provider")),
+            Act::Switch(Page::Accounts),
+        ));
+        let title = if find {
+            format!("{}  /  {} {search}", w.t("ai.model"), w.t("word.find"))
         } else {
-            for p in [Provider::Codex, Provider::Claude] {
-                entries.push((view::provider(p).into(), Act::Agent(p)));
+            w.t("ai.model").into()
+        };
+        self.menu_ai(title, entries);
+        if let Some(menu) = self.chat.menu.as_mut() {
+            menu.at = at;
+            if find {
+                menu.search = Some(search)
             }
-            self.menu_ai(w.t("ai.agent").into(), entries);
         }
     }
 
@@ -219,6 +275,12 @@ impl Tui {
     }
 
     pub(in crate::tui) fn paste_chat(&mut self, text: &str) {
+        if let Some(field) = &mut self.chat.credential {
+            field
+                .edit
+                .insert(&text.chars().filter(|c| !c.is_control()).collect::<String>());
+            return;
+        }
         if self.chat.in_panel() {
             return;
         }
@@ -233,6 +295,9 @@ impl Tui {
     }
 
     pub(in crate::tui) fn chat_key(&mut self, key: KeyEvent, quiet: bool) -> Option<Effect> {
+        if self.chat.credential.is_some() {
+            return self.credential_key(key.code);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(code) = &mut self.chat.code {
             match key.code {
@@ -243,6 +308,20 @@ impl Tui {
             return Some(Effect::Redraw);
         }
         if let Some(m) = &mut self.chat.menu {
+            if let Some(query) = &mut m.search
+                && !ctrl
+                && matches!(key.code, Char(_) | Backspace)
+            {
+                if let Char(c) = key.code {
+                    query.push(c)
+                } else {
+                    query.pop();
+                }
+                let search = query.clone();
+                let vm = self.chat_vm()?.to_owned();
+                self.models_menu(&vm, search, None);
+                return Some(Effect::Redraw);
+            }
             match key.code {
                 Esc => return self.chat_action(Act::Back),
                 Char('?') if m.installer().is_some() => return self.chat_action(Act::Source),
@@ -616,12 +695,35 @@ impl Tui {
             Act::Work => self.open_work(&vm),
             Act::End => self.chat.columns.get_mut(&vm)?.history.end(),
             Act::Folder => self.chat.folder = !self.chat.folder,
-            Act::Model if self.conversation().is_none() => self.models_menu(&vm, None),
-            Act::Model => {}
-            Act::Agent(p) => self.models_menu(&vm, Some(p)),
-            Act::PickModel(model, effort) => {
+            Act::Model => self.models_menu(&vm, String::new(), None),
+            Act::ExpandModels(p) => self.models_menu(&vm, String::new(), Some(p)),
+            Act::Providers => self.chat.providers = !self.chat.providers,
+            Act::PickModel(provider, model, effort) => {
+                if let Some((head, shown)) = self.conversation() {
+                    if head.provider == provider {
+                        if !shown.phase.running() {
+                            let id = head.chat.clone();
+                            let news =
+                                self.session
+                                    .ai
+                                    .as_mut()?
+                                    .select_model(&id, Some(model), effort);
+                            self.ai_news(news);
+                        }
+                        return Some(Effect::Redraw);
+                    }
+                    let old = std::mem::take(&mut self.chat.columns.get_mut(&vm)?.draft.edit);
+                    self.open_chat(&vm, None);
+                    let field = &mut self.chat.columns.get_mut(&vm)?.draft.edit;
+                    *field = Edit::new(view::combine_drafts(&field.text, &old.text));
+                }
                 let draft = &mut self.chat.columns.get_mut(&vm)?.draft;
-                draft.model = model;
+                self.session
+                    .ai
+                    .as_mut()?
+                    .preview_model(&vm, provider, &model);
+                draft.provider = provider;
+                draft.model = Some(model);
                 draft.effort = effort;
             }
             Act::Suggest(k) => {

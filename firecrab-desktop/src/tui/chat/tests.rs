@@ -445,11 +445,12 @@ fn accounts_highlight_the_first_needed_action_and_keep_the_rest_in_a_menu() {
     let (mut app, _, now) = chatting(vec![]);
     app.open_ai_page(Page::Accounts);
     let page = screen(&mut app, now, 146, 48);
+    assert!(page.contains("f ‹ dev ›"));
     assert!(
         page.lines()
-            .any(|l| l.contains("▌") && l.contains("web-test") && l.contains("Sign in"))
+            .any(|l| l.contains("▌") && l.contains("Install and sign in"))
     );
-    assert!(page.lines().any(|l| l.contains("dev")
+    assert!(page.lines().any(|l| l.contains("Codex")
         && l.contains("● Ready")
         && l.ends_with("…")
         && !l.contains("Sign out")));
@@ -530,7 +531,7 @@ fn accounts_show_limit_bars_without_token_counts_at_every_width() {
         }
         let bar = page.lines().find(|l| l.contains("20%")).unwrap();
         assert_eq!(bar.matches(['━', '─']).count(), size);
-        assert!(page.contains("Space Actions"));
+        assert!(page.contains("Enter Install and sign in"));
     }
 }
 
@@ -596,51 +597,30 @@ fn install_information_is_never_a_choice_and_cancel_starts_selected() {
 }
 
 #[test]
-fn accounts_remember_a_separate_fold_for_each_provider() {
+fn accounts_filter_the_whole_catalog_and_keep_more_providers_open() {
     let (mut app, _, now) = chatting(vec![]);
     app.open_ai_page(Page::Accounts);
     let folded = screen(&mut app, now, 146, 48);
-    assert_eq!(folded.matches("▸ Sandboxes that are off 1").count(), 2);
-    assert!(folded.lines().any(|l| l.trim_end().ends_with("Codex 1")));
-    assert!(folded.lines().any(|l| l.trim_end().ends_with("Claude 1")));
+    assert!(folded.contains("More providers"));
+    assert!(!folded.contains("OpenRouter"));
     app.ai_page_key(End);
     app.ai_page_key(Enter);
-    let open = screen(&mut app, now, 146, 48);
-    let (first, second) = open.split_once("Claude 1").unwrap();
-    assert!(first.contains("▸ Sandboxes that are off 1"));
-    assert!(
-        !first
-            .lines()
-            .any(|l| l.contains("legacy") && l.contains("○ Off"))
-    );
-    assert!(second.contains("▾ Sandboxes that are off 1"));
-    assert!(
-        second
-            .lines()
-            .any(|l| l.contains("legacy") && l.contains("○ Off") && !l.contains("Open"))
-    );
+    assert!(screen(&mut app, now, 146, 48).contains("OpenRouter"));
     app.open_ai_page(Page::Scope);
-    screen(&mut app, now, 80, 24);
     app.open_ai_page(Page::Accounts);
-    let back = screen(&mut app, now, 80, 28);
-    assert!(
-        back.split_once("Claude 1")
-            .unwrap()
-            .1
-            .contains("▾ Sandboxes that are off 1")
-    );
-    app.ai_page_key(Home);
-    for _ in 0..2 {
-        app.ai_page_key(Down);
+    assert!(screen(&mut app, now, 146, 48).contains("OpenRouter"));
+    for c in "/deep".chars() {
+        app.ai_page_key(Char(c));
     }
-    app.ai_page_key(Char(' '));
-    let both = screen(&mut app, now, 80, 28);
-    assert_eq!(both.matches("▾ Sandboxes that are off 1").count(), 2);
-    assert_eq!(both.matches("○ Off").count(), 2);
+    let filtered = screen(&mut app, now, 80, 28);
+    assert!(filtered.contains("DeepSeek API"));
+    assert!(!filtered.contains("OpenRouter"));
+    app.ai_page_key(Esc);
+    assert!(screen(&mut app, now, 146, 48).contains("OpenRouter"));
 }
 
 #[test]
-fn when_every_sandbox_is_off_both_groups_start_open_and_omit_zero_counts() {
+fn a_stopped_sandbox_cannot_start_a_sign_in_or_fetch_models() {
     let (mut app, _, now) = chatting(vec![]);
     let mut snap = app.session.snapshot().unwrap().clone();
     for vm in &mut snap.vms {
@@ -649,15 +629,11 @@ fn when_every_sandbox_is_off_both_groups_start_open_and_omit_zero_counts() {
     let _ = app.session.apply(crate::session::Msg::Snapshot(Ok(snap)));
     app.open_ai_page(Page::Accounts);
     let page = screen(&mut app, now, 80, 32);
-    for name in ["Codex", "Claude"] {
-        assert!(page.lines().any(|l| l.trim_end().ends_with(name)));
-    }
-    assert_eq!(page.matches("▾ Sandboxes that are off 3").count(), 2);
-    assert_eq!(page.matches("○ Off").count(), 6);
+    assert!(page.contains("▾ dev"));
     assert!(!page.contains("Checking") && !page.contains("Sign in"));
     app.ai_page_key(Enter);
     let collapsed = screen(&mut app, now, 80, 32);
-    assert_eq!(collapsed.matches("▸ Sandboxes that are off 3").count(), 1);
+    assert!(collapsed.contains("▸ dev"));
 }
 
 #[test]
@@ -698,9 +674,8 @@ fn installation_shows_the_phase_and_elapsed_time_with_a_cancel_action() {
                 .any(|l| l.contains(Words::EN.t(key)) && l.contains(" s"))
         );
         assert!(
-            page.lines().any(|l| l.contains("web-test")
-                && l.contains("Cancel")
-                && l.contains("Installing"))
+            page.lines()
+                .any(|l| l.contains("Claude") && l.contains("Cancel") && l.contains("Installing"))
         );
         assert!(!page.contains("Unnamed"));
     }
@@ -767,11 +742,12 @@ fn enter_on_a_ready_account_opens_actions_and_sign_out_requires_a_second_choice(
         assert!(app.chat.menu.is_none());
         let page = screen(&mut app, now + Duration::from_millis(t + 3300), 80, 24);
         let selected = page.lines().find(|l| l.contains('▌')).unwrap();
-        assert!(selected.contains("dev"));
+        assert!(selected.contains("Codex"));
         if round == 0 {
             assert!(selected.contains("● Ready"));
         } else {
-            assert!(selected.contains("Sign-in required"));
+            assert!(selected.contains("! Sign in"));
+            assert!(!selected.contains("● Ready"));
         }
     }
 }
@@ -836,29 +812,25 @@ fn a_cached_account_on_a_stopped_sandbox_shows_only_its_own_last_check() {
             email: None,
         }],
     });
+    app.session.choose("2".into());
     app.open_ai_page(Page::Accounts);
-    screen(&mut app, now, 80, 30);
-    app.ai_page_key(Home);
-    app.ai_page_key(Down);
-    app.ai_page_key(Down);
-    app.ai_page_key(Enter);
-    screen(&mut app, now, 80, 30);
-    app.ai_page_key(End);
-    app.ai_page_key(Enter);
     let page = screen(&mut app, now, 80, 30);
-    let old: Vec<_> = page
-        .lines()
-        .filter(|l| l.contains("legacy") && l.contains("○ Off"))
-        .collect();
-    assert_eq!(old.len(), 2);
-    assert!(old[0].contains("○ Off · checked"));
-    assert!(old[1].ends_with("○ Off"));
+    assert!(
+        page.lines()
+            .any(|l| l.contains("Codex") && l.contains("Off · checked"))
+    );
+    assert!(
+        !page
+            .lines()
+            .any(|l| l.contains("Claude") && l.contains("Off · checked"))
+    );
 }
 
 #[test]
 fn a_long_install_uses_the_shared_time_unit() {
     let (mut app, _, now) = chatting(vec![]);
     app.open_ai_page(Page::Accounts);
+    app.session.choose("3".into());
     let mut step = ai::Step::new("install", What::Setup(ai::SetupPhase::Install));
     step.at = SystemTime::now() - Duration::from_secs(125);
     step.state = ai::StepState::Running;
@@ -1034,4 +1006,82 @@ fn a_different_host_does_not_remove_the_chat_draft_or_section() {
     assert_eq!(app.chat.current("1"), Some(&id));
     assert_eq!(app.chat.columns["1"].draft.edit.text, "unfinished");
     assert_eq!(app.nav.section("1"), Section::Apps);
+}
+
+#[test]
+fn a_new_terminal_chat_keeps_the_last_account_model_and_level_of_its_sandbox() {
+    let (mut app, _, _) = chatting(vec![]);
+    let mut chat = ai::NewChat::new(Provider::Codex, "audit");
+    chat.model = Some("chosen".into());
+    chat.effort = Some("low".into());
+    app.session.ai.as_mut().unwrap().start("1", chat);
+    app.open_chat("1", None);
+    let draft = &app.chat.columns["1"].draft;
+    assert_eq!(draft.provider, Provider::Codex);
+    assert_eq!(draft.model.as_deref(), Some("chosen"));
+    assert_eq!(draft.effort.as_deref(), Some("low"));
+}
+
+#[test]
+fn a_login_waiting_for_its_first_code_can_be_cancelled_immediately() {
+    let (mut app, _, now) = chatting(vec![]);
+    app.open_ai_page(Page::Accounts);
+    app.account("3", Provider::Codex, Account::Login);
+    let page = screen(&mut app, now, 100, 32);
+    assert!(
+        page.lines()
+            .any(|line| line.contains("Codex") && line.contains("◐"))
+    );
+    assert!(
+        app.chat
+            .actions
+            .iter()
+            .any(|a| matches!(a.run, Act::Account(_, Provider::Codex, Account::Cancel)))
+    );
+}
+
+#[test]
+fn a_failed_model_list_offers_retry_in_both_terminal_menus() {
+    let (mut app, _, now) = chatting(vec![]);
+    app.open_ai_page(Page::Accounts);
+    app.session.ai.as_mut().unwrap().apply(ai::Msg::Fault {
+        vm: "1".into(),
+        provider: Some(Provider::Codex),
+        message: String::new(),
+    });
+    let page = screen(&mut app, now, 120, 36);
+    assert!(page.contains("Models could not be read"));
+    app.chat_action(Act::Model);
+    assert!(
+        app.chat
+            .menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|(label, _)| label.contains("Try again"))
+    );
+}
+
+#[test]
+fn changing_accounts_combines_both_terminal_drafts_and_keeps_the_new_folder() {
+    let (mut app, id, _) = chatting(vec![ai::Event::End(ai::EndOf::Done)]);
+    app.open_chat("1", None);
+    let c = app.chat.columns.get_mut("1").unwrap();
+    c.draft.edit = Edit::new("new".into());
+    c.draft.folder = Edit::new("/keep".into());
+    app.open_chat("1", Some(id.clone()));
+    app.chat.columns.get_mut("1").unwrap().draft.edit = Edit::new("old".into());
+    app.chat_action(Act::PickModel(
+        Provider::Codex,
+        "selected".into(),
+        Some("low".into()),
+    ));
+    let c = &app.chat.columns["1"];
+    assert!(c.id.is_none());
+    assert_eq!(c.draft.edit.text, "new\n\nold");
+    assert_eq!(c.draft.folder.text, "/keep");
+    assert_eq!(c.draft.model.as_deref(), Some("selected"));
+    app.open_chat("1", Some(id));
+    assert!(app.chat.columns["1"].draft.edit.text.is_empty());
 }

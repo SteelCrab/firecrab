@@ -5,11 +5,7 @@ pub const CODEX: &str = "0.180.0";
 pub const CLAUDE: &str = "2.1.358";
 
 pub fn oldest(provider: Provider) -> Option<&'static str> {
-    match provider {
-        Provider::Codex => Some(CODEX),
-        Provider::Claude => Some(CLAUDE),
-        _ => None,
-    }
+    Some(provider.program().version)
 }
 pub fn supported(provider: Provider, version: &str) -> bool {
     fn parts(value: &str) -> Option<[u32; 3]> {

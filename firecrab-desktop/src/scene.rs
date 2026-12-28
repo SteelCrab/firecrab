@@ -505,5 +505,7 @@ fn is_text(value: &str) -> bool {
                 | "group.service.name"
                 | "guide.browser"
                 | "ai.gauge.week"
+                | "ai.work"
+                | "ai.model"
         )
 }

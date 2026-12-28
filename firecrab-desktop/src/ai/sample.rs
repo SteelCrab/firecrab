@@ -214,7 +214,7 @@ use std::collections::HashMap;
 use std::time::SystemTime;
 
 pub(super) fn models(provider: Provider) -> Models {
-    let (id, name, efforts) = match provider {
+    let (id, name, efforts) = match provider.first() {
         Provider::Codex => (
             "gpt-6.3-astra",
             "GPT-6.3-Astra",
@@ -305,6 +305,9 @@ pub(super) struct Pending {
 pub(super) type Tasks = HashMap<(String, Provider), Pending>;
 
 impl Pending {
+    pub fn signing_in(&self) -> bool {
+        matches!(self.action, Action::Login)
+    }
     pub fn installing(&self) -> bool {
         matches!(self.action, Action::Install)
     }
@@ -333,7 +336,8 @@ impl Pending {
                         vm: vm.into(),
                         provider,
                         url: "https://example.com/device".into(),
-                        code: Some("ABCD-1234".into()),
+                        code: (provider.entry().sign_in != SignIn::Paste)
+                            .then(|| "ABCD-1234".into()),
                     });
                     self.step = 1;
                 }

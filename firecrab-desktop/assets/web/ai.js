@@ -24,7 +24,7 @@ for (const { id, dataset } of document.querySelectorAll('symbol[data-models]')) 
 export function modelMark(provider, name, size = 14) {
   const parts = (name ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u)
   const maker = parts.map(word => makers.get(word) ?? makers.get(word.replace(/\d+$/, ''))).find(Boolean)
-  const id = maker ?? providers.get(provider.toLowerCase()) ?? 'film-custom'
+  const id = maker ?? providers.get(provider.toLowerCase().replace(/-\d+$/, '')) ?? 'film-custom'
   const mark = svg('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true, class: 'logo' })
   mark.append(svg('use', { href: '#' + id }))
   return mark
@@ -208,7 +208,8 @@ export function agents({ desk, main, choose, manage, render, previous }) {
   const selected = previous?.selected ?? new Map()
   const folders = previous?.folders ?? new Map()
   let scopeVM
-  let provider = previous?.provider ?? 'Codex', draftVM = previous?.draftVM
+  const pickedProviders = previous?.pickedProviders ?? new Map()
+  let draftVM = previous?.draftVM
   let page, current, head, section, pending, work, column, area, setup, guest, loading
   let nextLoad = 0, timer, earlier
   const watch = new Map()
@@ -244,8 +245,9 @@ export function agents({ desk, main, choose, manage, render, previous }) {
       const stop = illustration(key, root, true)
       dialog.onclose = () => { stop?.(); dialog.remove() }
     },
-    selectProvider(name) { provider = name; render() },
-    provider: () => provider,
+    selectProvider(name, vm) { pickedProviders.set(vm, name); render() },
+    provider: vm => pickedProviders.get(vm) ?? chats(vm)[0]?.provider ?? 'Codex',
+    rightsProvider: vm => chooseHead(vm)?.provider ?? pickedProviders.get(vm),
     folder: () => folders.get(draftVM) ?? '/root',
     setFolder: value => folders.set(draftVM, value),
     setup(vm, provider) {
@@ -484,7 +486,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
   return {
     update, open, list, close, toggle, selected, openVMs, folders, tabs, picked: context.picked,
     get draftVM() { return draftVM },
-    get provider() { return provider },
+    pickedProviders,
     chosen: id => chooseHead(id)?.id,
     dispose() {
       pending?.finish(false)

@@ -162,6 +162,7 @@ test('the model button recognises whole names behind provider prefixes', () => {
   const refresh = load('chat', 'function refresh()', '    text(preset,', '}; refresh', globals)
   for (const [provider, model, href] of [
     ['Codex', 'gPt-5', '#film-codex'], ['Codex', null, '#film-codex'],
+    ['Codex-2', null, '#film-codex'], ['Grok-2', 'qwen3-coder', '#film-qwen'],
     ['Claude', 'GPT', '#film-codex'], ['OpenCode', 'o3-mini', '#film-opencode'],
     ['OpenRouter', 'openrouter/anthropic/SoNNeT-5', '#film-claude'],
     ['Cursor', 'openrouter/magistral-small', '#film-mistral'],
@@ -798,4 +799,249 @@ test('a screen step selects only its own window and never guesses between identi
   assert.equal(reveal({ title:'Firefox' }, list), undefined)
   assert.equal(reveal({ id:17, title:'Notes' }, list), undefined)
   assert.equal(reveal({ title:'Notes' }, [...list, { id:7, title:'Notes' }]), undefined)
+})
+
+function modelPicker(agents, draft = { text: 'unsent text' }) {
+  const drafts = new Map(), saved = new Map(), document = {}
+  const calls = []
+  function element(tag, className, ...children) {
+    return {
+      tag, className, children, value: '', style: {}, scrollTop: 0, clientHeight: 340,
+      focus() { document.activeElement = this },
+      contains(node) { return node === this || this.children.some(c => c?.contains?.(node)) },
+      closest() { return null },
+      matches() { return false }, showPopover() {}, hidePopover() { this.closed = true },
+      querySelectorAll() { return this.children.flatMap(c => c?.tag === 'button' ? [c] : c?.querySelectorAll?.() ?? []) },
+      querySelector() { return this.querySelectorAll().find(el => el['aria-pressed']) },
+      getBoundingClientRect() { return { top: 600, left: 40, bottom: 620 } },
+      prepend(item) { this.children.unshift(item) },
+      append(...values) { this.children.push(...values) },
+      replaceChildren(...values) { this.children = values },
+      addEventListener(type, fn) { this[type] = fn },
+    }
+  }
+  const globals = {
+    element, drafts, document, innerWidth: 900, innerHeight: 800, state: { ai: { vms: { dev: { agents } } } },
+    attr(node, key, value) { node[key] = value },
+    button(name, click, css) { return Object.assign(element('button', css, name), { click }) },
+    action(task) { calls.push(task) }, saveDraft(k, v) { saved.set(k, v) }, draftText: k => saved.get(k) ?? '',
+    modelMark: () => '', providerMark: () => '', icon: () => '', label: key => key,
+  }
+  globals.move = load('app', 'function move(', 'function positionMenu(', 'move', globals)
+  const show = load('chat', 'export function showPicker(', 'function models(', 'showPicker', globals)
+  const build = load('chat', 'function models(', 'export function composer(', 'models', globals)
+  const context = {
+    selectProvider(provider) { calls.push({ provider }) },
+    newChat(vm) { calls.push({ newChat: vm }) },
+  }
+  const menu = build(context, { id: 'dev' }, draft, () => {})
+  const [search, , list] = menu.children
+  const anchor = element('button')
+  const key = key => menu.keydown({ key, target: document.activeElement, preventDefault() {}, stopPropagation() {} })
+  return { menu, search, list, content: list.children[0], drafts, saved, calls, key, document, anchor, open: () => show(anchor, menu) }
+}
+
+test('a list of 300 models keeps the current model, filters the whole group and draws only visible rows', () => {
+  const models = Array.from({ length: 300 }, (_, i) => ({ id: 'm' + i, name: 'Model ' + i }))
+  const { menu, search, list, content } = modelPicker([{ provider: 'OpenRouter', name: 'OpenRouter', models }])
+  menu.refresh({ id: 'old', model: 'm299', provider: 'OpenRouter' })
+  assert.equal(search.hidden, false)
+  assert.equal(content.children.length, 10)
+  assert.equal(content.children[8]['aria-pressed'], true)
+  content.children[9].click()
+  assert.ok(content.children.length < 20)
+  list.scrollTop = 34 * 293
+  list.scroll()
+  assert.equal(content.children.at(-1)['aria-pressed'], true)
+  search.value = 'm276'
+  search.input()
+  assert.equal(list.scrollTop, 0)
+  assert.equal(content.children.length, 2)
+})
+
+test('a model from a second account takes the draft to a new chat and leaves the old chat untouched', async () => {
+  const agents = ['Codex', 'Codex-2'].map((provider, i) => ({
+    provider, id: 'Codex', name: 'Codex', number: i + 1,
+    models: [{ id: 'chosen', name: 'Choice', efforts: [] }],
+  }))
+  const { menu, search, content, drafts, calls } = modelPicker(agents)
+  const current = { id: 'old', provider: 'Codex', model: 'chosen' }
+  menu.refresh(current)
+  assert.equal(search.hidden, true)
+  assert.equal(content.children[3].title, 'ai.opens_new')
+  await content.children[3].click()
+  const next = drafts.get(JSON.stringify(['dev', null]))
+  assert.equal(next.text, 'unsent text')
+  assert.equal(next.provider, 'Codex-2')
+  assert.equal(next.model, 'chosen')
+  assert.equal(calls.at(-1).newChat, 'dev')
+  assert.equal(current.provider, 'Codex')
+  await content.children[1].click()
+  assert.equal(calls.at(-1).op, 'selectModel')
+  assert.equal(calls.at(-1).chat, 'old')
+})
+
+test('a failed model group stays in the picker with a retry for that account', () => {
+  const { menu, content, calls } = modelPicker([{provider:'Grok', name:'Grok', models:[], modelsFailed:'Models could not be read'}])
+  menu.refresh({ id:'old', provider:'Grok' })
+  assert.equal(content.children.length,2)
+  content.children[1].click()
+  assert.equal(calls[0].op,'refreshModels')
+  assert.equal(calls[0].provider,'Grok')
+})
+
+test('changing accounts joins both drafts with a blank line and clears the original in storage', async () => {
+  const agents = [{ provider: 'Codex', name: 'Codex', models: [{ id: 'chosen', name: 'Choice' }] }]
+  const oldKey = JSON.stringify(['dev', 'old']), newKey = JSON.stringify(['dev', null])
+  for (const [before, expected] of [['', 'old'], ['first', 'first\n\nold']]) {
+    const draft = { text: 'old' }
+    const { menu, content, drafts, saved } = modelPicker(agents, draft)
+    drafts.set(newKey, { text: before, folder: '/kept', provider: 'Grok', effort: 'low' })
+    saved.set(oldKey, draft.text)
+    menu.refresh({ id: 'old', provider: 'Claude' })
+    await content.children[1].click()
+    assert.equal(drafts.get(newKey).text, expected)
+    assert.equal(drafts.get(newKey).folder, '/kept')
+    assert.equal(drafts.get(newKey).effort, null)
+    assert.equal(draft.text, '')
+    assert.equal(saved.get(oldKey), '')
+    assert.equal(saved.get(newKey), expected)
+  }
+})
+
+function accountPage(account) {
+  const document = {}
+  const calls = []
+  const agents = [account]
+  function element(tag, css, ...children) {
+    const el = {
+      tag, css, children, style: {}, value: '',
+      append(...nodes) { children.push(...nodes) },
+      contains(node) { return node === this || children.some(c => c?.contains?.(node)) },
+      focus() { document.activeElement = this },
+      setSelectionRange(start, end, direction) {
+        Object.assign(this, { selectionStart: start, selectionEnd: end, selectionDirection: direction })
+      },
+      replaceChildren(...nodes) {
+        if (this.contains(document.activeElement)) document.activeElement = null
+        children.splice(0, children.length, ...nodes)
+      },
+    }
+    return el
+  }
+  const globals = {
+    element, document, state: { vms: [{ id: '1', name: 'test', on: true }], ai: { vms: { 1: { agents } } } },
+    attr(el, name, value) { el[name] = value }, icon: () => element('i'), providerMark: () => '',
+    label: key => key, action: async task => { calls.push(task); return {} }, Option: function () {},
+    button(label, run, css) {
+      const el = element('button', css, label)
+      el.click = () => run({}, el)
+      return el
+    },
+  }
+  const source = require('node:fs').readFileSync('assets/web/ai-accounts.js', 'utf8')
+  const page = vm.runInNewContext(source.slice(source.indexOf('function arrow(')).replaceAll('export ', '') + '\naccounts', globals)({})
+  const draw = () => page.update()
+  const find = (check, el = page.node) => check(el) ? el : el?.children?.map(c => c && find(check, c)).find(Boolean)
+  const click = text => find(el => el?.tag === 'button' && el.children[0] === text).click()
+  draw()
+  find(el => el?.css === 'provider-line').click()
+  return { draw, click, find, agents, calls, document, page }
+}
+
+test('an account keeps the same focused key field across live updates and region and plan changes', () => {
+  const account = { provider: 'MiniMax', name: 'MiniMax', state: 'NoLogin', method: 'Key',
+    region: true, plan: true, keys: [], gauges: [{ reset: 'later' }], progress: [{ state: 'Done', took: 3 }] }
+  const { draw, find, click, document, calls } = accountPage(account)
+  const input = () => find(el => el?.type === 'password')
+  const original = input()
+  original.value = 'example'
+  original.focus()
+  original.setSelectionRange(1, 3, 'backward')
+  const row = find(el => el?.css === 'provider-entry')
+  account.gauges[0].reset = 'soon'
+  account.progress[0].took = 4
+  draw()
+  assert.equal(find(el => el?.css === 'provider-entry'), row)
+  account.name = 'MiniMax 2'
+  draw()
+  assert.equal(input(), original)
+  assert.equal(document.activeElement, original)
+  assert.equal(original.selectionStart, 1)
+  assert.equal(original.selectionEnd, 3)
+  assert.equal(original.selectionDirection, 'backward')
+  click('ai.china')
+  click('API')
+  assert.equal(input(), original)
+  assert.equal(input().value, 'example')
+  click('ai.add')
+  assert.equal(original.value, '')
+  assert.equal(calls.at(-1).value, 'example')
+  assert.equal(calls.at(-1).china && calls.at(-1).api, true)
+})
+
+test('an account closes and erases its unsent value and a busy row has no Add action', () => {
+  const account = { provider: 'MiniMax', name: 'MiniMax', state: 'NoLogin', method: 'Key', keys: [], gauges: [] }
+  const { draw, find } = accountPage(account)
+  const input = find(el => el?.type === 'password')
+  input.value = 'example'
+  find(el => el?.css === 'provider-line').click()
+  assert.equal(input.value, '')
+  account.waiting = true
+  draw()
+  assert.equal(find(el => el?.css === 'provider-add'), undefined)
+})
+
+test('updating an old program from the page never asks to sign in', () => {
+  const { click, calls } = accountPage({ provider: 'Grok', name: 'Grok', state: 'Old', gauges: [] })
+  click('ai.update')
+  assert.equal(calls.at(-1).op, 'update')
+})
+
+test('arrow keys reach all 300 models and restore the opener after a search', () => {
+  const models = Array.from({ length: 300 }, (_, i) => ({ id: 'm' + i, name: 'Model ' + i }))
+  const { menu, content, search, list, document, open, anchor, key } = modelPicker([{ provider: 'Grok', name: 'Grok', models }])
+  const focused = () => document.activeElement.children[1].children[0]
+  menu.refresh({ id: 'old', provider: 'Grok', model: 'm299' })
+  open()
+  assert.equal(focused(), 'Model 299')
+  content.children.at(-1).click()
+  key('Home')
+  assert.equal(focused(), 'Model 0')
+  for (let i = 1; i < 300; i++) {
+    key('ArrowDown')
+    list.scroll()
+    assert.equal(focused(), 'Model ' + i)
+  }
+  assert.ok(list.scrollTop > 0 && content.children.length < 20)
+  for (let i = 298; i >= 0; i--) {
+    key('ArrowUp')
+    assert.equal(focused(), 'Model ' + i)
+  }
+  key('End')
+  assert.equal(focused(), 'Model 299')
+  search.focus()
+  search.value = 'm276'
+  search.input()
+  key('Home')
+  assert.equal(document.activeElement, search)
+  key('ArrowDown')
+  assert.equal(focused(), 'Model 276')
+  key('Escape')
+  assert.ok(menu.closed)
+  assert.equal(document.activeElement, anchor)
+})
+
+test('the code entry has its own confirmation and the detail indent follows the language', () => {
+  const css = require('node:fs').readFileSync('assets/web/ai-accounts.css', 'utf8')
+  assert.match(css, /\.provider-detail\s*\{[^}]*padding-inline:/)
+  const account = { provider: 'Antigravity', name: 'Antigravity', state: 'NoLogin', method: 'Paste',
+    gauges: [], login: { url: 'https://example.invalid/' }, badCode: 'Try another code' }
+  const { find, click, calls } = accountPage(account)
+  assert.ok(find(el => el === 'Try another code'))
+  const input = find(el => el?.type === 'password')
+  input.value = 'first'
+  click('ai.confirm_code')
+  assert.equal(input.value, '')
+  assert.equal(calls.at(-1).op, 'credentials')
 })

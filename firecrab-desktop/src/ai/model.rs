@@ -15,29 +15,6 @@ macro_rules! private_debug {
 }
 pub(super) use private_debug;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
-pub enum Provider {
-    Codex,
-    Claude,
-    Gemini,
-    Grok,
-    OpenCode,
-    Copilot,
-    Cursor,
-}
-
-impl Provider {
-    pub const ALL: [Self; 7] = [
-        Self::Codex,
-        Self::Claude,
-        Self::Gemini,
-        Self::Grok,
-        Self::OpenCode,
-        Self::Copilot,
-        Self::Cursor,
-    ];
-}
-
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct ChatId(String);
@@ -265,6 +242,11 @@ pub enum What {
         line: String,
         folder: String,
     },
+    // A program may describe a command without disclosing the command itself.
+    CommandTitle {
+        title: String,
+        folder: String,
+    },
     Files(Vec<Change>),
     Container {
         #[serde(default)]
@@ -357,6 +339,11 @@ pub enum Note {
     UnknownRequest,
     ProjectServers,
     NoIsolation,
+    AskingMode,
+    InvalidKey,
+    Quota,
+    RequestFailed,
+    Forwarding,
     Program(String),
 }
 

@@ -416,7 +416,7 @@ fn connect(shared: &Arc<Shared>, start: &Start) -> Result<Option<Child>, Lack> {
         Kind::Container(name) => args.extend(crate::guest::podbag::exec(name)),
         Kind::SignIn(provider) => {
             line = crate::ai::setup::sign_in_line(
-                crate::ai::setup::login_line(*provider).ok_or(Lack::Invalid)?,
+                &crate::ai::setup::login_line(*provider).ok_or(Lack::Invalid)?,
             );
             args.extend(["sh", "-lc", &line]);
         }

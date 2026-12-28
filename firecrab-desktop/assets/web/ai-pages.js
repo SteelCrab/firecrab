@@ -173,7 +173,7 @@ function choices(change) {
   return node
 }
 
-function permissionTable(vmId, change) {
+function permissionTable(vmId, change, context) {
   const presets = choices(preset => change(vmId, { preset }))
   const about = element('p', 'scope-about')
   const table = element('div', 'scope-table')
@@ -192,8 +192,14 @@ function permissionTable(vmId, change) {
       const title = element('strong')
       const detail = element('p')
       const rules = choices(rule => change(vmId, { reach, rule }))
-      const row = element('div', 'scope-row', reachIcon(reach), element('div', '', title, detail), rules)
+      const mark = element('span', 'permission-mark', '●')
+      const row = element('div', 'scope-row', reachIcon(reach), element('div', '', title, mark, detail), rules)
       row.update = item => {
+        const data = state.ai.vms[vmId]
+        const agent = data.agents.find(a => a.provider === context.rightsProvider(vmId))
+        mark.hidden = !agent?.silent?.includes(reach)
+        mark.title = mark.hidden ? '' : label('ai.without_asking', { agent: agent.name })
+        mark.classList.toggle('blocked', item.rule === 'Block')
         text(title, item.name)
         text(detail, item.about)
         rules.update(item.name, item.rules, item.rule)
@@ -204,7 +210,7 @@ function permissionTable(vmId, change) {
   return node
 }
 
-function permissions() {
+function permissions(context) {
   const select = element('select')
   attr(select, 'aria-label', label('option.--sandbox.label'))
   const picker = element('label', 'scope-picker', select)
@@ -262,7 +268,7 @@ function permissions() {
     })
     if (select.value !== vm.id) select.value = vm.id
     text(applies, label('ai.change_scope', { vm: vm.shortName }))
-    rows(editor, [vm], vm => vm.id, id => permissionTable(id, change))
+    rows(editor, [vm], vm => vm.id, id => permissionTable(id, change, context))
   }
   return node
 }
@@ -273,7 +279,7 @@ export function management(context) {
   function update(page, vm) {
     if (current !== page) {
       current = page
-      node.replaceChildren(page === 'ai/all' ? overview(context) : permissions())
+      node.replaceChildren(page === 'ai/all' ? overview(context) : permissions(context))
     }
     node.firstChild.update(vm)
   }

@@ -29,6 +29,11 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 ### Added
 
+- Work beside an AI chat. Open apps and terminals in tabs and inspect each step.
+- Add accounts in a sandbox and choose a model from one list across providers.
+- Edit a sandbox’s name, CPU count, memory, disk, networks and ports on Overview.
+- Manage this computer’s SSH keys and add a sandbox public key to GitHub.
+
 - Firecrab Desktop checks for updates and shows the download size. One action
   updates the service, the installed command and the app. You can wait for
   open terminals and other work to finish.

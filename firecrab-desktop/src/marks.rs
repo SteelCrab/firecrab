@@ -1,6 +1,6 @@
 //! Provider names, model families and artwork shared with the browser.
 
-use crate::ai::{Provider, view};
+use crate::ai::Provider;
 use resvg::{tiny_skia, usvg};
 use std::sync::{LazyLock, OnceLock};
 
@@ -32,6 +32,7 @@ impl std::hash::Hash for Mark {
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Layer {
     pub path: &'static str,
+    pub outline: bool,
     pub tint: Option<[u32; 2]>,
     pub opacity: u8,
 }
@@ -58,6 +59,7 @@ fn layers(body: &'static str) -> Vec<Layer> {
                 .unwrap_or(1.);
             Some(Layer {
                 path,
+                outline: attrs.contains("fill=\"none\""),
                 tint,
                 opacity: (opacity * 255.).round() as u8,
             })
@@ -107,7 +109,7 @@ impl Mark {
 
     pub fn provider(provider: Provider) -> &'static Self {
         // The first symbol is the plug for a custom provider.
-        Self::named(view::provider(provider)).unwrap_or(&MARKS[0])
+        Self::named(provider.entry().mark).unwrap_or(&MARKS[0])
     }
 
     // Resolve CSS colours before passing the embedded paths to the SVG renderer.
@@ -143,13 +145,26 @@ impl Mark {
     }
 }
 
-#[test]
-fn a_gradient_reuses_one_tree_per_tone_across_sizes_and_fades() {
-    let mark = MARKS.iter().find(|m| m.layers.is_empty()).unwrap();
-    let first = mark.tree(false).unwrap();
-    let _ = mark.draw(false, 12, 24).unwrap();
-    let second = mark.tree(false).unwrap();
-    let night = mark.tree(true).unwrap();
-    assert!(std::ptr::eq(first.root(), second.root()));
-    assert!(!std::ptr::eq(first.root(), night.root()));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_account_lock_and_computer_keep_their_open_outlines() {
+        for key in ["lock", "laptop", "custom"] {
+            assert!(Mark::named(key).unwrap().layers[0].outline);
+        }
+        assert!(!Mark::named("opencode").unwrap().layers[0].outline);
+    }
+
+    #[test]
+    fn a_gradient_reuses_one_tree_per_tone_across_sizes_and_fades() {
+        let mark = MARKS.iter().find(|m| m.layers.is_empty()).unwrap();
+        let first = mark.tree(false).unwrap();
+        let _ = mark.draw(false, 12, 24).unwrap();
+        let second = mark.tree(false).unwrap();
+        let night = mark.tree(true).unwrap();
+        assert!(std::ptr::eq(first.root(), second.root()));
+        assert!(!std::ptr::eq(first.root(), night.root()));
+    }
 }

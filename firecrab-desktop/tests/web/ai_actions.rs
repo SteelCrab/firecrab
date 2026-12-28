@@ -282,7 +282,15 @@ fn the_account_list_shows_only_available_models_and_reported_usage() {
     let view = page.get("/api/state").json();
     let vms = &view["state"]["ai"]["vms"];
     let agents = vms["1"]["agents"].as_array().unwrap();
-    assert_eq!(agents.len(), 2);
+    assert_eq!(agents.len(), 18);
+    assert!(
+        agents[2..]
+            .iter()
+            .all(|a| a["models"].as_array().is_some_and(Vec::is_empty))
+    );
+    assert_eq!(agents[2]["name"], "Antigravity");
+    assert_eq!(agents[9]["name"], "DeepSeek API");
+    assert_eq!(agents[10]["extra"], true);
     for (agent, name) in agents.iter().zip(["Codex", "Claude"]) {
         assert_eq!(agent["provider"], name);
         assert_eq!(agent["state"], "Ready");
@@ -396,11 +404,20 @@ fn signing_out_removes_only_that_providers_models() {
         chat(&page, json!({"op":"logout","vm":"1","provider":"Codex"})).status,
         200
     );
-    let view = page.wait(|s| s["ai"]["vms"]["1"]["agents"][0]["state"] == "NoLogin");
+    let view = page.wait(|s| {
+        s["ai"]["vms"]["1"]["agents"]
+            .as_array()
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|a| a["provider"] == "Codex" && a["state"] == "NoLogin")
+            })
+    });
     let agents = &view["state"]["ai"]["vms"]["1"]["agents"];
-    assert!(agents[0]["models"].as_array().unwrap().is_empty());
-    assert_eq!(agents[1]["state"], "Ready");
-    assert!(agents[1]["models"][0]["id"].is_string());
+    assert_eq!(agents[0]["provider"], "Claude");
+    assert_eq!(agents[0]["state"], "Ready");
+    assert!(agents[0]["models"][0]["id"].is_string());
+    assert_eq!(agents[1]["provider"], "Codex");
+    assert!(agents[1]["models"].as_array().unwrap().is_empty());
     assert!(page.mock.asked().is_empty());
 }
 

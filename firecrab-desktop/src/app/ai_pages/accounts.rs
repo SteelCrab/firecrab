@@ -1,279 +1,667 @@
 use super::*;
+use ai::{Agent, SignIn};
 
-fn agent(rows: &View<Vec<ai::Agent>>, provider: Provider) -> Option<&ai::Agent> {
-    let View::Ready(rows) = rows else { return None };
-    rows.iter().find(|a| a.provider == provider)
+#[derive(Default)]
+pub(super) struct Form {
+    pub(super) filter: Option<TextInput>,
+    pub(super) open: Option<(String, Provider)>,
+    pub(super) more: bool,
+    pub(super) field: Option<TextInput>,
+    addresses: Option<Vec<&'static str>>,
+    pub(super) china: bool,
+    pub(super) api: bool,
 }
 
-fn last_check(a: &ai::Agent, w: Words) -> String {
-    let now = SystemTime::now();
-    if a.state != Availability::Unchecked
-        && now
-            .duration_since(a.known)
-            .is_ok_and(|age| age < Duration::from_secs(60))
-    {
-        return w.t("ai.accounts.just_now").into();
+impl Form {
+    fn toggle(&mut self, vm: &str, p: Provider) {
+        let pair = (vm.to_owned(), p);
+        self.open = (self.open.as_ref() != Some(&pair)).then_some(pair);
+        self.field = None;
+        self.addresses = None;
+        self.china = false;
+        self.api = false;
     }
-    view::offline_at(a, now, w)
+}
+
+fn choice(ui: &mut Ui, at: Rect, id: Id, labels: [&str; 2], second: &mut bool) {
+    let parts = [(id.with(0), labels[0], None), (id.with(1), labels[1], None)];
+    if let Some(i) = choices::segments(
+        ui,
+        at,
+        &parts,
+        Some(usize::from(*second)),
+        choices::Mode::Bar,
+    ) {
+        *second = i == 1;
+        ui.repaint();
+    }
 }
 
 impl Desktop {
     pub(super) fn accounts(&mut self, ui: &mut Ui, r: &mut Rect) {
         let w = self.words;
         let t = ui.theme;
-        let intro = *r;
-        let line = r.inset(45., 0., 14., 0.);
-        r.y += 10.;
-        for (key, weight, ink) in [
-            ("ai.accounts.where", 600, t.ink),
-            ("ai.accounts.private", 400, t.muted),
-        ] {
-            let style = ui.style().with_size(12.5).weight(weight).line_height(19.);
-            r.y += look::paragraph(ui, (line.x, r.y), line.w, w.t(key), style, ink);
-        }
-        r.y += 10.;
-        ui.p.icon(
-            Icon::Box.id(),
-            intro.with_w(45.).with_h(r.y - intro.y).center(18., 18.),
-            t.ink2,
-        );
-        frame(ui, intro, r.y);
-        let vms = self
-            .session
-            .snapshot()
-            .map(|s| s.vms.clone())
-            .unwrap_or_default();
-        let Some(desk) = &mut self.session.ai else {
+        let Some(vm) = self.session.chosen().cloned() else {
+            text(ui, r, w.t("containers.none"));
             return;
         };
-        let mut running = Vec::new();
-        let mut stopped = Vec::new();
-        for vm in vms {
-            let rows = desk.agents(&vm.id);
-            if vm.state == VmState::Running && !matches!(rows, View::Off) {
-                running.push((vm, rows));
+        let Some(desk) = self.session.ai.as_mut() else {
+            return;
+        };
+        let on = vm.state == VmState::Running;
+        let rows = match desk.accounts(&vm.id) {
+            View::Ready(rows) => rows,
+            View::Failed(_) => {
+                if flat_action(ui, Id::of("refresh-accounts"), *r, w.t("word.try_again")) {
+                    self.tell(|d| d.refresh_agents(&vm.id))
+                }
+                r.y += 36.;
+                return;
+            }
+            View::Off | View::Loading if !on => {
+                if flat_action(ui, Id::of("start-account-vm"), *r, w.t(label::TURN_ON)) {
+                    self.act(Action::Start(vm.id))
+                }
+                r.y += 36.;
+                return;
+            }
+            _ => {
+                work::spinner(ui, r.with_w(28.).with_h(28.));
+                r.y += 36.;
+                return;
+            }
+        };
+        let form = &self.chats.pages.form;
+        let filter = form
+            .filter
+            .as_ref()
+            .map(|s| s.content().trim().to_lowercase())
+            .unwrap_or_default();
+        let more = form.more;
+        let dark = self.dark(ui);
+        let table = *r;
+        let mut count = 0;
+        for a in &rows {
+            let p = a.provider;
+            let connected = matches!(a.state, Availability::Ready(_));
+            if filter.is_empty() {
+                if !connected && !more && !Provider::ALL[..10].contains(&p.first()) {
+                    continue;
+                }
+            } else if !p.title(w).to_lowercase().contains(&filter)
+                && !a
+                    .email
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&filter)
+            {
+                continue;
+            }
+            let key = Id::of(("account", &vm.id, p));
+            let pair = (vm.id.clone(), p);
+            let opened = self.chats.pages.form.open.as_ref() == Some(&pair);
+            let mut row = r.with_h(56.);
+            r.y += 56.;
+            if count != 0 {
+                ui.p.fill(row.with_h(1.), t.line)
+            }
+            count += 1;
+            if ui.hovered(key) {
+                ui.p.rounded(row.pad(3., 3.), 7., t.hover)
+            }
+            if sidebar::press(ui, key, row) {
+                self.chats.pages.form.toggle(&vm.id, p);
+                ui.repaint();
+            }
+            row = row.pad(12., 0.);
+            Icon::model(p, "").paint(ui.p, row.cut_left(28.).center_v(28.), dark, t.ink);
+            row.cut_left(10.);
+            ui.p.icon(
+                if opened { Icon::Up } else { Icon::Down }.id(),
+                row.cut_right(21.).center(14., 14.),
+                t.muted,
+            );
+            row.cut_right(6.);
+            let supported = a.state != Availability::Unsupported;
+            if !connected {
+                let busy = self
+                    .session
+                    .ai
+                    .as_ref()
+                    .is_some_and(|d| d.busy_signing_in(&vm.id, p) || d.preparing(&vm.id, p))
+                    || matches!(self.chats.setup.get(&pair), Some(Setup::Login(..)));
+                let at = row
+                    .cut_right(look::button_width(ui, w.t("ai.add")).max(72.))
+                    .center_v(29.);
+                if look::button(
+                    ui,
+                    key.with("add"),
+                    at,
+                    w.t("ai.add"),
+                    Kind::Soft,
+                    on && supported && !busy,
+                ) {
+                    if !opened {
+                        self.chats.pages.form.toggle(&vm.id, p);
+                    }
+                    if a.state == Availability::NoLogin
+                        && matches!(
+                            p.entry().sign_in,
+                            SignIn::ChatGpt
+                                | SignIn::Claude
+                                | SignIn::Device
+                                | SignIn::Matching
+                                | SignIn::Paste
+                        )
+                        && p.first() != Provider::Kimi
+                    {
+                        self.account_action(&vm.id, p, AccountAction::Login)
+                    }
+                    ui.repaint();
+                }
+                if !supported {
+                    ui.tooltip(key.with("add"), at, w.t("ai.unsupported"));
+                } else if p.entry().sign_in == SignIn::DeviceOrKey {
+                    ui.tooltip(key.with("add"), at, w.t("ai.code_key"));
+                }
+                row.cut_right(8.);
             } else {
-                stopped.push((vm, rows));
+                self.account_limits(ui, &mut row, &vm, p);
+            }
+            let style = ui.style().weight(600);
+            let narrow = row.w < 310.;
+            let name = if narrow {
+                row.with_h(23.).translate(0., 6.)
+            } else {
+                row.cut_left(176.)
+            };
+            let name_text = cut(ui, p.title(w), name.w - 4., style);
+            ui.label(name, &name_text, style, t.ink);
+            let hint = if !on {
+                ai::view::offline(a, w)
+            } else if a.state == Availability::Unchecked {
+                w.t("ai.accounts.unchecked").to_owned()
+            } else if connected
+                && !opened
+                && self
+                    .session
+                    .ai
+                    .as_ref()
+                    .is_some_and(|d| d.models_failed(&vm.id, p))
+            {
+                w.t("ai.models_failed").into()
+            } else if connected {
+                a.email.clone().unwrap_or_else(|| {
+                    if rows
+                        .iter()
+                        .filter(|a| a.provider.first() == p.first())
+                        .count()
+                        > 1
+                    {
+                        format!("#{}", p.number())
+                    } else {
+                        String::new()
+                    }
+                })
+            } else {
+                p.entry().sign_in.label(w).into()
+            };
+            let at = if narrow {
+                row.translate(0., 27.).with_h(22.)
+            } else {
+                row
+            };
+            let style = ui.style().with_size(12.);
+            let label = cut(ui, &hint, at.w, style);
+            ui.label(at, &label, style, t.muted);
+            if hint != label {
+                ui.tooltip(key.with("hint"), at, &hint)
+            }
+            if opened && on {
+                let mut detail = r.inset(50., 0., 13., 0.);
+                self.open_account(ui, &mut detail, &vm, a);
+                r.y = detail.y + 12.;
             }
         }
-        let dark = self.dark(ui);
-        for p in [Provider::Codex, Provider::Claude] {
-            r.y += 14.;
-            let group = *r;
-            let mut body = r.pad(14., 0.);
-            let mut top = body.with_h(45.);
-            mark(ui, top.cut_left(18.), p, dark);
-            top.cut_left(9.);
-            let signed_in = running
-                .iter()
-                .filter_map(|(_, rows)| agent(rows, p))
-                .filter(|a| matches!(a.state, Availability::Ready(_)))
-                .count();
-            inside::counted_title(ui, top, view::provider(p), signed_in);
-            body.y += 45.;
-            for (vm, rows) in &running {
-                self.account(ui, &mut body, vm, p, rows);
+        if filter.is_empty() {
+            let mut row = r.with_h(44.);
+            ui.p.fill(row.with_h(1.), t.line);
+            if sidebar::press(ui, Id::of("more-providers"), row) {
+                self.chats.pages.form.more = !more;
+                ui.repaint();
             }
-            if !stopped.is_empty() {
-                ui.p.fill(body.with_h(1.), t.line);
-                let folds = &mut self.chats.pages.off;
-                let mut open = folds.get(&p).copied().unwrap_or(running.is_empty());
-                if inside::off_toggle(
+            row = row.pad(15., 0.);
+            ui.p.icon(
+                if more { Icon::Up } else { Icon::Down }.id(),
+                row.cut_right(17.).center_v(15.),
+                t.muted,
+            );
+            ui.label(row, w.t("ai.more_providers"), ui.style(), t.muted);
+            r.y += 44.;
+        } else if count == 0 {
+            r.y += 10.;
+            quiet(ui, r, w.t("command.not_found"));
+        }
+        frame(ui, table, r.y);
+    }
+
+    fn open_account(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, a: &Agent) {
+        let p = a.provider;
+        let pair = (vm.id.clone(), p);
+        let key = Id::of(("setup", &vm.id, p));
+        let w = self.words;
+        let t = ui.theme;
+        let mut row = r.with_h(32.);
+        let signing = self
+            .session
+            .ai
+            .as_ref()
+            .is_some_and(|d| d.busy_signing_in(&vm.id, p));
+        let code_state = self
+            .session
+            .ai
+            .as_ref()
+            .and_then(|d| d.code_state(&vm.id, p));
+        if code_state != Some(ai::CodeState::Checking)
+            && let Some(Setup::Login(url, code)) = self.chats.setup.get(&pair)
+        {
+            let url = url.clone();
+            if right(
+                ui,
+                &mut row,
+                key.with("open"),
+                w.t("ai.open_login"),
+                Kind::Soft,
+                true,
+            ) {
+                self.open_link(url)
+            }
+            if let Some(code) = code {
+                let mut left = row.cut_left(112.);
+                ui.label(
+                    left,
+                    code,
+                    ui.style().with_size(17.).mono().weight(600),
+                    t.ink,
+                );
+                if look::button(
                     ui,
-                    &mut body,
-                    Id::of(("accounts-off", p)),
-                    w.t("manage.off"),
-                    stopped.len(),
-                    &mut open,
+                    key.with("copy"),
+                    row.cut_left(72.).center_v(28.),
+                    w.t("word.copy"),
+                    Kind::Soft,
+                    true,
                 ) {
-                    folds.insert(p, open);
+                    ui.p.clipboard().write(code.clone());
                 }
-                if open {
-                    for (vm, rows) in &stopped {
-                        self.account(ui, &mut body, vm, p, rows);
+                left = row.cut_left(24.);
+                work::spinner(ui, left);
+            }
+            r.y += 37.;
+            if p.entry().sign_in == SignIn::Paste {
+                if code_state == Some(ai::CodeState::Rejected) {
+                    ui.label(r.with_h(25.), w.t("ai.bad_code"), ui.style(), t.danger_bg);
+                    r.y += 28.;
+                }
+                self.credential(ui, r, vm, p);
+            }
+            if flat_action(ui, key.with("cancel"), *r, w.t("word.cancel")) {
+                self.account_action(&vm.id, p, AccountAction::Cancel);
+                self.chats.setup.remove(&pair);
+            }
+            r.y += 29.;
+            return;
+        }
+        let failed = match self.chats.setup.get(&pair) {
+            Some(Setup::Failed(_)) => true,
+            Some(Setup::Installing(steps)) => steps
+                .last()
+                .is_some_and(|s| s.state == ai::StepState::Failed),
+            _ => false,
+        };
+        if failed {
+            if right(
+                ui,
+                &mut row,
+                key.with("retry"),
+                w.t("word.try_again"),
+                Kind::Soft,
+                true,
+            ) {
+                self.chats.setup.remove(&pair);
+                self.tell(|d| d.refresh_agents(&vm.id));
+            }
+            let message = match self.chats.setup.get(&pair) {
+                Some(Setup::Failed(reason)) if reason == "ai.forwarding" => "ai.forwarding",
+                Some(Setup::Failed(reason)) if reason == "ai.login.timeout" => "ai.login.timeout",
+                _ => "ai.login.failed",
+            };
+            ui.label(row, w.t(message), ui.style(), t.danger_bg);
+            r.y += 37.;
+            return;
+        }
+        if signing
+            || code_state == Some(ai::CodeState::Checking)
+            || matches!(self.chats.setup.get(&pair), Some(Setup::Installing(_)))
+            || self
+                .session
+                .ai
+                .as_ref()
+                .is_some_and(|d| d.preparing(&vm.id, p))
+        {
+            work::spinner(ui, row.cut_left(24.));
+            if right(
+                ui,
+                &mut row,
+                key.with("cancel"),
+                w.t("word.cancel"),
+                Kind::Quiet,
+                true,
+            ) {
+                self.account_action(&vm.id, p, AccountAction::Cancel);
+                self.chats.setup.remove(&pair);
+            }
+            r.y += 36.;
+            return;
+        }
+        match a.state {
+            Availability::Ready(_) => {
+                if self
+                    .session
+                    .ai
+                    .as_ref()
+                    .is_some_and(|d| d.rejected_key(&vm.id, p))
+                {
+                    if right(
+                        ui,
+                        &mut row,
+                        key.with("logout"),
+                        w.t("ai.logout"),
+                        Kind::Soft,
+                        true,
+                    ) {
+                        self.account_action(&vm.id, p, AccountAction::Logout);
+                    }
+                    ui.label(row, w.t("ai.bad_key"), ui.style(), t.danger_bg);
+                    r.y += 36.;
+                    self.credential(ui, r, vm, p);
+                    return;
+                } else if self
+                    .session
+                    .ai
+                    .as_ref()
+                    .is_some_and(|d| d.models_failed(&vm.id, p))
+                {
+                    if right(
+                        ui,
+                        &mut row,
+                        key.with("models-retry"),
+                        w.t("word.try_again"),
+                        Kind::Soft,
+                        true,
+                    ) {
+                        self.tell(|d| {
+                            d.refresh_models(&vm.id, p);
+                            vec![]
+                        });
+                    }
+                    ui.label(row, w.t("ai.models_failed"), ui.style(), t.danger_bg);
+                    r.y += 36.;
+                } else if let Some(d) = &mut self.session.ai
+                    && let View::Ready(models) = d.models(&vm.id, p)
+                {
+                    let mut at = r.with_h(27.);
+                    let style = ui.style().with_size(12.);
+                    for m in models.iter().take(8) {
+                        let width = (ui.text(&m.name, style).width + 20.).min(r.w);
+                        if at.w < width {
+                            r.y += 33.;
+                            at = r.with_h(27.);
+                        }
+                        let chip = at.cut_left(width);
+                        ui.p.rounded(chip, 6., t.gray_soft);
+                        ui.label(chip.pad(9., 0.), &m.name, style, t.ink2);
+                        at.cut_left(6.);
+                    }
+                    if !models.is_empty() {
+                        r.y += 34.;
                     }
                 }
-            }
-            r.y = body.y;
-            frame(ui, group, r.y);
-        }
-    }
-
-    fn account(
-        &mut self,
-        ui: &mut Ui,
-        r: &mut Rect,
-        vm: &Vm,
-        p: Provider,
-        rows: &View<Vec<ai::Agent>>,
-    ) {
-        let w = self.words;
-        let dark = self.dark(ui);
-        let agent = agent(rows, p);
-        let on = vm.state == VmState::Running && !matches!(rows, View::Off);
-        let t = ui.theme;
-        let state = agent.filter(|_| on).map(|a| &a.state);
-        let key = Id::of(("account", &vm.id, p));
-        let mut row = r.with_h(44.);
-        ui.p.fill(row.with_h(1.), t.line);
-        self.sandbox_logo(ui, row.cut_left(18.).center(16., 16.), vm);
-        row.cut_left(9.);
-        let name = row.cut_left((r.w * 0.21).min(122.));
-        let style = ui.style().weight(500);
-        let name_text = cut(ui, &vm.name, name.w - 6., style);
-        ui.label(name, &name_text, style, t.ink);
-        if name_text != vm.name {
-            ui.tooltip(Id::of(("account-name", &vm.id, p)), name, &vm.name);
-        }
-        let mut extra = r.inset(27., 0., 0., 0.);
-        extra.y += row.h;
-        let busy = on && self.setup_progress(ui, &mut extra, vm, p);
-        if !busy && let Some(state) = state {
-            self.account_actions(ui, &mut row, vm, p, key, state);
-        }
-        let (status, color) = if !on {
-            (
-                agent.map_or_else(|| w.t(ai::AGENT_OFF).into(), |a| last_check(a, w)),
-                view::Tone::Quiet,
-            )
-        } else if busy
-            && matches!(
-                self.chats.setup.get(&(vm.id.clone(), p)),
-                Some(Setup::Installing(_))
-            )
-        {
-            work::spinner(ui, row.cut_left(20.));
-            (w.t("guest.installing").into(), view::Tone::Plain)
-        } else if let Some(a) = agent {
-            view::agent(a, w)
-        } else if let View::Failed(reason) = rows {
-            (reason.clone(), view::Tone::Bad)
-        } else {
-            (w.t("guest.checking").into(), view::Tone::Quiet)
-        };
-        let style = ui.style().with_size(12.).line_height(17.);
-        let ink = tone(ui, dark, color);
-        let width = ui.text(&status, style).width.ceil() + 3.;
-        if width <= row.w {
-            ui.label(row.cut_left(width), &status, style, ink);
-        } else {
-            let height = ui.p.layout_wrapped(&status, style, row.w).height;
-            ui.paragraph(
-                row.x,
-                row.y + ((row.h - height) * 0.5).max(5.),
-                row.w,
-                &status,
-                style,
-                ink,
-            );
-            extra.y += (height + 10. - row.h).max(0.);
-            row.w = 0.;
-        }
-        if !busy && let Some(Availability::Ready(version)) = state {
-            let version = view::detail(version);
-            if row.w > ui.text(&version, style).width + 10. {
-                row.cut_left(8.);
-                ui.label(row, &version, style, t.muted);
-            } else {
-                ui.label(extra.with_h(20.), &version, style, t.muted);
-                extra.y += 20.;
-            }
-            self.account_limits(ui, &mut extra, vm, p);
-        }
-        r.y = extra.y;
-    }
-
-    fn account_actions(
-        &mut self,
-        ui: &mut Ui,
-        row: &mut Rect,
-        vm: &Vm,
-        p: Provider,
-        key: Id,
-        state: &Availability,
-    ) {
-        let w = self.words;
-        if matches!(state, Availability::Ready(_) | Availability::NoLogin) {
-            let actions = [
-                Entry::new(key.with("update"), w.t("ai.update"), true),
-                Entry::new(key.with("logout"), w.t("ai.logout"), true),
-            ];
-            let n = if *state == Availability::NoLogin {
-                1
-            } else {
-                2
-            };
-            if let Some(choice) = look::menu(
-                ui,
-                key,
-                row.cut_right(28.).center_v(28.),
-                (Icon::More, w.t(label::MORE)),
-                &actions[..n],
-                Some(self.dark(ui)),
-                &mut self.menu,
-            ) {
-                if choice == actions[0].id {
-                    self.offer_install(ui, vm, p, true);
-                } else {
+                row = r.with_h(32.);
+                if right(
+                    ui,
+                    &mut row,
+                    key.with("logout"),
+                    w.t("ai.logout"),
+                    Kind::Soft,
+                    true,
+                ) {
                     self.account_action(&vm.id, p, AccountAction::Logout);
                 }
+                if flat_action(ui, key.with("another"), row, w.t("ai.another"))
+                    && let Some(provider) =
+                        self.session.ai.as_mut().and_then(|d| d.another(&vm.id, p))
+                {
+                    self.chats.pages.form.toggle(&vm.id, provider);
+                    self.chats.pages.form.more = true;
+                }
+                r.y += 34.;
             }
-            row.cut_right(5.);
+            Availability::Missing | Availability::Old | Availability::Unsupported => {
+                let id = key.with("ai.install");
+                let update = a.state == Availability::Old;
+                let text = w.t(if update {
+                    "ai.update"
+                } else {
+                    "ai.install_login"
+                });
+                let which = row.with_w(look::button_width(ui, text));
+                let supported = a.state != Availability::Unsupported;
+                if look::button(ui, id, which, text, Kind::Soft, supported) {
+                    self.tell(|d| {
+                        if update {
+                            d.prepare(&vm.id, p)
+                        } else {
+                            d.add_provider(&vm.id, p)
+                        }
+                    });
+                }
+                if let Some(info) = ai::setup::install(p) {
+                    let tip = if supported {
+                        format!("{} · {}", info.host, info.size)
+                    } else {
+                        w.t("ai.unsupported").into()
+                    };
+                    ui.tooltip(id, which, &tip);
+                }
+                r.y += 35.;
+            }
+            Availability::Unchecked => {
+                if flat_action(ui, key.with(ai::AGENT_RETRY), row, w.t(ai::AGENT_RETRY)) {
+                    self.tell(|d| d.refresh_agents(&vm.id));
+                }
+                r.y += 34.;
+            }
+            Availability::NoLogin => {
+                if p.entry().ids.len() == 4 || p.first() == Provider::Kimi {
+                    let form = &mut self.chats.pages.form;
+                    choice(
+                        ui,
+                        row.cut_left((r.w * 0.5).min(165.)),
+                        key.with("region"),
+                        [w.t("ai.global"), w.t("ai.china")],
+                        &mut form.china,
+                    );
+                    if p.entry().ids.len() == 4 {
+                        row.cut_left(6.);
+                        choice(
+                            ui,
+                            row.cut_left(144.),
+                            key.with("plan"),
+                            [w.t("ai.plan_key"), "API"],
+                            &mut form.api,
+                        );
+                    }
+                    r.y += 38.;
+                }
+                if p.entry().sign_in != SignIn::Key && p.entry().sign_in != SignIn::Address {
+                    let id = key.with(login_key(p));
+                    if flat_action(ui, id, *r, w.t(login_key(p))) {
+                        if p.first() == Provider::Kimi {
+                            let china = self.chats.pages.form.china;
+                            self.tell(|d| {
+                                d.sign_in(
+                                    &vm.id,
+                                    p,
+                                    ai::setup::Credentials {
+                                        china,
+                                        ..Default::default()
+                                    },
+                                )
+                            });
+                        } else {
+                            self.account_action(&vm.id, p, AccountAction::Login);
+                        }
+                    }
+                    r.y += 35.;
+                }
+                if matches!(
+                    p.entry().sign_in,
+                    SignIn::Key | SignIn::DeviceOrKey | SignIn::Address
+                ) {
+                    self.credential(ui, r, vm, p);
+                }
+            }
         }
-        let label = match state {
-            Availability::Unchecked => ai::AGENT_RETRY,
-            Availability::Missing => "ai.install",
-            Availability::Old => "ai.update",
-            Availability::NoLogin => login_key(p),
-            Availability::Ready(_) => return,
+    }
+
+    fn credential(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, p: Provider) {
+        let w = self.words;
+        let key = Id::of(("credential", &vm.id, p));
+        let rejected = self
+            .session
+            .ai
+            .as_ref()
+            .is_some_and(|d| d.rejected_key(&vm.id, p));
+        let form = &mut self.chats.pages.form;
+        let local = p.entry().sign_in == SignIn::Address;
+        let mut row = r.with_h(32.);
+        if let Some(url) = p.entry().keys.get(usize::from(form.china)) {
+            let label = w.t("ai.create_key");
+            if row.w < 355. {
+                if flat_action(ui, key.with("make"), row, label) {
+                    self.open_link((*url).into());
+                }
+                r.y += 34.;
+                row = r.with_h(32.);
+            } else if right(ui, &mut row, key.with("make"), label, Kind::Quiet, true) {
+                self.open_link((*url).into());
+            }
+        }
+        let form = &mut self.chats.pages.form;
+        let title = match p.entry().sign_in {
+            SignIn::Address => "folder.connect",
+            SignIn::Paste => "ai.confirm_code",
+            _ => "ai.add",
         };
-        let id = Id::of(("setup", &vm.id, p)).with(label);
-        if right(ui, row, id, w.t(label), Kind::Soft, true) {
-            self.setup_action(ui, vm, p, state);
+        let action = row.cut_right(look::button_width(ui, w.t(title)).max(72.));
+        row.cut_right(8.);
+        let field = form.field.get_or_insert_with(|| {
+            TextInput::new(
+                key,
+                if local {
+                    "http://127.0.0.1:11434/v1"
+                } else {
+                    ""
+                },
+                ui.style(),
+                ui.theme.ink,
+            )
+        });
+        if local {
+            text_field(ui, field, row, None, true);
+            let addresses = form.addresses.get_or_insert_with(|| {
+                self.session
+                    .ai
+                    .as_ref()
+                    .map(|d| d.local_addresses())
+                    .unwrap_or_default()
+            });
+            for url in addresses {
+                r.y += 33.;
+                if flat_action(ui, key.with(*url), r.with_h(30.), url) {
+                    field.set_content(url);
+                }
+            }
+        } else {
+            chat::question::private_field(ui, field, row);
+            if field.content().is_empty() && !ui.has_focus(key) {
+                ui.label(
+                    row.pad(10., 0.),
+                    w.t(if p.entry().sign_in == SignIn::Paste {
+                        "scene.acct.enter"
+                    } else {
+                        "ai.api_key"
+                    }),
+                    ui.style(),
+                    ui.theme.muted,
+                );
+            }
         }
+        if look::button(
+            ui,
+            key.with("send"),
+            action,
+            w.t(title),
+            Kind::Soft,
+            !rejected && !field.content().trim().is_empty(),
+        ) {
+            let input = ai::setup::Credentials {
+                value: field.content().trim().to_owned(),
+                china: form.china,
+                api: form.api,
+            };
+            form.field = None;
+            ui.focus(None);
+            self.tell(|d| d.sign_in(&vm.id, p, input));
+        }
+        r.y += 36.;
     }
 
     fn account_limits(&self, ui: &mut Ui, r: &mut Rect, vm: &Vm, p: Provider) {
+        if r.w < 226. {
+            return;
+        }
         let Some(d) = self.session.ai.as_ref() else {
             return;
         };
-        let Some(usage) = d
-            .chats(&vm.id)
-            .iter()
-            .filter(|h| h.provider == p)
-            .find_map(|h| d.shown(&h.chat)?.usage.as_ref())
-        else {
+        let Some(usage) = d.account_usage(&vm.id, p) else {
             return;
         };
-        let style = ui.style().with_size(11.5).line_height(17.);
-        let mut gauges = view::gauges(usage, SystemTime::now(), self.words);
-        gauges.sort_by_key(|g| g.percent.is_none());
-        for g in gauges {
+        let mut at = r.cut_right(130.).center_v(36.);
+        for g in view::gauges(usage, SystemTime::now(), self.words)
+            .into_iter()
+            .filter(|g| g.percent.is_some())
+            .take(2)
+        {
+            let mut line = at.cut_top(18.);
+            let bar = line.cut_left(64.).center_v(4.);
+            ui.p.rounded(bar, 2., ui.theme.line);
             let ink = tone(ui, self.dark(ui), g.tone);
-            let mut line = r.with_h(23.);
-            let label = line.cut_left(116.);
-            ui.label(label, &g.label, style, ui.theme.muted);
-            if let Some(pct) = g.percent {
-                let bar = line.cut_left(64.).center_v(4.);
-                ui.p.rounded(bar, 2., ui.theme.line);
-                ui.p.rounded(
-                    bar.with_w(bar.w * (pct as f32 / 100.).clamp(0., 1.)),
-                    2.,
-                    ink,
-                );
-                line.cut_left(9.);
-            }
-            let width = ui.text(&g.value, style).width.ceil() + 12.;
-            ui.label(line.cut_left(width), &g.value, style.weight(500), ink);
-            r.y += line.h;
-            if let Some(reset) = g.reset {
-                if ui.text(&reset, style).width <= line.w {
-                    ui.label(line, &reset, style, ui.theme.muted);
-                } else {
-                    r.y += look::paragraph(ui, (r.x, r.y), r.w, &reset, style, ui.theme.muted);
-                }
-            }
+            ui.p.rounded(
+                bar.with_w(64. * (g.percent.unwrap_or_default() as f32 / 100.).clamp(0., 1.)),
+                2.,
+                ink,
+            );
+            line.cut_left(8.);
+            ui.label(line, &g.value, ui.style().with_size(11.5), ink);
+            let hint = if let Some(reset) = g.reset {
+                format!("{} · {reset}", g.label)
+            } else {
+                g.label.clone()
+            };
+            ui.tooltip(Id::of(("limit", &vm.id, p, &g.label)), bar, &hint);
         }
-        r.y += 5.;
     }
 }

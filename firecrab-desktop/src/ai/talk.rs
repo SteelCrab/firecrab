@@ -6,6 +6,7 @@ use super::*;
 
 #[derive(Clone, PartialEq)]
 pub enum Event {
+    Models(Models),
     Ready {
         session: Option<String>,
         model: Option<String>,
@@ -247,6 +248,10 @@ impl Talk {
         self.push(Item::Note(Note::RightsChanged));
         vec![Order::Stop]
     }
+    pub(super) fn running_model(&mut self, model: Option<String>) {
+        self.shown.running_model = model;
+    }
+
     pub fn select(&mut self, model: Option<String>, effort: Option<String>) {
         self.shown.running_model = None;
         self.shown.model = model;
@@ -320,6 +325,7 @@ impl Talk {
 
     pub fn on(&mut self, event: Event, now: SystemTime) -> Vec<Order> {
         match event {
+            Event::Models(_) => {}
             Event::Ready {
                 session,
                 model,
@@ -329,10 +335,11 @@ impl Talk {
                 if session.is_some() {
                     self.shown.session = session;
                 }
-                if self.provider == Provider::Claude {
-                    self.shown.running_model = model;
-                } else if model.is_some() {
-                    self.shown.model = model;
+                match self.provider.program().engine {
+                    Engine::Codex if model.is_some() => self.shown.model = model,
+                    Engine::Claude => self.running_model(model),
+                    Engine::Acp if model.is_some() => self.running_model(model),
+                    _ => {}
                 }
                 if effort.is_some() {
                     self.shown.effort = effort;
@@ -506,8 +513,14 @@ impl Talk {
         }
     }
     fn ask(&mut self, id: String, mut what: What, reach: Reach, manual: bool) -> Vec<Order> {
-        if self.stopping || !self.seen.insert(id.clone()) {
+        if !self.seen.insert(id.clone()) {
             return vec![];
+        }
+        if self.stopping {
+            return vec![Order::Answer {
+                id,
+                choice: Choice::No,
+            }];
         }
         let decision = if manual {
             Rule::Ask

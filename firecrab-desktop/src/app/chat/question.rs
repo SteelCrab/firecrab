@@ -357,7 +357,7 @@ impl Questions {
 }
 
 // Keep the input itself out of the display list and the clipboard.
-fn private_field(ui: &mut Ui, field: &mut TextInput, at: Rect) -> bool {
+pub(in crate::app) fn private_field(ui: &mut Ui, field: &mut TextInput, at: Rect) -> bool {
     let id = field.id;
     let t = ui.theme;
     ui.focusable(id, FocusKind::Input, at, 7.);

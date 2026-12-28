@@ -73,6 +73,41 @@ pub(in crate::web) enum Task {
         vm: String,
         provider: Provider,
     },
+    RefreshAccounts {
+        vm: String,
+    },
+    RefreshModels {
+        vm: String,
+        provider: Provider,
+    },
+    LocalAddresses {
+        vm: String,
+    },
+    AddProvider {
+        vm: String,
+        provider: Provider,
+    },
+    Another {
+        vm: String,
+        provider: Provider,
+    },
+    Credentials {
+        vm: String,
+        provider: Provider,
+        value: String,
+        china: bool,
+        api: bool,
+    },
+    PreviewModel {
+        vm: String,
+        provider: Provider,
+        model: String,
+    },
+    SelectModel {
+        chat: ChatId,
+        model: String,
+        effort: Option<String>,
+    },
     Login {
         vm: String,
         provider: Provider,
@@ -102,18 +137,20 @@ impl Task {
     pub(super) fn check(&self, session: &Session) -> Result<(), u16> {
         use Task::*;
         let vm = match self {
-            Start { vm, provider, .. }
-            | Prepare { vm, provider }
-            | Login { vm, provider }
-            | Logout { vm, provider }
-            | Update { vm, provider }
-            | Refresh { vm, provider }
-            | Cancel { vm, provider } => {
-                if !matches!(provider, Provider::Codex | Provider::Claude) {
-                    return Err(400);
-                }
-                vm
-            }
+            Start { vm, .. }
+            | Prepare { vm, .. }
+            | PreviewModel { vm, .. }
+            | RefreshAccounts { vm }
+            | RefreshModels { vm, .. }
+            | LocalAddresses { vm }
+            | AddProvider { vm, .. }
+            | Another { vm, .. }
+            | Credentials { vm, .. }
+            | Login { vm, .. }
+            | Logout { vm, .. }
+            | Update { vm, .. }
+            | Refresh { vm, .. }
+            | Cancel { vm, .. } => vm,
             Open { vm, .. } | Scope { vm } | Rights { vm, .. } => vm,
             Rename { chat, .. } | Forget { chat } => {
                 let desk = session.ai.as_ref().ok_or(503_u16)?;
@@ -144,14 +181,18 @@ fn start(desk: &mut Desk, vm: &str, mut new: NewChat) -> Result<(Value, Vec<News
     if new.first.trim().is_empty() || !new.folder.starts_with('/') || new.folder.contains('\0') {
         return Err(400);
     }
-    if new.model.is_some() || new.effort.is_some() {
-        // A refresh can retire a choice between displaying the picker and sending.
-        let model = match desk.models(vm, new.provider) {
-            View::Ready(models) => {
-                crate::ai::Model::selected(&models, new.model.as_deref()).cloned()
-            }
-            _ => None,
-        };
+    if new.provider.own()
+        && let View::Ready(rows) = desk.account_rows(vm)
+        && !rows.iter().any(|a| {
+            a.provider == new.provider && matches!(a.state, crate::ai::Availability::Ready(_))
+        })
+    {
+        return Err(400);
+    }
+    if (new.model.is_some() || new.effort.is_some())
+        && let View::Ready(models) = desk.models(vm, new.provider)
+    {
+        let model = crate::ai::Model::selected(&models, new.model.as_deref());
         if model.is_none() {
             new.model = None;
         }
@@ -410,9 +451,63 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
         Prepare { vm, provider } | Update { vm, provider } => {
             session.account_action(&vm, provider, AccountAction::Install)
         }
+        PreviewModel {
+            vm,
+            provider,
+            model,
+        } => {
+            desk.preview_model(&vm, provider, &model);
+            vec![]
+        }
+        RefreshAccounts { vm } => {
+            desk.accounts(&vm);
+            vec![]
+        }
+        RefreshModels { vm, provider } => {
+            desk.refresh_models(&vm, provider);
+            vec![]
+        }
+        LocalAddresses { .. } => {
+            result["addresses"] = json!(desk.local_addresses());
+            vec![]
+        }
+        AddProvider { vm, provider } => desk.add_provider(&vm, provider),
+        Another { vm, provider } => {
+            let next = desk.another(&vm, provider).ok_or(409_u16)?;
+            result["provider"] = json!(next);
+            vec![]
+        }
+        Credentials {
+            vm,
+            provider,
+            value,
+            china,
+            api,
+        } => desk.sign_in(
+            &vm,
+            provider,
+            crate::ai::setup::Credentials { value, china, api },
+        ),
+        SelectModel {
+            chat,
+            model,
+            effort,
+        } => {
+            local(desk, &chat)?;
+            if model.is_empty()
+                || model.len() > 2048
+                || effort.as_ref().is_some_and(|s| s.len() > 256)
+            {
+                return Err(400);
+            }
+            desk.select_model(&chat, Some(model), effort)
+        }
         Login { vm, provider } => session.account_action(&vm, provider, AccountAction::Login),
         Logout { vm, provider } => session.account_action(&vm, provider, AccountAction::Logout),
-        Refresh { vm, .. } => desk.refresh_agents(&vm),
+        Refresh { vm, provider } => {
+            desk.refresh_models(&vm, provider);
+            desk.refresh_agents(&vm)
+        }
         Cancel { vm, provider } => session.account_action(&vm, provider, AccountAction::Cancel),
         Find { query } => return Ok((find(desk, &query, session.words), Vec::new())),
     };
@@ -447,5 +542,22 @@ mod tests {
         assert!(matches!(read(json!(0)),Some(Choice::Told(rows)) if rows[0].1[0]==label));
         assert!(read(json!(1)).is_none());
         assert!(read(json!("other")).is_none());
+    }
+
+    #[test]
+    fn starting_while_the_list_is_unavailable_keeps_the_model_and_level() {
+        let mut d = Desk::sample(false);
+        d.apply(crate::ai::Msg::Fault {
+            vm: "1".into(),
+            provider: Some(Provider::Codex),
+            message: "failed".into(),
+        });
+        let mut new = NewChat::new(Provider::Codex, "hello");
+        new.model = Some("chosen".into());
+        new.effort = Some("high".into());
+        start(&mut d, "1", new).unwrap();
+        let head = &d.chats("1")[0];
+        assert_eq!(head.model.as_deref(), Some("chosen"));
+        assert_eq!(head.effort.as_deref(), Some("high"));
     }
 }

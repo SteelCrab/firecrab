@@ -28,8 +28,15 @@ pub(crate) fn film(key: Key) -> Scene {
     let parts = match key {
         "icon" => return super::icon::scene(),
         "edit" => return super::edit::scene(10.),
-        "chat" => chat(),
-        "tabs" => tabs(),
+        "chat" => vec![
+            rect(8, 24, 584, 238, 14.).dash("4 4"),
+            text(153, 54, "ai.work", "b", 256.).mid(),
+            text(447, 54, "scene.all.chat", "b", 256.).mid(),
+            group(-44, 65, tabs()).zoom(0.66),
+            group(250, 65, chat()).zoom(0.66),
+        ],
+        "providers" => providers(),
+        "inside" => inside(),
         "ssh" => ssh(),
         "terminal" => terminal(),
         "files" | "windows" | "account" => apps(key == "account"),
@@ -155,32 +162,97 @@ fn tabs() -> Vec<Part> {
     ]
 }
 
-fn ssh() -> Vec<Part> {
-    vec![
-        rect(31, 52, 210, 184, 12.),
-        rect(359, 52, 210, 184, 12.),
-        text(136, 84, "scene.network.local", "b", 190.).mid(),
-        text(464, 84, "scene.all.sandbox", "b", 180.).mid(),
-        text(464, 197, "dev", "m", 120.).mid(),
-        wire(&path![(241, 139), (359, 139)], 1).dash("3 5"),
-        wire(&path![(241, 139), (359, 139)], p(3.5, 4.2)).edge("on", 3),
-        group(
-            move_to(1.3, 3.4, 121., 448.),
-            139,
+fn providers() -> Vec<Part> {
+    let mut rows = vec![
+        window(),
+        text(116, 56, "ai.model", "b", 280.),
+        bar(108, 72, 384, 1, 0., "line"),
+    ];
+    for (i, (mark, provider, model)) in [
+        ("codex", "Codex", "GPT"),
+        ("claude", "Claude", "Sonnet"),
+        ("grok", "Grok", "Grok"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = 97 + i as i32 * 58;
+        rows.push(show(
+            0.3 + i as f64 * 0.55,
             vec![
-                dot(0, 0, 11, "none").edge("hold", 4),
-                bar(10, -2, 31, 4, 2., "hold"),
-                bar(35, 0, 4, 10, 2., "hold"),
-                bar(26, 0, 4, 8, 2., "hold"),
+                logo(119, y - 10, mark, 26., 1),
+                text(158, y + 9, provider, "b", 140.),
+                text(328, y + 9, model, "n", 115.),
+            ],
+        ));
+    }
+    rows.push(pointer(362., 157., 3.7));
+    rows.push(show(3.9, vec![sign(457, 147, "tick", 20., "on", 2.)]));
+    rows
+}
+
+fn inside() -> Vec<Part> {
+    vec![
+        window(),
+        sign(114, 39, "folder", 20., "ink", 1.6),
+        text(145, 55, "~/work", "m", 170.),
+        bar(344, 32, 151, 32, 7., "soft"),
+        sign(355, 39, "terminal", 18., "ink", 1.8),
+        text(384, 54, "scene.news.terminal", "b", 105.),
+        pointer(413., 46., 1.9),
+        show(
+            2.1,
+            vec![
+                bar(105, 80, 390, 165, 8., "term"),
+                text(125, 116, "dev:~/work$ npm test", "m", 350.).tint("terminalText"),
             ],
         ),
         show(
-            4.,
+            3.5,
+            vec![text(125, 155, "✓  48 / 48", "m", 350.).tint("on")],
+        ),
+        show(
+            4.7,
+            vec![text(125, 194, "dev:~/work$ ▋", "m", 350.).tint("terminalText")],
+        ),
+    ]
+}
+
+fn ssh() -> Vec<Part> {
+    let key = |x, colour| {
+        group(
+            x,
+            132,
             vec![
-                bar(45, 173, 182, 36, 6., "term"),
-                text(57, 196, "$ ssh dev.firecrab", "m", 163.).tint("terminalText"),
+                dot(0, 0, 10, "none").edge(colour, 4),
+                bar(9, -2, 30, 4, 2., colour),
+                bar(34, 0, 4, 10, 2., colour),
+                bar(25, 0, 4, 8, 2., colour),
+            ],
+        )
+    };
+    vec![
+        rect(9, 52, 184, 184, 12.),
+        rect(235, 52, 139, 184, 12.),
+        rect(416, 52, 175, 184, 12.),
+        text(101, 85, "scene.network.local", "b", 166.).mid(),
+        text(304, 85, "scene.all.sandbox", "b", 125.).mid(),
+        text(504, 85, "GitHub", "b", 150.).mid(),
+        text(304, 194, "dev", "m", 120.).mid(),
+        wire(&path![(193, 132), (235, 132)], 1).dash("3 5"),
+        wire(&path![(374, 132), (416, 132)], 1).dash("3 5"),
+        wire(&path![(193, 132), (235, 132)], p(1.5, 2.3)).edge("on", 3),
+        key(move_to(0.7, 2.5, 87., 290.), "ink"),
+        show(
+            2.6,
+            vec![
+                bar(17, 171, 168, 36, 6., "term"),
+                text(25, 194, "ssh dev.firecrab", "m", 151.).tint("terminalText"),
             ],
         ),
+        wire(&path![(374, 132), (416, 132)], p(4., 4.8)).edge("on", 3),
+        show(3.4, vec![key(move_to(3.7, 5.3, 290., 489.), "on")]),
+        show(5.4, vec![sign(493, 174, "tick", 24., "on", 2.)]),
     ]
 }
 

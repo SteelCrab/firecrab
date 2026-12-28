@@ -300,7 +300,7 @@ pub fn install() {
     crate::app::scene::marks::install(&mut all);
     for mark in MARKS.iter() {
         for layer in &mark.layers {
-            all.push(if mark.key == "custom" {
+            all.push(if layer.outline {
                 line(layer.path, 1.6)
             } else {
                 solid(layer.path)
@@ -379,17 +379,21 @@ mod tests {
 
     #[test]
     fn a_named_model_keeps_its_maker_behind_a_provider_prefix() {
-        use crate::ai::Provider::*;
+        use crate::ai::Provider;
         for model in ["qwen3-coder", "qwen2.5-coder:7b"] {
-            assert_eq!(Icon::model(Codex, model).key, "qwen", "{model}");
+            assert_eq!(Icon::model(Provider::Codex, model).key, "qwen", "{model}");
         }
         for (provider, model, maker) in [
-            (Codex, "openrouter/anthropic/SoNNeT-5", Claude),
-            (Claude, "openai/gPt-5", Codex),
-            (OpenCode, "o3-mini", OpenCode),
-            (Cursor, "groking", Cursor),
-            (Copilot, "gptish", Copilot),
-            (Grok, "google/gemini-pro", Gemini),
+            (
+                Provider::Codex,
+                "openrouter/anthropic/SoNNeT-5",
+                Provider::Claude,
+            ),
+            (Provider::Claude, "openai/gPt-5", Provider::Codex),
+            (Provider::OpenCode, "o3-mini", Provider::OpenCode),
+            (Provider::Cursor, "groking", Provider::Cursor),
+            (Provider::Copilot, "gptish", Provider::Copilot),
+            (Provider::Grok, "google/gemini-pro", Provider::Gemini),
         ] {
             assert_eq!(
                 Icon::model(provider, model).key,

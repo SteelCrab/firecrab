@@ -223,3 +223,34 @@ fn whole_numbers_use_their_own_plural_forms() {
         );
     }
 }
+
+#[test]
+fn account_buttons_use_add_and_a_short_code_confirmation() {
+    for (tag, add) in [("de", "Hinzufügen"), ("it", "Aggiungi"), ("ru", "Добавить")] {
+        assert_eq!(keys(tag)["ai.add"], add);
+    }
+    assert_eq!(keys("ko")["ai.confirm_code"], "확인");
+    assert_eq!(keys("en")["ai.confirm_code"], "OK");
+}
+
+#[test]
+fn provider_hints_have_only_two_meanings_in_every_language() {
+    use crate::{
+        ai::{Provider, SignIn},
+        words::Words,
+    };
+    for &(tag, _) in FILES {
+        let words = Words {
+            lang: Lang::of(tag).unwrap(),
+        };
+        for p in Provider::ALL {
+            let sign = p.entry().sign_in;
+            let key = if sign == SignIn::Key {
+                "ai.api_key"
+            } else {
+                "ai.login"
+            };
+            assert_eq!(sign.label(words), words.t(key), "{tag} {p:?}");
+        }
+    }
+}

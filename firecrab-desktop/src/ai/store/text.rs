@@ -53,7 +53,7 @@ pub(super) fn item(item: &mut Item) {
 
 fn what(what: &mut What) {
     match what {
-        What::Command { line, .. } => clean(line),
+        What::Command { line, .. } | What::CommandTitle { title: line, .. } => clean(line),
         What::Grant {
             folders, reason, ..
         } => {

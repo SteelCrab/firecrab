@@ -142,7 +142,7 @@ impl Rows {
                 let label = w.t(a.key);
                 let wide = s.left + s.w >= 60
                     && page != Page::Scope
-                    && !matches!(a.run, Act::OffList(..) | Act::OffRow(..));
+                    && !matches!(a.run, Act::Providers | Act::OffList(..) | Act::OffRow(..));
                 let more = (wide || a.menu_only()) && !a.extra.is_empty();
                 right = s.row(
                     y,

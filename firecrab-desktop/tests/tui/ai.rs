@@ -259,7 +259,19 @@ fn a_question_outside_the_chat_keeps_the_sandbox_sections_visible() {
 #[test]
 fn a_first_message_can_continue_after_installation_and_sign_in() {
     use std::time::{Duration, Instant};
-    let (_, mut app) = open(Mock::interactive(), Store::sample(), false);
+    let mock = Mock::interactive();
+    // The sample sandbox "3" has a previous Codex chat. Use a fresh chat history.
+    mock.state
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .vms
+        .iter_mut()
+        .find(|vm| vm.id == "3")
+        .unwrap()
+        .id = "web-test".into();
+    let (_, mut app) = open(mock, Store::sample(), false);
     let mut now = Instant::now();
     frame(&mut app, now, 80, 24);
     keys(&mut app, &[Tab, Char('3'), Char('c')]);

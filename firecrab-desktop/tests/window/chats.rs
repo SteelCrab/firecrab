@@ -226,10 +226,10 @@ fn a_missing_program_and_a_signed_out_account_offer_different_next_steps() {
     h.click_id(Id::of(("vm", "3")));
     h.press_key(KeyPress::shortcut('j'));
     assert!(h.shows(Words::EN.t("ai.install")));
-    h.click_id(Id::of("chat-model"));
-    h.press_key(KeyPress::named(NamedKey::ArrowDown));
-    h.press_key(KeyPress::named(NamedKey::Enter));
-    h.press_key(KeyPress::named(NamedKey::Escape));
+    let chip = Id::of("chat-model");
+    h.click_id(chip);
+    h.click_id(chip.with("add"));
+    h.click_id(Id::of(("account", "3", Provider::Codex)));
     assert!(h.shows(Words::EN.t("ai.login_browser")));
 }
 
@@ -461,7 +461,7 @@ fn picking_an_agent_does_not_move_the_composer_or_drop_the_draft() {
     assert_eq!(popup.w, 272.);
     assert!(popup.bottom() <= before.y && popup.y >= 0.);
     assert!(h.shows("Claude") && h.shows("Codex"));
-    h.press_key(KeyPress::named(NamedKey::ArrowDown));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
     h.press_key(KeyPress::named(NamedKey::Enter));
     assert!(h.shows("GPT-6.3-Astra"));
     assert!(!h.texts().iter().any(|s| s == "max"));
@@ -524,20 +524,20 @@ fn the_permission_rows_are_one_table_with_the_rules_below_it() {
 }
 
 #[test]
-fn ready_accounts_put_updates_and_sign_out_in_the_menu() {
+fn opening_one_ready_account_shows_its_models_and_account_actions() {
     let (_, mut h) = in_language(Mock::sample(), false);
     h.resize(1000., 1150.);
     h.click_id(Id::of(("ai", "ai.accounts")));
-    let title = Words::EN.t("ai.accounts.where");
-    assert_eq!(h.texts().iter().filter(|s| *s == title).count(), 1);
     assert!(!h.shows(Words::EN.t("ai.logout")));
-    let menu = Id::of(("account", "1", Provider::Codex));
-    h.click_id(menu);
-    assert!(h.hitbox(menu.with("update")).is_some());
-    assert!(h.hitbox(menu.with("logout")).is_some());
-    h.press_key(KeyPress::named(NamedKey::Escape));
-    assert!(h.shows(Words::EN.t("ai.login_browser")));
-    assert!(h.shows(Words::EN.t("ai.install")));
+    let p = Provider::Codex;
+    h.click_id(Id::of(("account", "1", p)));
+    let row = Id::of(("setup", "1", p));
+    assert!(h.shows("GPT-6.3-Astra"));
+    assert!(h.hitbox(row.with("logout")).is_some());
+    assert!(h.hitbox(row.with("another")).is_some());
+    h.click_id(Id::of(("account", "1", Provider::Claude)));
+    assert!(h.hitbox(row.with("logout")).is_none());
+    assert!(h.shows("Opus 5.6"));
 }
 
 #[test]
@@ -644,13 +644,7 @@ fn codex_and_its_gpt_model_show_the_same_knot() {
     h.click_id(codex);
     let knot = mark(&h, codex).0;
     assert_eq!(mark(&h, chip), (knot, 16.));
-    assert_eq!(mark(&h, chip.with("models")), (knot, 14.));
-    h.click_id(chip.with("models"));
-    assert_eq!(mark(&h, chip.with(("model", None::<&str>))), (knot, 14.));
-    assert_eq!(
-        mark(&h, chip.with(("model", Some("gpt-6.3-astra")))),
-        (knot, 14.)
-    );
+    assert_eq!(mark(&h, codex), (knot, 14.));
 }
 
 #[test]
@@ -664,9 +658,7 @@ fn models_and_effort_can_be_chosen_without_leaving_the_popup() {
         h.hitbox(chip.with((Provider::Claude, None::<String>, "high")))
             .is_some()
     );
-    h.click_id(chip.with("models"));
-    h.press_key(KeyPress::named(NamedKey::ArrowDown));
-    h.press_key(KeyPress::named(NamedKey::Enter));
+    h.click_id(chip.with(Provider::Claude));
     assert!(h.shows("Opus 5.6"));
     let high = chip.with((Provider::Claude, Some("opus"), "high"));
     h.click_id(high);
@@ -778,8 +770,10 @@ fn the_model_chip_tracks_the_agent_when_it_reports_its_model_late() {
 }
 
 #[test]
-fn changing_the_agent_after_a_reply_keeps_the_previous_chat_and_its_text() {
+fn changing_accounts_combines_both_drafts_and_clears_only_the_old_field() {
     let (_, mut h) = in_language(Mock::sample(), false);
+    h.press_key(KeyPress::shortcut('j'));
+    h.press_key(KeyPress::char("new draft"));
     load(&mut h, running());
     events(&mut h, vec![Event::End(ai::EndOf::Done)]);
     h.press_key(KeyPress::char("draft in the old chat"));
@@ -791,12 +785,14 @@ fn changing_the_agent_after_a_reply_keeps_the_previous_chat_and_its_text() {
         h.hitbox(Id::of(("chat-input", "1", None::<ChatId>)))
             .is_some()
     );
-    h.click_id(Id::of(("conversation", id())));
+    assert!(h.shows("new draft"));
     assert!(h.shows("draft in the old chat"));
+    h.click_id(Id::of(("conversation", id())));
+    assert!(!h.shows("draft in the old chat"));
 }
 
 #[test]
-fn a_limit_and_its_refill_time_fit_below_a_ready_account() {
+fn a_narrow_account_keeps_the_limit_and_leaves_the_reset_in_the_tooltip() {
     let (_, mut h) = in_language(Mock::sample(), false);
     h.resize(500., 1280.);
     let mut shown = running();
@@ -819,7 +815,7 @@ fn a_limit_and_its_refill_time_fit_below_a_ready_account() {
     h.message(Msg::Ai(ai::Msg::Loaded(Box::new(history(shown)))));
     h.click_id(Id::of(("ai", "ai.accounts")));
     assert!(h.shows(&gauge.value));
-    assert!(h.shows(&gauge.reset.unwrap()));
+    assert!(!h.shows(&gauge.reset.unwrap()));
     assert!(
         h.scene()
             .layers

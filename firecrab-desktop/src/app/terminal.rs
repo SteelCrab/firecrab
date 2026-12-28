@@ -201,7 +201,7 @@ impl Desktop {
         };
         if !self.terminals_here() {
             self.terms.outside = crate::ai::setup::login_line(provider).map(|line| {
-                let job = menu::Open::Login(sandbox.into(), line.into(), self.words);
+                let job = menu::Open::Login(sandbox.into(), line, self.words);
                 (vm.into(), Outside::Program(Box::new(job)))
             });
             self.go_to_terminals(vm);

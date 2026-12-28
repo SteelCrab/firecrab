@@ -86,11 +86,20 @@ impl Desktop {
     pub(in crate::app) fn new_chat(&mut self, ui: &mut Ui, mut area: Rect, vm: &Vm) {
         let w = self.words;
         let key = (vm.id.clone(), None);
-        let mut draft = self
-            .chats
-            .drafts
-            .remove(&key)
-            .unwrap_or_else(|| Draft::new(ui, vm, None, w));
+        let mut draft = self.chats.drafts.remove(&key).unwrap_or_else(|| {
+            let mut draft = Draft::new(ui, vm, None, w);
+            if let Some(h) = self
+                .session
+                .ai
+                .as_ref()
+                .and_then(|d| d.chats(&vm.id).first())
+            {
+                draft.provider = h.provider;
+                draft.model.clone_from(&h.model);
+                draft.effort.clone_from(&h.effort);
+            }
+            draft
+        });
         let mut head = area.cut_top(TABS);
         ui.p.hitbox(head, TITLEBAR, CursorIcon::Default);
         if area.y == TABS
@@ -320,7 +329,7 @@ impl Desktop {
                 running_model: running_model.as_deref(),
                 preset: rights.preset(),
                 running,
-                existing: h.is_some(),
+                chat: h.map(|h| &h.chat),
             },
         );
         draft.picker = picker;

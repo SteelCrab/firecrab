@@ -1,3 +1,9 @@
+pub(crate) mod local;
+pub(super) mod login;
+pub(super) mod models;
+mod quota;
+pub use login::{Credentials, valid_url};
+mod pinned;
 use super::driver::{string, text};
 use super::wire::{Got, Wire, quote, remote_line};
 use super::*;
@@ -20,7 +26,7 @@ pub struct Install {
     pub version: &'static str,
 }
 pub fn install(provider: Provider) -> Option<Install> {
-    match provider {
+    match provider.first() {
         Provider::Codex => Some(Install {
             program: view::provider(provider),
             host: "chatgpt.com",
@@ -37,7 +43,19 @@ pub fn install(provider: Provider) -> Option<Install> {
             size: "126–351 MB",
             version: versions::CLAUDE,
         }),
-        _ => None,
+        _ => {
+            let p = provider.program();
+            let build = p.builds.first()?;
+            let host = build.url.strip_prefix("https://")?.split('/').next()?;
+            Some(Install {
+                program: view::provider(provider),
+                host,
+                url: build.url,
+                terms: p.terms,
+                size: p.size,
+                version: p.version,
+            })
+        }
     }
 }
 /// Signs in as root, whose agents the app runs. Their installers use a folder that a login
@@ -49,11 +67,8 @@ pub(crate) fn sign_in_line(line: &str) -> String {
     format!("PATH=\"$HOME/.local/bin:$PATH\"; export PATH; {line}")
 }
 /// The command that signs in to an agent in a terminal, for the agents that need one.
-pub(crate) fn login_line(provider: Provider) -> Option<&'static str> {
-    match provider {
-        Provider::Claude => Some("claude auth login"),
-        _ => None,
-    }
+pub(crate) fn login_line(provider: Provider) -> Option<String> {
+    (provider.first() == Provider::Claude).then(|| login::terminal(provider))
 }
 /// The same in the terminal of this computer.
 pub(crate) fn open_sign_in(
@@ -77,18 +92,7 @@ pub(crate) fn open_sign_in(
     )
 }
 pub fn login_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    !url.chars()
-        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-        && host.split('.').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-        && ["openai.com", "chatgpt.com"]
-            .iter()
-            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    valid_url(Provider::Codex, url)
 }
 fn packages(id: &str, alpine: &str) -> String {
     let run = r#"case "$firecrab_family" in
@@ -124,6 +128,10 @@ pub fn prepare(provider: Provider) -> Option<String> {
 }
 
 fn install_script(provider: Provider) -> Option<String> {
+    if provider.program().engine == Engine::Acp {
+        return pinned::install(provider);
+    }
+    let provider = provider.first();
     let source = install(provider)?;
     let (name, command) = match provider {
         Provider::Codex => (
@@ -164,7 +172,10 @@ printf '%s\n' '"install"'
     Some(script)
 }
 fn discover() -> String {
-    let script = r#"for name in codex claude gemini grok opencode copilot cursor; do
+    use std::fmt::Write;
+    let mut script = String::from(pinned::PLATFORM);
+    script.push_str(r#"
+for name in codex claude; do
     path=$(command -v "$name") || continue
     case "$path" in *[!A-Za-z0-9_./-]*) continue;; esac
     version=$("$path" --version 2>/dev/null | head -n 1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
@@ -174,8 +185,48 @@ if command -v claude >/dev/null; then
     claude auth status 2>/dev/null | tr -d '\n'
     printf '\n'
 fi
-exit 0"#;
-    format!("timeout 10 sh -c {}", quote(script))
+"#);
+    for p in Provider::ALL {
+        let a = p.program();
+        if a.engine == Engine::Acp {
+            let supported = if a.glibc == 0 {
+                "true".into()
+            } else {
+                let musl = if a.builds.iter().any(|b| b.musl) {
+                    " || [ \"$libc\" = musl ]"
+                } else {
+                    ""
+                };
+                format!(r#"[ "$minor" -ge {} ]{musl}"#, a.glibc)
+            };
+            let _ = writeln!(
+                script,
+                r#"if ! ( {supported} ) || {{ [ "$arch" != aarch64 ] && [ "$arch" != x86_64 ]; }}; then
+    printf '%s\n' '{{"program":"{}","unsupported":true}}'
+elif [ -x {} ]; then
+    printf '%s\n' '{{"program":"{}","version":"{}"}}'
+fi"#,
+                p.id(),
+                account::binary(p),
+                p.id(),
+                a.version
+            );
+        }
+        let _ = writeln!(
+            script,
+            r#"for file in "$HOME"/.local/share/firecrab/ai/{}-*/connected; do
+    [ -f "$file" ] || continue
+    dir=$(dirname "$file")
+    n=$(basename "$dir" | cut -d- -f2)
+    case "$n" in ''|*[!0-9]*) continue;; esac
+    printf '{{"account":"{}-%s"}}\n' "$n"
+done"#,
+            p.id().to_ascii_lowercase(),
+            p.id()
+        );
+    }
+    script.push_str("exit 0");
+    format!("timeout 20 sh -c {}", quote(&script))
 }
 
 // Closing stdin also cancels outstanding requests in app-server.
@@ -216,9 +267,23 @@ fn account(host: &dyn Host, vm: &str, stop: &std::sync::mpsc::Receiver<()>) -> O
 fn agents(lines: &[Value]) -> Vec<Agent> {
     let known = SystemTime::now();
     let mut values = vec![];
-    for (provider, name) in Provider::ALL.into_iter().zip([
-        "codex", "claude", "gemini", "grok", "opencode", "copilot", "cursor",
-    ]) {
+    let mut accounts = Provider::ALL.to_vec();
+    let mut connected = std::collections::HashSet::new();
+    for value in lines {
+        if let Some(p) = string(&value["account"]).and_then(|s| Provider::try_from(s).ok())
+            && p.own()
+            && connected.insert(p)
+            && p.number() > 1
+        {
+            accounts.push(p);
+        }
+    }
+    for provider in accounts {
+        let name = if provider.program().engine == Engine::Acp {
+            provider.id()
+        } else {
+            provider.program().name
+        };
         let Some(program) = lines.iter().find(|v| v["program"] == name) else {
             values.push(Agent {
                 known,
@@ -231,30 +296,37 @@ fn agents(lines: &[Value]) -> Vec<Agent> {
         };
         let version = text(&program["version"]);
         let mut email = None;
-        let state =
-            if versions::oldest(provider).is_some() && !versions::supported(provider, &version) {
-                Availability::Old
-            } else if provider == Provider::Codex {
-                let reply = lines.iter().find(|v| v["id"] == 2).map(|v| &v["result"]);
-                match reply.and_then(|v| v.get("account")) {
-                    Some(Value::Object(account)) => {
-                        email = account.get("email").and_then(string);
-                        Availability::Ready(version)
-                    }
-                    Some(Value::Null) if reply.is_some_and(|v| v["requiresOpenaiAuth"] == true) => {
-                        Availability::NoLogin
-                    }
-                    _ => Availability::Unchecked,
-                }
-            } else if provider == Provider::Claude {
-                match lines.iter().find_map(|v| v["loggedIn"].as_bool()) {
-                    Some(true) => Availability::Ready(version),
-                    Some(false) => Availability::NoLogin,
-                    None => Availability::Unchecked,
-                }
-            } else {
+        let state = if program["unsupported"] == true {
+            Availability::Unsupported
+        } else if !versions::supported(provider, &version) {
+            Availability::Old
+        } else if provider.own() {
+            if connected.contains(&provider) {
                 Availability::Ready(version)
-            };
+            } else {
+                Availability::NoLogin
+            }
+        } else if provider == Provider::Codex {
+            let reply = lines.iter().find(|v| v["id"] == 2).map(|v| &v["result"]);
+            match reply.and_then(|v| v.get("account")) {
+                Some(Value::Object(account)) => {
+                    email = account.get("email").and_then(string);
+                    Availability::Ready(version)
+                }
+                Some(Value::Null) if reply.is_some_and(|v| v["requiresOpenaiAuth"] == true) => {
+                    Availability::NoLogin
+                }
+                _ => Availability::Unchecked,
+            }
+        } else if provider == Provider::Claude {
+            match lines.iter().find_map(|v| v["loggedIn"].as_bool()) {
+                Some(true) => Availability::Ready(version),
+                Some(false) => Availability::NoLogin,
+                None => Availability::Unchecked,
+            }
+        } else {
+            Availability::Ready(version)
+        };
         values.push(Agent {
             known,
             provider,
@@ -263,6 +335,12 @@ fn agents(lines: &[Value]) -> Vec<Agent> {
             email,
         });
     }
+    values.sort_by_key(|a| {
+        (
+            Provider::ALL.iter().position(|p| *p == a.provider.first()),
+            a.provider.number(),
+        )
+    });
     values
 }
 
@@ -271,11 +349,12 @@ pub(super) enum Task {
     Discover,
     Models(Provider),
     Prepare(Provider),
-    Login,
+    Login(Provider),
     Logout(Provider),
 }
 pub(super) struct Running {
     _cancel: Sender<()>,
+    pub(super) input: Option<std::sync::mpsc::SyncSender<String>>,
     thread: thread::JoinHandle<()>,
 }
 impl Running {
@@ -289,9 +368,9 @@ pub(super) fn spawn(host: Arc<dyn Host>, vm: String, task: Task, tx: Sender<Msg>
         if let Err(error) = run(host.as_ref(), &vm, task, &tx, &check) {
             let message = mask(&error);
             let msg = match task {
-                Task::Login => Msg::Notice(Box::new(News::LoginFailed {
+                Task::Login(provider) => Msg::Notice(Box::new(News::LoginFailed {
                     vm,
-                    provider: Provider::Codex,
+                    provider,
                     reason: message,
                 })),
                 Task::Models(p) => Msg::Fault {
@@ -315,6 +394,7 @@ pub(super) fn spawn(host: Arc<dyn Host>, vm: String, task: Task, tx: Sender<Msg>
     });
     Running {
         _cancel: stop,
+        input: None,
         thread,
     }
 }
@@ -458,17 +538,25 @@ fn run(
 ) -> Result<(), String> {
     let program = match task {
         Task::Discover => discover(),
-        Task::Logout(Provider::Codex) => "codex logout".into(),
-        Task::Logout(Provider::Claude) => "claude auth logout".into(),
+        Task::Logout(p) => account::logout(p),
         Task::Prepare(p) => prepare(p).ok_or_else(String::new)?,
-        Task::Models(Provider::Claude) => claude::program(
-            &claude::uuid().map_err(|_| String::new())?,
-            false,
-            None,
-            None,
+        Task::Models(p) if p.program().engine == Engine::Acp => {
+            models::read(host, vm, p, tx, stop, None)?;
+            if matches!(stop.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+                quota::read(host, vm, p, tx, stop);
+            }
+            return Ok(());
+        }
+        Task::Models(p) if p.first() == Provider::Claude => account::command(
+            p,
+            &claude::program(
+                &claude::uuid().map_err(|_| String::new())?,
+                false,
+                None,
+                None,
+            ),
         ),
-        Task::Login | Task::Models(Provider::Codex) => "codex app-server".into(),
-        _ => return Err(String::new()),
+        Task::Login(p) | Task::Models(p) => account::command(p, "codex app-server"),
     };
     let line = remote_line("/root", &program);
     let wire = host
@@ -479,10 +567,11 @@ fn run(
         Task::Prepare(provider) => {
             return preparation(wire, vm, provider, tx, stop);
         }
-        Task::Login | Task::Models(Provider::Codex) => {
+        Task::Login(_) | Task::Models(_) if !matches!(task,Task::Models(p) if p.first()==Provider::Claude) =>
+        {
             wire.send(&codex::initialize());
         }
-        Task::Models(Provider::Claude) => {
+        Task::Models(p) if p.first() == Provider::Claude => {
             wire.send(&claude::initialize());
         }
         _ => {}
@@ -492,9 +581,9 @@ fn run(
     let mut models = vec![];
     let mut login = None;
     let limit = match task {
-        Task::Discover => 15,
+        Task::Discover => 25,
         Task::Models(_) | Task::Logout(_) => 30,
-        Task::Login => 600,
+        Task::Login(_) => 600,
         _ => 900,
     };
     while start.elapsed() < Duration::from_secs(limit) {
@@ -504,11 +593,15 @@ fn run(
         for got in wire.take(64) {
             match got {
                 Got::Line(v) => match task {
-                    Task::Discover if v["program"].is_string() || v["loggedIn"].is_boolean() => {
+                    Task::Discover
+                        if v["program"].is_string()
+                            || v["loggedIn"].is_boolean()
+                            || v["account"].is_string() =>
+                    {
                         rows.push(v)
                     }
                     Task::Discover => {}
-                    Task::Models(Provider::Claude) => {
+                    Task::Models(p) if p.first() == Provider::Claude => {
                         if v["response"]["request_id"] == "init" {
                             if v["response"]["subtype"] != "success" {
                                 return Err(text(&v["response"]["error"]));
@@ -516,15 +609,16 @@ fn run(
                             let models = claude::models(&v["response"]["response"]);
                             let _ = tx.send(Msg::Models {
                                 vm: vm.into(),
-                                provider: Provider::Claude,
+                                provider: p,
                                 models,
                             });
                             return Ok(());
                         }
                     }
-                    _ => {
+                    Task::Prepare(_) | Task::Logout(_) => {}
+                    Task::Login(provider) | Task::Models(provider) => {
                         if v["error"].is_object() {
-                            if matches!(task, Task::Login) {
+                            if matches!(task, Task::Login(_)) {
                                 let _ = tx.send(Msg::Notice(Box::new(News::Problem(
                                     "ai.login.terminal",
                                 ))));
@@ -533,11 +627,11 @@ fn run(
                         }
                         if v["id"] == 1 {
                             wire.send(&json!({"method":"initialized"}));
-                            wire.send(&if matches!(task,Task::Login){json!({"id":2,"method":"account/login/start","params":{"type":"chatgptDeviceCode"}})}else{json!({"id":2,"method":"model/list","params":{"includeHidden":false}})});
+                            wire.send(&if matches!(task,Task::Login(_)){json!({"id":2,"method":"account/login/start","params":{"type":"chatgptDeviceCode"}})}else{json!({"id":2,"method":"model/list","params":{"includeHidden":false}})});
                         }
                         if v["id"] == 2 {
                             let result = &v["result"];
-                            if matches!(task, Task::Login) {
+                            if matches!(task, Task::Login(_)) {
                                 let url = text(&result["verificationUrl"]);
                                 if !login_url(&url) {
                                     return Err(String::new());
@@ -546,7 +640,7 @@ fn run(
                                 let code = string(&result["userCode"]);
                                 tx.send(Msg::Notice(Box::new(News::Login {
                                     vm: vm.into(),
-                                    provider: Provider::Codex,
+                                    provider,
                                     url,
                                     code,
                                 })))
@@ -558,7 +652,7 @@ fn run(
                                 } else {
                                     let _ = tx.send(Msg::Models {
                                         vm: vm.into(),
-                                        provider: Provider::Codex,
+                                        provider,
                                         models,
                                     });
                                     return Ok(());
@@ -572,15 +666,33 @@ fn run(
                             if v["params"]["success"] != true {
                                 return Err(text(&v["params"]["error"]));
                             }
+                            if provider.own() {
+                                let mark = format!(
+                                    "sh -c {}",
+                                    quote(&format!(
+                                        r#"{}echo codex > "$base/connected""#,
+                                        account::prefix(provider)
+                                    ))
+                                );
+                                let mut remote = host
+                                    .open(vm, &remote_line("/root", &mark))
+                                    .map_err(|_| String::new())?;
+                                if !remote.wait().is_ok_and(|status| status.success()) {
+                                    return Err(String::new());
+                                }
+                            }
                             let _ = tx.send(Msg::Notice(Box::new(News::LoggedIn {
                                 vm: vm.into(),
-                                provider: Provider::Codex,
+                                provider,
                             })));
                             return Ok(());
                         }
                     }
                 },
                 Got::Ended { code: Some(0), .. } if let Task::Logout(provider) = task => {
+                    if provider.first() == Provider::Local {
+                        host.save_endpoint(vm, provider, None);
+                    }
                     let _ = tx.send(Msg::Recheck(vm.into(), provider));
                     return Ok(());
                 }
@@ -606,7 +718,7 @@ fn run(
         }
         thread::sleep(Duration::from_millis(20));
     }
-    if task == Task::Login {
+    if matches!(task, Task::Login(_)) {
         return Err("ai.login.timeout".into());
     }
     Err(String::new())
@@ -713,7 +825,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_shell_can_parse_every_remote_script_without_running_it() {
-        for provider in [Provider::Codex, Provider::Claude] {
+        for provider in Provider::ALL {
             assert!(
                 Command::new("/bin/sh")
                     .args(["-n", "-c", &install_script(provider).unwrap()])

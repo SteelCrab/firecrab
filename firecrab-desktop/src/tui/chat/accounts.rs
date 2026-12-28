@@ -104,16 +104,114 @@ impl Account {
             Availability::Ready(_) => Self::Ready,
             Availability::NoLogin => Self::Login,
             Availability::Missing | Availability::Old => Self::Install,
-            Availability::Unchecked => Self::Retry,
+            Availability::Unsupported | Availability::Unchecked => Self::Retry,
         }
     }
 }
 
-fn agent_for(agents: &View<Vec<ai::Agent>>, p: Provider) -> Option<&ai::Agent> {
-    let View::Ready(list) = agents else {
-        return None;
-    };
-    list.iter().find(|a| a.provider == p)
+pub(super) struct Field {
+    vm: String,
+    provider: Provider,
+    china: bool,
+    api: bool,
+    pub(super) edit: Edit,
+    addresses: Vec<&'static str>,
+}
+
+impl Field {
+    fn draw(&self, s: &Screen<'_>, rows: &mut Rows, w: Words) {
+        let p = self.provider;
+        let region = p.entry().ids.len() == 4 || p.first() == Provider::Kimi;
+        if region {
+            let region = w.t(if self.china { "ai.china" } else { "ai.global" });
+            let kind = if p.entry().ids.len() == 4 {
+                if self.api {
+                    " · API"
+                } else {
+                    w.t("ai.plan_key")
+                }
+            } else {
+                ""
+            };
+            rows.text(4, format!("Tab  {region}  {kind}"), BOLD);
+        }
+        if let Some(url) = p.entry().keys.get(usize::from(self.china)) {
+            for line in exact(url, s.w - 6) {
+                rows.text(4, line, DIM);
+            }
+        }
+        if !self.addresses.is_empty() {
+            rows.text(4, format!("Tab  {}", self.addresses.join("  ")), DIM);
+        }
+        let value = match p.entry().sign_in {
+            ai::SignIn::Address => self.edit.text.clone(),
+            _ => "•".repeat(self.edit.text.chars().count().min(20)),
+        };
+        let title = match p.entry().sign_in {
+            ai::SignIn::Address => w.t("sandbox.address"),
+            ai::SignIn::Paste => w.t("scene.acct.enter"),
+            ai::SignIn::Device => w.t("ai.login"),
+            _ => w.t("ai.api_key"),
+        };
+        rows.text(4, middle(&format!("{title}  {value}▏"), s.w - 6), REVERSE);
+        rows.text(
+            4,
+            format!(
+                "Enter {}    Esc {}",
+                w.t(if p.entry().sign_in == ai::SignIn::Paste {
+                    "ai.confirm_code"
+                } else {
+                    "keys.confirm"
+                }),
+                w.t("word.cancel")
+            ),
+            DIM,
+        );
+    }
+}
+
+impl Tui {
+    pub(super) fn credential_key(&mut self, key: KeyCode) -> Option<Effect> {
+        let f = self.chat.credential.as_mut()?;
+        match key {
+            Esc => self.chat.credential = None,
+            Tab | BackTab => {
+                if !f.addresses.is_empty() {
+                    let next = f.addresses[0];
+                    f.addresses.rotate_left(1);
+                    f.edit = Edit::new(next.into());
+                } else if f.provider.entry().ids.len() == 4 {
+                    if f.china {
+                        f.api = !f.api;
+                    }
+                    f.china = !f.china;
+                } else if f.provider.first() == Provider::Kimi {
+                    f.china = !f.china;
+                }
+            }
+            Enter => {
+                if f.edit.text.trim().is_empty() && f.provider.first() != Provider::Kimi {
+                    return Some(Effect::Redraw);
+                }
+                let f = self.chat.credential.take()?;
+                let news = self.session.ai.as_mut()?.sign_in(
+                    &f.vm,
+                    f.provider,
+                    ai::setup::Credentials {
+                        value: f.edit.text,
+                        china: f.china,
+                        api: f.api,
+                    },
+                );
+                self.ai_news(news);
+            }
+            _ if f.provider.first() != Provider::Kimi => {
+                f.edit.key(key);
+            }
+            _ => {}
+        }
+        Some(Effect::Redraw)
+    }
 }
 
 impl Tui {
@@ -139,105 +237,105 @@ impl Tui {
 
     pub(super) fn accounts(&mut self, s: &Screen<'_>, rows: &mut Rows) {
         let w = self.words;
-        rows.wrap(
-            2,
-            s.w - 4,
-            &format!(
-                "{} {}",
-                w.t("ai.accounts.where"),
-                w.t("ai.accounts.private")
-            ),
-        );
-        let Some(snapshot) = self.session.snapshot() else {
+        let Some(vm) = self.session.chosen().cloned() else {
             return;
         };
-        if snapshot.vms.is_empty() {
-            return;
-        }
-        let vms: Vec<_> = snapshot
-            .vms
-            .iter()
-            .map(|vm| (vm.id.clone(), vm.short_name(), vm.state == VmState::Running))
-            .collect();
         let Some(d) = &mut self.session.ai else {
             return;
         };
-        let mut running = vec![];
-        let mut stopped = vec![];
-        let mut x = 16;
-        for (id, name, on) in vms {
-            x = x.max(name.width() + 5);
-            let agents = d.agents(&id);
-            if on && !matches!(agents, View::Off) {
-                running.push((id, name, agents));
-            } else {
-                stopped.push((id, name, agents));
-            }
-        }
-        let x = x.min(s.w / 3);
-        for p in [Provider::Codex, Provider::Claude] {
-            if s.h >= 24 {
-                rows.next();
-            }
-            let count = running
-                .iter()
-                .filter_map(|(_, _, agents)| agent_for(agents, p))
-                .filter(|a| matches!(a.state, Availability::Ready(_)))
-                .count();
-            let name = view::provider(p);
-            let heading = rows.next();
-            heading.put(2, name, BOLD);
-            if count > 0 {
-                heading.put(3 + name.width(), count.to_string(), DIM);
-            }
-            for (vm, name, agents) in &running {
-                if matches!(agents, View::Ready(_)) {
-                    if let Some(agent) = agent_for(agents, p) {
-                        self.account_row(s, rows, x, vm, name, agent);
-                    }
-                    continue;
-                }
-                let line = rows.next();
-                line.put(2, middle(name, x - 4), DIM);
-                if let View::Failed(reason) = agents {
-                    line.put(x, "!", s.colors.error());
-                    rows.wrap(x, s.w - x - 2, &view::detail(reason));
-                } else {
-                    line.put(x, w.t("guest.checking"), DIM);
-                }
-            }
-            if stopped.is_empty() {
-                continue;
-            }
-            let open = self.chat.off.get(&p).copied().unwrap_or(running.is_empty());
+        let find = self
+            .chat
+            .provider_find
+            .as_deref()
+            .unwrap_or_default()
+            .to_lowercase();
+        rows.text(2, format!("/ {}  {find}", w.t("ai.find_provider")), DIM);
+        let agents = d.account_rows(&vm.id);
+        if vm.state != VmState::Running || matches!(agents, View::Off) {
+            let open = self.chat.off.get(&Provider::Codex).copied().unwrap_or(true);
             let arrow = if open { "▾" } else { "▸" };
             rows.row(
                 if open { "manage.hide" } else { "manage.show" },
-                Act::OffList(p, open),
+                Act::OffList(Provider::Codex, open),
                 vec![],
                 false,
             )
             .put(
                 2,
-                format!("{arrow} {} {}", w.t("manage.off"), stopped.len()),
+                format!("{arrow} {} {}", vm.short_name(), w.t("manage.off")),
                 BOLD,
             );
-            if !open {
+            if open && let View::Ready(agents) = agents {
+                for agent in agents
+                    .iter()
+                    .filter(|a| !matches!(a.state, Availability::Missing))
+                {
+                    rows.row(
+                        ai::AGENT_OFF,
+                        Act::OffRow(agent.provider, vm.id.clone()),
+                        vec![],
+                        false,
+                    )
+                    .put(
+                        2,
+                        format!("{} · {}", agent.provider.title(w), view::offline(agent, w)),
+                        DIM,
+                    );
+                }
+            }
+            return;
+        }
+        let agents = match agents {
+            View::Ready(a) => a,
+            View::Failed(reason) => {
+                rows.wrap(2, s.w - 4, &view::detail(&reason));
+                return;
+            }
+            _ => {
+                rows.text(2, w.t("guest.checking"), DIM);
+                return;
+            }
+        };
+        let x = (agents
+            .iter()
+            .map(|a| a.provider.title(w).width())
+            .max()
+            .unwrap_or(16)
+            + 6)
+        .min(s.w / 2);
+        let mut more = false;
+        for agent in &agents {
+            let p = agent.provider;
+            let mut name = p.title(w).to_owned();
+            if p.number() > 1 {
+                name.push_str(&format!(" {}", p.number()))
+            }
+            if !name.to_lowercase().contains(&find)
+                && !agent
+                    .email
+                    .as_ref()
+                    .is_some_and(|e| e.to_lowercase().contains(&find))
+            {
                 continue;
             }
-            for (vm, name, agents) in &stopped {
-                let old = agent_for(agents, p).map(|a| view::offline(a, w));
-                let text = old.as_deref().unwrap_or_else(|| w.t(ai::AGENT_OFF));
-                let line = rows.row(ai::AGENT_OFF, Act::OffRow(p, vm.clone()), vec![], false);
-                line.put(2, middle(name, x - 4), DIM);
-                let mut parts = crate::tui::screen::wrap(text, s.w - x - 4).into_iter();
-                if let Some(first) = parts.next() {
-                    line.put(x, format!("○ {first}"), DIM);
-                }
-                for part in parts {
-                    rows.text(x + 2, part, DIM);
+            if !Provider::ALL[..10].contains(&p.first())
+                && !matches!(agent.state, Availability::Ready(_))
+                && find.is_empty()
+                && !more
+            {
+                more = true;
+                let arrow = if self.chat.providers { "▴" } else { "▾" };
+                rows.row("ai.more_providers", Act::Providers, vec![], false)
+                    .put(2, format!("{} {arrow}", w.t("ai.more_providers")), BOLD);
+                if !self.chat.providers {
+                    break;
                 }
             }
+            if agent.state == Availability::Unsupported {
+                rows.text(2, format!("{name} · {}", w.t("ai.unsupported")), DIM);
+                continue;
+            }
+            self.account_row(s, rows, x, &vm.id, &name, agent);
         }
         if !self.chat.setup.is_empty()
             && !self.covered
@@ -263,18 +361,27 @@ impl Tui {
         let room = s.w - x - 2;
         let action = |a| Act::Account(vm.to_owned(), p, a);
 
+        let desk = self.session.ai.as_ref();
+        let failed = matches!(agent.state, Availability::Ready(_))
+            && desk.is_some_and(|d| d.models_failed(vm, p));
+        let code = desk.and_then(|d| d.code_state(vm, p));
+        let busy = desk.is_some_and(|d| d.busy_signing_in(vm, p) || d.preparing(vm, p));
         let login = self
             .chat
             .login
             .as_ref()
-            .filter(|l| l.vm == vm && l.provider == p);
+            .filter(|l| l.vm == vm && l.provider == p && code != Some(ai::CodeState::Checking));
         let setup = self.chat.setup.get(&(vm.to_owned(), p));
         let mut more = vec![];
         let (mark, key, act) = if login.is_some_and(|l| l.code.is_some()) {
             more.push((w.t("sandbox.copy_address").into(), Act::LoginCopy(false)));
             more.push((w.t("word.cancel").into(), action(Account::Cancel)));
             ("◐", "ai.login.copy", Account::CopyCode)
-        } else if login.is_some() || setup.is_some() {
+        } else if login.is_some() && p.entry().sign_in == ai::SignIn::Paste {
+            more.push((w.t("sandbox.copy_address").into(), Act::LoginCopy(false)));
+            more.push((w.t("word.cancel").into(), action(Account::Cancel)));
+            ("◐", "scene.acct.enter", Account::Key)
+        } else if busy || login.is_some() || setup.is_some() {
             if login.is_some() {
                 more.push((w.t("sandbox.copy_address").into(), Act::LoginCopy(false)));
             }
@@ -285,29 +392,56 @@ impl Tui {
                 Account::Login | Account::Ready => {
                     more.push((w.t("ai.update").into(), action(Account::Install)));
                     if matches!(act, Account::Login) {
+                        if p.entry().sign_in == ai::SignIn::DeviceOrKey {
+                            more.push((w.t("ai.api_key").into(), action(Account::Key)))
+                        }
                         ("!", "ai.login")
                     } else {
                         more.push((w.t("ai.logout").into(), action(Account::Logout)));
+                        more.push((w.t("ai.another").into(), action(Account::Another)));
                         ("●", "containers.more")
                     }
                 }
                 Account::Install if matches!(agent.state, Availability::Old) => ("!", "ai.update"),
-                Account::Install => ("○", "ai.install"),
+                Account::Install => ("○", "ai.install_login"),
                 _ => ("!", ai::AGENT_RETRY),
             };
-            (mark, key, act)
+            if failed {
+                ("!", ai::AGENT_RETRY, Account::RefreshModels)
+            } else {
+                (mark, key, act)
+            }
         };
         let line = rows.row(key, action(act), more, !matches!(act, Account::Ready));
         line.put(2, middle(name, x - 4), NORMAL);
-        let (text, tone) = if setup.is_some() {
+        let (text, tone) = if self
+            .session
+            .ai
+            .as_ref()
+            .is_some_and(|d| d.rejected_key(vm, p))
+        {
+            (w.t("ai.bad_key").into(), view::Tone::Warn)
+        } else if setup.is_some() {
             (w.t("guest.installing").into(), view::Tone::Now)
-        } else if login.is_some() {
+        } else if code == Some(ai::CodeState::Rejected) {
+            (w.t("ai.bad_code").into(), view::Tone::Warn)
+        } else if login.is_some() || busy {
             (w.t("ai.login.wait").into(), view::Tone::Plain)
+        } else if failed {
+            (w.t("ai.models_failed").into(), view::Tone::Warn)
+        } else if matches!(agent.state, Availability::Missing | Availability::NoLogin) {
+            (p.entry().sign_in.label(w).into(), view::Tone::Plain)
         } else {
             view::agent(agent, w)
         };
         line.put(x, format!("{mark} {text}"), ink(s, tone));
-        if let Some(login) = login {
+        if let Some(field) = &self.chat.credential
+            && field.vm == vm
+            && field.provider == p
+            && code != Some(ai::CodeState::Checking)
+        {
+            field.draw(s, rows, w);
+        } else if let Some(login) = login {
             rows.wrap(x, room, w.t("ai.login.enter"));
             for part in exact(&login.url, room) {
                 rows.text(x, part, NORMAL);
@@ -331,11 +465,7 @@ impl Tui {
             rows.text(start, text, DIM);
         } else if matches!(agent.state, Availability::Ready(_))
             && let Some(d) = &self.session.ai
-            && let Some(usage) = d
-                .chats(vm)
-                .iter()
-                .filter(|h| h.provider == p)
-                .find_map(|h| d.shown(&h.chat)?.usage.as_ref())
+            && let Some(usage) = d.account_usage(vm, p)
         {
             let account = ai::Usage {
                 limits: usage.limits.clone(),
@@ -347,6 +477,34 @@ impl Tui {
     }
 
     pub(super) fn account(&mut self, vm: &str, p: Provider, a: Account) {
+        if matches!(a, Account::Login | Account::Key | Account::Prepare) {
+            self.session.choose(vm.to_owned());
+            self.chat.providers |= !Provider::ALL[..10].contains(&p.first());
+        }
+        if matches!(a, Account::Key)
+            || matches!(a, Account::Login)
+                && (matches!(p.entry().sign_in, ai::SignIn::Key | ai::SignIn::Address)
+                    || p.first() == Provider::Kimi)
+        {
+            self.open_ai_page(Page::Accounts);
+            self.chat.credential = Some(Field {
+                vm: vm.into(),
+                provider: p,
+                china: false,
+                api: false,
+                edit: Edit::default(),
+                addresses: if p.first() == Provider::Local {
+                    self.session
+                        .ai
+                        .as_ref()
+                        .map(|d| d.local_addresses())
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                },
+            });
+            return;
+        }
         if matches!(a, Account::Install) {
             self.install_question(vm, p);
             return;
@@ -391,10 +549,21 @@ impl Tui {
         };
         use crate::session::AccountAction;
         let news = match a {
+            Account::Another => {
+                if let Some(next) = d.another(vm, p) {
+                    self.account(vm, next, Account::Login);
+                }
+                return;
+            }
+            Account::Key => return,
             Account::Retry => d.refresh_agents(vm),
+            Account::RefreshModels => {
+                d.refresh_models(vm, p);
+                vec![]
+            }
             Account::Login => self.session.account_action(vm, p, AccountAction::Login),
             Account::ConfirmLogout => self.session.account_action(vm, p, AccountAction::Logout),
-            Account::Prepare => self.session.account_action(vm, p, AccountAction::Install),
+            Account::Prepare => d.add_provider(vm, p),
             Account::Cancel => {
                 self.session.account_action(vm, p, AccountAction::Cancel);
                 self.cancel_wait(vm, p);

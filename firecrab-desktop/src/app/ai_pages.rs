@@ -7,7 +7,6 @@ use crate::ai::{self, Availability, Head, Provider, View, view};
 use crate::scene::Films;
 use crate::session::AccountAction;
 use chat::{Setup, choices, mark, right, tone};
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 #[derive(Default)]
@@ -17,7 +16,7 @@ pub(super) struct Pages {
     pub scope: Option<scene::Card>,
     scope_folders: bool,
     pub accounts: Option<scene::Card>,
-    off: HashMap<Provider, bool>,
+    form: accounts::Form,
     scroll: ScrollState,
     page: Option<Text>,
     results: ScrollState,
@@ -39,7 +38,7 @@ fn frame(ui: &mut Ui, start: Rect, end: f32) {
 }
 
 fn login_key(p: Provider) -> Text {
-    if p == Provider::Codex {
+    if p.first() == Provider::Codex {
         "ai.login_browser"
     } else {
         "ai.login"
@@ -275,7 +274,7 @@ impl Desktop {
                 ui.focus(None);
                 ui.repaint();
             }
-        } else if key == "ai.scope"
+        } else if matches!(key, "ai.scope" | "ai.accounts")
             && let Some(s) = self.session.snapshot()
             && !s.vms.is_empty()
         {
@@ -291,7 +290,11 @@ impl Desktop {
                 .unwrap_or_default();
             if let Some(pick) = podbag_ui::widgets::select::select_with(
                 ui,
-                Id::of("scope-sandbox"),
+                Id::of(if key == "ai.scope" {
+                    "scope-sandbox"
+                } else {
+                    "provider-sandbox"
+                }),
                 head.cut_right(146.).center_v(28.),
                 &items,
                 i,
@@ -302,6 +305,36 @@ impl Desktop {
                 self.session.choose(vm);
                 ui.repaint();
             }
+        }
+        if key == "ai.accounts" {
+            head.cut_right(8.);
+            let filter = self.chats.pages.form.filter.get_or_insert_with(|| {
+                TextInput::new(
+                    Id::of("provider-search"),
+                    w.t("ai.find_provider"),
+                    ui.style(),
+                    ui.theme.ink,
+                )
+            });
+            if text_field(
+                ui,
+                filter,
+                head.cut_right((head.w * 0.45).min(220.)).center_v(29.),
+                Some(Icon::Search.id()),
+                true,
+            ) {
+                self.chats.pages.scroll.to_top();
+                ui.repaint();
+            }
+            let width = ui
+                .text(w.t(key), ui.style().with_size(14.).weight(600))
+                .width;
+            head.w = width.min((head.w - 32.).max(0.));
+            let lock = head.translate(head.w + 8., 0.).with_w(18.).center_v(15.);
+            if let Some(mark) = crate::marks::Mark::named("lock") {
+                mark.paint(ui.p, lock, self.dark(ui), ui.theme.muted);
+            }
+            ui.tooltip(Id::of("account-lock"), lock, w.t("ai.sandbox_keys"));
         }
         ui.label(
             head,
@@ -514,6 +547,25 @@ impl Desktop {
             }
             let mut details = row.cut_left(row.w - width);
             let icon = details.cut_left(27.);
+            if let Some(provider) = self
+                .selected_chat(&vm.id)
+                .map(|h| h.provider)
+                .or_else(|| d.chats(&vm.id).first().map(|h| h.provider))
+                && provider.program().silent.contains(&reach)
+            {
+                let hint = w.fill("ai.without_asking", &[("agent", provider.title(w))]);
+                let dot = details.cut_right(14.).with_h(36.).center(7., 7.);
+                ui.p.rounded(
+                    dot,
+                    3.5,
+                    if rights[reach] == ai::Rule::Block {
+                        t.amber
+                    } else {
+                        t.muted
+                    },
+                );
+                ui.tooltip(Id::of(("implicit", reach)), dot.pad(-6., -6.), &hint);
+            }
             details.cut_right(12.);
             r.y += 9.;
             ui.label(
@@ -601,7 +653,7 @@ impl Desktop {
             Availability::Missing | Availability::Old => {
                 self.offer_install(ui, vm, p, *state == Availability::Old);
             }
-            Availability::Ready(_) => return,
+            Availability::Unsupported | Availability::Ready(_) => return,
         }
         ui.repaint();
     }
@@ -737,7 +789,7 @@ impl Desktop {
                 text(ui, r, w.t("ai.accounts.where"));
                 login_key(p)
             }
-            Availability::Ready(_) => return,
+            Availability::Unsupported | Availability::Ready(_) => return,
         };
         let width = look::button_width(ui, w.t(key));
         if look::button(

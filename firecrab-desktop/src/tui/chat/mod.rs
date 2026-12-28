@@ -85,8 +85,9 @@ pub(super) enum Act {
     Remove(usize),
     Resume,
     Model,
-    Agent(Provider),
-    PickModel(Option<String>, Option<String>),
+    ExpandModels(Provider),
+    PickModel(Provider, String, Option<String>),
+    Providers,
     Choose(String, ChatId, String, usize),
     Query(usize),
     Code(usize, usize),
@@ -121,6 +122,9 @@ pub(super) enum Act {
 #[derive(Clone, Copy)]
 pub(super) enum Account {
     Retry,
+    RefreshModels,
+    Another,
+    Key,
     CopyCode,
     Login,
     Ready,
@@ -166,6 +170,7 @@ struct Column {
     id: Option<ChatId>,
     open: bool,
     draft: Draft,
+    new_draft: Option<Draft>,
     history: transcript::History,
 }
 struct Code {
@@ -173,6 +178,7 @@ struct Code {
     at: usize,
 }
 struct Menu {
+    search: Option<String>,
     source: bool,
     title: String,
     entries: Vec<(String, Act)>,
@@ -222,6 +228,9 @@ pub(super) struct State {
     actions: Vec<rows::Action>,
     origin: Option<(crate::nav::Nav, bool, bool)>,
     login: Option<Login>,
+    credential: Option<accounts::Field>,
+    providers: bool,
+    provider_find: Option<String>,
     setup: HashMap<(String, Provider), accounts::Progress>,
     off: HashMap<Provider, bool>,
     pub(super) animate: Option<Instant>,
@@ -391,7 +400,8 @@ impl Tui {
         self.dialog.is_none()
             && self.hints.guide().is_none()
             && self.bar.focus.is_none()
-            && (self.chat.menu.is_some()
+            && (self.chat.credential.is_some()
+                || self.chat.menu.is_some()
                 || self.chat_open() && (self.chat.focus || self.chat.alone))
     }
 
@@ -444,9 +454,30 @@ impl Tui {
         self.chat.code = None;
         self.chat.leave_work();
         let column = self.chat.columns.entry(vm.into()).or_default();
-        if column.id != id || id.is_none() {
+        if column.id != id || id.is_none() && column.draft.edit.text.is_empty() {
             column.history = Default::default();
+            if column.id.is_none()
+                && id.is_some()
+                && (column.open || !column.draft.edit.text.is_empty())
+            {
+                column.new_draft = Some(std::mem::take(&mut column.draft));
+            }
             column.draft = Draft::default();
+            if id.is_none()
+                && let Some(saved) = column.new_draft.take()
+            {
+                column.draft = saved;
+            } else if id.is_none()
+                && let Some(last) = self
+                    .session
+                    .ai
+                    .as_ref()
+                    .and_then(|desk| desk.chats(vm).first())
+            {
+                column.draft.provider = last.provider;
+                column.draft.model.clone_from(&last.model);
+                column.draft.effort.clone_from(&last.effort);
+            }
             self.chat.gate = None;
         }
         column.open = true;
@@ -571,6 +602,12 @@ impl Tui {
                 {
                     self.chat.page_at = i;
                 }
+                if provider.entry().sign_in == ai::SignIn::Paste
+                    && self.ai_page() == Some(Page::Accounts)
+                    && self.chat.credential.is_none()
+                {
+                    self.account(&vm, provider, Account::Key);
+                }
                 self.chat.login = Some(Login {
                     vm,
                     provider,
@@ -588,6 +625,7 @@ impl Tui {
                 let text = match reason.as_str() {
                     "" => self.words.t("ai.login.failed").into(),
                     "ai.login.timeout" => self.words.t("ai.login.timeout").into(),
+                    "ai.forwarding" => self.words.t("ai.forwarding").into(),
                     _ => view::detail(&reason),
                 };
                 self.say(text, true);

@@ -37,7 +37,24 @@ pub(super) fn request(state: &Mutex<State>, body: &[u8], until: Instant) -> Resu
     }
     task.check(&state.session)?;
     let running = match &task {
-        action::Task::Prepare { vm, provider } | action::Task::Update { vm, provider } => state
+        action::Task::Login { vm, provider } => state
+            .session
+            .ai
+            .as_ref()
+            .is_some_and(|d| d.busy_signing_in(vm, *provider)),
+        action::Task::Credentials {
+            vm,
+            provider,
+            value,
+            ..
+        } if value.is_empty() => state
+            .session
+            .ai
+            .as_ref()
+            .is_some_and(|d| d.busy_signing_in(vm, *provider)),
+        action::Task::AddProvider { vm, provider }
+        | action::Task::Prepare { vm, provider }
+        | action::Task::Update { vm, provider } => state
             .session
             .ai
             .as_ref()
@@ -97,7 +114,7 @@ impl State {
         let event = ai::News::Terminal {
             vm,
             provider,
-            command: line.into(),
+            command: line,
         };
         if let Some(error) =
             self.chat

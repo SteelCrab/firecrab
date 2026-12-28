@@ -174,6 +174,7 @@ impl Reader<'_> {
                     &p["name"],
                     &[
                         "ubuntu", "debian", "fedora", "alpine", "nginx", "postgres", "claude",
+                        "codex", "grok",
                     ],
                 )?,
                 colour: colour("colour")?,

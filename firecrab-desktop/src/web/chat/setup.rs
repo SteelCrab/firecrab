@@ -31,18 +31,22 @@ struct Account {
 impl Setup {
     pub(super) fn before(&mut self, task: &Task) {
         match task {
-            Task::Login { vm, provider } => {
+            Task::Credentials { vm, provider, .. } | Task::Login { vm, provider } => {
                 let account = Account {
                     signing_in: true,
                     ..Account::default()
                 };
                 self.accounts.insert((vm.clone(), *provider), account);
             }
-            Task::Prepare { vm, provider } | Task::Update { vm, provider } => {
+            Task::AddProvider { vm, provider }
+            | Task::Prepare { vm, provider }
+            | Task::Update { vm, provider } => {
                 self.accounts
                     .insert((vm.clone(), *provider), Account::default());
             }
-            Task::Cancel { vm, provider } | Task::Logout { vm, provider } => {
+            Task::Cancel { vm, provider }
+            | Task::Logout { vm, provider }
+            | Task::Refresh { vm, provider } => {
                 self.accounts.remove(&(vm.clone(), *provider));
             }
             _ => {}
@@ -64,12 +68,13 @@ impl Setup {
                 code,
             } => {
                 let account = self.accounts.get_mut(&(vm, provider))?;
-                if !account.signing_in {
+                if !account.signing_in && account.steps.is_empty() {
                     return None;
                 }
+                account.signing_in = true;
                 let sample =
                     url == "https://example.com/device" && host.guests().sample_podbag().is_some();
-                if !sample && !setup::login_url(&url) {
+                if !sample && !setup::valid_url(provider, &url) {
                     account.login = None;
                     return Some(words.t("ai.login.failed").into());
                 }
@@ -81,21 +86,31 @@ impl Setup {
                 reason,
             } => {
                 let key = (vm, provider);
-                if !self.accounts.get(&key)?.signing_in {
+                let account = self.accounts.get_mut(&key)?;
+                if !account.signing_in && account.steps.is_empty() {
                     return None;
                 }
-                self.accounts.remove(&key);
-                return Some(match reason.as_str() {
-                    "" => words.t("ai.login.failed").into(),
-                    "ai.login.timeout" => words.t("ai.login.timeout").into(),
-                    _ => reason,
-                });
+                let message = match reason.as_str() {
+                    "ai.login.timeout" => words.t("ai.login.timeout"),
+                    "ai.forwarding" => words.t("ai.forwarding"),
+                    _ => words.t("ai.login.failed"),
+                };
+                *account = Account {
+                    error: Some(message.into()),
+                    ..Account::default()
+                };
+                return Some(message.into());
             }
-            News::Terminal { vm, command, .. } => {
-                let account = self.accounts.get_mut(&(vm.clone(), Provider::Claude))?;
-                if !account.signing_in {
+            News::Terminal {
+                vm,
+                command,
+                provider,
+            } => {
+                let account = self.accounts.get_mut(&(vm.clone(), provider))?;
+                if !account.signing_in && account.steps.is_empty() {
                     return None;
                 }
+                account.signing_in = true;
                 account.terminal = Some(terminal(host.clone(), place?, command, words));
             }
             News::LoggedIn { vm, provider } | News::LoginStopped { vm, provider } => {
@@ -156,9 +171,13 @@ impl Setup {
     }
 
     pub(super) fn agents(&mut self, desk: &mut Desk, vm: &Vm, words: Words) -> Value {
-        let agents = desk.agents(&vm.id);
+        let agents = desk.account_rows(&vm.id);
         let mut rows = Vec::new();
-        for provider in [Provider::Codex, Provider::Claude] {
+        let providers = match &agents {
+            View::Ready(rows) => rows.iter().map(|a| a.provider).collect::<Vec<_>>(),
+            _ => Provider::ALL.to_vec(),
+        };
+        for provider in providers {
             let key = (vm.id.clone(), provider);
             let agent = match &agents {
                 View::Ready(all) => all.iter().find(|a| a.provider == provider),
@@ -173,6 +192,9 @@ impl Setup {
                     self.accounts.remove(&key);
                 }
                 let choices = desk.models(&vm.id, provider);
+                if matches!(choices, View::Failed(_)) {
+                    row["modelsFailed"] = json!(words.t("ai.models_failed"));
+                }
                 row["modelsReady"] = matches!(choices, View::Ready(_)).into();
                 if let View::Ready(models) = choices {
                     row["defaultModel"] = view::model_name(&models, None, words).into();
@@ -181,7 +203,26 @@ impl Setup {
                 }
                 row["gauges"] = limits(desk, &vm.id, provider, words);
             }
+            row["rejected"] = json!(desk.rejected_key(&vm.id, provider));
             row["provider"] = json!(provider);
+            let entry = provider.entry();
+            row["mark"] = json!(entry.mark);
+            row["name"] = json!(provider.title(words));
+            row["number"] = json!(provider.number());
+            row["id"] = json!(provider.id());
+            row["email"] = json!(agent.and_then(|a| a.email.as_ref()));
+            row["extra"] = json!(!Provider::ALL[..10].contains(&provider.first()));
+            row["method"] = json!(format!("{:?}", entry.sign_in));
+            row["how"] = json!(entry.sign_in.label(words));
+            row["keys"] = json!(entry.keys);
+            row["region"] = json!(entry.ids.len() == 4 || provider.first() == Provider::Kimi);
+            row["plan"] = json!(entry.ids.len() == 4);
+            row["silent"] = json!(provider.program().silent);
+            row["waiting"] =
+                json!(desk.busy_signing_in(&vm.id, provider) || desk.preparing(&vm.id, provider));
+            if desk.code_state(&vm.id, provider) == Some(crate::ai::CodeState::Rejected) {
+                row["badCode"] = json!(words.t("ai.bad_code"));
+            }
             if let Some(install) = setup::install(provider) {
                 row["install"] = json!({
                     "program":install.program, "version":install.version, "size":install.size,
@@ -242,6 +283,7 @@ fn status(vm: &Vm, agent: Option<&Agent>, agents: &View<Vec<Agent>>, words: Word
         let (label, tone) = view::agent(agent, words);
         let state = match agent.state {
             Availability::Ready(_) => "Ready",
+            Availability::Unsupported => "Unsupported",
             Availability::Old => "Old",
             Availability::NoLogin => "NoLogin",
             Availability::Missing => "Missing",
@@ -266,12 +308,7 @@ fn status(vm: &Vm, agent: Option<&Agent>, agents: &View<Vec<Agent>>, words: Word
 }
 
 fn limits(desk: &Desk, vm: &str, provider: Provider, words: Words) -> Value {
-    let usage = desk
-        .chats(vm)
-        .iter()
-        .filter(|head| head.provider == provider)
-        .filter_map(|head| desk.shown(&head.chat)?.usage.as_ref())
-        .find(|usage| !usage.limits.is_empty());
+    let usage = desk.account_usage(vm, provider);
     let Some(usage) = usage else {
         return json!([]);
     };
@@ -371,6 +408,14 @@ mod tests {
             setup.hear(failed, Words::KO, &host, None).as_deref(),
             Some(Words::KO.t("ai.login.timeout"))
         );
+        assert_eq!(
+            setup.accounts[&("3".into(), provider)].error.as_deref(),
+            Some(Words::KO.t("ai.login.timeout"))
+        );
+        setup.before(&Task::Refresh {
+            vm: "3".into(),
+            provider,
+        });
         assert!(setup.accounts.is_empty());
     }
 

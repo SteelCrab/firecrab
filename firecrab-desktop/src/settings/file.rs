@@ -23,6 +23,7 @@ pub(super) enum Change {
     Pictures(Pictures),
     Rights(String, crate::ai::Rights),
     Icons(crate::identity::Edit),
+    Endpoint(String, Option<String>),
     Preferences(Settings, Settings),
 }
 
@@ -79,6 +80,7 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
             }
         }
     }
+    saved.ai.endpoints = field(&data["ai"], "endpoints").unwrap_or_default();
     Some(saved)
 }
 
@@ -271,6 +273,17 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
         }
         Change::Pictures(mode) => {
             data.insert("pictures".into(), json!(mode));
+        }
+        Change::Endpoint(key, url) => {
+            let mut ai = nested(&mut data, "ai");
+            let mut endpoints = nested(&mut ai, "endpoints");
+            if let Some(url) = url {
+                endpoints.insert(key, url.into());
+            } else {
+                endpoints.remove(&key);
+            }
+            ai.insert("endpoints".into(), Value::Object(endpoints));
+            data.insert("ai".into(), Value::Object(ai));
         }
         Change::Rights(vm, rules) => {
             let mut ai = nested(&mut data, "ai");
