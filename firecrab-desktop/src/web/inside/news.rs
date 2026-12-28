@@ -123,6 +123,7 @@ impl Inside {
             self.serial += 1;
             self.events.push_back(Event {
                 owner: None,
+                window: false,
                 id: self.serial,
                 key: key.clone(),
                 answer: value,
@@ -138,7 +139,7 @@ impl Inside {
         }) else {
             return;
         };
-        if self.here {
+        if !event.window {
             // Answered in `view`, where the terminals are.
             self.wanted.push((event.id, vm.into(), container.into()));
             return;
@@ -331,6 +332,24 @@ mod completion {
     }
 
     #[test]
+    fn a_container_request_stays_inside_even_if_the_service_becomes_unavailable() {
+        let mut pages = sample();
+        let mut inside = Inside {
+            sample: true,
+            ..Inside::default()
+        };
+        inside.events.push_back(Event {
+            owner: Some("tab".into()),
+            window: false,
+            id: 1,
+            key: pages.terminal("1", "web").unwrap(),
+            answer: Value::Null,
+        });
+        inside.shell("1", "web", Command::new("unused"), Words::EN);
+        assert_eq!(inside.wanted, [(1, "1".to_owned(), "web".to_owned())]);
+    }
+
+    #[test]
     fn a_failure_reaches_the_browser_as_one_sentence_with_its_lines() {
         let mut pages = sample();
         let lines: Vec<String> = (1..=20).map(|n| format!("Gtk-WARNING {n}")).collect();
@@ -339,6 +358,7 @@ mod completion {
         let mut inside = Inside::default();
         inside.events.push_back(Event {
             owner: None,
+            window: false,
             id: 1,
             key,
             answer: Value::Null,
@@ -358,6 +378,7 @@ mod completion {
         let view = |key| {
             Event {
                 owner: None,
+                window: false,
                 id: 1,
                 key,
                 answer: Value::Null,

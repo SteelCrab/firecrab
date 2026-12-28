@@ -827,3 +827,64 @@ fn the_update_keeps_the_package_for_the_action_and_names_the_app_for_display() {
     assert_eq!(row["title"], "LibreOffice Writer");
     assert_eq!(row["versions"], "26.2.1 → 26.2.3");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linux_terminal_app_uses_the_sandbox_terminal_until_the_linux_window_is_chosen() {
+    let page = Page::new(Mock::sample());
+    page.server
+        .set_terminals(firecrab_desktop::mock::terminals("exec cat"));
+    page.ready();
+    visit(
+        &page,
+        "first",
+        json!({"page":"sandbox","tab":"apps","vm":"1"}),
+    );
+    page.wait(|s| s["inside"]["vms"]["1"]["apps"]["state"] == "known");
+    assert_eq!(
+        guest_in_tab(&page, "gone", json!({"kind":"launch","name":"xterm"})).status,
+        409
+    );
+    let open = || guest(&page, json!({"kind":"launch","name":"xterm"})).json();
+    let first = open();
+    assert!(first["terminal"]["id"].is_u64());
+    assert_eq!(open()["terminal"], json!({"vm":"1"}));
+    assert!(page.mock.asked().is_empty());
+    assert_eq!(
+        guest(&page, json!({"kind":"launchWindow","name":"gimp"})).status,
+        409
+    );
+    let launch = guest(&page, json!({"kind":"launchWindow","name":"xterm"})).json();
+    assert!(launch["id"].is_u64());
+    page.wait(|s| {
+        s["inside"]["vms"]["1"]["apps"]["rows"]
+            .as_array()
+            .is_some_and(|apps| {
+                apps.iter()
+                    .any(|app| app["id"] == "xterm" && app["runs"].is_object())
+            })
+    });
+    assert_eq!(
+        page.ready()["state"]["vms"][0]["terminals"]["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn an_unavailable_container_terminal_opens_the_tab_without_starting_a_window() {
+    let page = dev();
+    let answer = guest(&page, json!({"kind":"terminal","name":"web"})).json();
+    assert_eq!(answer["terminal"], json!({"vm":"1","container":"web"}));
+    assert!(page.mock.asked().is_empty());
+    visit(
+        &page,
+        "first",
+        json!({"page":"sandbox","vm":"1","tab":"overview"}),
+    );
+    let explicit = guest(&page, json!({"kind":"terminalWindow","name":"web"})).json();
+    assert!(explicit["id"].is_u64());
+    event(&page, &explicit["id"], "done");
+}

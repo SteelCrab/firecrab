@@ -93,6 +93,9 @@ pub(super) enum Ask {
         vm: String,
         name: String,
     },
+    SignInWindow {
+        vm: String,
+    },
     Terminal {
         vm: String,
         folder: Option<String>,
@@ -299,12 +302,16 @@ impl State {
         }
         if let Ask::Terminal {
             vm,
-            folder: None,
+            folder,
             window: false,
         } = &ask
-            && self.session.terminals.ready()
         {
-            return self.show_terminal(&vm.clone());
+            use crate::terminals::Kind;
+            let kind = match folder {
+                Some(path) => Kind::Folder(self.connected(vm, path).ok_or(400_u16)?.folder.clone()),
+                None => Kind::Shell,
+            };
+            return self.show_terminal(vm, kind);
         }
         let s = &mut self.session;
         match ask {
@@ -340,6 +347,7 @@ impl State {
                     return Err(409);
                 }
             }
+            Ask::SignInWindow { vm } => return self.sign_in_window(vm),
             Ask::Guest { tab, vm, task } => return self.guest(&tab, &vm, task),
             Ask::Language { tag } => {
                 let choice = crate::lang::Choice::available()

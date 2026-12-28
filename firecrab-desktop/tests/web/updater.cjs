@@ -74,3 +74,25 @@ test('a version dot compares the full numbers and marks every skipped release', 
   assert.equal(newer('0.5.1', '0.5.1'), false)
   assert.equal(newer('0.5.0', '0.5.1'), false)
 })
+
+test('a terminal link opens the explanation even without a local service', () => {
+  const buttons = new Map()
+  const element = () => ({ append() {}, replaceChildren() {} })
+  const code = source.slice(source.indexOf('let edition,'), source.indexOf('customElements.define'))
+  const Update = vm.runInNewContext(code + '\nUpdatePage', {
+    HTMLElement: class {}, element, attr() {}, play() {}, newer: () => false, scrollY: 0,
+    words: { text: { 'update.go': 'Open' } },
+    state: { terminalsHere: false, updates: {}, updatePanel: { notes: [] } },
+    button(label, click) { buttons.set(label, click); return element() },
+  })
+  let place
+  const page = new Update()
+  page.features = element()
+  page.tablist = element()
+  page.list = [{ version: '0.5.2', features: [{ place: 'terminal' }] }]
+  page.go = target => { place = target }
+  page.show(0)
+  assert.ok(buttons.has('Open'))
+  buttons.get('Open')()
+  assert.equal(place, 'terminal')
+})

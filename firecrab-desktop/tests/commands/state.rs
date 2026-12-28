@@ -735,3 +735,39 @@ fn stopping_an_old_mac_service_also_warns_about_unsaved_files() {
         assert!(f.warning(EN).unwrap().contains("sync"));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_command_terminal_counts_once_at_quit_and_keeps_its_screen_out_of_the_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("firecrab");
+    super::program::write_program(
+        &file,
+        r#"#!/bin/sh
+[ -t 0 ] && [ "$*" = 'shell dev' ] && [ "$PWD" = "$HOME" ] || exit 9
+echo ready
+read -r line
+exit 3
+"#,
+    );
+    let mut mock = Mock::sample();
+    mock.program = Some(file);
+    let mock = Arc::new(mock);
+    let (mut session, messages) = threaded(mock.clone());
+    let mut f = form("shell");
+    f.set("[NAME]", "dev");
+    session.run(f.line());
+    let key = session.commands.run("shell").unwrap().terminal.unwrap();
+    assert_eq!(session.unfinished(), Some(EN.count("term.quit", 1)));
+    assert!(!session.commands.can_run("shell"));
+    session.terminals.paste(key, "answer\n");
+    while session.commands.run("shell").unwrap().running() {
+        let _ = session.apply(messages.recv_timeout(Duration::from_secs(10)).unwrap());
+    }
+    let run = session.commands.run("shell").unwrap();
+    assert_eq!(run.end.as_ref().unwrap().exit, Exit::Code(3));
+    assert!(run.output.text.is_empty());
+    assert!(session.terminals.frame(key, 0).is_some());
+    assert!(session.unfinished().is_none());
+    assert_eq!(mock.outside.load(Ordering::Relaxed), 0);
+}

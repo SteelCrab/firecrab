@@ -97,6 +97,11 @@ export async function task(vm, command, done) {
     failure(error.status === 503 ? words.busy : words.changed)
     return
   }
+  if (answer?.terminal) {
+    const target = answer.terminal
+    if (target.container) target.outside = () => task(vm, { kind: 'terminalWindow', name: target.container })
+    openTerminal(target)
+  }
   if (answer?.id != null) {
     waiting.set(answer.id, { vm, done, ticket: command.ticket, file: command.file })
     hear()

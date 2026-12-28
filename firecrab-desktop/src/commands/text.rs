@@ -32,6 +32,7 @@ impl Words {
             Exit::Code(code) => self.fill("command.failed", &[("code", &code.to_string())]),
             Exit::Signal(signal) => self.fill("command.signal", &[("signal", &signal.to_string())]),
             Exit::Stopped => self.of(label::STOPPED).into(),
+            Exit::NotStarted(reason) => self.fill("terminal.failed", &[("reason", reason)]),
             Exit::Failed(error) => error.clone(),
         }
     }
@@ -48,6 +49,7 @@ impl Words {
                 &[("name", name), ("signal", &signal.to_string())],
             ),
             Exit::Stopped => self.fill("command.name_stopped", &[("name", name)]),
+            Exit::NotStarted(_) => format!("{name}: {}", self.ended(end)),
             Exit::Failed(error) => format!("{name}: {error}"),
         }
     }

@@ -131,17 +131,7 @@ impl Desktop {
                     vm,
                     command,
                     container,
-                } if self.terminals_here() => {
-                    let _ = command;
-                    self.container_terminal(&vm, &container);
-                }
-                News::Shell {
-                    command, container, ..
-                } => {
-                    if let menu::Opener::Background(open) = &self.open {
-                        let _ = open.send(menu::Open::Shell(command, container, self.words));
-                    }
-                }
+                } => self.container_terminal(&vm, container, command),
                 News::Found { key, rows } => {
                     self.messages.clear_guest(&key.vm);
                     self.guest.results.insert(key.vm, rows);

@@ -1,5 +1,5 @@
 //! The terminals inside the app, for every face: a face paints frames and passes keys on.
-//! Each runs `ssh -tt` over pipes, so no terminal device is needed on this computer.
+//! Sandboxes use SSH over pipes. Commands on this computer have a local terminal device.
 
 mod grid;
 mod keys;
@@ -33,6 +33,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Shell,
+    Command(String),
+    Folder(std::path::PathBuf),
     Container(String),
     SignIn(Provider),
 }
@@ -102,10 +104,44 @@ pub struct Mouse {
 
 struct Terminal {
     id: Key,
-    vm: String,
+    vm: Option<String>,
     sandbox: String,
     kind: Kind,
     shared: Arc<Shared>,
+}
+
+impl Terminal {
+    fn row(&self) -> Option<Row> {
+        // Before the read: a change after it rings again.
+        self.shared.row_seen();
+        let inner = self.shared.lock();
+        if inner.done {
+            return None;
+        }
+        let title = match &self.kind {
+            Kind::Command(path) => path.clone(),
+            Kind::Shell => inner.title.clone().unwrap_or_else(|| match &inner.account {
+                Some(account) => format!("{account}@{}", self.sandbox),
+                None => self.sandbox.clone(),
+            }),
+            Kind::Folder(path) => crate::guest::shell::clean(
+                &path
+                    .file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy(),
+            ),
+            Kind::Container(name) => name.clone(),
+            Kind::SignIn(p) => crate::ai::view::provider(*p).into(),
+        };
+        Some(Row {
+            id: self.id,
+            title,
+            kind: self.kind.clone(),
+            state: inner.state,
+            link: inner.link.clone(),
+            lack: inner.lack.clone(),
+        })
+    }
 }
 
 /// The terminals of the app, shared by its faces: the window and the pages of the browser.
@@ -260,12 +296,23 @@ impl Terminals {
     }
 
     pub fn open(&mut self, vm: &Place, kind: Kind, size: Size) -> Result<Key, Text> {
+        self.open_for(vm, kind, size, crate::words::Words::EN)
+    }
+
+    pub(crate) fn open_for(
+        &mut self,
+        vm: &Place,
+        kind: Kind,
+        size: Size,
+        words: crate::words::Words,
+    ) -> Result<Key, Text> {
         let mut list = self.list();
         Self::prune(&mut list);
         if !vm.on {
             return Err("guest.off");
         }
         match &kind {
+            Kind::Command(_) => return Err("guest.invalid"),
             Kind::Container(name) if !crate::guest::podbag::valid_name(name) => {
                 return Err("guest.invalid");
             }
@@ -286,12 +333,13 @@ impl Terminals {
             vm: vm.clone(),
             kind: kind.clone(),
             source: self.book.source.clone(),
+            words,
         };
         let worker = shared.clone();
         std::thread::spawn(move || session::run(worker, start));
         list.push(Terminal {
             id,
-            vm: vm.id.clone(),
+            vm: Some(vm.id.clone()),
             sandbox: vm.name.clone(),
             kind,
             shared,
@@ -304,32 +352,44 @@ impl Terminals {
     pub fn rows(&self, vm: &str) -> Vec<Row> {
         self.list()
             .iter()
-            .filter(|t| t.vm == vm)
-            .filter_map(|t| {
-                // Before the read: a change after it rings again.
-                t.shared.row_seen();
-                let inner = t.shared.lock();
-                if inner.done {
-                    return None;
-                }
-                let title = match &t.kind {
-                    Kind::Shell => inner.title.clone().unwrap_or_else(|| match &inner.account {
-                        Some(account) => format!("{account}@{}", t.sandbox),
-                        None => t.sandbox.clone(),
-                    }),
-                    Kind::Container(name) => name.clone(),
-                    Kind::SignIn(p) => crate::ai::view::provider(*p).into(),
-                };
-                Some(Row {
-                    id: t.id,
-                    title,
-                    kind: t.kind.clone(),
-                    state: inner.state,
-                    link: inner.link.clone(),
-                    lack: inner.lack.clone(),
-                })
-            })
+            .filter(|t| t.vm.as_deref() == Some(vm))
+            .filter_map(Terminal::row)
             .collect()
+    }
+
+    pub(crate) fn row(&self, id: Key) -> Option<Row> {
+        self.list().iter().find(|t| t.id == id)?.row()
+    }
+
+    /// Reserve the command page before starting its worker, also across faces.
+    pub(crate) fn command(&self, path: &str, size: Size) -> Result<(Key, session::Local), Text> {
+        let mut list = self.list();
+        let kind = Kind::Command(path.into());
+        if list
+            .iter()
+            .any(|t| t.kind == kind && t.shared.lock().state.open())
+        {
+            return Err("command.busy");
+        }
+        list.retain(|t| t.kind != kind);
+        if list.iter().filter(|t| t.vm.is_none()).count() >= LIMIT {
+            let old = list
+                .iter()
+                .position(|t| t.vm.is_none() && !t.shared.lock().state.open())
+                .ok_or("command.busy")?;
+            list.remove(old);
+        }
+        let id = self.book.next.fetch_add(1, Ordering::Relaxed);
+        let wakes = self.book.wakes.clone();
+        let shared = Shared::new(size, Arc::new(move || wakes.ring()));
+        list.push(Terminal {
+            id,
+            vm: None,
+            sandbox: String::new(),
+            kind,
+            shared: shared.clone(),
+        });
+        Ok((id, session::Local(shared)))
     }
 
     /// The screen, unless it is still the one of generation `since`.
@@ -502,9 +562,17 @@ impl Terminals {
         self.end(|_| true);
     }
 
+    pub(crate) fn keys(&self) -> std::collections::HashSet<Key> {
+        self.list()
+            .iter()
+            .filter(|t| !t.shared.lock().done)
+            .map(|t| t.id)
+            .collect()
+    }
+
     /// The sandboxes with a terminal.
     pub fn sandboxes(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.list().iter().map(|t| t.vm.clone()).collect();
+        let mut ids: Vec<String> = self.list().iter().filter_map(|t| t.vm.clone()).collect();
         ids.sort();
         ids.dedup();
         ids
@@ -512,7 +580,7 @@ impl Terminals {
 
     /// The sandbox stopped: its terminals end with it.
     pub fn sandbox_off(&mut self, vm: &str) {
-        self.end(|t| t.vm == vm);
+        self.end(|t| t.vm.as_deref() == Some(vm));
     }
 
     /// Terminals whose program still runs, for the question before quitting.
@@ -526,7 +594,7 @@ impl Terminals {
 
 fn count(list: &[Terminal], vm: &str) -> usize {
     list.iter()
-        .filter(|t| t.vm == vm && !t.shared.lock().done)
+        .filter(|t| t.vm.as_deref() == Some(vm) && !t.shared.lock().done)
         .count()
 }
 

@@ -107,7 +107,7 @@ unicode-width = "0.2"
 url = "2"
 # App icons that come only as SVG, drawn into PNG: no text, files, images or network.
 resvg = { version = "0.51", default-features = false }
-# The terminal inside the app: only the emulator. Its pty and event loop stay unused.
+# The shared emulator. The app owns the process, its exit code and its input queue.
 alacritty_terminal = { version = "0.25", default-features = false }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
@@ -136,7 +136,7 @@ rustix = { version = "1", features = ["event", "fs", "process", "termios"] }
 signal-hook = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 embed-resource = "3"

@@ -242,6 +242,11 @@ impl Desktop {
             && form.fields().iter().all(|field| field.value.is_empty())
         {
             self.commands.editor.scroll_to_top();
+            self.commands.editor.reveal_run = self
+                .session
+                .commands
+                .run(path)
+                .is_some_and(|r| r.terminal.is_some());
             ui.focus(None);
             ui.repaint();
             return;
@@ -251,10 +256,15 @@ impl Desktop {
         if let Some(previous) = self.commands.started.get(path)
             && (running
                 || form.fields().iter().all(|f| f.value.is_empty())
-                    && form.command.kind != CommandKind::Read)
+                    && (form.command.kind != CommandKind::Read || previous.needs_terminal()))
         {
             form = previous.clone();
         }
+        self.commands.editor.reveal_run = self
+            .session
+            .commands
+            .run(&form.command.path)
+            .is_some_and(|r| r.terminal.is_some());
         self.commands.auto = !running
             && form.command.kind == CommandKind::Read
             && !form.needs_terminal()
@@ -271,7 +281,7 @@ impl Desktop {
 
     pub(super) fn paint_commands(&mut self, ui: &mut Ui, mut area: Rect) {
         let blocked = self.dialog.is_some() || self.quitting;
-        if !blocked && ui.key_pressed(NamedKey::Escape).is_some() {
+        if !blocked && !self.terminal_keys(ui) && ui.key_pressed(NamedKey::Escape).is_some() {
             if matches!(self.nav.page(), Route::Command { .. })
                 && self.commands.editor.dismiss_search()
             {
@@ -470,7 +480,7 @@ impl Desktop {
 
     fn start_line(&mut self, ui: &mut Ui, line: Line) {
         let path = line.path.clone();
-        let terminal = line.needs_terminal();
+        let terminal = line.outside_update();
         let news = match self.session.try_run(line) {
             Ok(news) => news,
             Err(text) => {

@@ -961,10 +961,7 @@ impl Desktop {
         );
         if chosen == Some(id("folder-terminal")) {
             ui.focus(None);
-            self.act(Action::Terminal {
-                vm: vm.id.clone(),
-                folder: Some(row.folder.clone()),
-            });
+            self.show_folder_terminal(&vm.id, row.folder.clone());
         } else if chosen == Some(id("disconnect")) {
             self.act(disconnect);
         }
@@ -1434,6 +1431,9 @@ impl UiApp for Desktop {
     type Message = Msg;
 
     fn ui(&mut self, ui: &mut Ui) {
+        while let Some(reply) = self.session.inline_reply() {
+            self.apply(reply);
+        }
         self.fonts.apply(ui, self.words.lang);
         self.update_frame(ui);
         #[cfg(target_os = "linux")]
@@ -1468,7 +1468,7 @@ impl UiApp for Desktop {
                 self.toggle_chat(ui);
             } else if ui.shortcut('k', false) {
                 self.open_commands(ui);
-            } else if self.nav.page() != &Page::Sandbox && ui.shortcut('w', false) {
+            } else if !terminal && self.nav.page() != &Page::Sandbox && ui.shortcut('w', false) {
                 self.close_commands();
                 ui.open_popup(None);
                 ui.focus(None);
@@ -1580,19 +1580,17 @@ impl UiApp for Desktop {
             }
             Msg::Menu(MenuChoice::Open) => self.show_again(cx),
             Msg::Menu(MenuChoice::Quit) => self.ask_to_quit(cx),
-            Msg::Menu(MenuChoice::Terminal(vm)) if self.terminals_here() => {
+            Msg::Menu(MenuChoice::Terminal(vm)) => {
+                cx.focus(None);
+                self.ignore_guide_enter = self.hints.guide().is_some();
                 self.show_terminal(&vm, true);
                 self.show_again(cx);
             }
             Msg::Window(WindowEvent::Failed(error)) => self.messages.push(error, true),
             Msg::Window(WindowEvent::Appearance(dark)) => self.appearance = dark,
             other => {
-                if matches!(other, Msg::Menu(MenuChoice::Terminal(_))) {
-                    cx.focus(None);
-                    self.ignore_guide_enter = self.hints.guide().is_some();
-                }
                 let tray = match &other {
-                    Msg::Menu(MenuChoice::Stop(id) | MenuChoice::Terminal(id)) => Some(id.clone()),
+                    Msg::Menu(MenuChoice::Stop(id)) => Some(id.clone()),
                     _ => None,
                 };
                 self.apply(other);

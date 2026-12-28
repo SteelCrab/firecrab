@@ -258,15 +258,8 @@ fn events(
                 }
             }
         }
-        let foreground = app.session.commands.foreground.as_mut().and_then(|q| {
-            if app.opening.is_none() {
-                q.pop_front()
-            } else {
-                None
-            }
-        });
-        let effect = if let Some(line) = foreground {
-            app.in_terminal(line)
+        let effect = if let Some(command) = app.foreground_command() {
+            Some(command)
         } else {
             let queued = !pending.is_empty();
             let Some(event) = read_event(&mut pending, |wait| guard.replies.read(wait))? else {

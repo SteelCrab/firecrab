@@ -29,6 +29,32 @@ function field(mac = true) {
   return { input, sent, hooks }
 }
 
+test('Cmd+Enter leaves the command terminal running until Stop is pressed', async () => {
+  const commands = require('node:fs').readFileSync('assets/web/commands.js', 'utf8')
+  const body = commands.slice(commands.indexOf('async function run('), commands.indexOf('async function submit('))
+  const active = { id: 7, running: true, terminal: { id: 3 } }
+  const calls = []
+  const run = vm.runInNewContext(body + '\nrun', {
+    path: 'shell', state: { runs: { shell: active } }, preview: { match: 7, valid: true },
+    current: () => true, pending: false, request: (name, data) => calls.push([name, data.id]),
+  })
+  const terminal = field()
+  const enter = key('Enter', 'Enter', { metaKey: true })
+  terminal.input.keydown(enter)
+  if (!enter.stopped) await run()
+  assert.deepEqual(terminal.sent, [])
+  assert.deepEqual(calls, [])
+  await run(true)
+  assert.deepEqual(calls, [['stop', 7]])
+  active.running = false
+  await run()
+  assert.deepEqual(calls, [['stop', 7]])
+  active.running = true
+  active.terminal = null
+  await run()
+  assert.deepEqual(calls, [['stop', 7], ['stop', 7]])
+})
+
 test('keys go to the program, to the field or to the browser', () => {
   const mac = (e) => route(e, true), other = (e) => route(e, false)
   assert.equal(mac(key('KeyT', 't', { metaKey: true })), 'browser')

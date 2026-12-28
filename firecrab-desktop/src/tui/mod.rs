@@ -128,7 +128,7 @@ impl Tui {
         let words = if warn { Words::EN } else { words };
         let motion = crate::settings::Motion::new(&jobs);
         let mut session = Session::new(host.clone(), jobs, words);
-        session.commands.foreground = Some(Default::default());
+        session.commands.use_calling_terminal();
         session.restore_selection(&store);
         let chat = chat::State::attach(&mut session, &store, host.as_ref(), words);
         let mut app = Self {

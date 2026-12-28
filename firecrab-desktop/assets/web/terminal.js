@@ -1,6 +1,6 @@
 // The terminals of a sandbox: a strip of chips above the one in use. The server owns them and
 // their emulator; this page paints rows of text and sends keys in order.
-import { act, attr, button, element, enabled, failure, icon, iconButton, request, rows, text, visible,
+import { act, attr, button, element, enabled, failure, icon, iconButton, request, rows, state, text, visible,
   words } from './app.js'
 import { label } from './ai.js'
 import { packets } from './screen.js'
@@ -548,13 +548,22 @@ export function addTab(title, run) {
   return plus
 }
 
-export function emptyTerminal() {
+export function emptyTerminal(openOutside) {
   let vm
   const emptyLine = element('p')
-  const first = button('', (_, node) => act('terminal', { vm: vm.id }, node), 'button strong')
+  const first = button('', (_, node) => openOutside && !state.terminalsHere
+    ? openOutside(node) : act('terminal', { vm: vm.id }, node), 'button strong')
   const empty = element('div', 'term-empty', emptyLine, first)
   empty.update = next => {
     vm = next
+    if (openOutside && !state.terminalsHere) {
+      text(emptyLine, words.text['term.unavailable'])
+      text(first, words.text['term.window'])
+      visible(emptyLine, true)
+      visible(first, true)
+      enabled(first, vm.can.terminal)
+      return
+    }
     const turning = vm.terminals?.waiting || vm.opening
     const line = vm.running ? '' : vm.off && !turning ? label('ai.sandbox_off', { vm: vm.shortName }) : [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · ')
     text(emptyLine, line)
@@ -573,7 +582,7 @@ export function terminalPage(context) {
   const chosen = new Map(), focusWanted = new Set(), gone = new Set(), announced = new Set()
   const events = new AbortController(), signal = events.signal
   let vm = null, list = [], current = null, stream = null, send = null, size = null
-  let entered = false, back = null, expect = null, opening = false
+  let entered = false, back = null, expect = null, opening = false, outside = null
 
   const chips = element('div', 'screen-windows term-chips')
   attr(chips, 'role', 'group')
@@ -606,7 +615,7 @@ export function terminalPage(context) {
   attr(input, 'autocorrect', 'off')
   attr(input, 'rows', 1)
   const hint = element('span', 'term-hint', label('term.leave', { key: leaveKey(mac) }))
-  hint.id = 'term-leave'
+  hint.id = context.command ? 'command-leave' : 'term-leave'
   attr(input, 'aria-describedby', hint.id)
   const view = screenOf(input)
   const box = element('div', 'term-box', view.node, hint)
@@ -616,14 +625,21 @@ export function terminalPage(context) {
   const end = element('div', 'term-end', endLine, again)
   const spoken = element('p', 'term-hint')
   attr(spoken, 'role', 'status')
-  const empty = emptyTerminal()
+  const empty = emptyTerminal(node => {
+    if (outside?.vm === vm.id) {
+      if (outside.action) return outside.action()
+      if (outside.signIn) return act('signInWindow', { vm: vm.id }, node)
+      return act('terminal', { vm: vm.id, window: true, folder: outside.folder }, node)
+    }
+    return act('terminal', { vm: vm.id, window: true }, node)
+  })
   const node = element('section', 'term-page', strip, sign, box, end, empty, spoken)
 
   const ask = (id, event, done) => send?.(id, event, done)
   keyboard(input, event => { if (current) ask(current.id, event.type === 'key' ? { ...event, mac } : event) }, {
     preedit: value => view.preedit(value),
     leave: () => {
-      const target = chips.querySelector('[aria-current=true]') ?? plus
+      const target = context.command ?? chips.querySelector('[aria-current=true]') ?? plus
       // Chrome does not count keys with Ctrl for :focus-visible: the class shows the ring then.
       target.classList.add('keyed')
       target.addEventListener('blur', () => target.classList.remove('keyed'), { once: true })
@@ -730,7 +746,8 @@ export function terminalPage(context) {
     size = fit
     if (!['ended', 'lost'].includes(current.state)) ask(current.id, { type: 'size', ...size })
   }
-  new ResizeObserver(resized).observe(box)
+  const observer = new ResizeObserver(resized)
+  observer.observe(box)
   document.fonts?.ready.then(resized)
 
   // ----- Opening and closing -----
@@ -740,7 +757,7 @@ export function terminalPage(context) {
     focusWanted.add(vm.id)
   }
   function open() {
-    if (!vm?.running || opening || list.length >= LIMIT) return
+    if (!state.terminalsHere || !vm?.running || opening || list.length >= LIMIT) return
     opening = true
     // The terminal box shows first, so that the new terminal gets its size.
     paint()
@@ -849,6 +866,10 @@ export function terminalPage(context) {
     }
     const over = ['ended', 'lost'].includes(row.state)
     view.node.classList.toggle('over', over)
+    if (context.command) {
+      waitingLine()
+      return
+    }
     visible(end, over)
     if (over) {
       const line = row.state === 'lost' ? row.problem || t['term.lost'] : label('term.ended', { code: row.code ?? '?' })
@@ -883,7 +904,7 @@ export function terminalPage(context) {
       expect?.vm === vm.id && expect.id === chosen.get(vm.id) && performance.now() < expect.until)
     if (!row && !coming) row = list.at(-1)
     if (row) chosen.set(vm.id, row.id)
-    visible(strip, vm.running || list.length)
+    visible(strip, state.terminalsHere && (vm.running || list.length))
     rows(chips, list, item => item.id, chip)
     const full = list.length >= LIMIT
     attr(plus, 'aria-disabled', !vm.running || full)
@@ -933,6 +954,9 @@ export function terminalPage(context) {
 
   const page = {
     open(answer, signIn) {
+      outside = state.terminalsHere ? null : {
+        vm: answer.vm, folder: answer.folder, action: answer.outside, signIn,
+      }
       focusWanted.add(answer.vm)
       if (answer.id != null) {
         expect = { vm: answer.vm, id: answer.id, until: performance.now() + 4000 }
@@ -942,19 +966,34 @@ export function terminalPage(context) {
       context.go(answer.vm)
     },
   }
-  pages.add(page)
+  if (context.command) {
+    vm = { id: '@command' }
+    send = sender(vm.id)
+    node.classList.add('command-term')
+    node.replaceChildren(box)
+  } else pages.add(page)
 
   return {
     node,
     show: update,
+    showCommand(row, focus) {
+      choose(row)
+      if (focus) {
+        node.scrollIntoView({ block: 'nearest' })
+        input.focus({ preventScroll: true })
+      }
+    },
     hide() {
       if (!entered) return
       entered = false
+      outside = null
       stop()
       current = null
       view.reset()
     },
     dispose() {
+      observer.disconnect()
+      current = null
       pages.delete(page)
       events.abort()
       stop()

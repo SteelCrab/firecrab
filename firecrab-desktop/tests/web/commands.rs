@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 impl Page {
-    fn catalog(&self) -> Value {
+    pub(super) fn catalog(&self) -> Value {
         self.wait(|s| s["commands"] == true);
         let start = Instant::now();
         loop {
@@ -14,7 +14,7 @@ impl Page {
         }
     }
 
-    fn command(&self, api: &str, body: Value) -> Answer {
+    pub(super) fn command(&self, api: &str, body: Value) -> Answer {
         self.send(
             &format!("POST /api/{api}"),
             &self.headers(),
@@ -251,8 +251,13 @@ fn no_read_can_send_the_environment_in_the_raw_sandbox_document() {
         assert_eq!(page.command("form", body.clone()).json()["terminal"], true);
         let result = page.command("run", body);
         assert_eq!(result.status, 200, "{path}");
-        assert!(result.json().get("id").is_none());
-        assert!(page.ready()["state"]["runs"][path].is_null());
+        let id = result.json()["id"].as_u64().unwrap();
+        assert_eq!(
+            page.command("output", json!({"id":id,"path":path})).status,
+            409
+        );
+        assert_eq!(page.ready()["state"]["runs"][path]["lines"], 0);
+        assert_eq!(page.mock.outside.load(Ordering::Relaxed), 0);
     }
 }
 

@@ -5,6 +5,7 @@ import './updater.js'
 import { scene } from './scenes.js'
 import { demonstration } from './film.js'
 import { questions } from './plan.js'
+import { terminalPage } from './terminal.js'
 
 function problem(error) {
   return error.status === 503 ? words.busy : words.changed
@@ -487,7 +488,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
   const toggle = button('', (_, node) => act('commandLine', {open: !state.commandLine}, node), 'button')
   const status = element('p')
   attr(status, 'aria-live', 'polite')
-  const go = button(cmd.name, (_, node, count) => { if (count < 2) run() }, 'button strong')
+  const go = button(cmd.name, (_, node, count) => { if (count < 2) run(true) }, 'button strong')
   const output = transcript(path)
   const problems = element('div')
   let problemId
@@ -497,6 +498,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     element('div', 'prompt', status, output.copy), output.removed, output.node, problems)
   const loading = element('p', '', words.LOADING)
   detail.append(film.node, loading)
+  let terminal, focusRun
   let preview, pending = false, editing = false
   let checking, started, lastRun, timer, opened, reloading, submitted
   let revision = state.around, automatic = !translate, running = false
@@ -615,21 +617,39 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     visible(status.parentNode, Boolean(status.textContent || same && run.lines))
     const danger = !same && preview.warning && preview.danger
     go.className = danger ? 'button danger' : 'button strong'
-    text(go, busy ? words.STOP : same && preview.read ? words.RUN_AGAIN : preview.terminal ? words.RUN_IN_TERMINAL
-      : cmd.name)
+    const fallback = same && run.failedStart
+    text(go, fallback ? words.text['term.window'] : busy ? run.terminal ? words.text['ai.stop'] : words.STOP
+      : same && preview.read ? words.RUN_AGAIN : preview.terminal ? words.RUN_IN_TERMINAL : cmd.name)
     const issue = same && run.issue
     const id = issue && run.id
     if (problemId !== id) {
       problemId = id
       problems.replaceChildren(...(issue ? [remedies(issue)] : []))
     }
-    output.update(same && !waiting && !issue ? run : null)
+    output.update(same && !waiting && !issue && !run.terminal ? run : null)
+    if (same && run.terminal && !fallback) {
+      if (!terminal) {
+        film.pause()
+        terminal = terminalPage({ command: go })
+        card.after(terminal.node)
+      }
+      terminal.showCommand(run.terminal, focusRun === run.id && detail.isConnected)
+      focusRun = null
+    } else if (terminal) {
+      terminal.dispose()
+      terminal.node.remove()
+      terminal = null
+    }
   }
 
-  async function run() {
+  async function run(fromButton = false) {
     if (!preview || !current() || pending || preview.none) return
     const active = state.runs[path]
-    if (active?.waiting) return
+    if (active?.waiting || (!fromButton && active?.terminal)) return
+    if (active?.failedStart && active.id === preview.match) {
+      if (fromButton) await submit(preview.line, active.id)
+      return
+    }
     if (active?.running) {
       if (active.id !== preview.match) return
       try {
@@ -661,15 +681,18 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     }, () => current())
   }
 
-  async function submit(confirm) {
+  async function submit(confirm, external) {
     if (pending || !current()) return
     pending = true
     update()
     try {
       const filled = Object.fromEntries(preview.fields.filter(f => f.value).map(f => [f.name, f.value]))
-      const result = await request('run', { path, values: filled, confirm })
+      const result = await request('run', { path, values: filled, confirm, window: external })
       if (result.error) failure(result.error)
-      if (result.id) preview.match = submitted = result.id
+      if (result.id) {
+        preview.match = submitted = result.id
+        if (preview.terminal) focusRun = result.id
+      }
       opened = result.opened
     } catch (err) {
       const reason = err.status === 409 ? await err.text().catch(() => '') : ''
@@ -687,6 +710,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     dispose() {
       clearTimeout(timer)
       clearTimeout(reloading)
+      terminal?.dispose()
       film.dispose()
     },
     refresh() { if (preview) check(false, true) },

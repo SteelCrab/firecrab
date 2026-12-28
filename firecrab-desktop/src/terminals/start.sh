@@ -23,8 +23,21 @@ export TERM COLORTERM
 unset LC_ALL
 [ -n "${LANG:-}" ] || LANG=C.UTF-8
 export LANG
-[ "$#" -eq 0 ] || exec "$@"
-[ -n "$account" ] || exec "${SHELL:-/bin/sh}" -l
+# Change directory after dropping privileges, including when deciding to use home.
+if [ "${1:-}" = --folder ]; then
+    set -- sh -c '
+        if [ -z "$1" ] || ! cd -- "$1" 2>/dev/null; then
+            cd -- "$HOME" || exit 2
+            printf "\033[2m%s\033[0m\n" "$2"
+        fi
+        exec "${SHELL:-/bin/sh}" -l
+    ' sh "$2" "$3"
+    [ -n "$account" ] || exec "$@"
+else
+    [ "$#" -eq 0 ] || exec "$@"
+    [ -n "$account" ] || exec "${SHELL:-/bin/sh}" -l
+    set --
+fi
 entry=$(getent passwd "$account") || exit 2
 IFS=: read -r name _ uid gid _ home login <<EOF
 $entry
@@ -34,5 +47,6 @@ case $home in /*) ;; *) exit 2 ;; esac
 chown -- "$account" "$device" || exit 2
 cd -- "$home" || exit 2
 login=${login:-/bin/sh}
+[ "$#" -ne 0 ] || set -- "$login" -l
 exec setpriv --reuid="$uid" --regid="$gid" --init-groups \
-    env HOME="$home" USER="$name" LOGNAME="$name" SHELL="$login" "$login" -l
+    env HOME="$home" USER="$name" LOGNAME="$name" SHELL="$login" "$@"

@@ -87,7 +87,8 @@ impl Desktop {
                     true,
                 )
             {
-                pages.act(id, Act::Launch(a.id.clone()));
+                let name = a.id.clone();
+                self.open_app(id, name);
             }
             ui.label(
                 Rect::new(tools.right - 85., tools.middle - 14., 85., 28.),
@@ -294,7 +295,7 @@ impl Desktop {
             || app.id.contains("inkscape")
         {
             Icon::Image
-        } else if app.categories.iter().any(|v| v == "TerminalEmulator") {
+        } else if app.is_terminal() {
             Icon::Prompt
         } else {
             Icon::Win
@@ -380,12 +381,26 @@ impl Desktop {
                 }
             }
             if let Some(app) = launch {
-                self.session.inside.act(id, Act::Launch(app));
+                self.open_app(id, app);
             }
             r.y += 92.;
             for name in errors {
                 self.row_error(ui, r, id, &name);
             }
+        }
+    }
+
+    fn open_app(&mut self, vm: &str, name: String) {
+        if self
+            .session
+            .inside
+            .apps(vm)
+            .known()
+            .is_some_and(|rows| rows.iter().any(|app| app.id == name && app.is_terminal()))
+        {
+            self.show_terminal(vm, true);
+        } else {
+            self.session.inside.act(vm, Act::Launch(name));
         }
     }
 
@@ -420,13 +435,13 @@ impl Desktop {
         };
         let label = if busy {
             "apps.opening"
-        } else if app.runs.is_some() {
+        } else if app.runs.is_some() && !app.is_terminal() {
             "apps.window"
         } else {
             "word.open"
         };
         if tools.button(ui, key.with("launch"), w.t(label), Kind::Soft, !busy) {
-            self.session.inside.act(id, Act::Launch(app.id.clone()));
+            self.open_app(id, app.id.clone());
         }
         row.w = tools.right - row.x;
         let launcher = w.t(if cfg!(windows) {
@@ -467,7 +482,9 @@ impl Desktop {
         } else {
             pair(ui, row, &app.name, &detail);
         }
+        let window = key.with("launch-window");
         let entries = [
+            Entry::new(window, w.t("apps.open_window"), !busy),
             Entry {
                 checked: Some(app.in_launcher),
                 ..Entry::new(key.with(("launcher", app.in_launcher)), &launch, !busy)
@@ -488,11 +505,17 @@ impl Desktop {
             key,
             menu,
             (Icon::More, w.of(label::MORE)),
-            &entries,
+            if app.is_terminal() {
+                &entries
+            } else {
+                &entries[1..]
+            },
             self.appearance,
             &mut self.menu,
         ) {
-            if choice == entries[0].id {
+            if choice == window {
+                self.session.inside.act(id, Act::Launch(app.id.clone()));
+            } else if choice == entries[1].id {
                 self.session.inside.act(
                     id,
                     Act::Launcher {
@@ -500,7 +523,7 @@ impl Desktop {
                         put: !app.in_launcher,
                     },
                 );
-            } else if choice == entries[1].id {
+            } else if choice == entries[2].id {
                 self.session.inside.plan(id, Act::Close(app.id.clone()));
             } else if let Some(package) = &app.package {
                 self.session.inside.plan(id, Act::Remove(package.clone()));

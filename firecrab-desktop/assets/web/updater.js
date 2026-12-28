@@ -215,7 +215,7 @@ class UpdatePage extends HTMLElement {
       const row = element('div', 'update-row', element('div', '', element('h3', '', feature.title),
         element('p', '', feature.sentence)))
       const place = feature.place
-      if (place && !u.waiting && u.step == null && (!upcoming || !u.download) && (place !== 'terminal' || state.terminalsHere)) {
+      if (place && !u.waiting && u.step == null && (!upcoming || !u.download)) {
         row.append(button(t[upcoming ? 'update.upgrade_go' : 'update.go'], () => {
           if (upcoming) {
             send('install', place)

@@ -2,6 +2,7 @@
   display: flex; flex-direction: column; width: auto; min-width: 0; margin: 0; padding: 0 12px 12px;
 }
 .term-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.term-page.command-term { margin-top: 10px; height: clamp(220px, 45vh, 540px); flex: none; }
 .term-strip { display: flex; align-items: center; gap: 4px; height: 34px; flex: none; min-width: 0; }
 .term-strip .term-chips { flex: 0 1 auto; width: auto; min-width: 0; margin: 0; }
 .term-strip .term-space { flex: 1; }

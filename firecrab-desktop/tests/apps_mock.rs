@@ -5,12 +5,13 @@ use firecrab_desktop::guest::apps::{
 };
 
 #[test]
-fn both_languages_show_six_programs_two_running_and_one_update() {
+fn both_languages_show_seven_programs_one_terminal_two_running_and_one_update() {
     for ko in [false, true] {
         let dev = Mock::sample("dev", ko, 7200);
         let web = Mock::sample("web-test", ko, 7200);
         let rows = [dev.installed().unwrap(), web.installed().unwrap()].concat();
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows.iter().filter(|row| row.is_terminal()).count(), 1);
         assert_eq!(
             rows[0].name,
             if ko {
@@ -35,9 +36,9 @@ fn a_changed_removal_needs_a_second_confirmation() {
     let Err(Problem::Changed(after)) = dev.apply(&before) else {
         panic!()
     };
-    assert_eq!(dev.installed().unwrap().len(), 4);
+    assert_eq!(dev.installed().unwrap().len(), 5);
     dev.apply(&after).unwrap();
-    assert_eq!(dev.installed().unwrap().len(), 3);
+    assert_eq!(dev.installed().unwrap().len(), 4);
 }
 
 #[test]
@@ -83,7 +84,7 @@ fn both_languages_cover_every_shelf_card_and_the_mock_completes_every_act() {
             let plan = vm.plan(&act).unwrap();
             vm.apply(&plan).unwrap();
         }
-        assert_eq!(vm.installed().unwrap().len(), 4);
+        assert_eq!(vm.installed().unwrap().len(), 5);
         assert!(vm.updates().unwrap().is_empty());
     }
 }

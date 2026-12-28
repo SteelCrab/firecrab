@@ -1,4 +1,12 @@
-//! One terminal: `ssh -tt` over pipes, a reader, a writer and the remote size.
+//! One emulator and input queue, with an SSH connection or a local terminal device.
+#[cfg(unix)]
+#[path = "session/unix.rs"]
+mod pty;
+#[cfg(windows)]
+#[path = "session/windows.rs"]
+mod pty;
+
+use crate::commands::{Exit, Stop as Cancel};
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -74,9 +82,49 @@ pub(super) struct Inner {
     pub generation: u64,
 }
 
+enum Transport {
+    Ssh(Child),
+    Command(Cancel),
+}
+
+pub(crate) struct Local(pub(super) Arc<Shared>);
+
+impl Local {
+    pub(crate) fn run(self, command: Result<Command, String>, stop: Cancel) -> Exit {
+        let shared = self.0;
+        *shared.child.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Transport::Command(stop.clone()));
+        let exit = match command {
+            _ if stop.asked() || shared.closed() => Exit::Stopped,
+            Ok(command) => match pty::run(&shared, command, &stop) {
+                Ok(exit) => exit,
+                Err(error) if shared.lock().state == State::Starting => {
+                    Exit::NotStarted(error.to_string())
+                }
+                Err(error) => Exit::Failed(error.to_string()),
+            },
+            Err(reason) => Exit::NotStarted(reason),
+        };
+        let mut inner = shared.lock();
+        inner.state = State::Ended(match exit {
+            Exit::Code(code) => Some(code),
+            Exit::Signal(signal) => Some(128 + signal),
+            _ => None,
+        });
+        shared.row_changed(inner);
+        shared
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        shared.close();
+        exit
+    }
+}
+
 pub(super) struct Shared {
     pub inner: Mutex<Inner>,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Transport>>,
     input: Mutex<Option<SyncSender<Vec<u8>>>>,
     /// The other end of `input` until the program runs: what the person typed before waits.
     typed: Mutex<Option<Receiver<Vec<u8>>>>,
@@ -192,8 +240,10 @@ impl Shared {
         self.closed.store(true, Ordering::Release);
         self.input.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.resized.notify_all();
-        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            stop(&mut child);
+        match self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(Transport::Ssh(mut child)) => stop(&mut child),
+            Some(Transport::Command(stop)) => stop.ask(),
+            None => (),
         }
     }
 
@@ -222,6 +272,7 @@ pub(super) struct Start {
     pub vm: Place,
     pub kind: Kind,
     pub source: Source,
+    pub words: crate::words::Words,
 }
 
 /// Connects, runs the terminal until it ends, and says how it ended.
@@ -281,10 +332,12 @@ fn ask(shared: &Shared, shell: &dyn Shell, start: &Start) -> Result<Option<Strin
     let shell = &Waiting(shell);
     loop {
         let answer = match start.kind {
-            Kind::Shell => crate::guest::account::account(shell, &start.vm, &mut || {
-                shared.set(State::Account);
-            })
-            .map(|found| Some(found.unwrap_or_default())),
+            Kind::Shell | Kind::Folder(_) => {
+                crate::guest::account::account(shell, &start.vm, &mut || {
+                    shared.set(State::Account);
+                })
+                .map(|found| Some(found.unwrap_or_default()))
+            }
             _ => shell
                 .run(&start.vm, "exit 0", &[], PROBE)
                 .map(|_| Some(String::new())),
@@ -353,7 +406,13 @@ fn connect(shared: &Arc<Shared>, start: &Start) -> Result<Option<Child>, Lack> {
     ];
     let line;
     match &start.kind {
+        Kind::Command(_) => return Err(Lack::Invalid),
         Kind::Shell => (),
+        Kind::Folder(folder) => args.extend([
+            "--folder",
+            folder.to_str().filter(|p| p.starts_with('/')).unwrap_or(""),
+            start.words.t("term.folder_home"),
+        ]),
         Kind::Container(name) => args.extend(crate::guest::podbag::exec(name)),
         Kind::SignIn(provider) => {
             line = crate::ai::setup::sign_in_line(
@@ -429,7 +488,7 @@ fn serve(shared: &Arc<Shared>, mut child: Child, start: &Start) -> State {
         stop(&mut child);
         return State::Lost;
     };
-    *shared.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    *shared.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(Transport::Ssh(child));
     if shared.closed() {
         shared.close();
     }
@@ -459,12 +518,12 @@ fn serve(shared: &Arc<Shared>, mut child: Child, start: &Start) -> State {
     let _ = side.join();
     let code = loop {
         let mut slot = shared.child.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(child) = slot.as_mut() else {
+        let Some(Transport::Ssh(child)) = slot.as_mut() else {
             return State::Ended(None);
         };
         match child.try_wait() {
             Ok(Some(status)) => {
-                if let Some(child) = slot.take() {
+                if let Some(Transport::Ssh(child)) = slot.take() {
                     forget(child.id());
                 }
                 break status.code();
@@ -533,7 +592,7 @@ fn take(shared: &Shared, bytes: &[u8], sign_in: bool) {
     }
 }
 
-fn write(mut input: std::process::ChildStdin, rx: &Receiver<Vec<u8>>) {
+fn write(mut input: impl Write, rx: &Receiver<Vec<u8>>) {
     for bytes in rx {
         if input
             .write_all(&bytes)
@@ -643,6 +702,19 @@ mod tests {
         ] {
             assert!(!starting(&lack), "{lack:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_terminal_after_spawn_is_distinct_from_a_start_failure() {
+        let make = || Shared::new(Size { rows: 24, cols: 80 }, Arc::new(|| {}));
+        let shared = make();
+        shared.typed.lock().unwrap().take();
+        let broken = Local(shared).run(Ok(Command::new("/usr/bin/true")), Cancel::default());
+        let reason = std::io::Error::from(std::io::ErrorKind::BrokenPipe).to_string();
+        let refused = Local(make()).run(Err(reason.clone()), Cancel::default());
+        assert_eq!(broken, Exit::Failed(reason.clone()));
+        assert_eq!(refused, Exit::NotStarted(reason));
     }
 
     #[cfg(unix)]

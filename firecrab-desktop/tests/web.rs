@@ -463,7 +463,7 @@ fn turning_off_hides_the_address_and_allows_deleting() {
     assert_eq!(off["state"]["vms"][0]["facts"][4][1], "None");
     page.act(json!({"action":"start","vm":"1"}));
     page.wait(|s| s["vms"][0]["prompt"] == true);
-    page.act(json!({"action":"terminal","vm":"2"}));
+    page.act(json!({"action":"terminal","vm":"2","window":true}));
     let message = page.wait(|s| s["messages"][0]["text"] == "A terminal window is open.");
     page.act(json!({"action":"dismiss","id":message["state"]["messages"][0]["id"]}));
     assert_eq!(page.ready()["state"]["messages"], json!([]));
@@ -771,7 +771,7 @@ fn a_new_sandbox_uses_only_a_free_name_and_a_size_from_the_lists() {
 fn the_browser_starts_an_old_sandbox_before_opening_the_terminal() {
     let page = Page::new(Mock::basic());
     page.ready();
-    page.act(json!({"action":"terminal","vm":"2"}));
+    page.act(json!({"action":"terminal","vm":"2","window":true}));
     page.wait(|s| s["messages"][0]["text"] == "A terminal window is open.");
     assert_eq!(
         page.mock.asked(),
@@ -881,7 +881,12 @@ fn a_folder_belongs_to_one_sandbox_and_only_the_current_conflict_can_be_resolved
     assert_eq!(page.post(resolve("src/main.rs", true)).status, 400);
     assert_eq!(page.post(resolve("../other", true)).status, 400);
     assert!(page.mock.asked().is_empty());
-    page.act(json!({"action":"terminal","vm":"1","folder":folder}));
+    let tab = page
+        .post(json!({"action":"terminal","vm":"1","folder":folder}))
+        .json();
+    assert_eq!(tab["terminal"]["folder"], json!(folder));
+    assert!(page.mock.asked().is_empty());
+    page.act(json!({"action":"terminal","vm":"1","folder":folder,"window":true}));
     page.wait(|s| s["messages"][0]["failed"] == false);
     page.act(resolve("config.toml", true));
     page.wait(|s| s["vms"][0]["folders"][1]["conflict"]["file"] == "src/main.rs");
@@ -1072,6 +1077,8 @@ mod inside;
 #[path = "web/sidebar.rs"]
 mod sidebar;
 // Its programs run in the shell of this computer.
+#[cfg(unix)]
+mod program;
 #[cfg(unix)]
 #[path = "web/terminal.rs"]
 mod terminal;
@@ -1425,4 +1432,20 @@ fn boot_details_follow_the_short_reason() {
     let vm = &state["state"]["vms"][0];
     assert_eq!(vm["startupIssue"]["details"], raw);
     assert_eq!(vm["startupIssue"]["text"], vm["notices"][0]);
+}
+
+#[test]
+fn an_unavailable_terminal_opens_its_tab_and_waits_for_the_window_request() {
+    let page = Page::new(Mock::basic());
+    assert_eq!(page.ready()["state"]["terminalsHere"], false);
+    let answer = page.post(json!({"action":"terminal","vm":"2"})).json();
+    assert_eq!(answer["terminal"]["vm"], "2");
+    let destination = json!({"page":"sandbox","tab":"terminal","vm":"2"});
+    assert_eq!(page.command("nav", destination.clone()).json(), destination);
+    assert!(page.mock.asked().is_empty());
+    assert!(
+        page.server
+            .sign_in("1", firecrab_desktop::ai::Provider::Claude)
+    );
+    assert!(page.mock.asked().is_empty());
 }

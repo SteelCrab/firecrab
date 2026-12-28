@@ -264,7 +264,7 @@ impl Desktop {
         let mut row = row.pad(if compact { 13. } else { INSET }, 0.);
         let working = self.work_open();
         let pages = &self.session.inside;
-        let mut tabs = vec![
+        let tabs = [
             (Section::Overview, "sidebar.overview", None),
             (
                 Section::Terminal,
@@ -287,9 +287,6 @@ impl Desktop {
                 pages.apps(&vm.id).known().map(<[_]>::len),
             ),
         ];
-        if !self.terminals_here() {
-            tabs.remove(1);
-        }
         // A wide font needs more room: the space between the tabs gives way
         // before the last tab loses a part of its name.
         let mut widths = tab_width(ui, self.words.t("ai.work"), None, working).1;

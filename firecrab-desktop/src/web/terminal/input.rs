@@ -211,7 +211,16 @@ pub(in crate::web) fn request(
     if Instant::now() >= until {
         return Err(503);
     }
-    if !state.session.terminals.ready() || state.session.vm(&vm).is_none() {
+    if vm == super::COMMAND {
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Open { .. } | Event::Again {} | Event::Close {}
+            )
+        }) {
+            return Err(409);
+        }
+    } else if !state.session.terminals.ready() || state.session.vm(&vm).is_none() {
         return Err(409);
     }
     let answer = apply(state, &vm, id, events, tab);
@@ -255,8 +264,7 @@ fn apply(
         let Some(id) = key else {
             return Err(400);
         };
-        let rows = state.session.terminals.rows(&vm);
-        let Some(row) = rows.iter().find(|r| r.id == id) else {
+        let Some(row) = state.terminal_row(&vm, id) else {
             return Err(409);
         };
         let terminals = &mut state.session.terminals;
@@ -277,7 +285,7 @@ fn apply(
                 let opened = match kind {
                     crate::terminals::Kind::SignIn(provider) => {
                         state.terminal_sign_in(&vm, provider);
-                        state.terms.opened.take().map(|(_, key)| key)
+                        state.terms.opened.take().and_then(|(_, key)| key)
                     }
                     kind => state.open_terminal(&vm, kind).ok(),
                 };

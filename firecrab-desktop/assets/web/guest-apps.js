@@ -69,7 +69,7 @@ function openButton(vm, tile) {
     id = item.id
     const opening = busy(vm, 'app:' + id)
     node.disabled = Boolean(opening)
-    const action = item.runs ? t('apps.window') : t('word.open')
+    const action = item.runs && !item.terminal ? t('apps.window') : t('word.open')
     text(label, opening ? t('apps.opening') : tile ? item.name : action)
     if (tile) {
       image.update(item)
@@ -217,6 +217,8 @@ function appRow(vm, tab) {
   const pin = () => task(vm, { kind: 'launcher', name: item.id, put: !item.inLauncher })
   const close = button(words.TURN_OFF, () => action('close'), 'button')
   const menu = menuButton(false, () => [
+    ...item.terminal ? [{ id: 'launchWindow', label: t('apps.open_window'),
+      disabled: Boolean(busy(vm, 'app:' + item.id)), run: () => action('launchWindow') }] : [],
     { id: 'launcher', label: launcher(), checked: item.inLauncher, run: pin },
     { id: 'close', label: words.TURN_OFF, disabled: !item.runs, run: () => action('close') },
     { id: 'upgrade', label: t('command.update.name'), disabled: !item.package || !item.update,

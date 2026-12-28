@@ -34,7 +34,7 @@ fn chip(vm: &str, key: u64) -> Id {
 /// Paints until `text` shows: the terminals answer on their own threads.
 fn wait(h: &mut Window, text: &str) {
     let until = Instant::now() + Duration::from_secs(10);
-    while !h.shows(text) {
+    while !h.shows(text) && !h.texts().concat().contains(text) {
         assert!(
             Instant::now() < until,
             "{text} never showed: {:?}",
@@ -430,4 +430,143 @@ fn a_key_moves_the_keyboard_out_of_the_terminal_to_its_chip() {
         Some(screen("1")),
         "the chip gives the keys back"
     );
+}
+
+#[test]
+fn the_folder_menu_opens_a_chip_inside_even_when_the_sandbox_has_to_start_first() {
+    for stopped in [false, true] {
+        let (mock, mut h) = open(sample(|s| {
+            if stopped {
+                s.vms[0].state = VmState::Stopped;
+            }
+        }));
+        h.view_mut()
+            .app
+            .set_terminals(firecrab_desktop::mock::terminals("exec cat"));
+        h.repaint();
+        h.click_id(Id::of(("vm", "1")));
+        choose(
+            &mut h,
+            of_folder("folder-menu", "work/hello"),
+            of_folder("folder-terminal", "work/hello"),
+        );
+        assert!(mock.asked().iter().all(|a| matches!(a, Action::Start(_))));
+        assert!(h.hitbox(chip("1", 1)).is_some());
+        assert!(h.shows("hello"));
+        assert_eq!(h.focused(), Some(screen("1")));
+    }
+}
+
+#[test]
+fn a_command_stays_here_when_we_leave_the_page_and_stop_ends_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("firecrab");
+    super::program::write_program(&program, "#!/bin/sh\nprintf 'ready'; exec cat\n");
+    let mut mock = Mock::sample();
+    mock.program = Some(program);
+    let (mock, mut h) = open(mock);
+    find_command(&mut h, "shell");
+    value(&mut h, "[NAME]", "dev");
+    run_command(&mut h);
+    wait(&mut h, "ready");
+    assert_eq!(mock.outside.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(h.shows(Words::KO.t("ai.stop")));
+    assert_eq!(h.focused(), Some(Id::of("command-terminal")));
+    assert!(
+        h.hitbox(Id::of("command-terminal")).unwrap().y - h.hitbox(Id::of("run")).unwrap().bottom()
+            < 44.
+    );
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    typed(&mut h, "xyz");
+    wait(&mut h, "xyz");
+    h.click_id(Id::of("command-back"));
+    find_command(&mut h, "shell");
+    wait(&mut h, "xyz");
+    h.click_id(Id::of("run"));
+    wait(&mut h, Words::KO.t("command.stopped"));
+    assert!(!h.shows(Words::KO.t("command.run_again")));
+    assert_eq!(mock.lines().len(), 1);
+}
+
+#[test]
+fn only_a_failed_start_offers_to_open_a_command_in_the_terminal_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mock = Mock::sample();
+    mock.program = Some(dir.path().join("missing"));
+    let (mock, mut h) = open(mock);
+    find_command(&mut h, "shell");
+    value(&mut h, "[NAME]", "dev");
+    run_command(&mut h);
+    wait(&mut h, Words::KO.t("term.window"));
+    assert_eq!(mock.outside.load(std::sync::atomic::Ordering::Relaxed), 0);
+    h.click_id(Id::of("command-window"));
+    assert_eq!(mock.outside.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_read_that_uses_a_terminal_can_be_run_again_after_it_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("firecrab");
+    super::program::write_program(&program, "#!/bin/sh\nprintf 'last-line'; exit 0\n");
+    let mut mock = Mock::sample();
+    mock.program = Some(program);
+    let (mock, mut h) = open(mock);
+    // A prefilled read form can need a terminal even if the option is hidden.
+    use firecrab_desktop::session::Reply;
+    let mut catalog = mock.catalog().unwrap();
+    let command = catalog
+        .groups
+        .iter_mut()
+        .flat_map(|g| &mut g.commands)
+        .find(|c| c.path == "vm list")
+        .unwrap();
+    command
+        .fields
+        .iter_mut()
+        .find(|f| f.name == "--json")
+        .unwrap()
+        .value = "true".into();
+    h.message(Reply::Catalog(1, Ok(catalog)).into());
+    find_command(&mut h, "vm list");
+    h.click_id(Id::of("run"));
+    wait(&mut h, Words::KO.t("term.done"));
+    wait(&mut h, "last-line");
+    let count = mock.lines().len();
+    assert_eq!(count, 1);
+    h.message(Reply::Catalog(1, mock.catalog()).into());
+    find_command(&mut h, "shell");
+    find_command(&mut h, "vm list");
+    assert!(h.shows(Words::KO.t("term.done")));
+    assert!(h.texts().concat().contains("last-line"));
+    assert_eq!(mock.lines().len(), count);
+    assert!(h.shows(Words::KO.t("command.run_again")));
+    assert_eq!(mock.outside.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
+fn opening_a_linux_terminal_app_uses_the_last_terminal_unless_its_menu_requests_a_window() {
+    let (mock, mut h) = open(Mock::sample());
+    h.view_mut()
+        .app
+        .set_terminals(firecrab_desktop::mock::terminals("exec cat"));
+    h.repaint();
+    h.click_id(Id::of(("section", Section::Apps)));
+    h.click_id(Id::of(("launch", "1", "xterm")));
+    assert_eq!(h.focused(), Some(screen("1")));
+    typed(&mut h, "kept");
+    wait(&mut h, "kept");
+    let key = Id::of(("program", "1", "xterm"));
+    h.click_id(Id::of(("manage", "app")));
+    h.click_id(key.with("launch"));
+    wait(&mut h, "kept");
+    assert!(h.hitbox(chip("1", 2)).is_none());
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("manage", "app")));
+    h.click_id(key);
+    assert!(h.shows("리눅스 창으로 열기"));
+    h.click_id(key.with("launch-window"));
+    assert!(h.hitbox(key).is_some());
+    assert!(h.hitbox(screen("1")).is_none());
+    h.click_id(Id::of(("program", "1", "gimp")));
+    assert!(!h.shows("리눅스 창으로 열기"));
 }

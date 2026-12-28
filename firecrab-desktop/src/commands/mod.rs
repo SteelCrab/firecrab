@@ -11,6 +11,8 @@ pub(crate) use run::{STOP_LIMIT, run};
 pub(crate) use table::choices;
 
 pub use crate::session::{CommandNews as News, Run};
+#[cfg(windows)]
+pub(crate) use form::windows_argument;
 pub use form::{At, Form, Line};
 pub use output::Output;
 pub use run::{End, Exit, Stop};

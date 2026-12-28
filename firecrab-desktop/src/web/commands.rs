@@ -77,6 +77,7 @@ struct Fields {
     values: Values,
     kind: Option<String>,
     confirm: Option<String>,
+    window: Option<u64>,
     #[serde(default)]
     resume: bool,
     #[serde(default)]
@@ -234,7 +235,7 @@ pub(super) fn request(
     }
     let mut input: Fields = parse(body)?;
     if input.kind.is_some() != (api == "/api/choices")
-        || (input.confirm.is_some() && api != "/api/run")
+        || ((input.confirm.is_some() || input.window.is_some()) && api != "/api/run")
         || ((input.resume || input.load) && api != "/api/form")
     {
         return Err(Refusal::Status(400));
@@ -349,7 +350,16 @@ fn run<'a>(
     if Instant::now() >= until {
         return Err(Refusal::Status(503));
     }
-    if line.needs_terminal() && !line.stops_here() {
+    if let Some(id) = input.window
+        && (s.commands.runs.get(&input.path).is_none_or(|r| r.id != id)
+            || s.session
+                .commands
+                .run(&input.path)
+                .is_none_or(|r| r.line != line || !r.failed_to_start()))
+    {
+        return Err(Refusal::Status(409));
+    }
+    if line.outside_update() || input.window.is_some() {
         let host = s.host.clone();
         let words = s.session.words;
         drop(s);
@@ -678,7 +688,10 @@ impl State {
         let id = self.commands.reading;
         let state = Arc::downgrade(state);
         let send = Arc::new(move |msg| {
-            if let Some(state) = state.upgrade() {
+            // A terminal can ring while its input request already holds the page lock.
+            if !matches!(msg, Msg::Terminals)
+                && let Some(state) = state.upgrade()
+            {
                 lock(&state).read_field(id, msg);
             }
         });
@@ -867,14 +880,17 @@ impl State {
             let Some(run) = self.session.commands.run(path) else {
                 continue;
             };
-            let status = run
-                .end
-                .as_ref()
-                .map_or_else(|| w.running(run.started.elapsed()), |end| w.ended(end));
+            let terminal = run
+                .terminal
+                .and_then(|id| self.session.terminals.row(id))
+                .map(|row| super::terminal::row(&row, w));
             let issue = self.session.command_issue(run);
-            let status = issue.as_ref().map_or(status, |i| i.text.clone());
+            let status = issue
+                .as_ref()
+                .map_or_else(|| run.status(w), |i| i.text.clone());
             runs[path] = json!({"id":started.id,"revision":started.revision,"issue":issue,
                 "lines":started.lines, "running":run.running(), "changed":run.changed(),
+                "terminal":terminal, "failedStart":run.failed_to_start(),
                 "status":status,"failed":run.end.as_ref().is_some_and(|end|!end.exit.success()),
                 "message":started.message});
         }
@@ -890,6 +906,9 @@ impl State {
         if stop {
             self.session.stop(&read.path);
             return Ok(Value::Null);
+        }
+        if run.terminal.is_some() {
+            return Err(409);
         }
         let reset = read.revision.is_some()
             && read.revision != Some(started.revision)

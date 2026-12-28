@@ -36,6 +36,9 @@ pub struct Mock {
     pub download_failure: Arc<Mutex<Option<String>>>,
     pub picked: Arc<Mutex<Option<PathBuf>>>,
     pub lines: Arc<Mutex<Vec<Line>>>,
+    /// A stand-in for the command and a count of explicit requests for another window.
+    pub program: Option<PathBuf>,
+    pub outside: Arc<AtomicUsize>,
     pub exit_code: Arc<Mutex<Option<i32>>>,
     pub hold: Arc<AtomicBool>,
     pub tables: Arc<Mutex<std::collections::HashMap<String, Table>>>,
@@ -87,6 +90,22 @@ fn folder(path: &str, state: &str, text: &str, conflicts: &[&str]) -> Folder {
 }
 
 impl Mock {
+    fn record_line(&self, line: &Line) -> Result<(), String> {
+        self.lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(line.clone());
+        if let Some(error) = self
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn new(state: Result<Snapshot, Trouble>) -> Self {
         let image = |alias: &str| ImageRow {
             alias: alias.into(),
@@ -105,6 +124,8 @@ impl Mock {
                 }],
             })),
             lines: Arc::default(),
+            program: None,
+            outside: Arc::default(),
             exit_code: Arc::default(),
             hold: Arc::default(),
             tables: Arc::new(Mutex::new(commands::tables())),
@@ -393,24 +414,18 @@ impl Host for Mock {
     }
 
     fn command(&self, line: &Line) -> Result<Command, String> {
-        self.open_command(line)?;
+        self.record_line(line)?;
+        if let Some(path) = &self.program {
+            let mut command = Command::new(path);
+            command.args(&line.args);
+            return Ok(command);
+        }
         self.shell("", None)
     }
 
     fn open_command(&self, line: &Line) -> Result<(), String> {
-        self.lines
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(line.clone());
-        if let Some(error) = self
-            .failure
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-        {
-            return Err(error);
-        }
-        Ok(())
+        self.outside.fetch_add(1, Ordering::Relaxed);
+        self.record_line(line)
     }
 
     fn snapshot(&self) -> Result<Snapshot, Trouble> {

@@ -111,6 +111,9 @@ pub(in crate::web) enum Task {
     Terminal {
         name: String,
     },
+    TerminalWindow {
+        name: String,
+    },
     Processes {
         name: String,
     },
@@ -154,6 +157,9 @@ pub(in crate::web) enum Task {
     PrepareWindows {},
     Repair {},
     Launch {
+        name: String,
+    },
+    LaunchWindow {
         name: String,
     },
     Close {
@@ -205,13 +211,14 @@ impl Task {
             Start { name } => containers()
                 .iter()
                 .any(|c| c.name == *name && matches!(c.state, Stopped { .. })),
-            Stop { name } | Terminal { name } => containers()
+            Stop { name } | Terminal { name } | TerminalWindow { name } => containers()
                 .iter()
                 .any(|c| c.name == *name && c.state == Running),
             Restart { name } | Remove { name } | Processes { name } => containers()
                 .iter()
                 .any(|c| c.name == *name && !name.is_empty()),
             Launch { name } => apps().iter().any(|a| a.id == *name),
+            LaunchWindow { name } => apps().iter().any(|a| a.id == *name && a.is_terminal()),
             Close { name } => apps().iter().any(|a| a.id == *name && a.runs.is_some()),
             Launcher { name, put } => apps()
                 .iter()
@@ -245,7 +252,7 @@ impl Task {
             Stop { name } => Pod::Stop(name).into(),
             Restart { name } => Pod::Restart(name).into(),
             Remove { name } => Pod::Remove { name, data: false }.into(),
-            Terminal { name } => Act::Terminal(name),
+            Terminal { name } | TerminalWindow { name } => Act::Terminal(name),
             Processes { name } => Act::Processes(name),
             Pull { name } => Pod::Pull(name).into(),
             RemoveImage { name } => Pod::RemoveImage(name).into(),
@@ -270,7 +277,7 @@ impl Task {
             AutoStart { on } => Pod::StartWithSandbox(on).into(),
             PrepareWindows {} => App::PrepareWindows.into(),
             Repair {} => App::Repair.into(),
-            Launch { name } => App::Launch(name).into(),
+            Launch { name } | LaunchWindow { name } => App::Launch(name).into(),
             Close { name } => App::Close(name).into(),
             Install { name } => App::Install(name).into(),
             Uninstall { name } => App::Remove(name).into(),
@@ -295,7 +302,30 @@ impl State {
         {
             return Err(409);
         }
-        if matches!(task, Task::Terminal { .. }) {
+        if matches!(task, Task::Launch { .. } | Task::Terminal { .. })
+            && !self.inside.tabs.contains_key(tab)
+        {
+            return Err(409);
+        }
+        if let Task::Launch { name } = &task
+            && self
+                .session
+                .inside
+                .apps(vm)
+                .known()
+                .is_some_and(|rows| rows.iter().any(|app| app.id == *name && app.is_terminal()))
+        {
+            return self.show_terminal(vm, crate::terminals::Kind::Shell);
+        }
+        if let Task::Terminal { name } = &task
+            && !self.session.terminals.ready()
+        {
+            return Ok(json!({"terminal":{"vm":vm,"container":name}}));
+        }
+        if matches!(task, Task::TerminalWindow { .. }) {
+            if self.session.terminals.ready() {
+                return Err(409);
+            }
             self.inside.sample = self.host.guests().sample_podbag().is_some();
         }
         let answer = self
@@ -336,7 +366,7 @@ impl Inside {
         Ok(event)
     }
 
-    fn watch(&mut self, tab: &str, key: Key) -> u64 {
+    fn watch(&mut self, tab: &str, key: Key, window: bool) -> u64 {
         if key.name == "@find" {
             for event in &mut self.events {
                 if event.key.vm == key.vm && event.key.name == key.name && event.answer.is_null() {
@@ -347,6 +377,7 @@ impl Inside {
         self.serial += 1;
         self.events.push_back(Event {
             owner: Some(tab.into()),
+            window,
             id: self.serial,
             key,
             answer: Value::Null,
@@ -363,6 +394,7 @@ impl Inside {
         words: Words,
     ) -> Result<Value, u16> {
         use Task::*;
+        let window = matches!(task, TerminalWindow { .. });
         let act = match task {
             Measure {}
                 if !self.tabs.values().any(|watch| {
@@ -452,7 +484,8 @@ impl Inside {
             }
             _ => task.act().ok_or(400_u16)?,
         };
-        if tab.is_empty() || !self.tabs.contains_key(tab) {
+        // The explicit window button is on the terminal tab, after leaving the container list.
+        if tab.is_empty() || !window && !self.tabs.contains_key(tab) {
             return Err(409);
         }
         // Only the response to this request can contain a generated password.
@@ -464,7 +497,7 @@ impl Inside {
         };
         let key = pages.act(vm, act).ok_or(409_u16)?;
         let secret = secret.map(|value| json!({"value":value,"container":key.name}));
-        Ok(json!({"id":self.watch(tab,key),"secret":secret,"preview":preview}))
+        Ok(json!({"id":self.watch(tab,key,window),"secret":secret,"preview":preview}))
     }
 }
 
@@ -488,8 +521,8 @@ mod tests {
         let pages = &mut sample();
         let mut inside = Inside::default();
         let key = pages.act("1", Act::Find("edit".into())).unwrap();
-        let first = inside.watch("first", key.clone());
-        inside.watch("second", key);
+        let first = inside.watch("first", key.clone(), false);
+        inside.watch("second", key, false);
         assert_eq!(inside.event("1", first).unwrap().answer["type"], "found");
     }
 
@@ -506,7 +539,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let id = inside.watch("one", key.clone());
+        let id = inside.watch("one", key.clone(), false);
         inside.event("1", id).unwrap().answer = json!({"type":"plan","ticket":7});
         pages.stop(&key);
         for tab in ["other", "one"] {

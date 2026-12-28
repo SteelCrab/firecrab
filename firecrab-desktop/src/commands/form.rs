@@ -186,10 +186,10 @@ impl Form {
     }
 
     pub fn run_label(&self, words: Words, again: bool) -> &str {
-        if self.needs_terminal() {
-            words.of(label::RUN_IN_TERMINAL)
-        } else if again && self.command.kind == Kind::Read {
+        if again && self.command.kind == Kind::Read {
             words.of(label::RUN_AGAIN)
+        } else if self.needs_terminal() {
+            words.of(label::RUN_IN_TERMINAL)
         } else {
             self.command.name(words)
         }
@@ -381,6 +381,10 @@ impl Line {
         self.terminal
     }
 
+    pub(crate) fn outside_update(&self) -> bool {
+        cfg!(target_os = "linux") && self.needs_terminal() && self.applies_update()
+    }
+
     pub fn shown(&self) -> String {
         self.shown_for(cfg!(windows))
     }
@@ -429,7 +433,7 @@ impl Line {
     }
 }
 
-fn windows_argument(text: &mut String, arg: &str) {
+pub(crate) fn windows_argument(text: &mut String, arg: &str) {
     if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
         text.push_str(arg);
         return;

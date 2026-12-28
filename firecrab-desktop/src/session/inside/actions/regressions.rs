@@ -195,7 +195,7 @@ fn an_interactive_stop_only_returns_to_the_terminal_after_approval() {
     let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
     let _ = session.refresh();
     let _ = session.load_catalog();
-    session.commands.foreground = Some(Default::default());
+    session.commands.use_calling_terminal();
     let key = session.inside.plan("1", App::Update(None)).unwrap();
     session.inside.send = Some(Arc::new(|_| {}));
     assert!(session.inside.go(&key));
@@ -211,12 +211,10 @@ fn an_interactive_stop_only_returns_to_the_terminal_after_approval() {
     line.terminal = true;
     let _ = session.run(line.clone());
     let (number, ..) = session.stop_prompt().unwrap();
-    assert!(session.commands.foreground.as_ref().unwrap().is_empty());
+    assert!(session.commands.take_foreground().is_none());
     let _ = session.answer_stop(number, true);
-    assert_eq!(
-        session.commands.foreground.as_mut().unwrap().pop_front(),
-        Some(line)
-    );
+    assert_eq!(session.commands.take_foreground(), Some(line));
+    assert!(session.commands.take_foreground().is_none());
     assert!(host.asked().is_empty());
 }
 

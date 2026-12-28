@@ -179,6 +179,7 @@ fn code_zero_closes_a_code_keeps_the_picture_and_255_is_a_lost_connection() {
         list.text(key, code);
     }
     assert_eq!(wait(&list, ok, |_| false), None);
+    assert!(!list.keys().contains(&ok));
     let row = wait(&list, failed, |r| !r.state.open()).unwrap();
     assert_eq!(row.state, State::Ended(Some(3)));
     assert!(text(&list, failed).contains("last words"));
@@ -790,4 +791,218 @@ fn a_hidden_terminal_full_of_output_rings_once() {
         std::thread::sleep(Duration::from_millis(16));
     }
     assert!(heard.load(Ordering::SeqCst) - before <= 1);
+}
+
+#[test]
+fn the_folder_is_entered_as_the_login_account_and_a_missing_one_starts_at_home() {
+    for user in [false, true] {
+        let sandbox = Sandbox::new(
+            "printf '\\033]0;title\\007'; if [ -f marker ]; then echo inside; elif [ -f login ]; then echo home; fi; exec cat",
+        );
+        if user {
+            sandbox.accounts.lock().unwrap().extend(["ready dev\n"; 3]);
+        }
+        let name = "한 글 '$(exit 1)";
+        let folder = sandbox.dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("marker"), "").unwrap();
+        let mut list = terminals(&sandbox);
+        let key = list
+            .open(&place(), Kind::Folder(folder.clone()), SIZE)
+            .unwrap();
+        until(|| text(&list, key).contains("inside"));
+        assert_eq!(list.rows("vm-1")[0].title, name);
+        assert!(!text(&list, key).contains("home"));
+        list.close(key);
+        for path in [folder.join("gone"), std::path::PathBuf::from("relative")] {
+            let key = list.open(&place(), Kind::Folder(path), SIZE).unwrap();
+            until(|| text(&list, key).lines().any(|line| line.trim() == "home"));
+            assert_eq!(
+                text(&list, key)
+                    .matches(crate::words::Words::EN.t("term.folder_home"))
+                    .count(),
+                1
+            );
+            list.close(key);
+        }
+    }
+}
+
+fn local(
+    list: &Terminals,
+    mut command: std::process::Command,
+) -> (
+    Key,
+    crate::commands::Stop,
+    std::thread::JoinHandle<crate::commands::Exit>,
+) {
+    let (id, terminal) = list.command("example", SIZE).unwrap();
+    command.env("LC_ALL", "C");
+    let stop = crate::commands::Stop::default();
+    let stopping = stop.clone();
+    let worker = std::thread::spawn(move || terminal.run(Ok(command), stopping));
+    (id, stop, worker)
+}
+
+fn program(body: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", body, "fake-firecrab"]);
+    cmd
+}
+
+#[test]
+fn a_local_command_gets_a_tty_the_new_size_and_only_the_program_can_echo_the_answer() {
+    let sandbox = Sandbox::new("exit 99");
+    let mut list = terminals(&sandbox);
+    let mut command = program(
+        r#"
+        test -t 0 && test -t 1 && test -t 2 && test -f here || exit 1
+        stty size
+        stty -echo
+        printf 'Prompt: ' >/dev/tty
+        IFS= read -r reply
+        [ "$reply" = "private-test-input" ] || exit 2
+        stty size
+        printf '%s\n' "$1"
+    "#,
+    );
+    std::fs::write(sandbox.dir.path().join("here"), "").unwrap();
+    command
+        .current_dir(sandbox.dir.path())
+        .arg("한 글 '$(exit 1) 👍");
+    let (id, _, worker) = local(&list, command);
+    until(|| text(&list, id).contains("Prompt:"));
+    assert!(text(&list, id).contains("24 80"));
+    assert_eq!(list.open_count(), 1);
+    assert!(list.sandboxes().is_empty());
+    assert!(
+        list.share(Arc::new(|| {}))
+            .command("example", SIZE)
+            .is_err()
+    );
+    list.sandbox_off("vm-1");
+    list.resize(id, Size { rows: 30, cols: 90 });
+    list.paste(id, "private-test-input\n");
+    until(|| worker.is_finished());
+    assert_eq!(worker.join().unwrap(), crate::commands::Exit::Code(0));
+    assert!(!text(&list, id).contains("private-test-input"));
+    assert!(text(&list, id).contains("30 90"));
+    assert!(text(&list, id).contains("한 글 '$(exit 1) 👍"));
+    assert_eq!(list.open_count(), 0);
+}
+
+#[test]
+fn an_immediate_command_keeps_the_last_picture_and_255_is_a_real_exit_code() {
+    let list = terminals(&Sandbox::new("exit 99"));
+    for code in [0, 3, 255] {
+        let (id, _, worker) = local(&list, program(&format!("printf 'last line'; exit {code}")));
+        until(|| worker.is_finished());
+        assert_eq!(worker.join().unwrap(), crate::commands::Exit::Code(code));
+        assert_eq!(list.row(id).unwrap().state, State::Ended(Some(code)));
+        assert!(text(&list, id).contains("last line"));
+    }
+    assert_eq!(list.list().len(), 1);
+}
+
+#[test]
+fn a_missing_local_program_reports_a_start_failure_without_its_arguments() {
+    let sandbox = Sandbox::new("exit 99");
+    let list = terminals(&sandbox);
+    let mut command = std::process::Command::new(sandbox.dir.path().join("missing"));
+    command.arg("private-argument");
+    let (id, _, worker) = local(&list, command);
+    until(|| worker.is_finished());
+    let crate::commands::Exit::NotStarted(reason) = worker.join().unwrap() else {
+        panic!()
+    };
+    assert!(!reason.is_empty() && !reason.contains("private-argument"));
+    assert!(!list.row(id).unwrap().state.open());
+}
+
+#[test]
+fn stopping_a_command_that_exits_on_hangup_does_not_wait_for_the_grace_period() {
+    let list = terminals(&Sandbox::new("exit 99"));
+    let (id, stop, worker) = local(
+        &list,
+        program("trap 'exit 0' HUP; echo ready; read -r line"),
+    );
+    until(|| text(&list, id).contains("ready"));
+    let started = Instant::now();
+    stop.ask();
+    until(|| worker.is_finished());
+    assert_eq!(worker.join().unwrap(), crate::commands::Exit::Stopped);
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn stopping_a_local_command_hangs_up_then_kills_the_group_even_if_it_ignores_hangup() {
+    let sandbox = Sandbox::new("exit 99");
+    let list = terminals(&sandbox);
+    let mut command = program(
+        r#"
+        trap 'echo yes > hup' HUP
+        (trap '' HUP; exec sleep 60) &
+        echo "$! $$" > pids
+        echo ready
+        while :; do wait; done
+    "#,
+    );
+    command.current_dir(sandbox.dir.path());
+    let (id, stop, worker) = local(&list, command);
+    until(|| text(&list, id).contains("ready"));
+    let pids = sandbox
+        .get("pids")
+        .split_whitespace()
+        .map(|s| s.parse::<i32>().unwrap())
+        .collect::<Vec<_>>();
+    let started = Instant::now();
+    stop.ask();
+    until(|| worker.is_finished());
+    assert_eq!(worker.join().unwrap(), crate::commands::Exit::Stopped);
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert_eq!(sandbox.get("hup").trim(), "yes");
+    until(|| pids.iter().all(|&pid| !alive(pid)));
+}
+
+#[test]
+fn a_hundred_megabytes_on_the_local_terminal_still_end_in_the_last_line() {
+    let list = terminals(&Sandbox::new("exit 99"));
+    let (id, _, worker) = local(
+        &list,
+        program(
+            r"dd if=/dev/zero bs=1048576 count=100 2>/dev/null | tr '\000' x; printf '\r\nall done'",
+        ),
+    );
+    let end = Instant::now() + Duration::from_secs(90);
+    while !worker.is_finished() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(worker.join().unwrap(), crate::commands::Exit::Code(0));
+    assert!(text(&list, id).contains("all done"));
+    assert_eq!(list.frame(id, 0).unwrap().history, HISTORY);
+}
+
+#[test]
+fn stopping_reaches_a_silent_child_after_its_leader_exits() {
+    let sandbox = Sandbox::new("exit 99");
+    let list = terminals(&sandbox);
+    let mut command = program(
+        r#"
+        trap 'exit 0' HUP
+        (trap '' HUP; echo ready; exec sleep 60) &
+        echo "$!" > pid
+        wait
+    "#,
+    );
+    command.current_dir(sandbox.dir.path());
+    let (id, stop, worker) = local(&list, command);
+    until(|| text(&list, id).contains("ready") && !sandbox.get("pid").is_empty());
+    let pid = sandbox.get("pid").trim().parse::<i32>().unwrap();
+    let started = Instant::now();
+    stop.ask();
+    until(|| worker.is_finished());
+    assert_eq!(worker.join().unwrap(), crate::commands::Exit::Stopped);
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    until(|| !alive(pid));
 }

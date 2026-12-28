@@ -822,7 +822,15 @@ impl Tui {
         Some(Effect::Redraw)
     }
 
-    pub(super) fn in_terminal(&mut self, line: crate::commands::Line) -> Option<Effect> {
+    pub(super) fn foreground_command(&mut self) -> Option<Effect> {
+        if self.opening.is_some() {
+            return None;
+        }
+        let line = self.session.commands.take_foreground()?;
+        self.in_terminal(line)
+    }
+
+    fn in_terminal(&mut self, line: crate::commands::Line) -> Option<Effect> {
         if self.opening.is_some() {
             return None;
         }
@@ -950,7 +958,7 @@ impl Tui {
                 let news = self.session.answer_stop(*number, true);
                 self.close_dialog();
                 self.hear(news);
-                return Effect::Redraw;
+                return self.foreground_command().unwrap_or(Effect::Redraw);
             }
             Dialog::Stop(id) if key == Char('y') => {
                 if self.session.is_busy(id) || self.session.stop_question(id).is_none() {

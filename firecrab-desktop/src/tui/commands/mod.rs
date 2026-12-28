@@ -670,7 +670,7 @@ impl Tui {
         if crate::plans::none(form).is_some() {
             return;
         }
-        if form.warning(self.words).is_none() && form.clone().check() {
+        if !form.needs_terminal() && form.warning(self.words).is_none() && form.clone().check() {
             self.start_command(form.line());
         }
     }
@@ -720,26 +720,30 @@ impl Tui {
             .is_some_and(Run::running)
         {
             self.cmd.view = View::Output;
-        } else if !self.session.commands.can_run(&line.path) {
-            self.say(self.words.t("command.busy").into(), true);
-        } else if line.needs_terminal() && !line.stops_here() {
-            return self.in_terminal(line);
-        } else {
-            let news = match self.session.try_run(line) {
-                Ok(news) => news,
-                Err(text) => {
-                    self.say(text.into(), true);
-                    return Some(Effect::Redraw);
-                }
-            };
-            self.cmd.view = View::Output;
-            self.cmd.output = Scroll::default();
-            if let Some(form) = self.session.commands.form.as_ref() {
-                self.cmd.running.push(form.clone());
-            }
-            self.hear(news);
-            self.hear_commands();
+            return Some(Effect::Redraw);
         }
+        let terminal = line.needs_terminal();
+        if terminal && self.opening.is_some() {
+            return None;
+        }
+        let news = match self.session.try_run(line) {
+            Ok(news) => news,
+            Err(text) => {
+                self.say(text.into(), true);
+                return Some(Effect::Redraw);
+            }
+        };
+        if terminal {
+            self.hear(news);
+            return self.foreground_command().or(Some(Effect::Redraw));
+        }
+        self.cmd.view = View::Output;
+        self.cmd.output = Scroll::default();
+        if let Some(form) = self.session.commands.form.as_ref() {
+            self.cmd.running.push(form.clone());
+        }
+        self.hear(news);
+        self.hear_commands();
         Some(Effect::Redraw)
     }
 
@@ -825,5 +829,75 @@ impl Tui {
             Target::Output => self.cmd.view = View::Output,
         }
         Some(Effect::Redraw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{mock::Mock, session::Jobs, settings::Store, words::Words};
+    use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+    use std::sync::Arc;
+
+    fn stop_form(path: &str) -> (Arc<Mock>, Tui, Line) {
+        let host = Arc::new(Mock::basic());
+        let mut app = Tui::new(host.clone(), Jobs::Inline, Store::sample(), Words::EN);
+        app.open_commands();
+        let mut form = Form::new(
+            app.session
+                .commands
+                .catalog()
+                .unwrap()
+                .command(path)
+                .unwrap(),
+        );
+        if path == "vm stop" {
+            form.set("<VM>", "1");
+            form.set("--json", "true");
+        }
+        app.open_command(form);
+        let line = app.session.commands.form.as_ref().unwrap().line();
+        assert!(line.stops_here() && line.needs_terminal());
+        (host, app, line)
+    }
+
+    #[test]
+    fn interactive_stops_leave_the_form_open_and_use_the_calling_terminal() {
+        for path in ["vm stop", "service stop"] {
+            let (host, mut app, line) = stop_form(path);
+            let effect = app.event(Event::Key(KeyEvent::new(Enter, KeyModifiers::CONTROL)));
+            assert!(
+                matches!(effect, Some(Effect::Command(ref cmd)) if cmd == &line),
+                "{path}: {effect:?}"
+            );
+            assert!(app.in_form() && app.cmd.running.is_empty());
+            assert!(app.session.commands.run(path).is_none());
+            assert_eq!(app.session.terminals.open_count(), 0);
+            assert!(host.lines().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_interactive_stop_waits_for_approval_before_taking_the_calling_terminal() {
+        for answer in [Esc, Char('y')] {
+            let (host, mut app, line) = stop_form("vm stop");
+            app.session.foreign_write("1", Some(line.clone()));
+            app.hear(Vec::new());
+            assert!(matches!(app.dialog, Some(Dialog::StopJob(_))));
+            assert!(app.opening.is_none());
+            let effect = app.event_at(
+                Event::Key(answer.into()),
+                Instant::now() + Duration::from_secs(1),
+            );
+            if answer == Esc {
+                assert!(matches!(effect, Some(Effect::Redraw)));
+                assert!(app.opening.is_none());
+            } else {
+                assert!(matches!(effect, Some(Effect::Command(cmd)) if cmd == line));
+            }
+            assert!(app.in_form() && app.cmd.running.is_empty());
+            assert_eq!(app.session.terminals.open_count(), 0);
+            assert!(host.lines().is_empty());
+        }
     }
 }

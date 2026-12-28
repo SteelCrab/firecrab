@@ -93,23 +93,24 @@ impl Output {
             output.h = self.layout(ui, output.with_h((height / STEP).floor() * STEP), text);
             y = output.bottom() + 16.;
         }
-        let status = match run {
-            _ if issue.is_some() => String::new(),
-            Some(run) => match &run.end {
-                Some(end) => words.ended(end),
-                None => {
-                    ui.repaint_at(ui.now() + Duration::from_millis(250));
-                    words.running(run.started.elapsed())
-                }
-            },
-            None => String::new(),
-        };
-        let button = if running {
+        if running {
+            ui.repaint_at(ui.now() + Duration::from_millis(250));
+        }
+        let status = run
+            .filter(|_| issue.is_none())
+            .map(|r| r.status(words))
+            .unwrap_or_default();
+        let fallback = run.is_some_and(Run::failed_to_start);
+        let button = if fallback {
+            words.t("term.window")
+        } else if running && line.needs_terminal() {
+            words.t("ai.stop")
+        } else if running {
             words.of(label::STOP)
         } else {
             form.run_label(words, end.is_some())
         };
-        let width = look::button_width(ui, button);
+        let width = look::button_width(ui, button).min(area.w - 56.);
         let room = area.w - width - if text.is_empty() { 44. } else { 80. };
         let note =
             ui.p.layout_wrapped(&status, ui.style().line_height(19.), room);
@@ -194,7 +195,8 @@ impl Output {
                     .fields()
                     .iter()
                     .all(|f| !f.loading && f.problem.is_none()));
-        let clicked = look::button(ui, Id::of("run"), at, button, kind, enabled);
+        let id = if fallback { "command-window" } else { "run" };
+        let clicked = look::button(ui, Id::of(id), at, button, kind, enabled);
         ui.theme = window;
         (height, clicked, copied)
     }

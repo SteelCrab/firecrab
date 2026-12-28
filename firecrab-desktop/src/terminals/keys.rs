@@ -1,7 +1,7 @@
 //! A key as the program in the terminal reads it: xterm bytes.
 
 /// A key without the window's types, so the window and the browser both can name it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Name {
     /// A key that types, as its Latin letter while Ctrl, Alt or Cmd is held.
     Char(char),
@@ -22,7 +22,7 @@ pub enum Name {
     F(u8),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Press {
     pub name: Name,
     /// What the keyboard layout types with this key, such as `å` for Option+A on a Mac.
@@ -36,13 +36,32 @@ pub struct Press {
     pub mac: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Typed {
     Bytes(Vec<u8>),
     /// Pages of history, up when negative.
     Scroll(i32),
     /// The app's own shortcut.
     Nothing,
+}
+
+// Even one key can be part of a password. Never print the key, its text or its bytes.
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Name(..)")
+    }
+}
+
+impl std::fmt::Debug for Press {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Press { .. }")
+    }
+}
+
+impl std::fmt::Debug for Typed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Typed(..)")
+    }
 }
 
 impl Press {
@@ -261,6 +280,17 @@ pub(super) fn mouse(report: &Report, sgr: bool) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_and_its_bytes_keep_typed_text_out_of_diagnostics() {
+        let mut press = Press::new(Name::Char('ㅎ'));
+        press.text = Some("typed-here".into());
+        let bytes = typed(&press, false);
+        let shown = format!("{:?} {press:?} {bytes:?}", press.name);
+        assert!(!shown.contains('ㅎ'));
+        assert!(!shown.contains("typed-here"));
+        assert!(!shown.contains("116, 121, 112"));
+    }
 
     fn with(name: Name, mods: &str) -> Press {
         Press {

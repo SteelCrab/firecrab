@@ -39,6 +39,8 @@ pub enum Exit {
     Code(i32),
     Signal(i32),
     Stopped,
+    /// Only a command known never to have run may offer to start in another terminal.
+    NotStarted(String),
     Failed(String),
 }
 

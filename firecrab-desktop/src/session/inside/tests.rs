@@ -78,7 +78,7 @@ fn the_sample_has_containers_images_programs_and_updates() {
     assert_eq!(pages.images("1").known().unwrap().len(), 4);
     assert_eq!(
         pages.all_apps(Shelf::Installed)[0].1.known().unwrap().len(),
-        4
+        5
     );
     assert_eq!(pages.updates("1").known().unwrap().len(), 1);
     pages.choose("1", Some("web"));
@@ -831,7 +831,7 @@ fn the_add_tab_loads_the_shelf_without_erasing_installed_programs() {
     assert!(matches!(pages.shelf("1"), View::Reading));
     pages.frame(Instant::now(), &[look(What::Apps(Shelf::Add))]);
     assert!(!pages.shelf("1").known().unwrap().is_empty());
-    assert_eq!(pages.apps("1").known().unwrap().len(), 4);
+    assert_eq!(pages.apps("1").known().unwrap().len(), 5);
 }
 
 #[test]

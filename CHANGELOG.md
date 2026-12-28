@@ -44,6 +44,14 @@ Entries land here as work merges, and move under the next version heading when t
 - Firecrab Desktop opens Linux apps in separate windows on macOS, Windows
   and Linux. The window software ships with Firecrab. Windows and Linux
   remain in preview.
+- **Open a terminal here** opens a tab in the connected folder. If the
+  sandbox cannot access it, the shell starts in the home folder.
+- **Run in a terminal** runs the command on this computer and shows its
+  terminal on the command page in the window and in the browser.
+- Linux terminal apps open the sandbox’s terminal in Firecrab. Choose
+  **Open in a Linux window** from the app’s menu to run the Linux app itself.
+- If the terminal is unavailable, the tab explains why and offers
+  **Open in this computer’s terminal app**.
 
 ## [0.5.2] - 2026-12-28
 

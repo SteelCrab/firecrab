@@ -43,19 +43,42 @@ and try again. Choose **Show commands** to see what setup runs.
 ### Terminals in the app
 
 The terminal opens in the **Terminal** tab of the sandbox. Choose **+** for
-another one, up to eight in each sandbox. Each terminal has a chip; choose
+another one, up to eight in each sandbox. Each terminal has a chip. Choose
 **×** on it to close the terminal. On macOS, `Cmd+C`, `Cmd+V`, `Cmd+T` and
 `Cmd+W` copy, paste, open and close. On Windows and Linux, use `Ctrl+Shift`
-with the same letters; every other key goes to the program in the sandbox.
-Choose the arrow at the right end to open the terminal app of your computer.
+with the same letters. Other keys go to the program in the sandbox.
+To use a separate window, choose **Open in this computer’s terminal app**
+at the right end of the tab. An older service or a sandbox on another
+computer may prevent Firecrab from showing a terminal here. In that case,
+the tab explains why and offers the same button.
 Terminals end when the sandbox or the app stops. To move the keyboard out of
 the terminal, press `Ctrl+Shift+Esc` on macOS or `Shift+F6` on Windows and
 Linux. The keyboard goes to the chip of the terminal. Press `Enter` there to
 go back.
 
+To start in a connected folder, open the folder’s **…** menu and choose
+**Open a terminal here**. The new chip shows the folder name. If the
+sandbox cannot access the folder, the shell opens in your home folder
+and tells you why.
+
 The browser page has the same tab and the same terminals. There, `Cmd+T`,
-`Cmd+W`, `Ctrl+Shift+T` and `Ctrl+Shift+W` stay with the browser: use **+**
+`Cmd+W`, `Ctrl+Shift+T` and `Ctrl+Shift+W` stay with the browser. Use **+**
 and **×** instead. The same keys move the keyboard out of the terminal.
+
+### Commands on this computer
+
+On a command page, **Run in a terminal** starts the displayed command
+on the computer running Firecrab Desktop. Its terminal appears below the
+command. If `sudo` asks for a password, type it in that terminal.
+
+You can leave the page and come back while the command runs. Choose **Stop**
+to end it. The page keeps the final output and shows whether the command
+finished or returned an error code. **Run again** is available for commands
+that only read information. If the terminal cannot start, the page explains
+why and offers **Open in this computer’s terminal app**.
+
+On Linux, an update that replaces the running app opens in a separate
+terminal. Initial setup on Linux and Windows can also use a separate terminal.
 
 ### Manual installation
 
@@ -79,7 +102,13 @@ as hosts. If you use the terminal or browser interface, keep
 `firecrab-desktop` next to `firecrab-ui`.
 
 Select **Linux apps** in a running sandbox. Choose an installed app to open
-its window. To add an app, open **Linux apps** under **Manage**, choose one
+its window. A terminal app opens the sandbox’s last terminal in Firecrab.
+If none is open, Firecrab starts one. To use the Linux program itself,
+go to **Manage** > **Linux apps**, open the app’s **…** menu, and choose
+**Open in a Linux window**. A launcher on your computer still opens the
+Linux window.
+
+To add an app, open **Linux apps** under **Manage**, choose one
 and review the download and changes. Programs that need X11 cannot open yet.
 
 Apps open as the account that `firecrab shell` uses. Firecrab creates that

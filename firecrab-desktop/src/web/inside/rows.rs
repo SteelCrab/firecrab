@@ -237,7 +237,7 @@ fn app(row: &apps::App, icon: Option<&str>, words: Words) -> Value {
     });
     json!({
         "id":row.id,"name":row.name,"about":row.about,"icon":icon,
-        "categories":row.categories,"package":row.package,"version":row.version,
+        "categories":row.categories,"terminal":row.is_terminal(),"package":row.package,"version":row.version,
         "bytes":row.bytes,"since":row.since,"ours":row.ours,
         "inLauncher":row.in_launcher,"launcherNote":row.in_launcher.then(||words.t("apps.in_launcher")),"runs":runs,"update":row.update
     })

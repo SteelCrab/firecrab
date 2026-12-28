@@ -39,6 +39,12 @@ pub struct App {
     pub update: Option<String>,
 }
 
+impl App {
+    pub fn is_terminal(&self) -> bool {
+        self.categories.iter().any(|c| c == "TerminalEmulator")
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Package {
     pub name: String,

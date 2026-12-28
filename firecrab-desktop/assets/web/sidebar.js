@@ -314,7 +314,6 @@ function sections(choose, ai) {
       attr(chat, 'aria-pressed', ai.openVMs.has(vm.id))
       for (const tab of list.children) {
         if (tab.key === 'work') visible(tab, hasWork(vm))
-        if (tab.key === 'terminal') visible(tab, state.terminalsHere)
         const type = { containers: 'Container', apps: 'App' }[tab.key]
         tab.classList.toggle('agent-here', Boolean(type && touching(vm.id, type)))
         const selected = tab.key === active
@@ -580,7 +579,6 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
 
   function update(vm, tabs, guide) {
     if (section === 'work' && (!work.has(vm?.id) || !hasWork(vm))) section = 'overview'
-    if (section === 'terminal' && !state.terminalsHere) section = 'overview'
     shown = vm?.id
     const terminals = !guide && active === 'sandbox' && vm && section === 'terminal'
     if (!terminals) term.hide()

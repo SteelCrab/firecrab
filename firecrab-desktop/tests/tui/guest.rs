@@ -7,7 +7,7 @@ fn sections_show_counts_only_after_their_lists_arrive() {
     for (section, title, detail) in [
         ('2', "Containers 3", "nginx:1.29"),
         ('3', "Images 4", "mysql:9.4"),
-        ('4', "Linux apps 4", "GIMP"),
+        ('4', "Linux apps 5", "GIMP"),
     ] {
         key(&mut app, Char(section));
         let page = screen(&mut app);

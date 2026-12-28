@@ -58,6 +58,7 @@ impl Mock {
                     74,
                 ),
                 ("gimp", "GIMP", "gimp", "3.0", 312, true, 0, 0),
+                ("xterm", "XTerm", "xterm", "398", 1, false, 0, 0),
                 (
                     "libreoffice-writer",
                     "LibreOffice Writer",
@@ -113,6 +114,11 @@ impl Mock {
                 ours: Some(true),
                 since: Some(now.saturating_sub(86400)),
                 in_launcher: pinned,
+                categories: if id == "xterm" {
+                    vec!["System".into(), "TerminalEmulator".into()]
+                } else {
+                    Vec::new()
+                },
                 runs: (minutes > 0).then(|| Run {
                     since: now.saturating_sub(minutes * 60),
                     memory: memory * MB,

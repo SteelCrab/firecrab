@@ -90,6 +90,7 @@ impl Visit {
 
 struct Event {
     owner: Option<String>,
+    window: bool,
     id: u64,
     key: Key,
     answer: Value,
@@ -105,7 +106,6 @@ pub(super) struct Inside {
     serial: u64,
     shells: Vec<(u64, Receiver<Result<(), String>>)>,
     /// The app opens its own terminals: a container's shell waits here for one.
-    here: bool,
     wanted: Vec<(u64, String, String)>,
     sample: bool,
 }
@@ -195,7 +195,6 @@ impl Inside {
 
     pub fn view(&mut self, session: &mut Session) -> Value {
         self.frame(session, Instant::now());
-        self.here = session.terminals.ready();
         self.hear(&mut session.inside, session.words);
         for (id, vm, container) in std::mem::take(&mut self.wanted) {
             let place = session.vm(&vm).map(crate::guest::shell::Place::from);
@@ -329,6 +328,7 @@ mod tests {
         let key = session.inside.plan("1", remove()).unwrap();
         inside.events.push_back(Event {
             owner: Some("first".into()),
+            window: false,
             id: 1,
             key,
             answer: Value::Null,

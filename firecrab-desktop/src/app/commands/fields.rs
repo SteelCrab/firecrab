@@ -48,6 +48,12 @@ impl Desktop {
         let state = &self.session.commands;
         let cmd = &form.command;
         let running = state.run(&cmd.path).is_some_and(Run::running);
+        let last = state.run(&cmd.path).filter(|r| r.line == form.line());
+        let fallback = last.is_some_and(Run::failed_to_start);
+        let terminal = last
+            .filter(|_| !fallback)
+            .and_then(|r| r.terminal)
+            .and_then(|id| self.session.terminals.row(id));
         let blocked = self.dialog.is_some() || self.quitting;
         let mut run = false;
         let mut response = None;
@@ -65,6 +71,10 @@ impl Desktop {
         row.cut_left(6.);
         heading(ui, row, cmd.name(words), None);
         body.cut_top(12.);
+        let screen = terminal.map(|row| {
+            let height = (body.h * 0.53).floor();
+            (body.cut_bottom(height).inset(0., 0., 0., 14.), row)
+        });
         let none = plans::none(form);
         let mut seen = false;
         let mut edit = None;
@@ -74,10 +84,11 @@ impl Desktop {
             .map(|(i, _)| i);
         if let Some(key) = enter
             && !blocked
+            && !self.terminal_keys(ui)
             && !ui.p.focused().is_some_and(|id| ui.popup_open(id))
         {
             ui.consume_key(key);
-            run = !running;
+            run = !running && !fallback;
         }
         let editor = &mut self.commands.editor;
         let mut scroll = std::mem::take(&mut editor.scroll);
@@ -109,7 +120,9 @@ impl Desktop {
                 at.y += ui.paragraph(at.x, at.y, at.w, error, ui.style(), ui.theme.red);
             }
             at.y += 14.;
-            if let Some(player) = &mut self.commands.player {
+            if let Some(player) = &mut self.commands.player
+                && screen.is_none()
+            {
                 seen = player.draw(ui, &mut at, words, dark, !self.hidden && !blocked);
             }
             if let Some(key) = &none {
@@ -169,6 +182,7 @@ impl Desktop {
             scroll.offset = scroll.offset.max(bottom).min(top);
             ui.repaint();
         }
+        let spare = (body.h - scroll.content_height()).max(0.);
         editor.scroll = scroll;
         if let Some(action) = response {
             self.respond(ui, action);
@@ -185,11 +199,13 @@ impl Desktop {
         if let Some(path) = watched {
             self.save(crate::app::menu::Preference::Watched(path));
         }
-        let editor = &mut self.commands.editor;
         if edit.is_some()
             && let Some(player) = &mut self.commands.player
         {
             player.pause();
+        }
+        if let Some((area, row)) = screen {
+            self.terminal_screen(ui, area.inset(0., -spare, 0., 0.), None, &row);
         }
         if blocked {
             return;
@@ -198,6 +214,7 @@ impl Desktop {
             self.back(ui);
             return;
         }
+        let editor = &mut self.commands.editor;
         match edit {
             Some(Edit::Value(name, value)) => {
                 self.commands.auto = false;
@@ -232,6 +249,14 @@ impl Desktop {
                 ui.repaint();
             }
             None => {}
+        }
+        if run && fallback {
+            if let Some(form) = &self.session.commands.form {
+                let path = form.command.path.clone();
+                let news = self.session.command_window(&path);
+                self.hear(news);
+            }
+            return;
         }
         if run {
             self.commands.editor.dismiss_search();

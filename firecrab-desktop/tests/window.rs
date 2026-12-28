@@ -173,6 +173,8 @@ fn sandbox_controls_stay_in_place_when_folders_scroll_in_a_small_window() {
     assert_eq!(h.hitbox(open_terminal), Some(bounds));
 
     h.click_id(open_terminal);
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "1")));
     assert_eq!(mock.asked(), [terminal("1", None)]);
 }
 
@@ -181,12 +183,16 @@ fn terminals_open_for_the_chosen_sandbox_and_for_a_folder() {
     let (mock, mut h) = open(Mock::sample());
     h.click_id(Id::of(("vm", "3")));
     h.click_id(Id::of("terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "3")));
     h.click_id(Id::of(("vm", "1")));
     choose(
         &mut h,
         of_folder("folder-menu", "work/hello"),
         of_folder("folder-terminal", "work/hello"),
     );
+    assert_eq!(mock.asked(), [terminal("3", None)]);
+    h.click_id(Id::of(("terminal-window", "1")));
     assert_eq!(
         mock.asked(),
         [terminal("3", None), terminal("1", Some(home("work/hello"))),]
@@ -199,6 +205,8 @@ fn a_stopped_sandbox_turns_on_with_a_terminal_from_its_menu() {
     h.click_id(Id::of(("vm", "2")));
     assert!(h.hitbox(Id::of("terminal")).is_some());
     choose(&mut h, Id::of("more"), Id::of("menu-terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "2")));
     assert_eq!(mock.asked(), [terminal("2", None)]);
 }
 
@@ -213,6 +221,8 @@ fn a_menu_works_with_the_keys() {
         assert!(mock.asked().is_empty());
         h.press_key(KeyPress::named(key));
     }
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "2")));
     assert_eq!(mock.asked(), [terminal("2", None)]);
 }
 
@@ -267,6 +277,8 @@ fn without_the_shell_command_a_stopped_sandbox_can_still_open_a_terminal() {
     assert!(h.shows("켜고 터미널 열기"));
     assert!(h.hitbox(Id::of("start")).is_some());
     h.click_id(Id::of("terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "2")));
     assert_eq!(
         mock.asked(),
         [Action::Start("2".into()), terminal("2", None)]
@@ -279,6 +291,8 @@ fn the_old_command_shows_one_start_in_progress_before_the_terminal_opens() {
     let (mock, mut h, read) = with_replies(Mock::basic(), false);
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of("terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "2")));
     assert!(h.shows("Turning on"));
     assert!(h.shows("Starting"));
     assert!(!h.shows("Off"));
@@ -299,6 +313,8 @@ fn a_service_mismatch_offers_the_update_page_in_the_window() {
     *mock.failure.lock().unwrap() = Some("The Firecrab service is older than this command.".into());
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of("terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "2")));
     assert!(h.shows(Words::KO.t("guest.needs_update")));
     h.click_id(Id::of(("error-repair", 0usize)));
     assert!(h.shows(Words::KO.t("group.update.name")));
@@ -330,6 +346,8 @@ fn a_failed_start_never_opens_the_terminal() {
     *mock.failure.lock().unwrap() = Some("cannot start this sandbox".into());
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of("terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "2")));
     assert_eq!(mock.asked(), [Action::Start("2".into())]);
     assert!(h.shows("cannot start this sandbox"));
     assert!(!h.shows(Words::KO.t("terminal.opened")));
@@ -967,6 +985,8 @@ fn menu_choices_act_and_closing_without_a_tray_quits() {
 fn enter_on_return_from_a_terminal_does_not_open_it_again() {
     let (mock, mut h) = open(Mock::sample());
     h.click_id(Id::of("terminal"));
+    assert!(mock.asked().is_empty());
+    h.click_id(Id::of(("terminal-window", "1")));
     h.press_key(KeyPress::named(NamedKey::Enter));
     assert_eq!(mock.asked(), [terminal("1", None)]);
 }
@@ -1089,7 +1109,7 @@ fn the_guide_ignores_one_enter_on_return_from_a_tray_terminal() {
     let (mock, mut h) = first_start(Mock::sample(), false);
     h.tab();
     h.message(Msg::Menu(MenuChoice::Terminal("1".into())));
-    assert_eq!(mock.asked(), [terminal("1", None)]);
+    assert!(mock.asked().is_empty());
     h.press_key(KeyPress::named(NamedKey::Enter));
     assert!(h.shows("Welcome to Firecrab"));
     h.press_key(KeyPress::named(NamedKey::Enter));
@@ -1447,7 +1467,17 @@ fn a_keyboard_launch_also_clears_the_focus() {
         }
         assert_eq!(h.focused(), Some(Id::of(key)));
         h.press_key(KeyPress::named(NamedKey::Enter));
-        assert_eq!(h.focused(), None);
+        if key == "terminal" {
+            assert!(mock.asked().is_empty());
+            h.click_id(Id::of(("terminal-window", "1")));
+            assert_eq!(h.focused(), None);
+            h.click_id(Id::of((
+                "section",
+                firecrab_desktop::nav::Section::Overview,
+            )));
+        } else {
+            assert_eq!(h.focused(), None);
+        }
     }
     assert_eq!(mock.asked(), [terminal("1", None)]);
 }
@@ -1726,11 +1756,17 @@ fn the_words_in_a_terminal_can_span_several_lines() {
     h.press_key(KeyPress::char("'hello world'"));
     assert!(h.shows("터미널에서 실행"));
     run_command(&mut h);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while mock.lines().is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
     assert_eq!(
         mock.lines()[0].args,
         ["shell", "dev", "--", "printf", "hello world"]
     );
-    assert!(h.shows("터미널 창을 열었습니다."));
+    assert_eq!(mock.outside.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(!h.shows("터미널 창을 열었습니다."));
 }
 
 #[test]
@@ -2780,6 +2816,8 @@ mod chats;
 mod review;
 
 #[cfg(unix)]
+mod program;
+#[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;
 
@@ -3137,6 +3175,9 @@ fn a_failed_file_save_on_an_older_service_aborts_before_stopping() {
 fn the_prompt_opens_a_terminal_and_an_untested_image_explains_the_label() {
     let (mock, mut h) = open(Mock::sample());
     h.click_id(Id::of("shell-prompt"));
+    assert!(mock.asked().is_empty());
+    assert!(h.shows(Words::KO.t("term.unavailable")));
+    h.click_id(Id::of(("terminal-window", "1")));
     assert_eq!(mock.asked(), [terminal("1", None)]);
     let (_, mut h) = open(Mock::without_images());
     h.resize(1090., 1140.);
@@ -3228,4 +3269,32 @@ fn notice_buttons_keep_their_identity_after_an_earlier_notice_resolves() {
     h.message(Msg::Snapshot(host.snapshot()));
     assert!(!h.shows("first"));
     assert!(h.hitbox(repair).is_some() && h.hitbox(details).is_some());
+}
+
+#[test]
+fn when_the_terminal_is_unavailable_the_tab_waits_for_an_explicit_click() {
+    use firecrab_desktop::nav::Section;
+    for from in ["tab", "tray", "button", "sign-in"] {
+        let (mock, mut h) = open(Mock::sample());
+        match from {
+            "tab" => h.click_id(Id::of(("section", Section::Terminal))),
+            "tray" => h.message(Msg::Menu(MenuChoice::Terminal("1".into()))),
+            "sign-in" => {
+                assert!(
+                    h.view_mut()
+                        .app
+                        .sign_in("1", firecrab_desktop::ai::Provider::Claude)
+                );
+                h.repaint();
+            }
+            _ => h.click_id(Id::of("terminal")),
+        }
+        assert!(mock.asked().is_empty());
+        assert!(h.shows(Words::KO.t("term.unavailable")));
+        assert!(h.shows(Words::KO.t("term.window")));
+        if from != "sign-in" {
+            h.click_id(Id::of(("terminal-window", "1")));
+            assert_eq!(mock.asked(), [terminal("1", None)]);
+        }
+    }
 }

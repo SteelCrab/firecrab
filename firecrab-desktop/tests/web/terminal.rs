@@ -40,8 +40,12 @@ struct Watch {
 }
 
 fn watch(page: &Page, from: &str, id: u64) -> Watch {
+    watch_in(page, from, "1", id)
+}
+
+fn watch_in(page: &Page, from: &str, vm: &str, id: u64) -> Watch {
     let mut stream = BufReader::new(page.begin(
-        &format!("GET /api/terminal?vm=1&id={id}"),
+        &format!("GET /api/terminal?vm={vm}&id={id}"),
         &tab(page, from),
         "",
     ));
@@ -613,4 +617,179 @@ fn a_key_follows_the_system_of_the_page_not_of_the_server() {
         json!([{"type":"key","name":"F6","shift":true,"mac":true}]),
     );
     seen.until("1b 5b 31 37 3b 32 7e");
+}
+
+#[test]
+fn the_folder_menu_opens_another_chip_in_the_right_sandbox_only() {
+    let page = page("exec cat");
+    let first = open(&page, "a");
+    let folder = page.mock.snapshot().unwrap().folders[0].folder.clone();
+    let ask = |vm| page.post(json!({"action":"terminal","vm":vm,"folder":folder}));
+    assert_eq!(ask("2").status, 400);
+    let answer = ask("1").json();
+    assert!(page.mock.asked().is_empty());
+    let id = answer["terminal"]["id"].as_u64().unwrap();
+    assert_ne!(first, id);
+    let view = page.wait(|s| s["vms"][0]["terminals"]["rows"][1]["id"] == id);
+    assert_eq!(
+        view["state"]["vms"][0]["terminals"]["rows"][1]["name"],
+        "hello"
+    );
+}
+
+#[test]
+fn a_command_has_a_private_terminal_stream_even_without_a_sandbox_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("firecrab");
+    super::program::write_program(
+        &program,
+        "#!/bin/sh\nstty -echo; printf 'ready'; read -r word; stty size; exit 3\n",
+    );
+    let mut mock = Mock::sample();
+    mock.program = Some(program);
+    let page = Page::new(mock);
+    page.catalog();
+    let body = json!({"path":"shell","values":{"[NAME]":"dev"}});
+    // Opening the form starts a reader that shares the service's terminals.
+    let loaded = page
+        .command("form", json!({"path":"shell","load":true}))
+        .json();
+    assert_eq!(loaded["terminal"], true);
+    let run = page.command("run", body.clone()).json();
+    assert!(run["id"].is_u64());
+    let again = page.begin("POST /api/run", &page.headers(), &body.to_string());
+    assert_eq!(
+        Answer::read_with_error(again, Words::EN.t("command.busy").as_bytes()).status,
+        409
+    );
+    let state = page.wait(|s| s["runs"]["shell"]["running"] == true);
+    let id = state["state"]["runs"]["shell"]["terminal"]["id"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        page.mock.outside.load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let route = format!("GET /api/terminal?vm=@command&id={id}");
+    assert_ne!(page.send(&route, "", "").status, 200);
+    assert_eq!(
+        page.send(
+            &format!("GET /api/terminal?vm=1&id={id}"),
+            &tab(&page, "a"),
+            ""
+        )
+        .status,
+        409
+    );
+    let mut first = watch_in(&page, "a", "@command", id);
+    first.until("ready");
+    let send = |events| input(&page, "a", json!({"vm":"@command","id":id,"events":events})).status;
+    for event in [
+        json!({"type":"open","rows":20,"cols":80}),
+        json!({"type":"close"}),
+        json!({"type":"again"}),
+    ] {
+        assert_eq!(send(json!([event])), 409);
+    }
+    assert_eq!(send(json!([{"type":"size","rows":30,"cols":90}])), 200);
+    let mut second = watch_in(&page, "b", "@command", id);
+    second.until("ready");
+    assert_eq!(
+        send(json!([{"type":"text","text":"not-echoed"},{"type":"key","name":"Enter"}])),
+        200
+    );
+    first.until("30 90");
+    second.until("30 90");
+    assert!(!first.rows.concat().contains("not-echoed"));
+    let state = page.wait(|s| s["runs"]["shell"]["running"] == false);
+    assert_eq!(
+        state["state"]["runs"]["shell"]["status"],
+        Words::EN.fill("term.ended", &[("code", "3")])
+    );
+    for hidden in ["not-echoed", "30 90", "ready30"] {
+        assert!(!state.to_string().contains(hidden));
+    }
+    assert_eq!(
+        page.command("output", json!({"path":"shell","id":run["id"]}))
+            .status,
+        409
+    );
+}
+
+#[test]
+fn only_the_failed_command_can_be_opened_outside_by_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mock = Mock::sample();
+    mock.program = Some(dir.path().join("missing"));
+    let page = Page::new(mock);
+    page.catalog();
+    let mut body = json!({"path":"shell","values":{"[NAME]":"dev"}});
+    let id = page.command("run", body.clone()).json()["id"]
+        .as_u64()
+        .unwrap();
+    page.wait(|s| s["runs"]["shell"]["failedStart"] == true);
+    body["window"] = (id + 1).into();
+    assert_eq!(page.command("run", body.clone()).status, 409);
+    body["window"] = id.into();
+    assert_eq!(
+        page.mock.outside.load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let answer = page.command("run", body).json();
+    if cfg!(target_os = "linux") && answer["error"] == Words::EN.t("command.no_terminal") {
+        return;
+    }
+    assert!(answer["opened"].is_string());
+    assert_eq!(
+        page.mock.outside.load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+}
+
+#[test]
+fn a_finished_change_keeps_the_last_terminal_screen_on_its_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("firecrab");
+    super::program::write_program(&exe, "#!/bin/sh\nprintf 'complete'; exit 0\n");
+    let mut mock = Mock::sample();
+    mock.program = Some(exe);
+    let page = Page::new(mock);
+    page.catalog();
+    let body = json!({"path":"vm start","values":{"<VM>":"2","--json":"true"}});
+    assert!(page.command("run", body).json()["id"].is_u64());
+    let reply = page.wait(|s| s["runs"]["vm start"]["running"] == false);
+    let run = &reply["state"]["runs"]["vm start"];
+    assert_eq!(run["status"], Words::EN.t("term.done"));
+    assert!(run["terminal"]["id"].is_u64());
+    assert_eq!(run["changed"], false);
+}
+
+#[test]
+fn the_update_warning_counts_a_sandbox_and_a_command_terminal_once_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("firecrab");
+    super::program::write_program(&exe, "#!/bin/sh\nprintf 'waiting'; exec cat\n");
+    let mut mock = Mock::sample();
+    mock.program = Some(exe);
+    let page = Page::new(mock);
+    page.server
+        .set_terminals(firecrab_desktop::mock::terminals("exec cat"));
+    page.catalog();
+    let id = open(&page, "a");
+    let body = json!({"path":"shell","values":{"[NAME]":"dev"}});
+    let result = page.command("run", body).json();
+    let reply = page.wait(|s| s["runs"]["shell"]["running"] == true);
+    assert_eq!(
+        reply["state"]["updateWork"],
+        Words::EN.count("term.quit", 2)
+    );
+    let stop = json!({"path":"shell","id":result["id"]});
+    assert_eq!(page.command("stop", stop).status, 200);
+    let reply = page.wait(|s| s["runs"]["shell"]["running"] == false);
+    assert_eq!(
+        reply["state"]["updateWork"],
+        Words::EN.count("term.quit", 1)
+    );
+    events(&page, "a", id, json!([{"type":"close"}]));
+    page.wait(|s| s["updateWork"].is_null());
 }

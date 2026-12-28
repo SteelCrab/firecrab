@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -40,18 +40,44 @@ pub struct Run {
     pub started: Instant,
     pub output: Output,
     pub end: Option<End>,
+    /// Terminal output never passes through the transcript.
+    pub terminal: Option<crate::terminals::Key>,
     stop: Stop,
     latest: Arc<Mutex<Option<Output>>>,
 }
 
 impl Run {
     pub fn changed(&self) -> bool {
-        matches!(self.line.kind, Kind::Change | Kind::Danger)
+        // A terminal keeps its final screen on the form, even after a successful change.
+        self.terminal.is_none()
+            && matches!(self.line.kind, Kind::Change | Kind::Danger)
             && self.end.as_ref().is_some_and(|end| end.exit.success())
     }
 
     pub fn running(&self) -> bool {
         self.end.is_none()
+    }
+
+    pub(crate) fn failed_to_start(&self) -> bool {
+        self.terminal.is_some()
+            && matches!(
+                self.end.as_ref().map(|end| &end.exit),
+                Some(crate::commands::Exit::NotStarted(_))
+            )
+    }
+
+    pub(crate) fn status(&self, words: crate::words::Words) -> String {
+        use crate::commands::Exit;
+        let Some(end) = &self.end else {
+            return words.running(self.started.elapsed());
+        };
+        match &end.exit {
+            Exit::Code(0) if self.terminal.is_some() => words.t("term.done").into(),
+            Exit::Code(code) if self.terminal.is_some() => {
+                words.fill("term.ended", &[("code", &code.to_string())])
+            }
+            _ => words.ended(end),
+        }
     }
 
     pub fn stopping(&self) -> bool {
@@ -132,7 +158,7 @@ pub struct CommandState {
     pub tables: HashMap<String, Result<Table, String>>,
     pub runs: HashMap<String, Run>,
     pub(crate) recent: Vec<String>,
-    pub(crate) foreground: Option<std::collections::VecDeque<Line>>,
+    foreground: Option<VecDeque<Line>>,
     pub(super) opening: Vec<String>,
     failed_saves: BTreeSet<String>,
     news: Vec<CommandNews>,
@@ -142,6 +168,7 @@ pub struct CommandState {
     choice_ids: HashMap<Value, usize>,
     api: Option<mpsc::Sender<usize>>,
     pending_api: Option<usize>,
+    inline: Option<(mpsc::Sender<Msg>, mpsc::Receiver<Msg>)>,
     shutdown: Shutdown,
     request: usize,
 }
@@ -151,6 +178,15 @@ impl CommandState {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_owned());
         self.recent.truncate(5);
+    }
+
+    /// A face with its own terminal receives interactive lines after checks and saves.
+    pub(crate) fn use_calling_terminal(&mut self) {
+        self.foreground.get_or_insert_default();
+    }
+
+    pub(crate) fn take_foreground(&mut self) -> Option<Line> {
+        self.foreground.as_mut()?.pop_front()
     }
 
     pub fn catalog(&self) -> Option<&Catalog> {
@@ -336,17 +372,22 @@ impl Session {
                 return self.check_stop(targets, Some(line));
             }
         }
-        Ok(self.run_checked(line))
+        self.launch(line)
     }
 
     pub(super) fn run_checked(&mut self, line: Line) -> Vec<News> {
+        self.launch(line)
+            .unwrap_or_else(|text| vec![News::Said(text.into(), true)])
+    }
+
+    fn launch(&mut self, line: Line) -> Result<Vec<News>, &'static str> {
         let path = line.path.clone();
         if !self.commands.can_run(&path) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if line.save_files {
             self.commands.opening.push(path);
-            return self.save_before_command(line);
+            return Ok(self.save_before_command(line));
         }
         if self.commands.failed_saves.remove(&path) {
             self.command_saves(&path, true);
@@ -355,20 +396,20 @@ impl Session {
             && let Some(queue) = self.commands.foreground.as_mut()
         {
             queue.push_back(line);
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let shutdown = self.shutdown_handle();
         let mut workers = shutdown.0.lock().unwrap_or_else(|e| e.into_inner());
         if workers.closing {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        if line.needs_terminal() {
+        if line.needs_terminal() && line.applies_update() {
+            self.update_terminal_opened();
+        }
+        if line.outside_update() {
             drop(workers);
-            if line.applies_update() {
-                self.update_terminal_opened();
-            }
             self.commands.opening.push(path.clone());
-            return self.job(move |host| Reply::Opened(path, host.open_command(&line)).into());
+            return Ok(self.job(move |host| Reply::Opened(path, host.open_command(&line)).into()));
         }
         let removed = if path == "vm delete" && line.at == At::default() {
             self.snapshot()
@@ -383,6 +424,18 @@ impl Session {
         } else {
             None
         };
+        let terminal = if line.needs_terminal() {
+            let size = crate::terminals::Size { rows: 24, cols: 80 };
+            match self.terminals.command(&path, size) {
+                Ok(pair) => Some(pair),
+                Err(reason) => return Err(self.words.t(reason)),
+            }
+        } else {
+            if let Some(key) = self.commands.run(&path).and_then(|r| r.terminal) {
+                self.terminals.close(key);
+            }
+            None
+        };
         let stop = Stop::default();
         let latest = Arc::new(Mutex::new(None));
         let run = Run {
@@ -390,11 +443,44 @@ impl Session {
             started: Instant::now(),
             output: Output::default(),
             end: None,
+            terminal: terminal.as_ref().map(|(id, _)| *id),
             stop: stop.clone(),
             latest: latest.clone(),
         };
         self.commands.runs.insert(path.clone(), run);
-        match &self.jobs {
+        if let Some((_, terminal)) = terminal {
+            let host = self.host.clone();
+            let send: Arc<dyn Fn(Msg) + Send + Sync> = match &self.jobs {
+                Jobs::Threads { send, .. } => send.clone(),
+                Jobs::Inline => {
+                    let (tx, _) = self.commands.inline.get_or_insert_with(mpsc::channel);
+                    let tx = tx.clone();
+                    Arc::new(move |reply| {
+                        let _ = tx.send(reply);
+                    })
+                }
+            };
+            let cancel = stop.clone();
+            let worker = thread::spawn(move || {
+                let start = Instant::now();
+                let command = host.command(&line);
+                let exit = terminal.run(command, stop);
+                if exit.success()
+                    && let Some(vm) = removed
+                {
+                    host.guests().removed(&vm);
+                }
+                let end = End {
+                    exit,
+                    elapsed: start.elapsed(),
+                };
+                send(Reply::Ended(path, end).into());
+            });
+            workers.active.retain(|(_, worker)| !worker.is_finished());
+            workers.active.push((cancel, worker));
+            return Ok(Vec::new());
+        }
+        Ok(match &self.jobs {
             Jobs::Inline => {
                 drop(workers);
                 let end = self.host.run(&line, &stop, &mut |output| {
@@ -433,7 +519,26 @@ impl Session {
                 workers.active.push((cancel, worker));
                 Vec::new()
             }
+        })
+    }
+
+    /// An interactive program cannot run synchronously even in a view with inline jobs.
+    #[cfg(feature = "window")]
+    pub(crate) fn inline_reply(&self) -> Option<Msg> {
+        self.commands.inline.as_ref()?.1.try_recv().ok()
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn command_window(&mut self, path: &str) -> Vec<News> {
+        let Some(run) = self.commands.run(path).filter(|r| r.failed_to_start()) else {
+            return Vec::new();
+        };
+        if self.commands.waiting(path) {
+            return Vec::new();
         }
+        let line = run.line.clone();
+        self.commands.opening.push(path.into());
+        self.job(move |host| Reply::Opened(line.path.clone(), host.open_command(&line)).into())
     }
 
     pub fn stop(&self, path: &str) {
@@ -498,7 +603,7 @@ impl Session {
             .commands
             .runs
             .values()
-            .filter(|r| r.running() && r.line.kind != Kind::Read)
+            .filter(|r| r.running() && r.terminal.is_none() && r.line.kind != Kind::Read)
             .min_by_key(|r| r.started)?;
         Some(self.words.unfinished(self.command_name(&run.line.path)))
     }
@@ -578,7 +683,7 @@ impl Session {
             failed,
         });
         run.end = Some(end);
-        if run.line.kind == Kind::Read {
+        if run.line.kind == Kind::Read && run.terminal.is_none() {
             return Vec::new();
         }
         let host_changed = !failed

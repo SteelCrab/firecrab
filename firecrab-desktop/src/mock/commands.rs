@@ -70,7 +70,7 @@ impl Mock {
             exit,
             elapsed: start.elapsed(),
         };
-        let asked = self.open_command(line);
+        let asked = self.record_line(line);
         while self.hold.load(Ordering::Acquire) && !stop.asked() {
             thread::sleep(Duration::from_millis(10));
         }

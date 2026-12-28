@@ -46,12 +46,18 @@ struct Back {
     ended_here: bool,
 }
 
+enum Outside {
+    Folder(PathBuf),
+    Program(Box<menu::Open>),
+}
+
 #[derive(Default)]
 pub(super) struct Terms {
+    outside: Option<(String, Outside)>,
     /// The terminal in use in each sandbox.
     chosen: HashMap<String, Key>,
     /// Sandboxes turning on for a terminal.
-    waiting: HashSet<String>,
+    waiting: HashMap<String, Program>,
     /// The sandbox whose terminal takes the focus at its next paint.
     focus: Option<String>,
     /// Sandboxes whose terminal opened by itself once they turned on: it takes the keys
@@ -71,40 +77,49 @@ impl Desktop {
         self.session.terminals = terminals;
     }
 
-    /// The app can open terminals itself; otherwise a terminal window opens.
+    /// Whether a sandbox terminal can be shown in this app.
     pub(super) fn terminals_here(&self) -> bool {
         self.session.terminals.ready()
     }
 
     /// A terminal of the chosen sandbox has the keys.
     pub(super) fn terminal_keys(&self, ui: &Ui) -> bool {
-        self.session
-            .chosen()
-            .is_some_and(|vm| ui.has_focus(field(&vm.id)))
+        ui.has_focus(Id::of("command-terminal"))
+            || self
+                .session
+                .chosen()
+                .is_some_and(|vm| ui.has_focus(field(&vm.id)))
     }
 
     /// The terminal used last, or a new one. With `start` a sandbox that is off turns on first.
     pub(super) fn show_terminal(&mut self, vm: &str, start: bool) {
-        if !self.terminals_here() {
-            self.act(Action::Terminal {
-                vm: vm.into(),
-                folder: None,
-            });
-            return;
-        }
+        self.show_shell(vm, start, None);
+    }
+
+    pub(super) fn show_folder_terminal(&mut self, vm: &str, folder: PathBuf) {
+        self.show_shell(vm, true, Some(folder));
+    }
+
+    fn show_shell(&mut self, vm: &str, start: bool, folder: Option<PathBuf>) {
         let Some(state) = self.session.vm(vm).map(|v| v.state) else {
             return;
         };
         self.go_to_terminals(vm);
+        if !self.terminals_here() {
+            self.terms.outside = folder.map(|path| (vm.into(), Outside::Folder(path)));
+            return;
+        }
+        let kind = folder.map_or(Program::Shell, Program::Folder);
         if state.can_start() && start && !self.session.is_busy(vm) {
-            self.terms.waiting.insert(vm.into());
+            self.terms.waiting.insert(vm.into(), kind);
             self.act(Action::Start(vm.into()));
+            return;
         }
         if state != VmState::Running {
             return;
         }
-        if self.session.terminals.rows(vm).is_empty() {
-            self.open_terminal(vm, Program::Shell);
+        if kind != Program::Shell || self.session.terminals.rows(vm).is_empty() {
+            self.open_terminal(vm, kind);
         }
         self.terms.focus = Some(vm.into());
     }
@@ -120,7 +135,11 @@ impl Desktop {
     fn open_terminal(&mut self, vm: &str, kind: Program) -> Option<Key> {
         let place: Place = self.session.vm(vm)?.into();
         let size = self.terms.sizes.get(vm).copied().unwrap_or(FIRST);
-        match self.session.terminals.open(&place, kind, size) {
+        match self
+            .session
+            .terminals
+            .open_for(&place, kind, size, self.words)
+        {
             Ok(key) => {
                 self.terms.chosen.insert(vm.into(), key);
                 self.terms.focus = Some(vm.into());
@@ -160,15 +179,33 @@ impl Desktop {
     }
 
     /// A container's shell, on its own chip.
-    pub(super) fn container_terminal(&mut self, vm: &str, container: &str) {
+    pub(super) fn container_terminal(
+        &mut self,
+        vm: &str,
+        container: String,
+        command: std::process::Command,
+    ) {
         self.go_to_terminals(vm);
-        self.open_terminal(vm, Program::Container(container.into()));
+        if self.terminals_here() {
+            self.open_terminal(vm, Program::Container(container));
+        } else {
+            let job = menu::Open::Shell(command, container, self.words);
+            self.terms.outside = Some((vm.into(), Outside::Program(Box::new(job))));
+        }
     }
 
-    /// The sign-in of an agent in a terminal. False when only a terminal window can.
+    /// A sign-in opens the tab even when the service cannot provide a terminal here.
     pub fn sign_in(&mut self, vm: &str, provider: Provider) -> bool {
-        if !self.terminals_here() || self.session.vm(vm).is_none() {
+        let Some(sandbox) = self.session.vm(vm) else {
             return false;
+        };
+        if !self.terminals_here() {
+            self.terms.outside = crate::ai::setup::login_line(provider).map(|line| {
+                let job = menu::Open::Login(sandbox.into(), line.into(), self.words);
+                (vm.into(), Outside::Program(Box::new(job)))
+            });
+            self.go_to_terminals(vm);
+            return true;
         }
         let page = self.nav.page().clone();
         let section = self
@@ -229,13 +266,14 @@ impl Desktop {
 
     /// A new list of sandboxes: what waited for its sandbox opens, the rest is forgotten.
     pub(super) fn terminals_read(&mut self) {
-        let waiting: Vec<String> = self.terms.waiting.iter().cloned().collect();
+        let waiting: Vec<String> = self.terms.waiting.keys().cloned().collect();
         for vm in waiting {
             match self.session.vm(&vm).map(|v| v.state) {
                 Some(VmState::Running) => {
-                    self.terms.waiting.remove(&vm);
-                    if self.session.terminals.rows(&vm).is_empty() {
-                        self.open_terminal(&vm, Program::Shell);
+                    if let Some(kind) = self.terms.waiting.remove(&vm)
+                        && (kind != Program::Shell || self.session.terminals.rows(&vm).is_empty())
+                    {
+                        self.open_terminal(&vm, kind);
                         self.terms.focus = None;
                         self.terms.alone.insert(vm.clone());
                     }
@@ -246,14 +284,7 @@ impl Desktop {
                 }
             }
         }
-        let keys: HashSet<Key> = self
-            .session
-            .terminals
-            .sandboxes()
-            .iter()
-            .flat_map(|vm| self.session.terminals.rows(vm))
-            .map(|row| row.id)
-            .collect();
+        let keys = self.session.terminals.keys();
         self.terms.frames.retain(|key, _| keys.contains(key));
     }
 
@@ -269,6 +300,10 @@ impl Desktop {
     }
 
     pub(super) fn terminal_page(&mut self, ui: &mut Ui, mut area: Rect, vm: &Vm) {
+        if !self.terminals_here() {
+            self.unavailable_terminal(ui, area.pad(MARGIN, 0.), vm);
+            return;
+        }
         let rows = self.session.terminals.rows(&vm.id);
         let old = self.terms.chosen.get(&vm.id).copied();
         if let Some(back) = self.terms.back.as_mut()
@@ -337,7 +372,7 @@ impl Desktop {
                 return;
             }
         }
-        self.terminal_screen(ui, body, vm, &row);
+        self.terminal_screen(ui, body, Some(vm), &row);
     }
 
     fn terminal_strip(
@@ -412,11 +447,62 @@ impl Desktop {
         }
     }
 
+    fn unavailable_terminal(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) {
+        let line = self.words.t("term.unavailable");
+        let opening = self.session.opening(&vm.id);
+        let label = self.words.t(if opening {
+            "power.turning_on"
+        } else {
+            "term.window"
+        });
+        let layout =
+            ui.p.layout_wrapped(line, ui.style().line_height(21.), area.w.min(560.));
+        let at = area.center(layout.width, layout.height + 46.);
+        ui.p.draw_text(&layout, at.x, at.y, ui.theme.muted);
+        let width = look::button_width(ui, label).min(area.w);
+        let button = Rect::new(
+            area.x + (area.w - width) / 2.,
+            at.bottom() - 30.,
+            width,
+            30.,
+        );
+        let can = !opening
+            && !self.session.is_busy(&vm.id)
+            && (vm.state.can_start() || vm.state == VmState::Running);
+        if !look::button(
+            ui,
+            Id::of(("terminal-window", &vm.id)),
+            button,
+            label,
+            Kind::Strong,
+            can,
+        ) {
+            return;
+        }
+        ui.focus(None);
+        let target = self.terms.outside.take_if(|(id, _)| id == &vm.id);
+        let folder = match target {
+            Some((_, Outside::Program(job))) => {
+                if let menu::Opener::Background(open) = &self.open {
+                    let _ = open.send(*job);
+                }
+                return;
+            }
+            Some((_, Outside::Folder(path))) => Some(path),
+            None => None,
+        };
+        self.act(Action::Terminal {
+            vm: vm.id.clone(),
+            folder,
+        });
+    }
+
     /// Nothing open: the sandbox is off, or the person closed the last one.
     pub(super) fn no_terminal(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) {
         let t = ui.theme;
         let running = vm.state == VmState::Running;
-        let turning = self.terms.waiting.contains(&vm.id) || self.session.progress(vm).is_some();
+        let turning =
+            self.terms.waiting.contains_key(&vm.id) || self.session.progress(vm).is_some();
         let line = if running {
             None
         } else if vm.state.can_start() && !turning {
@@ -502,7 +588,7 @@ impl Desktop {
         }
     }
 
-    fn terminal_screen(&mut self, ui: &mut Ui, area: Rect, vm: &Vm, row: &Row) {
+    pub(super) fn terminal_screen(&mut self, ui: &mut Ui, area: Rect, vm: Option<&Vm>, row: &Row) {
         let dark = self.dark(ui);
         let window = std::mem::replace(&mut ui.theme, look::screen(dark));
         ui.p.rounded(area, 10., ui.theme.page);
@@ -518,7 +604,9 @@ impl Desktop {
         };
         if row.state.open() {
             self.session.terminals.resize(row.id, size);
-            self.terms.sizes.insert(vm.id.clone(), size);
+            if let Some(vm) = vm {
+                self.terms.sizes.insert(vm.id.clone(), size);
+            }
         }
         // At most one new picture a frame of the screen.
         let now = ui.now();
@@ -564,14 +652,18 @@ impl Desktop {
         if !row.state.open() && over > 0. {
             grid.origin.y -= (over / line).ceil() * line;
         }
-        let id = field(&vm.id);
+        let id = vm.map_or_else(|| Id::of("command-terminal"), |vm| field(&vm.id));
         // Asked for, or nothing else has the keys: never from a field or a dialog.
         let modal = self.quitting || self.dialog.is_some() || self.session.current_stop().is_some();
-        let asked = self.terms.focus.as_deref() == Some(vm.id.as_str());
+        let asked = vm.is_some_and(|vm| self.terms.focus.as_deref() == Some(vm.id.as_str()));
         // The button that turned the sandbox on may still hold the focus, though it is gone.
-        let alone = !modal && self.terms.alone.remove(&vm.id) && !self.chats.typing(ui);
+        let alone = !modal
+            && vm.is_some_and(|vm| self.terms.alone.remove(&vm.id))
+            && !self.chats.typing(ui);
         if !modal && (asked || alone || ui.p.focused().is_none()) {
-            self.terms.focus = None;
+            if vm.is_some() {
+                self.terms.focus = None;
+            }
             ui.focus(Some(id));
         }
         let mut asked = Vec::new();
@@ -634,17 +726,21 @@ impl Desktop {
         self.terms.frames.insert(row.id, frame);
         ui.theme = window;
         for one in asked {
-            match one {
-                Asked::New => {
-                    if vm.state == VmState::Running && self.session.terminals.count(&vm.id) < LIMIT
-                    {
-                        self.open_terminal(&vm.id, Program::Shell);
-                    }
+            match (one, vm) {
+                (Asked::New, Some(vm))
+                    if vm.state == VmState::Running
+                        && self.session.terminals.count(&vm.id) < LIMIT =>
+                {
+                    self.open_terminal(&vm.id, Program::Shell);
                 }
-                Asked::Close => self.close_terminal(&vm.id, row.id),
-                // To its chip: from there Tab goes on, and Enter comes back.
-                Asked::Leave => ui.focus_visibly(Id::of(("terminals", &vm.id)).with(row.id)),
-                Asked::Link(url) => self.open_link(url),
+                (Asked::Close, Some(vm)) => self.close_terminal(&vm.id, row.id),
+                (Asked::Close, None) => self.session.stop(&row.title),
+                (Asked::Leave, Some(vm)) => {
+                    ui.focus_visibly(Id::of(("terminals", &vm.id)).with(row.id))
+                }
+                (Asked::Leave, None) => ui.focus_visibly(Id::of("run")),
+                (Asked::Link(url), _) => self.open_link(url),
+                (Asked::New, _) => (),
             }
         }
     }

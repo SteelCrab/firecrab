@@ -83,20 +83,44 @@ impl State {
         self.publish();
     }
 
+    pub(super) fn sign_in_window(&mut self, vm: String) -> Result<Value, u16> {
+        let sandbox = self.session.vm(&vm).ok_or(409_u16)?;
+        if sandbox.state != crate::host::VmState::Running || self.session.terminals.ready() {
+            return Err(409);
+        }
+        let (_, provider) = self
+            .terms
+            .login
+            .take_if(|(id, _)| *id == vm)
+            .ok_or(409_u16)?;
+        let line = ai::setup::login_line(provider).ok_or(409_u16)?;
+        let event = ai::News::Terminal {
+            vm,
+            provider,
+            command: line.into(),
+        };
+        if let Some(error) =
+            self.chat
+                .setup
+                .hear(event, self.session.words, &self.host, Some(sandbox.into()))
+        {
+            self.say(error, true);
+        }
+        self.publish();
+        Ok(Value::Null)
+    }
+
     pub(super) fn chat_news(&mut self, event: ai::News) {
         match &event {
-            ai::News::Terminal { vm, provider, .. } if self.terminal_sign_in(vm, *provider) => {
+            ai::News::Terminal { vm, provider, .. } => {
+                self.terminal_sign_in(vm, *provider);
                 return;
             }
             ai::News::LoggedIn { vm, provider } => self.terminal_signed_in(vm, *provider),
             _ => (),
         }
-        let place = match &event {
-            ai::News::Terminal { vm, .. } => self.session.vm(vm).map(Into::into),
-            _ => None,
-        };
         let words = self.session.words;
-        if let Some(error) = self.chat.setup.hear(event, words, &self.host, place) {
+        if let Some(error) = self.chat.setup.hear(event, words, &self.host, None) {
             self.say(error, true);
         }
     }
