@@ -109,6 +109,20 @@ impl Guests {
         }
     }
 
+    pub(crate) fn repair_launchers(&self, vms: &[crate::host::Vm]) {
+        if !matches!(self.local_access(), Ok(Some(_))) {
+            return;
+        }
+        let places: Vec<Place> = vms.iter().map(Place::from).collect();
+        match launchers(false).and_then(|store| store.repair(&places)) {
+            Ok(()) | Err(Problem::Missing) => {}
+            Err(error) => eprintln!(
+                "firecrab-desktop: {}",
+                super::Failure::apps(error, Words::EN).message(Words::EN)
+            ),
+        }
+    }
+
     pub(crate) fn registered(
         self: &Arc<Self>,
         name: &str,
@@ -126,7 +140,13 @@ impl Guests {
                     .ok_or(Problem::Missing)
             }
             Source::Sample { .. } => {
-                let [vm] = candidates else {
+                let mut matching = candidates
+                    .iter()
+                    .filter(|vm| vm.name == name || vm.id == name);
+                let Some(vm) = matching.next() else {
+                    return Err(Problem::Missing);
+                };
+                if matching.next().is_some() {
                     return Err(Problem::Missing);
                 };
                 let id = id.to_owned();

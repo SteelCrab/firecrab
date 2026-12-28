@@ -695,7 +695,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     }
     if (terminals) {
       guest.hide()
-      look({ page: 'sandbox', vm: vm.id, tab: 'overview' })
+      look({})
       main.className = 'terminal-page'
       main.id = 'sandbox'
       attr(main, 'role', 'tabpanel')

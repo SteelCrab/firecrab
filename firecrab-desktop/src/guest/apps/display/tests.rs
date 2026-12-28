@@ -47,7 +47,7 @@ fn only_the_right_sandbox_and_app_get_the_saved_size_and_icon() {
         hash: "hash".into(),
         bytes: b"picture".to_vec(),
     };
-    let args = display.args(&vm, &app, "ko", Some(&icon));
+    let args = display.args(&vm, &app, "ko", Some(&icon), None);
     assert!(args.terminal && args.size.is_none());
     assert_eq!(args.sandbox, "red");
     assert_eq!(args.lang, "ko");
@@ -64,11 +64,15 @@ fn only_the_right_sandbox_and_app_get_the_saved_size_and_icon() {
     )
     .unwrap();
     assert_eq!(
-        display.args(&vm, &app, "ko", None).size,
+        display.args(&vm, &app, "ko", None, None).size,
         Some(Size { w: 734, h: 552 })
     );
+    vm.id = "same-id".into();
+    let stable = display.args(&vm, &app, "ko", None, None).key;
     vm.name = "blue".into();
-    let other = display.args(&vm, &app, "ko", None);
+    assert_eq!(display.args(&vm, &app, "ko", None, None).key, stable);
+    vm.id.clear();
+    let other = display.args(&vm, &app, "ko", None, None);
     assert_ne!(other.key, args.key);
     assert!(other.size.is_none() && other.icon.is_none());
 }
@@ -124,7 +128,7 @@ mod pipes {
         let root = tempfile::tempdir().unwrap();
         let vm = Place::default();
         let display = Display::new(root.path().into()).unwrap();
-        let args = display.args(&vm, &App::default(), "en", None);
+        let args = display.args(&vm, &App::default(), "en", None, None);
         let start = Host::Start {
             version: VERSION,
             dir: "/run/firecrab/apps/testing".into(),

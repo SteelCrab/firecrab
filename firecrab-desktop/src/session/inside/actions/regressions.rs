@@ -10,7 +10,7 @@ fn a_failed_list_and_a_late_address_keep_work_forwards_and_unread_news() {
     let mut snapshot = session.snapshot().unwrap().clone();
     let pages = &mut session.inside;
     pages.address("1", "db", 5432, false);
-    let forward = Arc::downgrade(&pages.actions.forwards[&("1".into(), 5432)]);
+    let forward = Arc::downgrade(&pages.actions.forwards[&("1".into(), 5432, false)]);
     let mut draft = pages.draft("1");
     draft.typed("postgres");
     pages.act("1", draft.finish().unwrap());
@@ -331,7 +331,7 @@ fn the_last_search_replaces_waiting_words_and_ignores_a_late_result() {
 fn a_change_of_link_ends_the_forward_and_keeps_the_unread_notice() {
     let mut pages = super::super::tests::sample();
     pages.address("1", "db", 5432, false);
-    let forward = Arc::downgrade(&pages.actions.forwards[&("1".into(), 5432)]);
+    let forward = Arc::downgrade(&pages.actions.forwards[&("1".into(), 5432, false)]);
     let mut draft = pages.draft("1");
     draft.typed("postgres");
     pages.act("1", draft.finish().unwrap());
@@ -449,4 +449,26 @@ fn a_podbag_error_of_several_lines_is_one_sentence() {
     assert_eq!(failure.details(), ["Error: pull", "manifest unknown"]);
     let one = Failure::podbag(podbag::Error::Program(vec!["no space".into()]), Words::EN);
     assert_eq!(one.message(Words::EN), "no space");
+}
+
+#[test]
+fn restarting_for_an_edit_gives_the_same_package_warning_as_stopping() {
+    let mut s = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let _ = s.refresh();
+    let key = s.inside.plan("1", App::Update(None)).unwrap();
+    s.inside.send = Some(Arc::new(|_| {}));
+    assert!(s.inside.go(&key));
+    let (_, text) = s.stop_question("1").unwrap();
+    assert_eq!(s.restart_question("1"), Some(text));
+}
+
+#[test]
+fn the_same_port_on_different_loopback_addresses_uses_separate_tunnels() {
+    let mut pages = super::super::tests::sample();
+    for name in ["127.0.0.1", "::1", "127.0.0.1"] {
+        pages.address("1", name, 5173, true);
+    }
+    assert_eq!(pages.actions.forwards.len(), 2);
+    pages.actions.disconnect("1");
+    assert!(pages.actions.forwards.is_empty());
 }

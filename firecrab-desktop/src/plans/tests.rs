@@ -210,17 +210,30 @@ fn a_sandbox_and_a_pool_get_the_installed_images_and_the_selected_images_minimum
 }
 
 #[test]
+fn network_creation_by_name_leaves_the_subnet_to_the_service() {
+    let mut form = fresh("network create", &sample());
+    assert_eq!(asked(&form)[0].field.name, "[NAME]");
+    assert_eq!(form.value("[NAME]"), "net");
+    assert!(form.check());
+    assert_eq!(form.line().args, ["network", "create", "net"]);
+}
+
+#[test]
 fn a_subnet_must_not_overlap_any_wider_or_narrower_network() {
+    let legacy = |known: &Around| {
+        let catalog =
+            Catalog::from_pages("macos", include_str!("../../tests/help/macos-0.4.3.txt")).unwrap();
+        let mut form = Form::new(catalog.command("network create").unwrap());
+        fill(&mut form, &BTreeSet::new(), known);
+        form
+    };
     let mut known = sample();
     let table = known.tables.get_mut("network list").unwrap();
     table.items[0].cells[2] = "172.31.240.0/22".into();
     table.items[1].cells[2] = "172.31.244.128/25".into();
-    assert_eq!(
-        fresh("network create", &known).value("--subnet-cidr"),
-        "172.31.245.0/24"
-    );
+    assert_eq!(legacy(&known).value("--subnet-cidr"), "172.31.245.0/24");
     known.tables.get_mut("network list").unwrap().items[0].cells[2] = "0.0.0.0/0".into();
-    let mut f = fresh("network create", &known);
+    let mut f = legacy(&known);
     assert!(f.value("--subnet-cidr").is_empty());
     assert_eq!(asked(&f)[1].field.name, "--subnet-cidr");
     assert!(!f.check());

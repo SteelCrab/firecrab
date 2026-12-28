@@ -59,6 +59,34 @@
       "links": [{"from": 0, "to": 1, "state": "Flow"}]
     }
   },
+  "vm show": {
+    "values": {"<VM>": "00000001-0000-4000-8000-000000000001"},
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000002-0000-4000-8000-000000000002", "legacy"]]},
+    "out": ["VM 00000001-0000-4000-8000-000000000001", "  name:      dev", "  state:     running", "  address:   172.31.240.10"],
+    "after": {
+      "things": [
+        {"key": "vm show", "kind": "Table", "name": "vm show", "state": "On"}
+      ],
+      "links": []
+    }
+  },
+  "vm update": {
+    "values": {"<VM>": "00000002-0000-4000-8000-000000000002", "--name": "work", "--cpu": "4", "--ram": "8192", "--disk-gb": "32", "--publish": "8080:80"},
+    "out": ["name legacy → work", "cpu 2 → 4", "ram 4096 → 8192", "disk-gb 16 → 32", "port 8080/tcp - → 80"],
+    "choices": {"<VM>": [["00000001-0000-4000-8000-000000000001", "dev"], ["00000002-0000-4000-8000-000000000002", "legacy"]]},
+    "before": {
+      "things": [
+        {"key": "vm", "kind": "Sandbox", "name": "legacy", "state": "Off", "logo": "debian", "note": "2 CPU · 4 GB"}
+      ],
+      "links": []
+    },
+    "after": {
+      "things": [
+        {"key": "vm", "kind": "Sandbox", "name": "work", "state": "Off", "logo": "debian", "note": "4 CPU · 8 GB"}
+      ],
+      "links": []
+    }
+  },
   "vm start": {
     "values": {"<VM>": "00000002-0000-4000-8000-000000000002"},
     "out": [

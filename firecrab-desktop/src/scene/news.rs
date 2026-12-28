@@ -27,6 +27,7 @@ fn pointer(x: f64, y: f64, t: f64) -> Part {
 pub(crate) fn film(key: Key) -> Scene {
     let parts = match key {
         "icon" => return super::icon::scene(),
+        "edit" => return super::edit::scene(10.),
         "chat" => chat(),
         "tabs" => tabs(),
         "ssh" => ssh(),
@@ -35,7 +36,8 @@ pub(crate) fn film(key: Key) -> Scene {
         "details" => details(),
         "new" => new(),
         "containers" => containers(),
-        _ => ai(),
+        "ai" => ai(),
+        _ => unreachable!("unknown release film {key}"),
     };
     Scene {
         key,

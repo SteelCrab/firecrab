@@ -140,6 +140,51 @@ Without `--purge`, configuration and data also remain.
 A host installed before the record existed has none to restore, so it keeps the ACL and forwarding as they are until a reboot.
 The checks are [UN1–UN7](../development/testing.md#uninstall).
 
+## Change a sandbox
+
+Open **Overview** and choose **Edit**. Enter a unique name or pick the CPU,
+memory and disk sizes. A disk can grow only. The file system grows on the next
+start. Files on the disk remain in place.
+
+Choose **Save**. The name changes immediately. If the sandbox is off, Firecrab
+writes the other changes now. If it is running, the app keeps them with the
+sandbox ID, even after you close the app. The pending values appear in amber.
+Choose **Undo** to discard them or **Restart** to apply them together.
+Save open work before restarting. A restart ends running processes.
+If the sandbox stops another way, the app applies pending changes when it
+sees the stopped sandbox. Keep the app open until it sees the stop.
+
+### Change an address
+
+In **Networks**, select an address to copy it. Choose **Edit** beside a network
+to enter a free IPv4 address in its subnet. Leave the gateway and broadcast
+addresses free. Use **+** to attach another network. A sandbox needs at least
+one network. The internet switch affects this sandbox only. A network with no
+internet access keeps the switch off.
+
+Check the address again after starting. If the host already uses it, Firecrab
+can assign another address and show a warning. Check any external clients that
+use the old address. See [network recovery](#retry-vm-network-recovery).
+
+### Connect to a server
+
+Start the server inside the sandbox and open **Ports**. Choose **Connect**
+next to a detected server, or use **+** to enter the port on your computer
+and the port in the sandbox. For example, use 8080 and 80 for a web server
+that listens on port 80. Open the page at `http://127.0.0.1:8080`.
+Use the row menu to change, copy or remove a rule. Port changes take effect
+without a restart.
+
+On macOS and Windows the app forwards TCP ports on this computer. On Linux
+the host network can also reach published ports through the network uplink
+when the network has internet access. Check the host firewall before sharing
+a port. For a server bound to `127.0.0.1` or `::1` inside a sandbox, **Open**
+creates a temporary connection through the app. Closing the app ends it.
+
+In the terminal interface, press `e` to edit, `a` for attached networks or `p` for ports.
+Use the arrow keys to choose a value. Press Enter to save or Esc to cancel.
+See [the command examples](../reference/cli.md#change-a-vm) for scripts.
+
 ## Retry VM network recovery
 
 The API unit permits startup while the helper runtime directory is absent;

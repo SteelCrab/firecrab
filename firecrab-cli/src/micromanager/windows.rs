@@ -7,6 +7,8 @@ pub(super) mod daemon;
 mod dev;
 mod doctor;
 mod filesystem;
+#[cfg(any(target_os = "windows", test))]
+pub(super) mod forward;
 pub(super) mod lifecycle;
 mod provision;
 mod repair;

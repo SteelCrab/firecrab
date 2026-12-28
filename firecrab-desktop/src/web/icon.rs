@@ -37,6 +37,7 @@ fn target(state: &State, key: &str) -> Option<Target> {
             .as_ref()
             .and_then(|c| c.as_ref().ok())
             .is_some_and(|c| c.networks.iter().any(|net| net.id == id))
+        || session.knows_network(id)
         || session.snapshot()?.vms.iter().any(|vm| {
             session
                 .inside

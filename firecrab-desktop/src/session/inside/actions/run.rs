@@ -12,6 +12,7 @@ pub(super) enum Output {
     Window(apps::Window, bool),
     Address {
         port: u16,
+        ipv6: bool,
         local: u16,
         forward: Option<Arc<Tunnel>>,
         browser: bool,
@@ -260,21 +261,27 @@ impl Request {
                 )
                 .map_err(pod)
             }
-            Act::Address { port, browser, .. } => {
+            Act::Address {
+                port,
+                browser,
+                name,
+            } => {
                 if port == 0 {
                     return Err(Lack::Invalid.into());
                 }
+                let ipv6 = name == "::1";
                 let (local, forward) = if let Some(local) = existing.and_then(|f| f.port()) {
                     (local, None)
                 } else {
                     let tunnel = match link.local_access()? {
-                        Some(access) => Tunnel::Local(access.access.forward(vm, port)?),
+                        Some(access) => Tunnel::Local(access.access.loopback(vm, port, ipv6)?),
                         None => Tunnel::Sample(port),
                     };
                     (tunnel.port().ok_or(Lack::Invalid)?, Some(Arc::new(tunnel)))
                 };
                 Ok(Output::Address {
                     port,
+                    ipv6,
                     local,
                     forward,
                     browser,

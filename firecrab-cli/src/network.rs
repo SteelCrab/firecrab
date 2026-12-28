@@ -16,11 +16,16 @@ pub enum Command {
     /// Create a MicroNetwork.
     Create {
         /// Network name.
-        #[arg(long)]
-        name: String,
-        /// Reserved IPv4 CIDR block, for example 172.31.0.0/24.
-        #[arg(long, value_name = "CIDR")]
-        subnet_cidr: String,
+        #[arg(
+            required_unless_present = "legacy_name",
+            conflicts_with = "legacy_name"
+        )]
+        name: Option<String>,
+        #[arg(long = "name", hide = true)]
+        legacy_name: Option<String>,
+        /// Reserved IPv4 CIDR block. Otherwise the service picks a free /24.
+        #[arg(long = "subnet", alias = "subnet-cidr", value_name = "CIDR")]
+        subnet_cidr: Option<String>,
         /// Emit the created network as JSON.
         #[arg(long)]
         json: bool,
@@ -48,13 +53,14 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), ApiError> {
         }
         Command::Create {
             name,
+            legacy_name,
             subnet_cidr,
             json,
         } => {
             let request = CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
-                name,
-                subnet_cidr: Some(subnet_cidr),
+                name: name.or(legacy_name).expect("clap requires a network name"),
+                subnet_cidr,
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,

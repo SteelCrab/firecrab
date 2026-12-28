@@ -502,7 +502,9 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
   const values = { ...preset }
   const fields = questions(change)
   const empty = element('p', 'plan-empty')
-  const film = demonstration(path)
+  const edit = path === 'vm update' && scene('edit')
+  const film = edit ? null : demonstration(path)
+  const movie = edit || film.node
   const typed = element('p')
   const copy = copyButton(words.COPY, () => preview.line)
   const toggle = button('', (_, node) => act('commandLine', {open: !state.commandLine}, node), 'button')
@@ -517,7 +519,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     element('div', 'typed preview', typed),
     element('div', 'prompt', status, output.copy), output.removed, output.node, problems)
   const loading = element('p', '', words.LOADING)
-  detail.append(film.node, loading)
+  detail.append(movie, loading)
   let terminal, focusRun
   let preview, pending = false, editing = false
   let checking, started, lastRun, timer, opened, reloading, submitted
@@ -532,7 +534,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
       show(first)
     } catch (err) {
       loading.replaceWith(retry(problem(err), () => {
-        detail.replaceChildren(heading, element('p', '', cmd.about), film.node, loading)
+        detail.replaceChildren(heading, element('p', '', cmd.about), movie, loading)
         start()
       }))
     }
@@ -540,7 +542,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
 
   function change(name, value) {
     if (typeof name === 'string' && values[name] === value) return
-    film.pause()
+    film?.pause()
     opened = null
     editing = true
     if (typeof name === 'object') Object.assign(values, name)
@@ -649,7 +651,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     output.update(same && !waiting && !issue && !run.terminal ? run : null)
     if (same && run.terminal && !fallback) {
       if (!terminal) {
-        film.pause()
+        film?.pause()
         terminal = terminalPage({ command: go })
         card.after(terminal.node)
       }
@@ -731,7 +733,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
       clearTimeout(timer)
       clearTimeout(reloading)
       terminal?.dispose()
-      film.dispose()
+      film?.dispose()
     },
     refresh() { if (preview) check(false, true) },
     showing(name, id) {

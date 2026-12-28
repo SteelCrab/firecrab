@@ -39,8 +39,14 @@ fn every_release_since_desktop_started_has_an_entry() {
             .iter()
             .map(|v| v["features"].as_array().unwrap().len())
             .collect::<Vec<_>>(),
-        [3, 2, 2, 4]
+        [4, 2, 2, 4]
     );
+    let edit = &original[0]["features"][1];
+    assert_eq!(edit["film"]["key"], "edit");
+    assert_eq!(edit["place"], "overview");
+    let film = read::film(&edit["film"], &edit["words"], Words::EN.lang).unwrap();
+    assert!(film.words.values().any(|s| s == "index.html"));
+    assert!(film.words.values().any(|s| s == "127.0.0.1:8080"));
     let other = &original[0]["other"];
     assert_eq!(other["film"]["key"], "icon");
     assert_eq!(other["place"], "overview");

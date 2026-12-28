@@ -168,21 +168,6 @@ main { flex: 1; width: min(100% - 40px, 960px); margin: 0 auto; padding: 18px 0 
   .screen .button:hover:enabled { background: rgb(255 255 255 / .15); }
   .screen .button.strong:hover:enabled { background: rgb(241 239 232 / .88); }
 }
-.about { display: flex; align-items: center; gap: 34px; min-height: 200px; padding: 26px 48px 24px 32px; }
-.about .logo { color: #57554c; }
-.about .logo.on { color: var(--logo-dark); }
-.facts {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 22px;
-  min-width: 0; font: 13px/20px var(--mono);
-}
-.facts h1 {
-  grid-column: 1 / -1; margin-bottom: 5px;
-  font: 600 17px/26px var(--mono);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.facts dt { color: light-dark(#929083, #8b887d); }
-.on .facts dt { color: var(--logo-dark); }
-.facts dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prompt {
   display: flex; align-items: center; gap: 8px; min-height: 53px;
   padding: 12px 12px 12px 32px; border-top: 1px solid var(--screen-line);
@@ -372,9 +357,6 @@ input.path { font: 13px/20px var(--mono); }
 @media (max-width: 560px) {
   .bar > div { width: calc(100% - 16px); }
   main { width: calc(100% - 24px); padding-top: 12px; }
-  .about { gap: 20px; min-height: 0; padding: 20px 16px 18px; }
-  .about .logo { width: 72px; height: 72px; align-self: flex-start; margin-top: 4px; }
-  .facts { gap: 3px 14px; }
   .prompt { flex-wrap: wrap; padding: 12px 16px; }
   .prompt p, .prompt .shell { flex-basis: 100%; }
   .prompt .button { flex: 1; height: 36px; }

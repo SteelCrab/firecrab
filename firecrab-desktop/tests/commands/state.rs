@@ -609,13 +609,14 @@ fn the_sample_changes_the_rows_just_as_it_reports() {
         1
     );
     let mut create = form("network create");
-    create.set("--subnet-cidr", "172.31.1.0/24");
+    create.set("--subnet", "172.31.1.0/24");
     for name in ["one", "two"] {
-        create.set("--name", name);
+        create.set("[NAME]", name);
         session.run(create.line());
     }
     let table = session.commands.tables["network list"].as_ref().unwrap();
     assert_ne!(table.items[2].choice.value, table.items[3].choice.value);
+    assert_eq!(table.items[2].choice.name, "one");
 }
 
 #[test]

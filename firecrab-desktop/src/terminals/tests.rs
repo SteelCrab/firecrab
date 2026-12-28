@@ -1006,3 +1006,21 @@ fn stopping_reaches_a_silent_child_after_its_leader_exits() {
     assert!(started.elapsed() >= Duration::from_secs(3));
     until(|| !alive(pid));
 }
+
+#[test]
+fn a_rename_changes_an_open_shell_title_in_both_views_without_replacing_the_session() {
+    let sandbox = Sandbox::new("echo ready; head -c 1 > /dev/null; exit 0");
+    let mut list = terminals(&sandbox);
+    let other = list.share(Arc::new(|| {}));
+    let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
+    until(|| text(&list, key).contains("ready"));
+    let rename = crate::mock::vm("vm-1", "work", "ubuntu", crate::host::VmState::Running);
+    list.rename(&[rename]);
+    for view in [&list, &other] {
+        let row = &view.rows("vm-1")[0];
+        assert_eq!(row.id, key);
+        assert_eq!(row.title, "root@work");
+    }
+    list.text(key, "q");
+    assert_eq!(wait(&list, key, |_| false), None);
+}

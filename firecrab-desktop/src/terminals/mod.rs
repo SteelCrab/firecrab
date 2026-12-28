@@ -349,6 +349,21 @@ impl Terminals {
         Ok(id)
     }
 
+    pub(crate) fn rename(&self, vms: &[crate::host::Vm]) {
+        let mut changed = false;
+        for terminal in self.list().iter_mut() {
+            if let Some(vm) = vms.iter().find(|vm| terminal.vm.as_ref() == Some(&vm.id))
+                && terminal.sandbox != vm.name
+            {
+                terminal.sandbox.clone_from(&vm.name);
+                changed = true;
+            }
+        }
+        if changed {
+            self.book.wakes.ring_but(Some(self.me));
+        }
+    }
+
     pub fn rows(&self, vm: &str) -> Vec<Row> {
         self.list()
             .iter()

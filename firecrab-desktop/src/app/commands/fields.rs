@@ -140,7 +140,17 @@ impl Desktop {
                 at.y += ui.paragraph(at.x, at.y, at.w, error, ui.style(), ui.theme.red);
             }
             at.y += 14.;
-            if let Some(player) = &mut self.commands.player
+            if cmd.path == "vm update" && screen.is_none() {
+                at.y += crate::app::scene::card(
+                    ui,
+                    at,
+                    "edit",
+                    words,
+                    &self.preferences,
+                    &mut self.commands.film,
+                    !self.hidden && !blocked,
+                );
+            } else if let Some(player) = &mut self.commands.player
                 && screen.is_none()
             {
                 seen = player.draw(ui, &mut at, words, dark, !self.hidden && !blocked);

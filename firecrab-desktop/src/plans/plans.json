@@ -8,6 +8,8 @@
     "ask": [{"field":"--template","as":"cards"}, {"field":"--name","as":"text"}],
     "fill": {"--name":"free:dev","--cpu":"2","--ram":"4096","--disk-gb":"disk","--network":"network"}
   },
+  "vm show": {"ask": [{"field":"<VM>","as":"list"}]},
+  "vm update": {"ask": [{"field":"<VM>","as":"list"}, {"field":"--name","as":"text"}]},
   "vm start": {"ask": [{"field":"<VM>","as":"list"}]},
   "vm pause": {"ask": [{"field":"<VM>","as":"list"}]},
   "vm resume": {"ask": [{"field":"<VM>","as":"list"}]},
@@ -30,8 +32,7 @@
   },
   "network list": {},
   "network create": {
-    "ask": [{"field":"--name","as":"text"}],
-    "fill": {"--name":"free:net","--subnet-cidr":"subnet"}
+    "ask": [{"field":"--name","as":"text"}]
   },
   "network delete": {"ask": [{"field":"<ID>","as":"list"}]},
   "image list": {},

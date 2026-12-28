@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use clap::ValueEnum;
+pub(super) use firecrab_api_types::valid_vm_name;
 use firecrab_api_types::{ShellAccessVm, VmOwner};
 use uuid::Uuid;
 
@@ -16,6 +17,41 @@ pub(super) enum Choice {
     },
     /// Several sandboxes have the wanted name.
     Pick(Vec<ShellAccessVm>),
+}
+
+const DEFAULT: &str = "shell-default";
+
+pub(super) fn remembered(home: &std::path::Path) -> Option<Uuid> {
+    let text = std::fs::read_to_string(home.join(DEFAULT)).ok()?;
+    Uuid::parse_str(text.trim()).ok()
+}
+
+pub(super) fn remember(home: &std::path::Path, id: Uuid) -> std::io::Result<()> {
+    use std::io::Write;
+    if remembered(home) == Some(id) {
+        return Ok(());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(home)?;
+    writeln!(file, "{id}")?;
+    file.as_file().sync_all()?;
+    file.persist(home.join(DEFAULT))?;
+    Ok(())
+}
+
+pub(super) fn for_home(
+    home: &std::path::Path,
+    vms: &[ShellAccessVm],
+    name: Option<&str>,
+    distro: Option<Distro>,
+) -> Result<Choice, Failure> {
+    if name.is_none()
+        && distro.is_none()
+        && let Some(id) = remembered(home)
+        && vms.iter().any(|vm| vm.id == id)
+    {
+        return choose(vms, Some(&id.to_string()), None);
+    }
+    choose(vms, name, distro)
 }
 
 /// `name` is a sandbox name or id. A new sandbox is created only for a name
@@ -98,15 +134,6 @@ fn unknown(vms: &[ShellAccessVm], wanted: &str) -> Failure {
         "No sandbox is named `{wanted}` (sandboxes: {sandboxes}; distributions: {}). To create it, run `firecrab shell {wanted} --distro ubuntu`.",
         distros.join(", ")
     ))
-}
-
-/// The rule of the API (`valid_vm_name` in firecrab-api).
-pub(super) fn valid_vm_name(name: &str) -> bool {
-    name.len() <= 64
-        && name.starts_with(|first: char| first.is_ascii_alphanumeric())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 /// `^[a-z_][a-z0-9_-]{0,30}$`. The guest's answer becomes an `ssh` argument,
@@ -324,4 +351,42 @@ mod tests {
             assert_eq!(memory_mib(allocated), want, "{allocated:?}");
         }
     }
+}
+
+#[test]
+fn the_default_follows_the_sandbox_id_but_explicit_names_still_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let old = ShellAccessVm {
+        id: Uuid::new_v4(),
+        name: "ubuntu".into(),
+        state: firecrab_api_types::VmState::Running,
+        owner: None,
+    };
+    let next = ShellAccessVm {
+        id: Uuid::new_v4(),
+        ..old.clone()
+    };
+    let renamed = ShellAccessVm {
+        name: "work".into(),
+        ..old.clone()
+    };
+    remember(home, old.id).unwrap();
+    let vms = [next.clone(), renamed.clone()];
+    assert_eq!(
+        for_home(home, &vms, None, None).unwrap(),
+        Choice::Open(renamed)
+    );
+    assert_eq!(
+        for_home(home, &vms, Some("ubuntu"), None).unwrap(),
+        Choice::Open(next.clone())
+    );
+    assert_eq!(
+        for_home(home, &vms, None, Some(Distro::Ubuntu)).unwrap(),
+        Choice::Open(next.clone())
+    );
+    assert_eq!(
+        for_home(home, &vms[..1], None, None).unwrap(),
+        Choice::Open(next)
+    );
 }

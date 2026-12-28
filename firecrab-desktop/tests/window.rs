@@ -68,7 +68,7 @@ fn the_first_sandbox_shows_with_its_folders() {
     for text in [
         "legacy",
         "web-test",
-        "dev:~$",
+        "dev",
         "Ubuntu 26.04",
         "172.31.240.10",
         "최신 상태",
@@ -84,8 +84,8 @@ fn a_running_sandbox_turns_off_and_on() {
     h.click_id(Id::of("stop"));
     assert_eq!(mock.asked(), [Action::Stop("1".into())]);
     assert!(h.shows("꺼짐"));
-    // The list may still have the address, but nothing answers there.
-    assert!(!h.shows("172.31.240.10"));
+    // A reserved address remains editable while off.
+    assert!(h.shows("172.31.240.10"));
     h.click_id(Id::of("start"));
     assert_eq!(mock.asked()[1], Action::Start("1".into()));
     assert!(h.shows("172.31.240.10"));
@@ -468,7 +468,7 @@ fn one_enter_downloads_linux_and_creates_the_first_sandbox() {
                 network: None,
             })]
         );
-        assert!(h.shows("dev:~$"));
+        assert!(h.shows("dev"));
     }
 }
 
@@ -615,7 +615,7 @@ fn a_failed_download_reports_the_original_error_and_can_be_retried() {
     *mock.download_failure.lock().unwrap() = None;
     h.click_id(Id::of("first"));
     h.click_id(Id::of("confirm"));
-    assert!(h.shows("dev:~$"));
+    assert!(h.shows("dev"));
 }
 
 fn with_replies(mock: Mock, korean: bool) -> (Arc<Mock>, Window, std::sync::mpsc::Receiver<Msg>) {
@@ -684,7 +684,8 @@ fn the_first_screen_and_the_tabs_show_each_stage_of_creation() {
             assert!(!h.shows(hint));
             answer(&mut h, &replies);
             h.message(Msg::Snapshot(mock.snapshot()));
-            assert!(h.shows(&format!("{name}:~$")));
+            assert!(h.shows(name));
+            assert!(h.hitbox(Id::of("edit")).is_some());
         }
     }
 }
@@ -711,7 +712,7 @@ fn a_startup_failure_and_stop_notices_stay_above_the_folders_and_can_be_copied()
         }));
         let notice = Id::of(("notice", "1", 0_usize));
         let first = h.hitbox(notice).unwrap();
-        assert_eq!(first.y, 44. + 40. + 18. + 253. + 14.);
+        assert_eq!(first.y, 44. + 40. + 18. + 242. + 14.);
         let second = h.hitbox(Id::of(("notice", "1", 1_usize))).unwrap();
         assert_eq!(second.y, first.bottom() + 6.);
         h.click_id(notice);
@@ -2507,7 +2508,7 @@ fn a_sandbox_that_goes_away_during_a_press_does_not_open_its_neighbor() {
     snapshot.vms.remove(1);
     h.message(Msg::Snapshot(Ok(snapshot)));
     h.input(Synthetic::Release(point));
-    assert!(h.shows("dev:~$"));
+    assert!(h.shows("dev"));
     assert!(!h.shows("Fedora 42"));
 }
 
@@ -3269,6 +3270,11 @@ fn service_details_stay_out_of_folder_and_startup_notices() {
     h.click_id(Id::of(("vm", "1")));
     assert!(!h.shows("trace-example"));
     assert!(h.shows("Disk unavailable"));
+    h.input(Synthetic::Scroll(
+        Point::new(SIZE.0 - 100., SIZE.1 - 64.),
+        ScrollDelta::Pixels(0., -240.),
+    ));
+    h.repaint();
     h.click_id(Id::of("show-details"));
     assert!(h.shows("trace-example"));
 }
@@ -3366,3 +3372,5 @@ fn when_the_terminal_is_unavailable_the_tab_waits_for_an_explicit_click() {
         }
     }
 }
+#[path = "window/edit.rs"]
+mod edit;

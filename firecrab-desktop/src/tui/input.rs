@@ -116,6 +116,10 @@ impl Tui {
                     self.paste_chat(&text);
                     return Some(Effect::Redraw);
                 }
+                if self.edit.is_some() && self.dialog.is_none() {
+                    self.paste_edit(&text);
+                    return Some(Effect::Redraw);
+                }
                 if !self.editing() || self.failed() || self.small {
                     return None;
                 }
@@ -222,6 +226,8 @@ impl Tui {
             return false;
         }
         match &self.dialog {
+            Some(Dialog::Networks(p)) => p.editing(),
+            Some(Dialog::Ports(p)) => p.editing(),
             Some(Dialog::Path(_)) => true,
             Some(Dialog::Guest(_)) => self.guest_editing(),
             Some(Dialog::New(form)) => form.field == Field::Name || form.search.is_some(),
@@ -272,6 +278,10 @@ impl Tui {
         }
         if self.small {
             return matches!(key.code, Char(c) if shortcut(c) == Char('q')).then(|| self.quit());
+        }
+        if self.edit.is_some() && self.dialog.is_none() {
+            self.edit_key(key.code);
+            return Some(Effect::Redraw);
         }
         if key.code == F(6)
             && self.dialog.is_none()
@@ -363,6 +373,7 @@ impl Tui {
                 Some(
                     Dialog::Delete(_)
                         | Dialog::Stop(_)
+                        | Dialog::Restart(..)
                         | Dialog::StopJob(_)
                         | Dialog::Conflict { .. }
                         | Dialog::Connect { .. }
@@ -376,6 +387,13 @@ impl Tui {
     }
 
     fn click(&mut self, hit: Hit) -> Option<Effect> {
+        if self.edit.is_some() && self.dialog.is_none() {
+            if let Hit::Key(key) = hit {
+                self.edit_key(key);
+                return Some(Effect::Redraw);
+            }
+            self.edit = None;
+        }
         match hit {
             Hit::Chat(action) => return self.chat_action(action),
             Hit::Link(link) => self.open_link(link),
@@ -551,6 +569,17 @@ impl Tui {
         if self.hints.guide().is_none() {
             if !self.editing() {
                 match key {
+                    Char('u')
+                        if self.nav.page() == &Route::Sandbox
+                            && self.section() == Section::Overview
+                            && self.bar.focus.is_none()
+                            && self
+                                .session
+                                .chosen()
+                                .is_some_and(|vm| self.session.pending_edit(&vm.id)) =>
+                    {
+                        return self.sandbox_key(key);
+                    }
                     Char('u')
                         if !matches!(self.nav.page(),Route::Manage(key) if key=="update")
                             && self.session.updates.card(crate::session::updates::now()) =>
@@ -732,6 +761,24 @@ impl Tui {
         } else if vm.state.moving() || vm.state == VmState::Paused {
             buttons.push(Button::new("", w.of(label::TERMINAL)));
         }
+        if free {
+            buttons.push(Button::new("a", w.t("group.network.name")));
+            if self.session.ports_here() {
+                buttons.push(Button::new("p", w.t("containers.ports")));
+            }
+            buttons.push(Button::new("e", w.t("edit.open")));
+            if self.session.pending_edit(&vm.id) {
+                buttons.push(Button::new(
+                    "r",
+                    w.t(if off {
+                        "edit.save"
+                    } else {
+                        "containers.restart"
+                    }),
+                ));
+                buttons.push(Button::new("u", w.t("edit.undo")));
+            }
+        }
         if free && (off || matches!(vm.state, VmState::Running | VmState::Paused)) {
             buttons.push(Button::new(
                 "s",
@@ -744,7 +791,7 @@ impl Tui {
         if w.startup_issue(vm)
             .is_some_and(|issue| issue.details.is_some())
         {
-            buttons.push(Button::new("e", w.t("word.details")));
+            buttons.push(Button::new("!", w.t("word.details")));
         }
         if free && self.session.boot_log(&vm.id).is_some() {
             buttons.push(Button::new("o", w.t("power.boot_log")));
@@ -781,13 +828,25 @@ impl Tui {
                     folder: self.folder.clone(),
                 });
             }
-            Char('e') => {
+            Char('!') => {
                 self.issue(self.words.startup_issue(vm)?, true);
                 if let Some(message) = &mut self.message {
                     message.expanded = true;
                 }
             }
             Char('o') => self.open_boot_log(&id),
+            Char('a') => self.show(Dialog::Networks(Box::new(super::networks::Panel::new(id)))),
+            Char('p') => self.show(Dialog::Ports(Box::new(super::ports::Panel::new(id)))),
+            Char('e') => self.begin_edit(),
+            Char('u') => self.session.undo_edit(&id),
+            Char('r') if self.folder.is_none() && self.session.pending_edit(&id) => {
+                if let Some(text) = self.session.restart_question(&id) {
+                    self.show(Dialog::Restart(id, text));
+                } else {
+                    let news = self.session.restart_edit(&id);
+                    self.hear(news);
+                }
+            }
             Char('s') if vm.state.can_start() => self.act(Action::Start(id)),
             Char('s') if self.session.stop_question(&id).is_some() => self.show(Dialog::Stop(id)),
             Char('s') => self.act(Action::Stop(id)),
@@ -897,6 +956,12 @@ impl Tui {
     }
 
     fn dialog_key(&mut self, key: KeyCode) -> Effect {
+        if matches!(self.dialog, Some(Dialog::Networks(_))) {
+            return self.network_key(key);
+        }
+        if matches!(self.dialog, Some(Dialog::Ports(_))) {
+            return self.port_key(key);
+        }
         use KeyCode::*;
         if let Some(Dialog::New(form)) = &mut self.dialog
             && form.search.is_some()
@@ -994,6 +1059,12 @@ impl Tui {
                     return Effect::Inside(path.edit.text.clone());
                 }
                 None
+            }
+            Dialog::Restart(id, _) if key == Char('y') => {
+                let news = self.session.restart_edit(id);
+                self.close_dialog();
+                self.hear(news);
+                return Effect::Redraw;
             }
             Dialog::StopJob(number) if key == Char('y') => {
                 let news = self.session.answer_stop(*number, true);

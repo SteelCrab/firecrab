@@ -70,8 +70,20 @@ impl Display {
         Ok(Self { root })
     }
 
-    pub(super) fn args(&self, vm: &Place, app: &App, lang: &str, icon: Option<&Icon>) -> Args {
-        let key = format!("firecrab-{}", launchers::key(&vm.name, &app.id));
+    pub(super) fn args(
+        &self,
+        vm: &Place,
+        app: &App,
+        lang: &str,
+        icon: Option<&Icon>,
+        launcher: Option<&launchers::Launcher>,
+    ) -> Args {
+        let identity = if vm.id.is_empty() { &vm.name } else { &vm.id };
+        let key = launcher.map_or_else(
+            || launchers::key(identity, &app.id),
+            launchers::Launcher::key,
+        );
+        let key = format!("firecrab-{key}");
         let folder = private_dir(&self.root).ok().map(|_| &self.root);
         let size = folder
             .map(|dir| dir.join(&key))

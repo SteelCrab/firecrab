@@ -302,6 +302,16 @@ impl State {
         {
             return Err(409);
         }
+        if let Task::Address { name, port, .. } = &task
+            && matches!(name.as_str(), "127.0.0.1" | "::1")
+        {
+            let vm = self.session.vm(vm).ok_or(409_u16)?;
+            if !self.session.port_rows(vm).iter().any(|row| {
+                row.local == Some(name.as_str()) && row.guest == *port && row.rule.is_none()
+            }) {
+                return Err(409);
+            }
+        }
         if matches!(task, Task::Launch { .. } | Task::Terminal { .. })
             && !self.inside.tabs.contains_key(tab)
         {
@@ -452,7 +462,9 @@ impl Inside {
                 port,
                 browser,
             } => {
-                if !has_port(pages, vm, &name, port) {
+                if !matches!(name.as_str(), "127.0.0.1" | "::1")
+                    && !has_port(pages, vm, &name, port)
+                {
                     return Err(409);
                 }
                 Act::Address {

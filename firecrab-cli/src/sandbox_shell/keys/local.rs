@@ -595,6 +595,9 @@ impl Files {
     }
 
     pub fn refresh(&self, id: Uuid, new_name: &str) -> Result<()> {
+        if !self.dir.try_exists()? {
+            return Ok(());
+        }
         if !super::super::choose::valid_vm_name(new_name) {
             return Err(NAME);
         }

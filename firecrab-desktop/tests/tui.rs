@@ -145,12 +145,12 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
   A │   ▄███▄          ▐█▙      CPU       4개
   K │   █████           ██      메모리    4 GB
   … │    ▀▀▀           ▐█▛      디스크    16 GB
-    │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
+    │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
     │      ▝▜██▄▄ █████
     │         ▀▀▀▘▝▜█▛▀
     │
-    │   Enter 터미널    s 끄기   f 폴더 연결   d 끄고 삭제…   C 주소 복사
-    │  Tab 다른 샌드박스
+    │   Enter 터미널    a 네트워크   p 포트   e 수정   s 끄기   f 폴더 연결
+    │  d 끄고 삭제…   C 주소 복사   Tab 다른 샌드박스
     │  연결된 폴더
     │    ~/work/hello                                                최신 상태
     │    ~/work/shop-api                              ! 양쪽에서 고친 파일 2개
@@ -178,7 +178,7 @@ fn the_actions_follow_the_chosen_folder() {
   A │   ▄███▄          ▐█▙      CPU       4개
   K │   █████           ██      메모리    4 GB
   … │    ▀▀▀           ▐█▛      디스크    16 GB
-    │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
+    │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
     │      ▝▜██▄▄ █████
     │         ▀▀▀▘▝▜█▛▀
     │
@@ -213,12 +213,12 @@ fn a_failure_stays_under_the_sandbox_that_is_off() {
   A │     █    ▐      ▐▌        CPU       4개
   K │     █    ▐      ▟▘        메모리    4 GB
   … │     █▖    ▀▄▄▄▞▀          디스크    16 GB
-    │     ▝█▖                   주소      없음
+    │     ▝█▖                   네트워크  sandbox
     │      ▝▜▖
     │        ▝▀▄
     │
-    │   Enter 켜고 터미널    s 켜기   f 폴더 연결   d 삭제   Tab 다른 샌드박스
-    │
+    │   Enter 켜고 터미널    a 네트워크   p 포트   e 수정   s 켜기
+    │  f 폴더 연결   d 삭제   Tab 다른 샌드박스
     │  연결된 폴더
     │    이 컴퓨터의 폴더를 연결하면 샌드박스에서 같은 파일로 작업할 수
     │    있습니다.
@@ -521,14 +521,14 @@ fn a_narrow_screen_leaves_out_the_logo() {
   CPU       4개
   메모리    4 GB
   디스크    16 GB
-  주소      172.31.240.10
+  네트워크  sandbox  172.31.240.10
 
-   Enter 터미널    s 끄기   f 폴더 연결
-  d 끄고 삭제…   C 주소 복사   Tab 다른 샌드박스
+   Enter 터미널    a 네트워크   p 포트   e 수정
+  s 끄기   f 폴더 연결   d 끄고 삭제…
+  C 주소 복사   Tab 다른 샌드박스
   연결된 폴더
     ~/work/hello                       최신 상태
     ~/work/shop-api     ! 양쪽에서 고친 파일 2개
-
 
 ──────────────────────────────────────────────────
   팁  C를 누르면 주소를 복사합니다.
@@ -1117,7 +1117,10 @@ fn a_small_screen_keeps_the_address_when_a_message_arrives() {
     *mock.failure.lock().unwrap() = Some("failed".into());
     key(&mut app, Char('s'));
     let small = text(&draw(&mut app, 40, 12));
-    assert!(small.contains("주소      172.31.240.10"), "{small}");
+    assert!(
+        small.contains("네트워크  sandbox  172.31.240.10"),
+        "{small}"
+    );
 }
 
 #[test]
@@ -1213,8 +1216,12 @@ fn a_long_problem_leaves_room_for_each_folder() {
     });
     let (_, mut app) = open(mock, Store::sample(), false);
     let shown = screen(&mut app);
+    let heading = shown
+        .lines()
+        .position(|l| l.contains("Connected folders"))
+        .unwrap();
     for i in 0..2 {
-        let line = shown.lines().nth(16 + i).unwrap();
+        let line = shown.lines().nth(heading + 1 + i).unwrap();
         assert!(line.contains(&format!("/project-{i}")), "{line}");
         let (_, problem) = line.split_once("! ").unwrap();
         assert!(problem.width() <= 38 && problem.ends_with('…'), "{line}");
@@ -1572,3 +1579,6 @@ fn ssh_keys_work_from_the_sidebar_with_keys_and_clicks() {
     keys(&mut app, &[Esc, Enter, Enter]);
     assert!(text(&draw(&mut app, 120, 52)).contains("Create key"));
 }
+
+#[path = "tui/edit.rs"]
+mod edit;

@@ -138,6 +138,12 @@ fn command(system: &str, group: &'static str, path: &str, mut page: Page) -> Com
         _ => true,
     });
     let (required, mut one_of) = requirements(&page.usage);
+    if path == "vm update" {
+        // The help also contains a choice inside the internet value.
+        for group in &mut one_of {
+            group.retain(|name| page.fields.iter().any(|f| f.name == *name));
+        }
+    }
     // clap omits reciprocal required_unless_present options from Usage.
     if matches!(path, "schedule create" | "schedule update")
         && one_of.is_empty()

@@ -44,6 +44,37 @@ pub(super) enum Ask {
     Ssh {
         task: crate::session::ssh::Act,
     },
+    SaveNetwork {
+        vm: String,
+        form: crate::session::networks::Form,
+    },
+    RemoveNetwork {
+        vm: String,
+        network: String,
+    },
+    Publish {
+        vm: String,
+        old: Option<crate::session::ports::Rule>,
+        new: Option<crate::session::ports::Rule>,
+    },
+    IgnorePort {
+        vm: String,
+        port: u16,
+    },
+    DismissNetworkWarning {
+        vm: String,
+    },
+    EditLimits {},
+    SaveEdit {
+        draft: crate::session::edit::Draft,
+    },
+    UndoEdit {
+        vm: String,
+    },
+    RestartEdit {
+        vm: String,
+        confirmed: bool,
+    },
     Service {},
     SetupStart {},
     SetupStop {},
@@ -369,6 +400,69 @@ impl State {
                     _ => return Err(400),
                 }
             }
+            Ask::SaveNetwork { vm, form } => {
+                if s.network_problem(&vm, &form).is_some() {
+                    return Err(400);
+                }
+                let _ = s.save_network(&vm, form);
+            }
+            Ask::RemoveNetwork { vm, network } => {
+                let Some(sandbox) = s.vm(&vm) else {
+                    return Err(400);
+                };
+                if s.network_form(&vm, Some(&network)).is_none()
+                    || s.network_view(sandbox).rows.len() < 2
+                {
+                    return Err(400);
+                }
+                let _ = s.remove_network(&vm, &network);
+            }
+            Ask::Publish { vm, old, new } => {
+                if !s.can_publish(&vm, old, new) {
+                    return Err(400);
+                }
+                let _ = s.publish(&vm, old, new);
+            }
+            Ask::IgnorePort { vm, port } => {
+                if !s.vm(&vm).is_some_and(|v| {
+                    s.port_rows(v)
+                        .iter()
+                        .any(|r| r.rule.is_none() && r.guest == port)
+                }) {
+                    return Err(400);
+                }
+                s.ignore_port(&vm, port);
+            }
+            Ask::DismissNetworkWarning { vm } => {
+                if s.vm(&vm).is_none() {
+                    return Err(400);
+                }
+                s.dismiss_network_warning(&vm);
+            }
+            Ask::EditLimits {} => {
+                let _ = s.load_limits();
+            }
+            Ask::SaveEdit { draft } => {
+                if !s.can_save_edit(&draft) {
+                    return Err(400);
+                }
+                let _ = s.save_edit(draft);
+            }
+            Ask::UndoEdit { vm } => {
+                if s.vm(&vm).is_none() || s.is_busy(&vm) {
+                    return Err(409);
+                }
+                s.undo_edit(&vm);
+            }
+            Ask::RestartEdit { vm, confirmed } => {
+                if !s.pending_edit(&vm) || s.is_busy(&vm) {
+                    return Err(409);
+                }
+                if !confirmed && s.restart_question(&vm).is_some() {
+                    return Err(428);
+                }
+                let _ = s.restart_edit(&vm);
+            }
             Ask::Retry {} => {
                 let _ = s.refresh();
             }
@@ -596,4 +690,98 @@ fn only_a_confirmed_deletion_forgets_all_browser_tabs_for_that_sandbox() {
             assert_eq!(state.tabs.open(tab.into()).section("2"), expected);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_page_validates_changes_and_waits_for_a_separate_restart() {
+    let mut state = State::new(
+        std::sync::Arc::new(crate::mock::Mock::sample()),
+        crate::session::Jobs::Inline,
+        crate::settings::Store::sample(),
+        crate::words::Words::EN,
+    );
+    let _ = state.session.refresh();
+    state.publish();
+    let ask = |a| serde_json::from_value(a).unwrap();
+    let mut draft = state.view["vms"][0]["edit"]["draft"].clone();
+    assert_eq!(draft["cpu"], 4);
+    draft["name"] = "legacy".into();
+    assert_eq!(
+        state.ask(ask(json!({"action":"saveEdit","draft":draft}))),
+        Err(400)
+    );
+    draft["name"] = "dev-next".into();
+    draft["cpu"] = 2.into();
+    state
+        .ask(ask(json!({"action":"saveEdit","draft":draft})))
+        .unwrap();
+    assert_eq!(state.view["vms"][0]["edit"]["pending"], true);
+    assert_eq!(state.session.vm("1").unwrap().name, "dev-next");
+    assert_eq!(state.session.vm("1").unwrap().cpu, 4);
+    state
+        .ask(ask(
+            json!({"action":"restartEdit","vm":"1","confirmed":true}),
+        ))
+        .unwrap();
+    assert_eq!(state.session.vm("1").unwrap().cpu, 2);
+    assert_eq!(state.view["vms"][0]["edit"]["pending"], false);
+}
+
+#[cfg(test)]
+#[test]
+fn the_page_refuses_an_invalid_or_unseen_port_and_publishes_without_a_restart() {
+    let mut state = State::new(
+        std::sync::Arc::new(crate::mock::Mock::sample()),
+        crate::session::Jobs::Inline,
+        crate::settings::Store::sample(),
+        crate::words::Words::EN,
+    );
+    let _ = state.session.refresh();
+    state.publish();
+    let ask = |old: Value, new: Value| {
+        serde_json::from_value(json!({"action":"publish","vm":"1","old":old,"new":new})).unwrap()
+    };
+    let rule = json!({"hostPort":5167,"guestPort":80,"protocol":"tcp"});
+    assert_eq!(state.ask(ask(rule.clone(), Value::Null)), Err(400));
+    assert_eq!(
+        state.ask(ask(Value::Null, json!({"hostPort":0,"guestPort":80}))),
+        Err(400)
+    );
+    state.ask(ask(Value::Null, rule.clone())).unwrap();
+    assert_eq!(state.view["vms"][0]["ports"][0]["rule"], rule);
+    state.ask(ask(rule, Value::Null)).unwrap();
+    assert!(state.session.vm("1").unwrap().port_forwards.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn the_page_refuses_to_remove_the_last_network_and_stages_the_address_by_id() {
+    let mut state = State::new(
+        std::sync::Arc::new(crate::mock::Mock::sample()),
+        crate::session::Jobs::Inline,
+        crate::settings::Store::sample(),
+        crate::words::Words::EN,
+    );
+    let _ = state.session.refresh();
+    let _ = state.session.watch_networks("1", std::time::Instant::now());
+    state.publish();
+    let ask = |a| serde_json::from_value(a).unwrap();
+    let rows = &state.view["vms"][0]["networks"]["rows"];
+    assert_eq!(rows[0]["name"], "sandbox");
+    assert_eq!(
+        state.ask(ask(
+            json!({"action":"removeNetwork","vm":"1","network":"n1"})
+        )),
+        Err(400)
+    );
+    let form =
+        json!({"old":"n1","network":"n1","name":"","address":"172.31.240.20","internet":false});
+    state
+        .ask(ask(json!({"action":"saveNetwork","vm":"1","form":form})))
+        .unwrap();
+    let row = &state.view["vms"][0]["networks"]["rows"][0];
+    assert_eq!(row["address"], "172.31.240.20");
+    assert_eq!(row["internet"], false);
+    assert_eq!(row["pending"], true);
 }

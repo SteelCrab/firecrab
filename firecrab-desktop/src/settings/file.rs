@@ -15,6 +15,8 @@ type Object = Map<String, Value>;
 
 #[derive(Clone)]
 pub(super) enum Change {
+    IgnorePort(String, u16),
+    Edit(String, Option<crate::session::edit::Wish>),
     Tip,
     Sandbox(String),
     Language(Choice),
@@ -64,6 +66,8 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
         },
         pictures: field(&data, "pictures").unwrap_or_default(),
         language: field(&data, "language"),
+        ignored_ports: field(&data, "ignoredPorts").unwrap_or_default(),
+        edits: field(&data, "edits").unwrap_or_default(),
         last_sandbox: field(&data, "lastSandbox"),
         ai: Default::default(),
         icons: crate::identity::Icons::read(&data["icons"], file.parent()?),
@@ -240,6 +244,24 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
             }
             let n = data.get("nextTip").and_then(Value::as_u64).unwrap_or(0);
             data.insert("nextTip".into(), n.wrapping_add(1).into());
+        }
+        Change::IgnorePort(id, port) => {
+            let mut ignored = nested(&mut data, "ignoredPorts");
+            let mut ports: BTreeSet<u16> = ignored
+                .get(&id)
+                .and_then(|v| BTreeSet::deserialize(v).ok())
+                .unwrap_or_default();
+            ports.insert(port);
+            ignored.insert(id, json!(ports));
+            data.insert("ignoredPorts".into(), ignored.into());
+        }
+        Change::Edit(id, wish) => {
+            let mut edits = nested(&mut data, "edits");
+            match wish {
+                Some(wish) => edits.insert(id, json!(wish)),
+                None => edits.remove(&id),
+            };
+            data.insert("edits".into(), edits.into());
         }
         Change::Sandbox(id) => {
             data.insert("lastSandbox".into(), id.into());

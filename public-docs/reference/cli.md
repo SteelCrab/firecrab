@@ -95,11 +95,11 @@ These commands use normal host selection; see [Stack ownership and planning](../
 
 | Resource | Commands |
 | --- | --- |
-| VM | `vm list`, `create`, `run`, `start VM`, `pause VM`, `resume VM`, `stop VM`, `delete VM`, `logs VM`; `VM` is a UUID or a name |
+| VM | `vm list`, `show VM`, `update VM`, `create`, `run`, `start VM`, `pause VM`, `resume VM`, `stop VM`, `delete VM`, `logs VM`; `VM` is a UUID or a name |
 | MicroService | `microservice list`, `get ID`, `create --file JSON`, `update ID --file JSON`, `delete ID`, `deploy ID [--host-port PORT]`, `status ID`, `stop ID`; `--host-port` may be omitted only for services with a domain; see [MicroService](../guides/microservices.md) |
 | Deploy | `microservice rollout ID --file JSON`, `releases ID`, `rollback ID --release UUID`, `retry ID`; rollout and rollback accept `--strategy rolling\|blue_green`, `--operation-id UUID`, `--expected-release UUID`, `--no-wait`, and `--timeout SECONDS`; see [Deploy](../guides/deploy.md) |
 | Console | `vm console VM` (`terminal` alias) |
-| Network | `network list`, `create`, `delete ID` |
+| Network | `network list`, `create NAME [--subnet CIDR]`, `delete ID` |
 | Image | `image list`, `inspect REFERENCE`, `import REFERENCE`, `import-status ALIAS`, `delete ALIAS` |
 | Host profile | `host add`, `list`, `use`, `show`, `remove` |
 | Pipe AI | `ai login`, `login-status`, `connect`, `list`, `verify`, `get-default`, `set-default`, `respond`, `disconnect`; see [Pipe AI](../guides/pipe-ai.md) |
@@ -131,7 +131,7 @@ Only installed templates can create VMs. After a successful import, create the n
 
 ```sh
 firecrab image list
-firecrab network create --name app --subnet-cidr 172.31.20.0/24
+firecrab network create app --subnet 172.31.20.0/24
 firecrab vm create --name app-1 --template alpine-3.24 --network app
 firecrab vm start app-1
 firecrab vm pause app-1 --json
@@ -146,6 +146,49 @@ Manage them with `firecrab volume list|create|inspect|attach|detach|delete`.
 `vm pause` keeps guest RAM, `vm stop` discards it; see [pause and resume](../guides/operations.md#pause-and-resume-a-microvm).
 See [Persistent volumes](../guides/volumes.md) for the full workflow.
 See [Run and inspect](../guides/oci.md#run-and-inspect) for `vm run`, `--publish`, `--env`, `vm logs`, and `image delete`.
+
+### Change a VM
+
+Use a VM name or UUID. Supply at least one change. A new name or port rule
+takes effect while the VM runs. Use the new name in later commands.
+
+```sh
+firecrab vm show app-1
+firecrab vm update app-1 --name web -p 8080:80
+firecrab vm update web -p 8080:3000
+firecrab vm update web --unpublish 8080
+```
+
+Repeat `-p HOST:GUEST[/PROTO]` or `--unpublish HOST[/PROTO]` to edit more
+ports. TCP is the default. Use `/udp` on Linux. A rule replaces the previous
+rule for that host port and protocol. The command checks new TCP ports on the
+local computer when using the local service. See [who can reach a published
+port](../guides/operations.md#connect-to-a-server).
+
+A running or paused VM needs `--restart` for CPU, memory, disk and network
+changes. This stops the VM once, writes the changes and waits for startup.
+Leave out `--restart` when the VM is off. RAM uses MiB and disk size uses GiB.
+The disk can grow only.
+
+```sh
+firecrab vm update web --cpu 4 --ram 4096 --disk-gb 32 --address 172.31.20.8 --restart
+firecrab network create test
+firecrab vm update web --network test,internet=off --restart
+firecrab vm update web --network app,address=172.31.20.9 --remove-network test --restart
+firecrab vm show web
+```
+
+Use `--address` with one network. With several networks, repeat
+`--network NAME[,address=IPV4][,internet=on|off]` and `--remove-network NAME`.
+Each accepts a name or UUID. Omitted settings stay unchanged. A new attachment
+inherits internet access from the primary network. To replace the last network,
+specify both `--network NEW` and `--remove-network OLD` in one command.
+The service can choose the subnet when you omit `--subnet`.
+
+If a write fails after a stop, the command attempts to start the VM again.
+It reports any settings already saved before a port error. Check `vm show`
+before retrying. Use `--json` to read the resulting VM in a script. The JSON
+can include environment values. Keep it out of logs.
 
 ### Console
 

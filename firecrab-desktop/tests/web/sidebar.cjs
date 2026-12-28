@@ -17,10 +17,14 @@ test('the shell prompt opens the selected sandbox and the tab explains both chat
   const called=[]
   const element=(tag, cls, ...children)=>({ tag,cls,children,append() {},contains(){return false},classList:{toggle(){}},style:{setProperty(){}} })
   const button=(label,run,cls)=>({ ...element('button',cls,label), run })
-  const current={id:'1',name:'dev',logo:'ubuntu',defaultIcon:'logo:ubuntu',on:true,state:'On',can:{terminal:true},prompt:true,facts:[]}
+  const current={id:'1',name:'dev',logo:'ubuntu',defaultIcon:'logo:ubuntu',on:true,state:'On',can:{terminal:true},prompt:true,edit:{},facts:[]}
   const context={
     current, selected:'1', restore:null, document:{activeElement:null}, state:{ai:{vms:{1:{heads:[{running:true,questions:[{}]}]}}}},
     changeButton:()=>({ update(...args){ this.choice=args } }),
+    card:(menu,start,stop,terminal,badge,shell,log)=>({
+      ...element('section','screen',menu,element('div','card-top',badge),element('div','prompt',shell,log,start,stop,terminal)),
+      show(){},
+    }),
     words:{logos:{ubuntu:{ dark:'#f0683a' }},TERMINAL:'Terminal',text:{'sandbox.ring':'Ring: working','sandbox.dot':'Dot: waiting'}},side:{active:'sandbox'},
     menuButton:()=>({firstChild:{}}), mark(){}, attr(node,k,v){node[k]=v}, element, button,
     visible(node,b){node.hidden=!b}, enabled(){}, text(node,value){node.text=value},

@@ -243,6 +243,19 @@ impl Tui {
         }
         match self.cmd.view {
             View::Form | View::Output => {
+                let edit = self.cmd.view == View::Form
+                    && self
+                        .session
+                        .commands
+                        .form
+                        .as_ref()
+                        .is_some_and(|f| f.command.path == "vm update");
+                let top = s.top() + 2 + usize::from(s.h >= 18);
+                let after = if edit && s.h >= 31 {
+                    self.scene_card(s, "edit", top, s.h.saturating_sub(top + 8))
+                } else {
+                    top
+                };
                 let Some(form) = self.session.commands.form.as_ref() else {
                     return;
                 };
@@ -293,7 +306,9 @@ impl Tui {
                     self.cmd.output.issue = self.session.command_issue(run);
                     self.cmd.output.draw(s, y, run, w);
                 } else {
-                    if let Some(player) = &mut self.cmd.film {
+                    if after > top {
+                        y = y.max(after);
+                    } else if let Some(player) = &mut self.cmd.film {
                         y = player.draw(s, y, w, self.now);
                         if let Some(folded) = player.choice.take() {
                             self.hints

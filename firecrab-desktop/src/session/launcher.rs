@@ -25,7 +25,6 @@ impl Session {
             .snapshot()
             .into_iter()
             .flat_map(|s| &s.vms)
-            .filter(|vm| vm.name == name)
             .map(crate::guest::Place::from)
             .collect();
         if candidates.is_empty() {
@@ -40,7 +39,7 @@ impl Session {
     }
 
     pub(super) fn launch_app(&mut self, name: String, vm: String, id: String) -> Vec<News> {
-        let Some(row) = self.vm(&vm).filter(|row| row.name == name) else {
+        let Some(row) = self.vm(&vm) else {
             return vec![News::Said(self.words.t("guest.unknown").into(), true)];
         };
         if row.state == VmState::Running {
@@ -71,7 +70,7 @@ impl Session {
                 news.extend(self.open_app(app.name, app.id));
                 continue;
             };
-            match self.vm(vm).filter(|v| v.name == app.name) {
+            match self.vm(vm) {
                 Some(row) if row.state == VmState::Running => {
                     news.extend(self.launch_app(app.name, row.id.clone(), app.id));
                 }

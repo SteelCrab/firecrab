@@ -18,10 +18,13 @@ mod around;
 mod commands;
 mod deletion;
 pub(crate) use deletion::Deletion;
+pub mod edit;
 mod files;
 pub mod inside;
 mod launcher;
+pub mod networks;
 pub mod panel;
+pub mod ports;
 pub mod ssh;
 mod starting;
 mod stopping;
@@ -65,6 +68,9 @@ pub enum MenuChoice {
 pub enum Msg {
     Ssh(Box<ssh::Reply>),
     Update(updates::Event),
+    Networks(Box<networks::Reply>),
+    Ports(Box<ports::Reply>),
+    Edit(edit::Reply),
     Setup(crate::first::Event),
     Panel(panel::Reply),
     Around(Box<around::Answer>),
@@ -200,6 +206,9 @@ pub fn key_of(action: &Action) -> String {
 
 pub struct Session {
     pub ssh: ssh::State,
+    networks: networks::Networks,
+    ports: HashMap<String, ports::Page>,
+    edits: edit::Edits,
     pub(crate) setup: crate::first::State,
     host: Arc<dyn Host>,
     pub(crate) sample: bool,
@@ -354,6 +363,9 @@ impl Session {
             panel: panel::State::default(),
             state: None,
             selected: None,
+            networks: Default::default(),
+            ports: Default::default(),
+            edits: Default::default(),
             settings: None,
             starts: Default::default(),
             stop_check: stopping::Check::default(),
@@ -397,6 +409,7 @@ impl Session {
         self.updates.restore(store.data_folder());
         self.selected = store.last_sandbox();
         self.settings = Some(store.clone());
+        self.edits.pending.clone_from(store.edits());
     }
 
     pub fn choose(&mut self, vm: String) {
@@ -430,7 +443,12 @@ impl Session {
     }
 
     pub fn is_busy(&self, key: &str) -> bool {
-        self.busy.contains_key(key) || self.saving.contains(key) || self.stop_check.busy(key)
+        self.busy.contains_key(key)
+            || self.saving.contains(key)
+            || self.stop_check.busy(key)
+            || self.edits.working.contains_key(key)
+            || self.port_busy(key)
+            || self.networks.creating.as_deref() == Some(key)
     }
 
     pub(crate) fn has_finished_actions(&self) -> bool {
@@ -691,6 +709,9 @@ impl Session {
                 self.update_event(event);
                 vec![]
             }
+            Msg::Networks(answer) => self.networks_read(*answer),
+            Msg::Ports(answer) => self.ports_read(*answer),
+            Msg::Edit(answer) => self.edited(answer),
             Msg::Around(answer) => {
                 self.remember_around(*answer);
                 Vec::new()
@@ -845,6 +866,8 @@ impl Session {
             })
         });
         if let Ok(snapshot) = &state {
+            self.terminals.rename(&snapshot.vms);
+            self.sync_ports(&snapshot.vms);
             self.inside.sync(&snapshot.vms);
             for vm in self.terminals.sandboxes() {
                 let on = snapshot
@@ -868,6 +891,7 @@ impl Session {
             news.extend(desk.read(snapshot).into_iter().map(News::Ai));
         }
         news.extend(self.resume_accounts());
+        news.extend(self.sync_edits());
         news.extend(self.resume_launchers());
         news
     }

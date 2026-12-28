@@ -128,11 +128,11 @@ impl Form {
             first.problem = Some("ssh.github_help");
         }
         for group in &self.command.one_of {
-            if group
+            let selected = group
                 .iter()
                 .filter(|name| !self.value(name).is_empty())
-                .count()
-                != 1
+                .count();
+            if (selected == 0 || selected > 1 && self.command.path != "vm update")
                 && let Some(field) = self
                     .command
                     .fields
@@ -264,10 +264,9 @@ impl Form {
         }
         let terminal = match self.command.path.as_str() {
             // These JSON responses carry the sandbox's environment, including secrets.
-            "vm list" | "vm create" | "vm run" | "vm start" | "vm stop" | "vm pause"
-            | "vm resume" | "pool acquire" | "pool leases" | "pool release" => {
-                args.iter().any(|a| a == "--json")
-            }
+            "vm list" | "vm show" | "vm update" | "vm create" | "vm run" | "vm start"
+            | "vm stop" | "vm pause" | "vm resume" | "pool acquire" | "pool leases"
+            | "pool release" => args.iter().any(|a| a == "--json"),
             "service settings" => !args
                 .iter()
                 .any(|a| a == "--json" || a == "--set" || a.starts_with("--set=")),
@@ -323,7 +322,7 @@ impl Field {
         if self.kind != Value::List && value.contains(['\n', '\r']) {
             return Some(label::ONE_LINE);
         }
-        let new_vm = matches!(path, "vm create" | "vm run") && self.name == "--name";
+        let new_vm = matches!(path, "vm create" | "vm run" | "vm update") && self.name == "--name";
         if value.starts_with('-') && (new_vm || self.takes(Value::Vm) || self.local_vm.is_some()) {
             return Some(label::VM_DASH);
         }

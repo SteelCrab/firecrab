@@ -1,5 +1,8 @@
 import { sshOverview } from './ssh.js'
 import { changeButton, personal, refreshIcons } from './icons.js'
+import { networkSection } from './networks.js'
+import { portSection } from './ports.js'
+import { card, controlWidth } from './edit.js'
 import { mixedLabels } from './scene.js'
 import { sidebar, tabHeaders } from './sidebar.js'
 import { createSandbox } from './sandbox.js'
@@ -499,7 +502,7 @@ function language(byKey) {
 // ----- Tabs and the chosen sandbox -----
 
 let tablist, tabs, appButton, name, making, add, tip, side
-let screen, sshLine, reasons, folders, current, noticeButton
+let screen, sshLine, reasons, networks, ports, folders, current, noticeButton
 
 function visible(node, show) {
   if (node.hidden === Boolean(show)) node.hidden = !show
@@ -604,6 +607,9 @@ function setup() {
   screen = makeScreen()
   sshLine = sshOverview()
   reasons = element('section', 'notices')
+  main.style.setProperty('--control', controlWidth())
+  networks = networkSection()
+  ports = portSection()
   folders = makeFolders()
   tip = makeTip()
   main.after(tip)
@@ -611,7 +617,7 @@ function setup() {
 }
 
 function makeScreen() {
-  const badge = changeButton(112)
+  const badge = changeButton(120)
   const more = menuButton(false, () => {
     const vm = current
     const items = []
@@ -619,16 +625,15 @@ function makeScreen() {
       items.push({ id: 'terminal', label: words.ON_AND_TERMINAL, disabled: !vm.can.terminal,
         run: () => act('terminal', { vm: vm.id }) })
     }
+    if (vm.edit.pending && !vm.off) {
+      items.push({ id: 'stop', label: words.TURN_OFF, disabled: !vm.can.stop,
+        run: byKey => vm.stopQuestion ? stopSandbox(vm, byKey) : act('stop', { vm: vm.id }) })
+    }
     items.push({ id: 'icon', label: words.text['icon.change'], run: () => badge.click() })
     items.push({ id: 'delete', label: vm.off ? words.DELETE_SANDBOX : words.STOP_DELETE_MENU,
       disabled: !vm.can.delete && !vm.can.stopAndDelete, run: byKey => deleteSandbox(vm, byKey) })
     return items
   })
-  const heading = element('h1')
-  const facts = element('dl', 'facts', heading)
-  const about = element('div', 'about', badge, facts)
-  const line = element('p')
-  line.dir = 'ltr'
   const command = (action, label, cls) => button(label, (byKey, node, clicks) => {
     if (clicks >= 2) return
     if (action === 'stop' && current.stopQuestion) return stopSandbox(current, byKey)
@@ -641,38 +646,28 @@ function makeScreen() {
   const shell = command('terminal', '', 'shell')
   shell.dir = 'ltr'
   shell.title = words.TERMINAL
-  const prompt = element('div', 'prompt', line, shell, log, start, stop, terminal)
-  const section = element('section', 'screen', more, about, prompt)
+  const section = card(more, start, stop, terminal, badge, shell, log)
   section.update = vm => {
-    attr(section, 'aria-label', vm.name)
+    section.show(vm)
     badge.update('vm:' + vm.id, vm.defaultIcon, vm.on)
-    about.style.setProperty('--logo-dark', words.logos[vm.logo].dark)
-    about.classList.toggle('on', vm.on)
-    text(heading, vm.shortName)
-    heading.title = vm.name
-    vm.facts.flat().forEach((value, i) => {
-      if (!facts.children[i + 1]) facts.append(element(i % 2 ? 'dd' : 'dt'))
-      text(facts.children[i + 1], value)
-    })
-    text(line, [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · '))
-    visible(line, !vm.prompt)
-    visible(shell, vm.prompt)
+    const prompt = vm.prompt && !section.editing && !(vm.edit.error || vm.edit.pending || vm.edit.working)
+    visible(shell, prompt)
     enabled(shell, vm.can.terminal)
     text(shell, vm.name + ':~$')
     attr(shell, 'aria-label', vm.name + ' · ' + words.TERMINAL)
-    line.classList.toggle('attention', vm.error && !vm.busy)
-    const focused = restore ?? document.activeElement
-    visible(log, vm.bootLog)
+    visible(log, vm.bootLog && !section.editing)
     text(log, vm.bootLog ?? '')
-    visible(start, vm.off)
-    visible(stop, !vm.off)
+    const focused = restore ?? document.activeElement
+    visible(start, vm.off && !section.editing && !vm.edit.pending)
+    visible(stop, !vm.off && !section.editing && !vm.edit.pending)
+    visible(terminal, !section.editing)
     text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
     terminal.title = vm.can.terminal ? '' : vm.state
     attr(more.firstChild, 'aria-label', vm.more)
     enabled(start, vm.can.start)
     enabled(stop, vm.can.stop)
-    enabled(terminal, vm.can.terminal)
-    if (prompt.contains(focused) && focused.hidden) {
+    enabled(terminal, vm.can.terminal && !(vm.off && vm.edit.pending))
+    if (section.contains(focused) && focused.hidden && !section.editing && !vm.edit.pending) {
       const replacement = vm.off ? start : stop
       if (replacement.disabled) {
         focusPage()
@@ -936,7 +931,7 @@ function render() {
       main.className = ''
       main.id = 'sandbox'
       attr(main, 'role', 'tabpanel')
-      main.replaceChildren(screen, sshLine, folders)
+      main.replaceChildren(screen, sshLine, networks, ports, folders)
     }
     if (changed) {
       closeMenu()
@@ -946,6 +941,8 @@ function render() {
     screen.update(vm)
     sshLine.update(vm)
     showReasons(vm.notices, vm.startupIssue)
+    networks.update(vm)
+    ports.update(vm)
     folders.update(vm)
   } else if (side.active === 'sandbox' && !vm) notice(state.notice)
   updateMenu()

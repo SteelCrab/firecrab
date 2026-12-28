@@ -231,10 +231,10 @@ mod tests {
         session.commands.catalog = Some(mock.catalog());
         let lock = mock.tables.lock().unwrap();
         open(&mut session, "network create");
-        session.set_field("--name", "typed");
+        session.set_field("[NAME]", "typed");
         assert!(session.around().tables.is_empty());
         assert_eq!(
-            session.commands.form.as_ref().unwrap().value("--name"),
+            session.commands.form.as_ref().unwrap().value("[NAME]"),
             "typed"
         );
         open(&mut session, "vm start");

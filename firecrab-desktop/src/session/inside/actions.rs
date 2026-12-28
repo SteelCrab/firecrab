@@ -530,7 +530,7 @@ pub(super) struct Actions {
     errors: HashMap<Key, Fault>,
     added: HashMap<String, Vec<String>>,
     processes: HashMap<String, (String, super::Read<Vec<String>>)>,
-    forwards: HashMap<(String, u16), Arc<Tunnel>>,
+    forwards: HashMap<(String, u16, bool), Arc<Tunnel>>,
     windows: HashMap<Key, mpsc::Sender<()>>,
 }
 
@@ -573,7 +573,7 @@ impl Actions {
     }
 
     pub(super) fn disconnect(&mut self, vm: &str) {
-        self.forwards.retain(|(id, _), _| id != vm);
+        self.forwards.retain(|(id, _, _), _| id != vm);
     }
 
     pub(super) fn seen(&mut self, vm: &str, rows: &podbag::Snapshot) {
@@ -947,8 +947,11 @@ impl Pages {
             };
             let tx = self.send.clone();
             let words = self.words;
-            let existing = if let Act::Address { port, .. } = request.act {
-                self.actions.forwards.get(&(key.vm.clone(), port)).cloned()
+            let existing = if let Act::Address { port, ref name, .. } = request.act {
+                self.actions
+                    .forwards
+                    .get(&(key.vm.clone(), port, name == "::1"))
+                    .cloned()
             } else {
                 None
             };
@@ -1280,6 +1283,7 @@ impl Pages {
             }
             Ok(Output::Address {
                 port,
+                ipv6,
                 local,
                 forward,
                 browser,
@@ -1287,7 +1291,7 @@ impl Pages {
                 if let Some(forward) = forward {
                     self.actions
                         .forwards
-                        .insert((key.vm.clone(), port), forward);
+                        .insert((key.vm.clone(), port, ipv6), forward);
                 }
                 let address = if browser {
                     format!("http://127.0.0.1:{local}")
@@ -1391,7 +1395,7 @@ mod tests {
     #[test]
     fn a_second_reader_reuses_the_forward_and_quitting_releases_it() {
         let mut pages = super::super::tests::sample();
-        let slot = ("1".into(), 5432);
+        let slot = ("1".into(), 5432, false);
         pages.address("1", "db", 5432, false);
         let weak = std::sync::Arc::downgrade(&pages.actions.forwards[&slot]);
         pages.address("1", "db", 5432, false);

@@ -758,12 +758,26 @@ mod tests {
         let host = Arc::new(crate::mock::Mock::interactive());
         let mut d = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
         d.sample_update("latest", 0, 0.);
-        let mut h = Harness::new(UiView::new(d), 1000., 1800.);
-        h.click_id(Id::of(("go-feature", 1usize)));
+        let link = |place| {
+            let index = d.session.updates.editions[0]
+                .features
+                .iter()
+                .position(|feature| feature.place == Some(place))
+                .unwrap();
+            Id::of(("go-feature", index))
+        };
+        let (overview, work, ssh) = (link("overview"), link("work"), link("ssh-keys"));
+        let mut h = Harness::new(UiView::new(d), 1000., 2000.);
+        h.click_id(overview);
+        assert_eq!(h.view().app.nav.page(), &Page::Sandbox);
+        assert_eq!(h.view().app.nav.section("1"), Section::Overview);
+        h.press_key(podbag_ui::KeyPress::named(NamedKey::Escape));
+        assert_eq!(h.view().app.nav.page(), &Page::Manage("update".into()));
+        h.click_id(work);
         assert!(h.view().app.work_open());
         h.press_key(podbag_ui::KeyPress::named(NamedKey::Escape));
         assert_eq!(h.view().app.nav.page(), &Page::Manage("update".into()));
-        h.click_id(Id::of(("go-feature", 2usize)));
+        h.click_id(ssh);
         assert_eq!(h.view().app.nav.page(), &Page::Manage("ssh".into()));
         assert!(host.asked().is_empty());
     }

@@ -3,6 +3,10 @@ import { act, attr, button, dialog, element, enabled, iconButton, input, mark, s
 import { imageSearch } from './plan.js'
 import { sign } from './sidebar.js'
 
+export function validName(value) {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(value)
+}
+
 function field(title, control, ...notes) {
   const tag = control.matches('input, select') ? 'label' : 'div'
   return element(tag, 'field', element('span', '', title), control, ...notes)
@@ -92,7 +96,7 @@ export function createSandbox(byKey, preset, created) {
     if (!state.vms) return false
     const value = name.value.trim()
     const taken = state.vms.some(vm => vm.name === value)
-    const valid = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(value)
+    const valid = validName(value)
     text(problem, taken ? words.taken : valid ? '' : words.invalid)
     visible(problem, problem.textContent)
     attr(name, 'aria-invalid', !problem.hidden)

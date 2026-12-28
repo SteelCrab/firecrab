@@ -363,10 +363,35 @@ impl Session {
                     json!({ "resources": rows, "operations":self.operations.iter().map(|(id,op)| json!({"operationId":id,"resource":op.path,"id":op.id,"outcome":if op.id.is_some(){"confirmed"}else{"uncertain"}})).collect::<Vec<_>>(), "retention": "No automatic deletion on EOF or disconnect" }),
                 )
             }
-            "vm_reassign_network" => Err(
-                "Unsupported: the REST lifecycle does not support existing-VM network reassignment"
-                    .into(),
-            ),
+            "vm_reassign_network" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields, rename_all = "camelCase")]
+                struct Reassign {
+                    id: Uuid,
+                    micro_network_id: Uuid,
+                }
+                let a: Reassign = parse(args)?;
+                let path = format!("/api/vms/{}", a.id);
+                let old: Value = api(client.get(&path))?;
+                let Some([card]) = old["networks"]
+                    .as_array()
+                    .filter(|_| old["maxNetworks"].as_u64().is_some_and(|n| n > 0))
+                    .map(Vec::as_slice)
+                else {
+                    return Err("Use a current service and a VM with exactly one network".into());
+                };
+                let internet = card["internet"]
+                    .as_bool()
+                    .ok_or("Missing internet setting")?;
+                if !old["networkLock"].is_null() {
+                    return Err("The VM networks are managed".into());
+                }
+                let request =
+                    json!({"networks":[{"networkId":a.micro_network_id,"internet":internet}]});
+                let mut saved: Value = api(client.put(&format!("{path}/networks"), &request))?;
+                redact_guest_env(&mut saved);
+                Ok(saved)
+            }
             "sandbox_access_get" => {
                 let a: Id = parse(args)?;
                 encoded(api(client.get::<firecrab_api_types::SandboxAccessPolicy>(
@@ -688,13 +713,13 @@ fn catalog() -> Vec<Value> {
         ),
         (
             "vm_reassign_network",
-            "Reports unsupported until REST supports existing-VM network reassignment.",
+            "Move a stopped VM with one network to another network, keeping its internet setting.",
             schema(
                 json!({"id":uuid,"microNetworkId":uuid}),
                 &["id", "microNetworkId"],
             ),
-            true,
             false,
+            true,
         ),
         (
             "ai_connections_list",
@@ -820,7 +845,7 @@ fn output_schema(name: &str) -> Value {
         "vms_list" => array(vm),
         "network_create" => create(network),
         "vm_create" => create(vm),
-        "vm_get" | "vm_start" | "vm_stop" => vm,
+        "vm_get" | "vm_start" | "vm_stop" | "vm_reassign_network" => vm,
         "vm_wait" => schema(
             json!({"reached":{"type":"boolean"},"vm":vm}),
             &["reached", "vm"],

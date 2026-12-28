@@ -13,6 +13,9 @@ use uuid::Uuid;
 use crate::api_client::{ApiClient, ApiError, DEFAULT_REQUEST_TIMEOUT, VM_STOP_TIMEOUT};
 use crate::vm_console;
 
+mod networks;
+mod update;
+
 /// How often `vm run` rereads a VM that is still starting.
 const START_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -66,6 +69,14 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show a MicroVM, including each attached network.
+    Show {
+        #[arg(value_name = "VM")]
+        target: String,
+        /// Emit the VM as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a MicroVM from an installed image.
     Create(CreateArgs),
     /// Create a MicroVM and start it in one step.
@@ -79,6 +90,8 @@ pub enum Command {
         #[arg(long, default_value_t = 120)]
         timeout: u64,
     },
+    /// Change a MicroVM's name, resources, address or published ports.
+    Update(update::Args),
     /// Start an inactive MicroVM.
     Start {
         /// MicroVM UUID or name.
@@ -147,6 +160,9 @@ pub enum Command {
 /// Errors produced while executing a VM command.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// A change could not be made, or only part of it was applied.
+    #[error("{0}")]
+    Update(String),
     /// REST API operation failure.
     #[error(transparent)]
     Api(#[from] ApiError),
@@ -216,10 +232,20 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
     match command {
         Command::List { json } => {
             let vms: Vec<VmResponse> = client.get("/api/vms")?;
-            print_output(json, &vms, format_list_human(&vms));
+            print_output(json, &vms, list_details(&vms));
             if !json {
-                eprint!("{}", format_list_warnings(&vms));
+                for vm in &vms {
+                    eprint!("{}", format_list_warnings(std::slice::from_ref(vm)));
+                    if let Some(ip) = &vm.guest_ipv4 {
+                        eprintln!("warning: {}: the sandbox still uses {ip}", vm.name);
+                    }
+                }
             }
+        }
+        Command::Show { target, json } => {
+            let id = resolve_vm_target(client, &target)?;
+            let vm: VmResponse = client.get(&format!("/api/vms/{id}"))?;
+            print_output(json, &vm, format_detail(&vm));
         }
         Command::Create(args) => {
             let json = args.json;
@@ -246,6 +272,7 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
             };
             print_output(json, &vm, format_vm_human(&vm));
         }
+        Command::Update(args) => update::run(client, args)?,
         Command::Start { target, json } => change_state(client, &target, "start", json)?,
         Command::Pause { target, json } => change_state(client, &target, "pause", json)?,
         Command::Resume { target, json } => change_state(client, &target, "resume", json)?,
@@ -487,14 +514,24 @@ fn format_json<T: Serialize + ?Sized>(value: &T) -> String {
     serde_json::to_string_pretty(value).expect("CLI output serializes")
 }
 
-fn format_list_human(vms: &[VmResponse]) -> String {
+fn list_details(vms: &[VmResponse]) -> String {
+    format_list_human(vms.iter().map(|v| (v, networks::more(v))))
+}
+
+fn format_list_human<'a>(vms: impl Iterator<Item = (&'a VmResponse, usize)>) -> String {
     let mut out = String::new();
     writeln!(
         out,
         "ID\tNAME\tSTATE\tTEMPLATE\tVCPU\tRAM_MIB\tDISK_GIB\tIPV4"
     )
     .unwrap();
-    for vm in vms {
+    for (vm, more) in vms {
+        let address = vm.ipv4.as_deref().unwrap_or("-");
+        let suffix = if more > 0 {
+            format!(" +{more}")
+        } else {
+            String::new()
+        };
         writeln!(
             out,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -505,7 +542,7 @@ fn format_list_human(vms: &[VmResponse]) -> String {
             vm.cpu,
             vm.ram,
             vm.disk_gb,
-            vm.ipv4.as_deref().unwrap_or("-")
+            format_args!("{address}{suffix}")
         )
         .unwrap();
     }
@@ -523,7 +560,15 @@ fn format_list_warnings(vms: &[VmResponse]) -> String {
     out
 }
 
+fn format_detail(vm: &VmResponse) -> String {
+    describe_vm(vm, vm.networks.as_ref().map(|_| networks::describe(vm)))
+}
+
 fn format_vm_human(vm: &VmResponse) -> String {
+    describe_vm(vm, None)
+}
+
+fn describe_vm(vm: &VmResponse, networks: Option<String>) -> String {
     let mut out = String::new();
     writeln!(out, "VM {}", vm.id).unwrap();
     writeln!(out, "  name:      {}", vm.name).unwrap();
@@ -535,9 +580,13 @@ fn format_vm_human(vm: &VmResponse) -> String {
         vm.cpu, vm.ram, vm.disk_gb
     )
     .unwrap();
-    writeln!(out, "  network:   {}", vm.micro_network_id).unwrap();
-    writeln!(out, "  ipv4:      {}", vm.ipv4.as_deref().unwrap_or("-")).unwrap();
-    writeln!(out, "  egress:    {}", vm.egress_policy).unwrap();
+    if let Some(networks) = networks {
+        out.push_str(&networks);
+    } else {
+        let _ = writeln!(out, "  network:   {}", vm.micro_network_id);
+        let _ = writeln!(out, "  ipv4:      {}", vm.ipv4.as_deref().unwrap_or("-"));
+    }
+    let _ = writeln!(out, "  egress:    {}", vm.egress_policy);
     writeln!(out, "  storage:   {}", vm.storage_root).unwrap();
     for warning in vm_warnings(vm) {
         writeln!(out, "  warning:   {warning}").unwrap();
@@ -560,7 +609,16 @@ fn vm_warnings(vm: &VmResponse) -> Vec<&'static str> {
     if vm.previous_shutdown == Some(VmShutdownVerdict::Unclean) {
         warnings.push(UNCLEAN_SHUTDOWN);
     }
-    if vm.network_warning == Some(VmNetworkWarning::DnsUnreachable) {
+    if matches!(
+        vm.network_warning,
+        Some(VmNetworkWarning::AddressTaken | VmNetworkWarning::AddressTakenAndDnsUnreachable)
+    ) {
+        warnings.push("the requested address was busy, so the VM started with a different address");
+    }
+    if matches!(
+        vm.network_warning,
+        Some(VmNetworkWarning::DnsUnreachable | VmNetworkWarning::AddressTakenAndDnsUnreachable)
+    ) {
         warnings.push(NO_INTERNET);
     }
     warnings
@@ -598,7 +656,7 @@ mod tests {
         Uuid::parse_str(value).unwrap()
     }
 
-    fn sample_vm() -> VmResponse {
+    pub(super) fn sample_vm() -> VmResponse {
         VmResponse {
             security_group_id: None,
             id: id("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
@@ -638,6 +696,14 @@ mod tests {
             env: BTreeMap::new(),
             ssh_host_fingerprint: None,
         }
+    }
+
+    #[test]
+    fn a_replacement_address_does_not_hide_a_failed_dns_check() {
+        let mut vm = sample_vm();
+        vm.network_warning = Some(VmNetworkWarning::AddressTakenAndDnsUnreachable);
+        assert!(vm_warnings(&vm).contains(&NO_INTERNET));
+        assert!(vm_warnings(&vm).iter().any(|line| line.contains("busy")));
     }
 
     #[test]
@@ -965,7 +1031,7 @@ mod tests {
 
     #[test]
     fn list_human_has_a_header_and_vm_row() {
-        let text = format_list_human(&[sample_vm()]);
+        let text = format_list_human(std::iter::once((&sample_vm(), 0)));
         assert!(text.starts_with("ID\tNAME\tSTATE\tTEMPLATE\t"), "{text}");
         assert!(
             text.contains("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\tweb-1\trunning\talpine-3.24.1"),
@@ -988,7 +1054,7 @@ mod tests {
              warning: web-1: no internet: the VM could not resolve DNS names when it started\n"
         );
         assert_eq!(format_list_warnings(&[quiet]), "");
-        assert!(!format_list_human(&[noticed]).contains("warning"));
+        assert!(!format_list_human(std::iter::once((&noticed, 0))).contains("warning"));
     }
 
     #[test]

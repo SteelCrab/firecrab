@@ -275,7 +275,17 @@ impl Words {
         if vm.previous_shutdown.as_deref() == Some("unclean") {
             notices.push(self.t("power.unclean").into());
         }
-        if vm.network_warning.as_deref() == Some("dnsUnreachable") {
+        let warning = vm.network_warning.as_deref();
+        if matches!(
+            warning,
+            Some("addressTaken" | "addressTakenAndDnsUnreachable")
+        ) {
+            notices.push(self.t("edit.busy_address").into());
+        }
+        if matches!(
+            warning,
+            Some("dnsUnreachable" | "addressTakenAndDnsUnreachable")
+        ) {
             notices.push(self.t("power.offline").into());
         }
         notices

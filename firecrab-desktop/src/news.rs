@@ -81,6 +81,7 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
             "0.5.3",
             &[
                 ("chat", "news.chat.title", "news.chat.sentence", "chat"),
+                crate::scene::EDIT_FEATURE,
                 ("tabs", "news.tabs.title", "news.tabs.sentence", "work"),
                 ("ssh", "news.ssh.title", "news.ssh.sentence", "ssh-keys"),
             ],

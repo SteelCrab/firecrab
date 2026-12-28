@@ -25,6 +25,9 @@ use crate::words::Words;
 
 #[derive(Clone)]
 pub struct Mock {
+    pub available: Arc<Mutex<Vec<crate::session::networks::Network>>>,
+    pub listeners: String,
+    pub update_warnings: Vec<String>,
     pub state: Arc<Mutex<Result<Snapshot, Trouble>>>,
     pub choices: Arc<Mutex<Choices>>,
     /// Every action asked for.
@@ -64,6 +67,17 @@ pub fn vm(id: &str, name: &str, template: &str, state: VmState) -> Vm {
         ram: 4096,
         disk_gb: 16,
         ipv4: (state == VmState::Running).then(|| "172.31.240.10".into()),
+        micro_network_id: "n1".into(),
+        max_networks: Some(4),
+        network_lock: None,
+        guest_ipv4: None,
+        egress_policy: Some("internet".into()),
+        networks: Some(vec![crate::session::networks::Attachment {
+            network_id: "n1".into(),
+            ipv4: (state == VmState::Running).then(|| "172.31.240.10".into()),
+            internet: true,
+        }]),
+        port_forwards: Vec::new(),
         last_stop: None,
         previous_shutdown: None,
         network_warning: None,
@@ -114,6 +128,23 @@ impl Mock {
             kernel_version: None,
         };
         Self {
+            available: Arc::new(Mutex::new(
+                [
+                    ("n1", "sandbox", "172.31.240.0/24", true),
+                    ("n2", "lab", "10.20.0.0/24", true),
+                    ("n3", "private", "10.40.0.0/24", false),
+                    ("n4", "office", "10.30.0.0/24", true),
+                ]
+                .map(
+                    |(id, name, subnet, internet_enabled)| crate::session::networks::Network {
+                        id: id.into(),
+                        name: name.into(),
+                        subnet_cidr: subnet.into(),
+                        internet_enabled,
+                    },
+                )
+                .into(),
+            )),
             state: Arc::new(Mutex::new(state)),
             choices: Arc::new(Mutex::new(Choices {
                 old_service: false,
@@ -141,6 +172,8 @@ impl Mock {
             ),
             update_reads: Arc::default(),
             basic_commands: false,
+            listeners: String::new(),
+            update_warnings: Vec::new(),
             interactive: false,
             words: Arc::default(),
             next: Arc::new(AtomicUsize::new(4)),
@@ -156,6 +189,7 @@ impl Mock {
     /// Only --mock opens an actual terminal. Tests record requests in memory.
     pub fn interactive() -> Self {
         Self {
+            listeners: r#"LISTEN 0 1 *:3000 *:* users:(("node",pid=38,fd=3))"#.into(),
             interactive: true,
             release: Ok(
                 serde_json::json!({"current":"0.5.2","latest":"0.5.3","updateAvailable":true,"total":59000000,
@@ -285,6 +319,9 @@ impl Host for Mock {
         })
     }
 
+    fn sample_listeners(&self) -> Option<&str> {
+        Some(&self.listeners)
+    }
     fn sample_data(&self) -> bool {
         self.interactive
     }
@@ -368,6 +405,61 @@ impl Host for Mock {
 
     fn version(&self) -> Option<String> {
         Some("0.4.3".into())
+    }
+
+    fn cached_networks(&self) -> Option<Vec<crate::session::networks::Network>> {
+        self.networks().ok()
+    }
+
+    fn networks(&self) -> Result<Vec<crate::session::networks::Network>, String> {
+        Ok(self
+            .available
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
+    }
+
+    fn create_network(&self, name: &str) -> Result<crate::session::networks::Network, String> {
+        let mut list = self.available.lock().unwrap_or_else(|e| e.into_inner());
+        let network = crate::session::networks::Network {
+            id: format!("n{}", list.len() + 1),
+            name: name.into(),
+            subnet_cidr: format!("10.90.{}.0/24", list.len()),
+            internet_enabled: true,
+        };
+        list.push(network.clone());
+        Ok(network)
+    }
+
+    fn update_vm(
+        &self,
+        id: &str,
+        change: &crate::session::edit::Change,
+    ) -> Result<Vec<String>, String> {
+        if let Some(error) = &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Err(error.clone());
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let vm = state
+            .as_mut()
+            .ok()
+            .and_then(|s| s.vms.iter_mut().find(|vm| vm.id == id))
+            .ok_or_else(|| id.to_owned())?;
+        if let Some(name) = &change.name {
+            vm.name.clone_from(name);
+        }
+        change.wish.apply(vm);
+        if let Some(old) = change.remove {
+            vm.port_forwards.retain(|r| *r != old);
+        }
+        if let Some(rule) = change.publish {
+            vm.port_forwards.retain(|r| r.key() != rule.key());
+            vm.port_forwards.push(rule);
+        }
+        if change.restart {
+            vm.state = VmState::Running;
+        }
+        Ok(self.update_warnings.clone())
     }
 
     fn resources(&self) -> Option<serde_json::Value> {

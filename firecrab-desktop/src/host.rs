@@ -24,6 +24,15 @@ pub struct Vm {
     pub disk_gb: u32,
     #[serde(default)]
     pub ipv4: Option<String>,
+    #[serde(default)]
+    pub micro_network_id: String,
+    pub networks: Option<Vec<crate::session::networks::Attachment>>,
+    pub network_lock: Option<crate::session::networks::Lock>,
+    pub guest_ipv4: Option<String>,
+    pub egress_policy: Option<String>,
+    pub max_networks: Option<usize>,
+    #[serde(default)]
+    pub port_forwards: Vec<crate::session::ports::Rule>,
     pub last_stop: Option<String>,
     pub previous_shutdown: Option<String>,
     pub network_warning: Option<String>,
@@ -38,6 +47,12 @@ pub struct Vm {
 }
 
 impl Vm {
+    pub(crate) fn stack_managed(&self) -> bool {
+        self.network_lock
+            .as_ref()
+            .is_some_and(|lock| lock.kind == "stack")
+    }
+
     pub(crate) fn short_name(&self) -> String {
         self.name.clone()
     }
@@ -338,6 +353,9 @@ pub trait Host: Send + Sync + 'static {
         self: std::sync::Arc<Self>,
         words: crate::words::Words,
     ) -> std::sync::Arc<dyn Host>;
+    fn sample_listeners(&self) -> Option<&str> {
+        None
+    }
     fn sample_data(&self) -> bool {
         false
     }
@@ -358,6 +376,16 @@ pub trait Host: Send + Sync + 'static {
     fn set_words(&self, _words: crate::words::Words) {}
     fn catalog(&self) -> Result<Catalog, String>;
     fn version(&self) -> Option<String>;
+    fn cached_networks(&self) -> Option<Vec<crate::session::networks::Network>> {
+        None
+    }
+    fn networks(&self) -> Result<Vec<crate::session::networks::Network>, String>;
+    fn create_network(&self, name: &str) -> Result<crate::session::networks::Network, String>;
+    fn update_vm(
+        &self,
+        id: &str,
+        change: &crate::session::edit::Change,
+    ) -> Result<Vec<String>, String>;
     fn resources(&self) -> Option<serde_json::Value>;
     fn updater(&self) -> Option<PathBuf> {
         None

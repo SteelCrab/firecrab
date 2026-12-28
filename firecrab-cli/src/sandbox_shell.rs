@@ -36,7 +36,7 @@ const OLDER_SERVICE: &str =
 /// The arguments of `firecrab shell`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
-    /// Sandbox name or id. Without it: ubuntu.
+    /// Sandbox name or id. Without it, open the default sandbox (initially ubuntu).
     name: Option<String>,
     /// Distribution of a sandbox that does not exist yet.
     #[arg(long, value_enum)]
@@ -266,7 +266,15 @@ fn ready(context: &Context, args: &Args) -> Result<Ready, Failure> {
     check_service(context)?;
     let mut run = Run::default();
     let sandbox = find(context, args, &mut run)?;
-    enter(context, args, sandbox, &mut run)
+    let id = sandbox.id;
+    let ready = enter(context, args, sandbox, &mut run)?;
+    if args.name.is_none()
+        && args.distro.is_none()
+        && let Err(error) = choose::remember(&context.home, id)
+    {
+        (context.say)(&format!("Could not remember the default sandbox: {error}"));
+    }
+    Ok(ready)
 }
 
 /// The API must be the one of `context.home`: its keys and its management VM
@@ -283,12 +291,44 @@ fn check_service(context: &Context) -> Result<(), Failure> {
     }
 }
 
+// An installation from before the default was recorded may rename ubuntu
+// before the first shell is opened. Only the local service owns this file.
+#[cfg(target_os = "macos")]
+pub(crate) fn renamed(base: &str, vm: &VmResponse, listed: &[Uuid]) {
+    use crate::micromanager::local;
+    if vm.name != "ubuntu" {
+        return;
+    }
+    let Ok(home) = local::home() else {
+        return;
+    };
+    if let Ok(api) = local::api_base(&home) {
+        remember_rename(&home, base, &api, vm.id, listed);
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn remember_rename(home: &std::path::Path, base: &str, api: &str, id: Uuid, listed: &[Uuid]) {
+    if !on_this_mac(base, api) || choose::remembered(home).is_some_and(|old| listed.contains(&old))
+    {
+        return;
+    }
+    if let Err(error) = choose::remember(home, id) {
+        eprintln!("Could not remember the default sandbox: {error}");
+    }
+}
+
 /// Finds the sandbox that `args` name, or creates it.
 fn find(context: &Context, args: &Args, run: &mut Run) -> Result<Sandbox, Failure> {
     // Since when the name is taken by a sandbox that is not in the list.
     let mut taken: Option<Instant> = None;
     loop {
-        let vm = match choose::choose(&sandboxes(context)?, args.name.as_deref(), args.distro)? {
+        let vm = match choose::for_home(
+            &context.home,
+            &sandboxes(context)?,
+            args.name.as_deref(),
+            args.distro,
+        )? {
             Choice::Open(vm) => vm,
             Choice::Pick(mut vms) => vms.swap_remove((context.pick)(&vms)?),
             Choice::Create { name } => {
@@ -534,6 +574,27 @@ mod tests {
     use super::*;
 
     const LOCAL: &str = "http://127.0.0.1:5523";
+
+    #[test]
+    fn a_local_rename_keeps_the_default_through_a_loopback_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        remember_rename(dir.path(), "http://localhost:5523", LOCAL, id, &[id]);
+        assert_eq!(choose::remembered(dir.path()), Some(id));
+    }
+
+    #[test]
+    fn a_rename_replaces_only_a_default_the_service_no_longer_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        choose::remember(dir.path(), old).unwrap();
+        remember_rename(dir.path(), LOCAL, LOCAL, id, &[id, old]);
+        remember_rename(dir.path(), "http://127.0.0.1:5524", LOCAL, id, &[id]);
+        assert_eq!(choose::remembered(dir.path()), Some(old));
+        remember_rename(dir.path(), LOCAL, LOCAL, id, &[id]);
+        assert_eq!(choose::remembered(dir.path()), Some(id));
+    }
 
     #[derive(Debug, Parser)]
     struct Shell {

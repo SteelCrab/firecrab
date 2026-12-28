@@ -8,6 +8,7 @@ mod chat;
 mod chips;
 mod commands;
 mod containers;
+mod edit;
 mod exit;
 mod film;
 mod first;
@@ -23,8 +24,10 @@ mod linuxes;
 mod live;
 mod menu;
 mod messages;
+mod networks;
 mod new;
 mod notices;
+mod ports;
 mod review;
 pub mod scene;
 mod sections;
@@ -89,8 +92,8 @@ const CAPTION: f32 = 46.;
 /// In a wide window the contents stay in its middle: a folder and its state belong together.
 const WIDEST: f32 = 960.;
 /// The part that looks like a terminal: what the sandbox is, and the line below it.
-const FACTS: f32 = 200.;
-const PROMPT: f32 = 53.;
+const FACTS: f32 = 228.;
+const PROMPT: f32 = 54.;
 /// One line of the folders.
 const ROW: f32 = 42.;
 /// Follows the sandboxes outside the window.
@@ -123,6 +126,7 @@ pub enum WindowEvent {
 
 enum Dialog {
     DeleteSshKey(String),
+    Restart(String, String),
     RemoveScreen(String, Option<crate::words::Text>),
     StopChats,
     Details(String, ScrollState),
@@ -154,6 +158,9 @@ enum Dialog {
 use new::NewForm;
 
 pub struct Desktop {
+    network: networks::Panel,
+    port: Option<ports::Form>,
+    edit: Option<edit::Form>,
     motion: crate::settings::Motion,
     #[cfg(target_os = "linux")]
     pointer_inside: bool,
@@ -206,7 +213,8 @@ fn lit(vm: &Vm) -> bool {
 }
 
 fn card_icon(r: Rect) -> Rect {
-    Rect::new(r.x + 32., r.y + 44., 112., 112.)
+    let (margin, size) = if r.w < 560. { (18., 44.) } else { (32., 120.) };
+    r.inset(margin, 0., 0., 0.).with_w(size).center_v(size)
 }
 
 /// The tabs disappear into the title bar at the left or the right end of the row.
@@ -342,6 +350,9 @@ impl Desktop {
         session.updates.window = true;
         session.sample = sample;
         let mut desktop = Self {
+            network: Default::default(),
+            port: None,
+            edit: None,
             motion,
             #[cfg(target_os = "linux")]
             pointer_inside: false,
@@ -573,6 +584,7 @@ impl Desktop {
                 .session
                 .vm(vm)
                 .is_none_or(|v| v.state != VmState::Running),
+            Some(Dialog::Restart(id, _)) => !self.session.pending_edit(id),
             Some(Dialog::Stop(id)) => !self.can_stop(id),
             Some(Dialog::DeleteSshKey(vm)) => self.session.ssh.github(vm).is_none(),
             Some(Dialog::Delete(request)) => {
@@ -625,170 +637,7 @@ impl Desktop {
 
     // ----- Painting -----
 
-    /// What the sandbox is, as a terminal would say it, and what to do with it.
-    fn paint_screen(&mut self, ui: &mut Ui, r: Rect, vm: &Vm) {
-        let dark = self.dark(ui);
-        let window = std::mem::replace(&mut ui.theme, look::screen(dark));
-        ui.p.rounded(r, 10., ui.theme.page);
-        self.paint_facts(ui, r, vm);
-        self.paint_prompt(ui, r.with_h(r.h).cut_bottom(PROMPT), vm);
-
-        let off = vm.state.can_start();
-        let free = !self.session.is_busy(&vm.id) && !self.session.opening(&vm.id);
-        let mut entries = Vec::new();
-        if off {
-            entries.push(Entry::new(
-                Id::of("menu-terminal"),
-                self.words.of(label::ON_AND_TERMINAL),
-                free,
-            ));
-        }
-        let icon = Id::of(("sandbox-icon", &vm.id));
-        entries.push(Entry::new(
-            icon.with("change"),
-            self.words.t("icon.change"),
-            true,
-        ));
-        entries.push(Entry::new(
-            Id::of("delete"),
-            self.words.of(if off {
-                label::DELETE_SANDBOX
-            } else {
-                label::STOP_DELETE_MENU
-            }),
-            self.session.deletion(&vm.id).is_some(),
-        ));
-        let at = Rect::new(r.right() - 38., r.y + 10., 28., 28.);
-        let tip = self.words.of(label::MORE);
-        let chosen = look::menu(
-            ui,
-            Id::of("more"),
-            at,
-            (Icon::More, tip),
-            &entries,
-            self.appearance,
-            &mut self.menu,
-        );
-        if chosen == Some(Id::of("menu-terminal")) {
-            ui.focus(None);
-            self.show_terminal(&vm.id, true);
-        } else if chosen == Some(icon.with("change")) {
-            self.picker.open(
-                ui,
-                self.hints.icons(),
-                icon,
-                card_icon(r),
-                crate::identity::Target::sandbox(vm),
-            );
-        } else if chosen == Some(Id::of("delete")) {
-            self.dialog = self.session.deletion(&vm.id).map(Dialog::Delete);
-        }
-        ui.theme = window;
-    }
-
-    fn paint_facts(&mut self, ui: &mut Ui, r: Rect, vm: &Vm) {
-        let t = ui.theme;
-        let distro = Distro::of(&vm.template);
-        let key_color = if lit(vm) {
-            rgb(distro.color(true))
-        } else {
-            look::OFF_LABEL
-        };
-        let at = card_icon(r);
-        self.picker.button(
-            ui,
-            self.hints.icons(),
-            self.words,
-            (Id::of(("sandbox-icon", &vm.id)), at),
-            crate::identity::Target::sandbox(vm),
-            lit(vm),
-        );
-
-        let x = at.right() + 34.;
-        let mut y = r.y + 28.;
-        let mono = ui.style().mono().line_height(20.);
-        let big = mono.with_size(17.).weight(600);
-        let at = Rect::new(x, y, r.right() - 48. - x, 26.);
-        let name = cut(ui, &vm.name, at.w, big);
-        ui.label(at, &name, big, t.ink);
-        if name != vm.name {
-            ui.tooltip(Id::of(("sandbox-name", &vm.id)), at, &vm.name);
-        }
-        y += 34.;
-        let facts = self.words.facts(vm);
-        let width = facts
-            .iter()
-            .fold(0_f32, |width, (key, _)| width.max(ui.text(key, mono).width));
-        let value_x = x + width.ceil() + 22.;
-        let room = r.right() - 32. - value_x;
-        // Every line stands where the terminal font does.
-        let base = ui.text("0", mono).baseline;
-        for (i, (key, text)) in facts.iter().enumerate() {
-            look::line(ui, (x, y + base), width + 1., key, mono, key_color);
-            let is_address = i + 1 == facts.len() && vm.ipv4.as_ref() == Some(text);
-            if is_address {
-                // To be copied into another program.
-                let width = ui.text(text, mono).width.ceil() + 2.;
-                let at = Rect::new(value_x, y, room.min(width), 20.);
-                selectable_line(ui, Id::of("address"), at, text, mono, t.ink);
-            } else {
-                look::line(ui, (value_x, y + base), room, text, mono, t.ink);
-            }
-            y += 23.;
-        }
-    }
-
-    fn paint_prompt(&mut self, ui: &mut Ui, r: Rect, vm: &Vm) {
-        let t = ui.theme;
-        ui.p.fill(r.with_h(1.), t.line);
-        let line = r.inset(32., 1., 12., 0.);
-        let working = self.session.is_busy(&vm.id);
-        let right = self.sandbox_actions(ui, line, vm, true);
-        let mut room = line.with_w(right - 8. - line.x);
-        if !working && self.session.boot_log(&vm.id).is_some() {
-            let label = self.words.t("power.boot_log");
-            let width = look::button_width(ui, label);
-            let button = room.cut_right(width).center_v(28.);
-            if look::button(ui, Id::of("boot-log"), button, label, Kind::Soft, true) {
-                self.open_boot_log(ui, &vm.id);
-            }
-        }
-        if vm.state == VmState::Running && !working {
-            let mono = ui.style().mono();
-            let end = ui.text(":~$", mono).width;
-            let prompt = cut(ui, &vm.name, room.w - 16. - end, mono) + ":~$";
-            let width = ui.text(&prompt, mono).width.ceil() + 1.;
-            let text = room.with_w(width);
-            ui.label(text, &prompt, mono, t.ink);
-            let cursor = Rect::new(text.right() + 7., line.y, 8., line.h);
-            ui.p.fill(cursor.center_v(16.), t.ink2);
-            if !self.session.opening(&vm.id)
-                && sidebar::hit(
-                    ui,
-                    Id::of("shell-prompt"),
-                    room,
-                    self.words.of(label::TERMINAL),
-                )
-            {
-                ui.focus(None);
-                self.show_terminal(&vm.id, true);
-            }
-        } else {
-            let failed = vm.state == VmState::Error && !working;
-            let ink = if failed { t.amber } else { t.muted };
-            let waiting = self.session.wait_text(vm);
-            ui.label(
-                room,
-                waiting
-                    .as_deref()
-                    .unwrap_or_else(|| self.session.state_text(vm)),
-                ui.style(),
-                ink,
-            );
-        }
-    }
-
-    fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm, overview: bool) -> f32 {
+    fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm) -> f32 {
         let mut tools = Tools {
             right: line.right(),
             middle: line.y + line.h / 2.,
@@ -810,12 +659,7 @@ impl Desktop {
                 label::TERMINAL
             })
         };
-        let reserved = if overview {
-            look::button_width(ui, self.power_label(vm)) + 56.
-        } else {
-            0.
-        };
-        let width = look::button_width(ui, label).min((line.w - reserved).max(80.));
+        let width = look::button_width(ui, label).min(line.w.max(80.));
         let at = tools.take(width);
         if look::button(ui, Id::of("terminal"), at, label, Kind::Strong, can) {
             ui.focus(None);
@@ -825,10 +669,6 @@ impl Desktop {
             let id = Id::of("terminal-reason");
             ui.p.hitbox(at, id, CursorIcon::Default);
             ui.tooltip(id, at, self.session.state_text(vm));
-        }
-        if overview {
-            let at = tools.take(look::button_width(ui, self.power_label(vm)));
-            self.power_button(ui, vm, Id::of(if off { "start" } else { "stop" }), at);
         }
         tools.right
     }
@@ -901,15 +741,34 @@ impl Desktop {
                 y += 34.;
             }
         }
+        y += self.paint_networks(ui, Rect::new(area.x, y, area.w, area.h), vm);
+        if self.session.ports_here() {
+            y += self.paint_ports(ui, Rect::new(area.x, y, area.w, area.h), vm);
+        }
         if !can {
             return y - area.y;
         }
         y += 12.;
+        let connecting = match self.session.doing(&format!("connect {}", vm.id)) {
+            Some(Action::Connect { folder, .. }) => Some(folder.clone()),
+            _ => None,
+        };
+        let width = ui
+            .text(self.words.of(label::CONNECT_FOLDER), ui.style())
+            .width
+            .ceil()
+            + 26.;
         ui.label(
-            Rect::new(area.x, y, area.w, 36.),
+            Rect::new(area.x, y, (area.w - width - 8.).max(0.), 36.),
             self.words.of(label::FOLDERS),
             style.with_size(12.),
             t.muted,
+        );
+        self.paint_connect(
+            ui,
+            Rect::new(area.right() - width, y, width, 36.),
+            vm,
+            connecting.is_none(),
         );
         y += 36.;
         if let Some(error) = &error {
@@ -930,10 +789,6 @@ impl Desktop {
         }
 
         // The folder that is being connected, until the command lists it.
-        let connecting = match self.session.doing(&format!("connect {}", vm.id)) {
-            Some(Action::Connect { folder, .. }) => Some(folder.clone()),
-            _ => None,
-        };
         let line = Rect::new(area.x, y, area.w, ROW);
         if let Some(folder) = &connecting
             && !rows.iter().any(|row| row.folder == *folder)
@@ -941,9 +796,6 @@ impl Desktop {
             let text = self.words.of(label::COPYING);
             y += folder_line(ui, line, folder, text, false, true);
         }
-        let line = Rect::new(area.x, y, area.w, ROW);
-        self.paint_connect(ui, line, vm, connecting.is_none());
-        y += ROW;
         if rows.is_empty() && connecting.is_none() && error.is_none() {
             let text = self.words.of(label::ABOUT_FOLDERS);
             y += look::paragraph(ui, (area.x + 26., y), area.w - 26., text, style, t.muted);
@@ -1014,7 +866,6 @@ impl Desktop {
     fn paint_connect(&mut self, ui: &mut Ui, r: Rect, vm: &Vm, enabled: bool) {
         let t = ui.theme;
         let id = Id::of("connect");
-        ui.p.fill(r.with_h(1.), t.line);
         let mut ink = t.ink2;
         if enabled {
             ui.p.hitbox(r, id, CursorIcon::Pointer);
@@ -1134,7 +985,13 @@ impl Desktop {
             return;
         };
         area.cut_top(18.);
-        let screen = area.cut_top(FACTS + PROMPT);
+        let screen = area.cut_top((area.h - 276.).clamp(218., FACTS + PROMPT));
+        if !self.hidden {
+            let news = self.session.watch_networks(&vm.id, ui.now());
+            self.hear(news);
+            let news = self.session.watch_ports(&vm.id, ui.now());
+            self.hear(news);
+        }
         self.paint_screen(ui, column(screen), &vm);
         let mut scroll = std::mem::take(&mut self.main);
         scroll_view(ui, Id::of("main"), area, &mut scroll, |ui, area| {
@@ -1195,6 +1052,7 @@ impl Desktop {
             Dialog::Language => self.language_dialog(ui),
             Dialog::New(form) => self.new_dialog(ui, form),
             Dialog::Run(question) => self.run_dialog(ui, question),
+            Dialog::Restart(id, question) => self.restart_dialog(ui, id, question),
             Dialog::Stop(id) => self.stop_dialog(ui, id),
             Dialog::Delete(request) => self.delete_dialog(ui, request),
             Dialog::Connect { vm, name, folder } => self.connect_dialog(ui, vm, name, folder),
@@ -1545,6 +1403,9 @@ impl UiApp for Desktop {
             && !menu_open
             && !self.messages.keeps_focus(ui)
             && !ui.focus_visible()
+            && self.port.is_none()
+            && self.network.form.is_none()
+            && self.edit.is_none()
             && !ui.has_focus(Id::of("address"))
             && !ui.p.focused().is_some_and(|id| ui.selection(id).is_some())
         {

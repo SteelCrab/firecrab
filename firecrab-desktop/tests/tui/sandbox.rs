@@ -601,6 +601,8 @@ fn boot_details_are_available_without_a_boot_log_command() {
     keys(&mut app, &[Tab, Char('1')]);
     let page = text(&draw(&mut app, 100, 30));
     assert!(page.contains("failed stage") && !page.contains("second line"));
-    key(&mut app, Char('e'));
-    assert!(text(&draw(&mut app, 100, 30)).contains("second line"));
+    assert!(page.contains("! Details") && page.contains("e Edit"));
+    key(&mut app, Char('!'));
+    let details = text(&draw(&mut app, 100, 30));
+    assert!(details.contains("second line"), "{details}");
 }

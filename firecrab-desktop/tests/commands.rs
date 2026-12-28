@@ -676,3 +676,19 @@ fn the_github_form_can_show_a_key_or_run_one_action_at_a_time() {
     assert!(!f.check());
     assert!(f.field("--host").is_none() && f.field("--api").is_none());
 }
+
+#[test]
+fn updating_a_sandbox_repeats_networks_and_never_captures_json_with_guest_environment() {
+    let mut edit = form("vm update");
+    edit.set("<VM>", "dev");
+    edit.set("--network", "lab,internet=off\noffice,address=10.20.0.7");
+    edit.set("--restart", "true");
+    let line = edit.line();
+    assert_eq!(line.args.iter().filter(|a| *a == "--network").count(), 2);
+    assert!(line.args.iter().any(|a| a == "--restart"));
+    assert!(!line.needs_terminal());
+    for mut form in [edit, form("vm show")] {
+        form.set("--json", "true");
+        assert!(form.line().needs_terminal());
+    }
+}

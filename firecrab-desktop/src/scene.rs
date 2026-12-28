@@ -338,6 +338,7 @@ mod ai_ctl;
 mod ai_work;
 mod app;
 mod container;
+mod edit;
 mod host;
 mod icon;
 mod image;
@@ -355,7 +356,11 @@ mod use_ctl;
 mod use_work;
 mod volume;
 
-pub const KEYS: [&str; 23] = [
+pub const EDIT_FEATURE: (Key, Key, Key, Key) =
+    ("edit", "news.edit.title", "news.edit.sentence", "overview");
+
+pub const KEYS: [&str; 24] = [
+    "edit",
     "guide/ssh",
     "use/ssh",
     "image",
@@ -384,6 +389,7 @@ pub const KEYS: [&str; 23] = [
 impl Scene {
     pub fn new(key: &str) -> Option<Self> {
         Some(match key {
+            "edit" => edit::scene(12.),
             "image" => image::scene(),
             "network" => network::scene(),
             "volume" => volume::scene(),
@@ -443,8 +449,9 @@ impl Scene {
     /// Only offer scenes backed by actions available on this computer.
     pub fn ready(key: &str) -> Option<Self> {
         match key {
-            "container" | "icon" | "app" | "image" | "network" | "volume" | "pool" | "schedule"
-            | "host" | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
+            "feature.edit" => Self::new(EDIT_FEATURE.0),
+            "edit" | "container" | "icon" | "app" | "image" | "network" | "volume" | "pool"
+            | "schedule" | "host" | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
             // Linux runs the service directly. Its sandboxes survive a service stop.
             "service" if cfg!(any(target_os = "macos", windows)) => Self::new(key),
             _ => None,

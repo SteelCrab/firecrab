@@ -582,6 +582,37 @@ impl Host for Cli {
         version(&self.path().ok()?, self.words())
     }
 
+    fn networks(&self) -> Result<Vec<crate::session::networks::Network>, String> {
+        self.read(&["network", "list", "--json"])
+    }
+
+    fn create_network(&self, name: &str) -> Result<crate::session::networks::Network, String> {
+        self.read(&["network", "create", name, "--json"])
+    }
+
+    fn update_vm(
+        &self,
+        id: &str,
+        change: &crate::session::edit::Change,
+    ) -> Result<Vec<String>, String> {
+        #[derive(Deserialize)]
+        struct Updated {
+            #[serde(default)]
+            warnings: Vec<String>,
+        }
+        let mut args = change.args(id);
+        args.push("--json".into());
+        let answer = self.change(&args)?;
+        serde_json::from_str::<Updated>(&answer)
+            .map(|vm| vm.warnings)
+            .map_err(|error| {
+                self.words().fill(
+                    "cli.unknown_answer",
+                    &[("command", "vm update"), ("reason", &error.to_string())],
+                )
+            })
+    }
+
     fn resources(&self) -> Option<serde_json::Value> {
         if cfg!(target_os = "linux") {
             return None;
@@ -781,10 +812,19 @@ impl Host for Cli {
         self.guests().destination(api.as_deref(), Some(&before));
         vms.retain(|vm| vm.purpose == Purpose::Instance);
         vms.sort_by(|one, other| (&one.name, &one.id).cmp(&(&other.name, &other.id)));
-        *self.names.lock().unwrap_or_else(|e| e.into_inner()) = vms
+        let names = vms
             .iter()
             .map(|vm| (vm.id.clone(), vm.name.clone()))
             .collect();
+        let changed = {
+            let mut cache = self.names.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = *cache != names;
+            *cache = names;
+            changed
+        };
+        if changed {
+            self.guests().repair_launchers(&vms);
+        }
         let abilities = self.effective(self.help(&path).abilities);
         let (mut folders, mut folder_error) = (Vec::new(), None);
         if abilities.folder {

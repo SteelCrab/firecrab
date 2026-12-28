@@ -274,7 +274,7 @@ fn stdio_bounds_input_and_omits_guest_environment_from_model_context() {
         session
             .call(&client, "vm_reassign_network", json!({}))
             .unwrap_err()
-            .contains("Unsupported")
+            .contains("Invalid tool arguments")
     );
 }
 
@@ -523,4 +523,26 @@ fn owned_cleanup_retains_ownership_until_final_rest_absence_is_confirmed() {
     assert_eq!(result["owned"], true);
     assert!(session.owned.contains(&("/api/micro-networks".into(), id)));
     server.join().unwrap();
+}
+
+#[test]
+fn reassign_network_uses_the_new_route_and_keeps_the_vm_isolated() {
+    let id = Uuid::new_v4();
+    let next = Uuid::new_v4();
+    let old =
+        json!({"id":id,"maxNetworks":4,"networks":[{"networkId":Uuid::new_v4(),"internet":false}]});
+    let new = json!({"id":id,"networks":[{"networkId":next,"internet":false}]});
+    let (client, worker) = mock(vec![
+        ("GET /api/vms/", 200, old),
+        ("PUT /api/vms/", 200, new),
+    ]);
+    let result = Session::default()
+        .call(
+            &client,
+            "vm_reassign_network",
+            json!({"id":id,"microNetworkId":next}),
+        )
+        .unwrap();
+    assert_eq!(result["networks"][0]["networkId"], json!(next));
+    worker.join().unwrap();
 }

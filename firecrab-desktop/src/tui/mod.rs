@@ -4,13 +4,16 @@ mod chat;
 mod commands;
 mod dialog;
 mod draw;
+mod edit;
 mod first;
 mod form;
 mod guest;
 mod guide;
 mod input;
 mod logos;
+mod networks;
 mod pictures;
+mod ports;
 pub mod scene;
 mod screen;
 mod shell;
@@ -38,6 +41,9 @@ pub use shell::{run, run_with_pictures};
 
 enum Dialog {
     Icon(crate::identity::Target, usize),
+    Networks(Box<networks::Panel>),
+    Ports(Box<ports::Panel>),
+    Restart(String, String),
     Help,
     Guest(Box<guest::Popup>),
     Menu(usize),
@@ -92,6 +98,7 @@ struct Message {
 }
 
 pub struct Tui {
+    edit: Option<edit::Form>,
     session: Session,
     chat: chat::State,
     guest: guest::State,
@@ -133,6 +140,7 @@ impl Tui {
         session.restore_selection(&store);
         let chat = chat::State::attach(&mut session, &store, host.as_ref(), words);
         let mut app = Self {
+            edit: None,
             motion,
             session,
             chat,
@@ -359,6 +367,9 @@ impl Tui {
             self.folder = None;
         }
         let gone = match &self.dialog {
+            Some(Dialog::Networks(panel)) => self.session.vm(&panel.id).is_none(),
+            Some(Dialog::Ports(ports)) => self.session.vm(&ports.id).is_none(),
+            Some(Dialog::Restart(id, _)) => !self.session.pending_edit(id),
             Some(Dialog::Stop(id)) => {
                 self.session.is_busy(id) || self.session.stop_question(id).is_none()
             }

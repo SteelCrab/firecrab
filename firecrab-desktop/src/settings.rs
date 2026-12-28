@@ -107,6 +107,8 @@ pub enum Pictures {
 
 #[derive(Clone, Default)]
 struct Saved {
+    ignored_ports: std::collections::HashMap<String, std::collections::BTreeSet<u16>>,
+    edits: std::collections::HashMap<String, crate::session::edit::Wish>,
     settings: Settings,
     pictures: Pictures,
     language: Option<String>,
@@ -176,6 +178,47 @@ impl Store {
             guided: true,
             ..Settings::default()
         })
+    }
+
+    pub(crate) fn ignored_ports(&self, id: &str) -> impl Iterator<Item = u16> {
+        self.now
+            .ignored_ports
+            .get(id)
+            .into_iter()
+            .flatten()
+            .copied()
+    }
+
+    pub(crate) fn ignored_port(&self, id: &str, port: u16) -> bool {
+        self.now
+            .ignored_ports
+            .get(id)
+            .is_some_and(|ports| ports.contains(&port))
+    }
+
+    pub(crate) fn ignore_port(&mut self, id: &str, port: u16) {
+        if self
+            .now
+            .ignored_ports
+            .entry(id.into())
+            .or_default()
+            .insert(port)
+        {
+            self.save(Change::IgnorePort(id.into(), port));
+        }
+    }
+
+    pub(crate) fn edits(&self) -> &std::collections::HashMap<String, crate::session::edit::Wish> {
+        &self.now.edits
+    }
+
+    pub(crate) fn remember_edit(&mut self, id: &str, wish: Option<crate::session::edit::Wish>) {
+        if let Some(value) = &wish {
+            self.now.edits.insert(id.into(), value.clone());
+        } else {
+            self.now.edits.remove(id);
+        }
+        self.save(Change::Edit(id.into(), wish));
     }
 
     pub fn refresh(&mut self) -> bool {

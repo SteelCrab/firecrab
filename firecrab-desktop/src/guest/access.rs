@@ -558,6 +558,11 @@ impl Access {
     }
 
     pub fn forward(&self, vm: &Place, port: u16) -> Result<Forward, Lack> {
+        self.loopback(vm, port, false)
+    }
+
+    pub(crate) fn loopback(&self, vm: &Place, port: u16, ipv6: bool) -> Result<Forward, Lack> {
+        let target = if ipv6 { "[::1]" } else { "127.0.0.1" };
         if port == 0 {
             return Err(Lack::Invalid);
         }
@@ -570,7 +575,7 @@ impl Access {
             "-o",
             "ExitOnForwardFailure=yes",
             "-L",
-            &format!("{local}:127.0.0.1:{port}"),
+            &format!("{local}:{target}:{port}"),
             &format!("root@{}", vm.address),
             &format!("printf '%s\\n' {ready}; exec cat >/dev/null"),
         ]);

@@ -562,3 +562,18 @@ fn the_bag_and_the_engine_version_appear_in_the_same_frame() {
         }
     }
 }
+
+#[test]
+fn the_edit_film_keeps_the_files_on_screen_through_one_restart() {
+    let scene = Scene::ready("edit").unwrap();
+    assert_eq!(Scene::ready("feature.edit").unwrap().key, scene.key);
+    assert_eq!(scene.steps.len(), 4);
+    for (step, (start, _)) in scene.steps.iter().enumerate() {
+        assert_eq!(*start, 3. * step as f32);
+        let frame = serde_json::to_string(&scene.at(scene.still(step))).unwrap();
+        assert!(frame.contains("index.html"));
+        assert!(frame.contains("ubuntu"));
+    }
+    let last = serde_json::to_string(&scene.at(11.8)).unwrap();
+    assert!(last.contains("127.0.0.1:8080"));
+}

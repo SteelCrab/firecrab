@@ -134,7 +134,11 @@ impl Mock {
         }
         if path == "network create" {
             let id = self.next_id("n");
-            let subnet = option(line, "--subnet-cidr");
+            let name = if name.is_empty() { arg } else { name };
+            let subnet = match option(line, "--subnet") {
+                "" => option(line, "--subnet-cidr"),
+                s => s,
+            };
             let gateway = subnet
                 .rsplit_once('.')
                 .map(|(s, _)| format!("{s}.1"))

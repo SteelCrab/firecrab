@@ -300,6 +300,15 @@ impl Tui {
             Dialog::Pictures(at) => self.view(s, *at),
             Dialog::New(form) => self.form(s, form),
             Dialog::Path(path) => self.path(s, path),
+            Dialog::Networks(panel) => self.draw_networks(s, panel),
+            Dialog::Ports(panel) => self.draw_ports(s, panel),
+            Dialog::Restart(_, text) => {
+                let mut p = Panel::new(s, 60);
+                p.text(text, NORMAL);
+                let label = w.t("containers.restart");
+                let keys = [Button::new("y", label).strong(), cancel];
+                p.draw(s, label, &keys, self.scroll, 1, 1)
+            }
             Dialog::StopJob(_) => {
                 let Some((_, title, text)) = self.session.stop_prompt() else {
                     return 0;

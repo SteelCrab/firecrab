@@ -91,6 +91,7 @@ fn resolve<'a>(form: &'a Form, ask: &'static Ask) -> Option<Asked<'a>> {
     let mut control = ask.control;
     let name = match ask.field.as_str() {
         "<VM>" if form.field("<VM>").is_none() => "<ID>",
+        "--name" if form.field("[NAME]").is_some() => "[NAME]",
         "--cron" if !form.value("--at").is_empty() => "--at",
         name => name,
     };
@@ -176,9 +177,21 @@ pub fn none(form: &Form) -> Option<String> {
 /// Recompute only defaults and available choices, never a field the user changed.
 pub fn fill(form: &mut Form, touched: &BTreeSet<String>, known: &Around) {
     let path = form.command.path.as_str();
+    let create_network = path == "network create";
     let plan = plan(path);
     known.lists(form, touched);
-    for (name, rule) in &plan.fill {
+    let defaults = plan
+        .fill
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()));
+    // Older releases need both flags. Newer ones choose a subnet on the service.
+    let network = [
+        ("--name", "free:net"),
+        ("[NAME]", "free:net"),
+        ("--subnet-cidr", "subnet"),
+    ];
+    let network = network.into_iter().filter(|_| create_network);
+    for (name, rule) in defaults.chain(network) {
         if touched.contains(name) || form.field(name).is_none() {
             continue;
         }
@@ -187,7 +200,7 @@ pub fn fill(form: &mut Form, touched: &BTreeSet<String>, known: &Around) {
         };
         if name == "<POOL>" {
             // Form::set reloads and clears a single pool's leases. This list spans all pools.
-            if let Some(pool) = form.command.fields.iter_mut().find(|f| f.name == *name) {
+            if let Some(pool) = form.command.fields.iter_mut().find(|f| f.name == name) {
                 pool.value = value;
             }
         } else {

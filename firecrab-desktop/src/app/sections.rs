@@ -341,7 +341,7 @@ impl Desktop {
             if row.w < 140. {
                 row = area.cut_top(36.).pad(INSET, 0.);
             }
-            self.sandbox_actions(ui, row, vm, false);
+            self.sandbox_actions(ui, row, vm);
         }
     }
 }

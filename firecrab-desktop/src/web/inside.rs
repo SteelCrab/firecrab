@@ -98,6 +98,7 @@ struct Event {
 
 #[derive(Default)]
 pub(super) struct Inside {
+    overview: BTreeMap<String, (String, Instant)>,
     tabs: BTreeMap<String, Watch>,
     next: Option<Instant>,
     icons: rows::Icons,
@@ -112,12 +113,25 @@ pub(super) struct Inside {
 
 impl Inside {
     pub fn touch(&mut self, tab: &str, now: Instant) {
+        if let Some((_, seen)) = self.overview.get_mut(tab) {
+            *seen = now;
+        }
         if let Some(watch) = self.tabs.get_mut(tab) {
             watch.seen = now;
         }
     }
 
     fn visit(&mut self, tab: &str, look: Visit, now: Instant) -> Result<(), u16> {
+        self.overview.remove(tab);
+        if look.page.as_deref() == Some("sandbox")
+            && look.tab.as_deref() == Some("overview")
+            && let Some(id) = &look.vm
+        {
+            if self.overview.len() >= 96 || id.len() > 128 {
+                return Err(400);
+            }
+            self.overview.insert(tab.into(), (id.clone(), now));
+        }
         if let Some(watch) = look.watch(now)? {
             if self.tabs.len() >= 96 && !self.tabs.contains_key(tab) {
                 return Err(429);
@@ -135,6 +149,12 @@ impl Inside {
         }
         self.next = Some(now + TICK);
         let opened = self.opened(session.words);
+        self.overview
+            .retain(|_, (_, seen)| now.saturating_duration_since(*seen) < EXPIRY);
+        for (id, _) in self.overview.values() {
+            let _ = session.watch_networks(id, now);
+            let _ = session.watch_ports(id, now);
+        }
         let count = self.tabs.len();
         if count == 0 {
             // An app action may still be waiting for the package manager.

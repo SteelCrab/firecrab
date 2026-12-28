@@ -863,6 +863,8 @@ pub fn run(home: Option<PathBuf>) -> Result<i32, Error> {
         .build()?;
     let result = runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        #[cfg(target_os = "windows")]
+        tokio::spawn(super::windows::forward::run(home.clone()));
         axum::serve(listener, router(home)).await
     });
     #[cfg(target_os = "windows")]

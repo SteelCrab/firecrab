@@ -55,7 +55,7 @@ impl Picker {
     ) {
         let (id, at) = anchor;
         let big = at.w > 40.;
-        let hover = ui.hovered(id) || ui.popup_open(id);
+        let hover = ui.hovered(id) || ui.has_focus(id) || ui.popup_open(id);
         let t = ui.theme;
         if !big && hover {
             ui.p.rounded(at, 7., t.gray_soft);

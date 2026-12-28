@@ -232,7 +232,22 @@ impl Apps<'_> {
             .icon
             .as_deref()
             .and_then(|name| self.launch_icon(name));
-        let args = display.args(&self.vm, &entry.app, lang, icon.as_deref());
+        let launcher = self
+            .launchers
+            .as_ref()
+            .and_then(|store| store.list().ok())
+            .and_then(|items| {
+                items
+                    .into_iter()
+                    .find(|pin| pin.id == id && pin.belongs_to(&self.vm))
+            });
+        let args = display.args(
+            &self.vm,
+            &entry.app,
+            lang,
+            icon.as_deref(),
+            launcher.as_ref(),
+        );
         let (user, attempt) = self.first_account(id)?;
         let account = user
             .as_deref()

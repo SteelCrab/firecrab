@@ -40,8 +40,10 @@ Usage: firecrab vm [OPTIONS] <COMMAND>
 
 Commands:
   list     List every MicroVM on the host
+  show     Show a MicroVM, including each attached network
   create   Create a MicroVM from an installed image
   run      Create a MicroVM and start it in one step
+  update   Change a MicroVM's name, resources, address or published ports
   start    Start an inactive MicroVM
   pause    Pause guest execution while keeping its memory allocated
   resume   Resume a paused MicroVM without rebooting it
@@ -200,6 +202,58 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+
+##### firecrab vm show
+Show a MicroVM, including each attached network
+
+Usage: firecrab vm show [OPTIONS] <VM>
+
+Arguments:
+  <VM>
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Emit the VM as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm update
+Change a MicroVM's name, resources, address or published ports
+
+Usage: firecrab vm update [OPTIONS] <--name <NAME>|--cpu <N>|--ram <MIB>|--disk-gb <GIB>|--address <IPV4>|--publish <HOST:GUEST[/PROTO]>|--unpublish <HOST[/PROTO]>|--network <NAME[,address=IPV4][,internet=on|off]>|--remove-network <NAME>> <VM>
+
+Arguments:
+  <VM>  MicroVM UUID or name
+
+Options:
+      --api <URL>
+          Override the API base URL
+      --name <NAME>
+          New display name
+      --cpu <N>
+          Virtual CPUs, from 1 to 32
+      --host <NAME>
+          Use a named host from ~/.firecrab/config.toml
+      --ram <MIB>
+          Memory, a power of two from 128 to 32768 MiB
+      --disk-gb <GIB>
+          Disk capacity in GiB. A disk can only grow
+      --address <IPV4>
+          Available IPv4 address on the current network
+      --network <NAME[,address=IPV4][,internet=on|off]>
+          Add or edit a network by name or ID. Omitted settings are retained
+      --remove-network <NAME>
+          Detach a network by name or ID. At least one must remain
+  -p, --publish <HOST:GUEST[/PROTO]>
+          Add or replace a host port. Repeat for more ports
+      --unpublish <HOST[/PROTO]>
+          Remove a published port. The default protocol is TCP
+      --restart
+          Allow stopping and starting an active VM for resource or address changes
+      --json
+          Emit the resulting VM as JSON
+  -h, --help
+          Print help
 
 ##### firecrab vm start
 Start an inactive MicroVM
@@ -527,15 +581,17 @@ Options:
 ##### firecrab network create
 Create a MicroNetwork
 
-Usage: firecrab network create [OPTIONS] --name <NAME> --subnet-cidr <CIDR>
+Usage: firecrab network create [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Network name
 
 Options:
-      --api <URL>           Override the API base URL
-      --name <NAME>         Network name
-      --host <NAME>         Use a named host from ~/.firecrab/config.toml
-      --subnet-cidr <CIDR>  Reserved IPv4 CIDR block, for example 172.31.0.0/24
-      --json                Emit the created network as JSON
-  -h, --help                Print help
+      --api <URL>      Override the API base URL
+      --host <NAME>    Use a named host from ~/.firecrab/config.toml
+      --subnet <CIDR>  Reserved IPv4 CIDR block. Otherwise the service picks a free /24
+      --json           Emit the created network as JSON
+  -h, --help           Print help
 
 ##### firecrab network delete
 Delete an empty MicroNetwork

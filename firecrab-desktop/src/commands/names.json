@@ -127,6 +127,18 @@
    "about": "command.vm run.about"
   },
   {
+   "path": "vm show",
+   "kind": "read",
+   "title": "command.vm show.name",
+   "about": "command.vm show.about"
+  },
+  {
+   "path": "vm update",
+   "kind": "change",
+   "title": "command.vm update.name",
+   "about": "command.vm update.about"
+  },
+  {
    "path": "vm start",
    "kind": "change",
    "title": "command.vm start.name",
@@ -894,6 +906,51 @@
    "kind": "flag",
    "required": false,
    "title": "option.folder resolve:--all.label"
+  },
+  {
+   "name": "vm update:--address",
+   "kind": "text",
+   "required": false,
+   "title": "sandbox.address",
+   "help": "net.address"
+  },
+  {
+   "name": "vm update:--network",
+   "kind": "list",
+   "required": false,
+   "title": "field.network",
+   "help": "option.vm update:--network.help"
+  },
+  {
+   "name": "vm update:--remove-network",
+   "kind": "list",
+   "required": false,
+   "title": "option.vm update:--remove-network.label"
+  },
+  {
+   "name": "vm update:--unpublish",
+   "kind": "list",
+   "required": false,
+   "title": "option.vm update:--unpublish.label"
+  },
+  {
+   "name": "vm update:--restart",
+   "kind": "flag",
+   "required": false,
+   "title": "containers.restart"
+  },
+  {
+   "name": "network create:[NAME]",
+   "kind": "text",
+   "required": true,
+   "title": "option.--name.label"
+  },
+  {
+   "name": "network create:--subnet",
+   "kind": "text",
+   "required": false,
+   "title": "option.--subnet-cidr.label",
+   "help": "option.--subnet-cidr.help"
   },
   {
    "name": "--subnet-cidr",

@@ -120,10 +120,11 @@ impl Story {
     fn fill(&self, form: &mut Form) {
         for field in &mut form.command.fields {
             // Older versions use <ID> for the same sandbox choice.
-            let name = if field.name == "<ID>" && self.values.contains_key("<VM>") {
-                "<VM>"
-            } else {
-                &field.name
+            let name = match field.name.as_str() {
+                "<ID>" if self.values.contains_key("<VM>") => "<VM>",
+                "[NAME]" if form.command.path == "network create" => "--name",
+                "--subnet" if form.command.path == "network create" => "--subnet-cidr",
+                name => name,
             };
             if let Some(value) = self.values.get(name) {
                 field.value.clone_from(value);
@@ -244,10 +245,11 @@ mod tests {
                     let mut form = Form::new(command);
                     story.fill(&mut form);
                     for (name, value) in &story.values {
-                        let name = if name == "<VM>" && form.field(name).is_none() {
-                            "<ID>"
-                        } else {
-                            name
+                        let name = match name.as_str() {
+                            "<VM>" if form.field(name).is_none() => "<ID>",
+                            "--name" if form.field("[NAME]").is_some() => "[NAME]",
+                            "--subnet-cidr" if form.field("--subnet").is_some() => "--subnet",
+                            _ => name,
                         };
                         assert_eq!(form.value(name), value, "{system} {key} {name}");
                     }

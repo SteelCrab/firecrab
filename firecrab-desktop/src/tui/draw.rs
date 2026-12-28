@@ -59,6 +59,22 @@ impl Tui {
         {
             g.visible = false;
         }
+        if !self.small
+            && !self.covered
+            && self.hints.guide().is_none()
+            && self.nav.page() == &crate::nav::Page::Sandbox
+            && self.section() == crate::nav::Section::Overview
+            && matches!(
+                self.dialog,
+                None | Some(Dialog::Ports(_) | Dialog::Networks(_))
+            )
+            && let Some(id) = self.session.chosen().map(|vm| vm.id.clone())
+        {
+            let news = self.session.watch_networks(&id, self.now);
+            self.hear(news);
+            let news = self.session.watch_ports(&id, self.now);
+            self.hear(news);
+        }
         self.read_guest(self.now);
         if self.covered || self.small || self.dialog.is_some() || !self.in_form() {
             self.pause_film();
@@ -310,7 +326,29 @@ impl Tui {
     }
 
     fn sandbox(&self, s: &mut Screen<'_>, vm: &Vm, tip: Option<&str>) {
-        let facts = self.words.facts(vm);
+        let mut facts = self.words.facts(vm);
+        let networks = self.session.network_view(vm);
+        let primary = networks
+            .rows
+            .iter()
+            .find(|r| r.id == vm.micro_network_id)
+            .or_else(|| networks.rows.first());
+        if let Some(row) = primary {
+            let more = networks.rows.len().saturating_sub(1);
+            let suffix = if more > 0 {
+                format!(" +{more}")
+            } else {
+                String::new()
+            };
+            facts[4] = (
+                self.words.t("group.network.name"),
+                format!("{}  {}{suffix}", row.name, row.address),
+            );
+        }
+        let draft = self.session.draft(vm);
+        for (i, field) in crate::session::edit::Field::ALL.into_iter().enumerate() {
+            facts[i + 1].1 = field.text(draft.get(field), self.words);
+        }
         let logo = Distro::of(&vm.template).logo;
         let on = lit(vm);
         let wide = s.wide();
@@ -334,6 +372,19 @@ impl Tui {
             .into_iter()
             .enumerate()
             .map(|(i, text)| (i > 0 || !installing, text))
+            .chain(
+                networks
+                    .warning
+                    .filter(|_| self.dialog.is_none())
+                    .map(|message| (true, message)),
+            )
+            .chain(self.session.edit_error(&vm.id).map(|e| (true, e.into())))
+            .chain(self.session.editing_status(vm).map(|s| (false, s)))
+            .chain(
+                (self.session.pending_edit(&vm.id) && !self.session.is_busy(&vm.id))
+                    .then(|| (true, self.words.t("edit.pending").into())),
+            )
+            .chain((vm.name.width() > 28).then(|| (false, vm.name.clone())))
             .flat_map(|(alert, text)| {
                 wrap(&text, s.w - 6)
                     .into_iter()
@@ -353,6 +404,9 @@ impl Tui {
         let mut buttons = action_rows(&actions);
         if buttons > 2 && actions.last().is_some_and(|b| b.key == "Tab") {
             actions.retain(|b| b.key != "Esc");
+            if !notices.is_empty() && info + buttons + folder_rows + 1 > s.h {
+                actions.retain(|b| b.key != "Tab");
+            }
             buttons = action_rows(&actions);
         }
         let command = self.session.ssh.command(&vm.id);
@@ -366,6 +420,12 @@ impl Tui {
             }
             buttons = action_rows(&actions);
         }
+        // Keep both connected folders and the first warning on short terminals.
+        // The editor still shows each resource on its own line.
+        let packed = !wide
+            && self.edit.is_none()
+            && info + buttons + usize::from(!notices.is_empty()) + folder_rows > s.h;
+        let info = info - if packed { 2 } else { 0 };
         let needed = info + buttons + notices.len() + folder_rows;
         let tip = tip.filter(|_| needed + gaps + 3 <= s.h);
         if !actions.iter().any(|a| a.key == "Tab")
@@ -392,6 +452,10 @@ impl Tui {
         let x = if wide { 27 } else { 2 };
         if wide && !s.picture(3, 3, Picture::sandbox(self.hints.icons(), vm, on, true)) {
             s.logo(logo, on);
+        }
+        if self.edit.is_some() {
+            self.edit_rows(s, vm, x, top, info.max(top + 6));
+            return;
         }
         let starting = self.starting_for_terminal(vm);
         let failed = vm.state == VmState::Error && !self.session.is_busy(&vm.id) && !starting;
@@ -423,10 +487,39 @@ impl Tui {
             .max()
             .unwrap_or_default()
             .max(10)
-            .min((s.w - x) / 2);
+            .min(s.w.saturating_sub(x) / 2)
+            .max(1);
+        let mut y = first;
         for (i, (key, value)) in facts.iter().enumerate() {
-            s.put(x, first + i, &tail(key, indent - 1), style);
-            s.put(x + indent, first + i, value, NORMAL);
+            let resources = packed && (1..=3).contains(&i);
+            let at = if resources {
+                let cell = (s.w - x - 1) / 3;
+                let left = x + cell * (i - 1);
+                let width = cell.saturating_sub(value.width() + 2);
+                let end = s.put(left, y, &tail(key, width), style);
+                end + 1
+            } else {
+                s.put(x, y, &tail(key, indent - 1), style);
+                x + indent
+            };
+            let changed = i == 4 && networks.rows.iter().any(|r| r.pending)
+                || i > 0 && i <= 3 && {
+                    let field = crate::session::edit::Field::ALL[i - 1];
+                    field.get(vm) != draft.get(field)
+                };
+            s.put(
+                at,
+                y,
+                value,
+                if changed {
+                    s.colors.attention()
+                } else {
+                    NORMAL
+                },
+            );
+            if !resources || i == 3 {
+                y += 1;
+            }
         }
         if matches!(
             self.dialog,
@@ -434,7 +527,7 @@ impl Tui {
         ) {
             return;
         }
-        let mut y = info.max(first + facts.len()) + gap();
+        let mut y = info.max(y) + gap();
         if let Some(command) = command {
             let row = y.saturating_sub(1);
             let end = s.put(2, row, &format!("SSH   {command}"), NORMAL);
