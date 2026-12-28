@@ -267,11 +267,11 @@ impl Desktop {
 
     fn sections(&mut self, ui: &mut Ui, area: &mut Rect, vm: &Vm, current: Section) {
         let t = ui.theme;
-        let mut row = area.cut_top(40.);
-        ui.p.fill(row.cut_bottom(1.), t.line);
-        let compact = row.w < 430.;
+        let compact = area.w < 430.;
         let gap = if compact { 10. } else { 22. };
-        let mut row = row.pad(if compact { 13. } else { INSET }, 0.);
+        let inset = if compact { 13. } else { INSET };
+        let mut line = area.cut_top(40.);
+        let mut row = line.inset(inset, 0., inset, 1.);
         let working = self.work_open();
         let pages = &self.session.inside;
         let tabs = [
@@ -297,54 +297,64 @@ impl Desktop {
                 pages.apps(&vm.id).known().map(<[_]>::len),
             ),
         ];
-        // A wide font needs more room: the space between the tabs gives way
-        // before the last tab loses a part of its name.
-        let mut widths = tab_width(ui, self.words.t("ai.work"), None, working).1;
-        let mut counts = [0.; 5];
-        for (i, &(section, key, count)) in tabs.iter().enumerate() {
+        let work = self.words.t("ai.work");
+        let work_width = tab_width(ui, work, None, working).0;
+        let mut widths = work_width;
+        let mut sizes = tabs.map(|(section, key, count)| {
             let count = tab_count(count, section != Section::Overview);
             let selected = !working && current == section;
             let (label, total) = tab_width(ui, self.words.t(key), count.as_deref(), selected);
-            counts[i] = total - label;
             widths += total;
-        }
-        let spaces = tabs.len();
-        for count in counts.iter_mut().rev() {
-            if widths + spaces as f32 * 4. <= row.w {
+            (label, total - label)
+        });
+        // Shrink the gaps first, then drop counts from the end before wrapping.
+        let spaces = tabs.len() as f32;
+        for (_, count) in sizes.iter_mut().rev() {
+            if widths + spaces * 4. <= row.w {
                 break;
             }
             widths -= *count;
             *count = 0.;
         }
-        let gap = ((row.w - widths) / spaces as f32).floor().clamp(4., gap);
-        if section_tab(
-            ui,
-            &mut row,
-            Id::of("work"),
-            self.words.t("ai.work"),
-            None,
-            working,
-            gap,
-        ) {
+        // More than one line leaves room for clear spaces again.
+        let gap = if widths + spaces * 4. > row.w {
+            10.
+        } else {
+            ((row.w - widths) / spaces).floor().clamp(4., gap)
+        };
+        let first = row.cut_left(work_width);
+        row.cut_left(gap);
+        let slots = sizes.map(|(label, count)| {
+            let width = label + count;
+            if width > row.w {
+                line = area.cut_top(32.);
+                row = line.inset(inset, 0., inset, 1.);
+            }
+            let slot = row.cut_left(width);
+            row.cut_left(gap);
+            (slot, label, count > 0.)
+        });
+        ui.p.fill(line.cut_bottom(1.), t.line);
+        if section_tab(ui, first, Id::of("work"), work, None, working, work_width) {
             if !working && ui.released(Id::of("work")) {
                 self.chats.screen.focus_vm = Some(vm.id.clone());
             }
             self.show_work(&vm.id);
             ui.repaint();
         }
-        for ((section, key, count), space) in tabs.into_iter().zip(counts) {
+        for ((section, key, count), (slot, width, room)) in tabs.into_iter().zip(slots) {
             let id = Id::of(("section", section));
             let text = self.words.t(key);
-            let count = tab_count(count, space > 0.);
+            let count = tab_count(count, room);
             let selected = !working && current == section;
             if self.touched(&vm.id, section, None).is_some() {
                 ui.p.rounded(
-                    Rect::new(row.x - 8., row.y + 16., 5., 5.),
+                    Rect::new(slot.x - 8., slot.center_v(7.).y, 5., 5.),
                     2.5,
                     chat::coral(self.dark(ui)),
                 );
             }
-            if section_tab(ui, &mut row, id, text, count.as_deref(), selected, gap) {
+            if section_tab(ui, slot, id, text, count.as_deref(), selected, width) {
                 let room = self.chats.rooms.entry(vm.id.clone()).or_default();
                 room.watch = None;
                 room.work = false;
@@ -373,7 +383,11 @@ pub(super) fn tab(
     count: Option<&str>,
     selected: bool,
 ) -> bool {
-    section_tab(ui, row, id, text, count, selected, 22.)
+    let (width, total) = tab_width(ui, text, count, selected);
+    let count = count.filter(|_| total <= row.w);
+    let slot = row.cut_left(if count.is_some() { total } else { width });
+    row.cut_left(22.);
+    section_tab(ui, slot, id, text, count, selected, width)
 }
 
 /// An empty count reserves a digit while the sandbox is being read.
@@ -400,20 +414,16 @@ pub(super) fn tab_width(
 
 fn section_tab(
     ui: &mut Ui,
-    row: &mut Rect,
+    slot: Rect,
     id: Id,
     text: &str,
     count: Option<&str>,
     selected: bool,
-    gap: f32,
+    width: f32,
 ) -> bool {
     let t = ui.theme;
     let style = ui.style().weight(if selected { 600 } else { 400 });
     let small = ui.style().with_size(11.5);
-    let (width, total) = tab_width(ui, text, count, selected);
-    let count = count.filter(|_| total <= row.w);
-    let slot = row.cut_left(if count.is_some() { total } else { width });
-    row.cut_left(gap);
     // Keep the next tab in place without underlining an empty count.
     let count = count.filter(|n| !n.is_empty());
     let mut at = if count.is_some() {

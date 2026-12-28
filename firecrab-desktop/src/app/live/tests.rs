@@ -216,6 +216,41 @@ fn adding_work_keeps_the_last_section_readable_in_a_narrow_window() {
 }
 
 #[test]
+fn wide_section_names_wrap_without_shortening_or_overlapping() {
+    use crate::lang::Lang;
+    use crate::nav::Section;
+    let ids = [
+        Id::of("work"),
+        Id::of(("section", Section::Overview)),
+        Id::of(("section", Section::Terminal)),
+        Id::of(("section", Section::Containers)),
+        Id::of(("section", Section::Images)),
+        Id::of(("section", Section::Apps)),
+    ];
+    for lang in [Lang::Ru, Lang::De] {
+        let app = Desktop::new(Arc::new(Mock::sample()), Jobs::Inline, Words { lang });
+        let mut h = Harness::with_fonts(UiView::new(app), 1280., 760., podbag_ui::load_fonts());
+        let wide = ids.map(|id| h.hitbox(id).unwrap());
+        assert!(wide.iter().all(|r| r.y == wide[0].y));
+        for (width, height) in [(400., 760.), LEAST] {
+            h.resize(width, height);
+            let tabs = ids.map(|id| h.hitbox(id).unwrap());
+            for (i, tab) in tabs.iter().enumerate() {
+                assert_eq!(tab.w, wide[i].w, "{lang:?} at {width}, tab {i}");
+                assert!(tab.x >= 0. && tab.right() <= width && tab.bottom() <= height);
+                for other in &tabs[..i] {
+                    let overlap = tab.intersect(other);
+                    assert!(overlap.w == 0. || overlap.h == 0.);
+                }
+            }
+            if width == 400. && lang == Lang::Ru {
+                assert!(tabs[5].y > tabs[0].y);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_window_count_alone_does_not_uncover_the_previous_picture() {
     let mut h = no_chat(1280., Words::EN, Holder::Nobody, 0);
     h.click_id(Id::of("work"));
