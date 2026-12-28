@@ -582,6 +582,37 @@ fn an_empty_work_view_explains_itself_only_in_the_panel() {
 }
 
 #[test]
+fn codex_and_its_gpt_model_show_the_same_knot() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    let chip = Id::of("chat-model");
+    let codex = chip.with(Provider::Codex);
+    let mark = |h: &Window, id| {
+        let at = h.hitbox(id).unwrap();
+        let icon = h
+            .scene()
+            .layers
+            .iter()
+            .flat_map(|l| &l.icons)
+            .filter(|i| at.contains(Point::new(i.rect.x, i.rect.y)))
+            .min_by(|a, b| a.rect.x.total_cmp(&b.rect.x))
+            .unwrap();
+        (icon.icon, icon.rect.w)
+    };
+    h.press_key(KeyPress::shortcut('j'));
+    h.click_id(chip);
+    h.click_id(codex);
+    let knot = mark(&h, codex).0;
+    assert_eq!(mark(&h, chip), (knot, 16.));
+    assert_eq!(mark(&h, chip.with("models")), (knot, 14.));
+    h.click_id(chip.with("models"));
+    assert_eq!(mark(&h, chip.with(("model", None::<&str>))), (knot, 14.));
+    assert_eq!(
+        mark(&h, chip.with(("model", Some("gpt-6.3-astra")))),
+        (knot, 14.)
+    );
+}
+
+#[test]
 fn models_and_effort_can_be_chosen_without_leaving_the_popup() {
     let (_, mut h) = in_language(Mock::sample(), false);
     h.press_key(KeyPress::shortcut('j'));

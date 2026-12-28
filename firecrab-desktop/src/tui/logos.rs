@@ -41,14 +41,18 @@ impl Colors {
         Style::new().fg(self.color(0xb87a14, 136))
     }
 
-    pub fn agent(self) -> Style {
+    pub fn light() -> bool {
         static LIGHT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
             std::env::var("COLORFGBG")
                 .ok()
                 .and_then(|s| s.rsplit(';').next()?.parse::<u8>().ok())
                 .is_some_and(|bg| matches!(bg, 7 | 9..=15))
         });
-        Style::new().fg(if *LIGHT {
+        *LIGHT
+    }
+
+    pub fn agent(self) -> Style {
+        Style::new().fg(if Self::light() {
             self.color(0xde2f1c, 160)
         } else {
             self.color(0xff5b48, 203)

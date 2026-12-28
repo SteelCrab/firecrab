@@ -18,6 +18,50 @@ fn put(scene: &mut Scene, image: LiveImage, rect: Rect) {
 }
 
 #[test]
+fn a_faded_colour_glyph_matches_a_mask_on_both_surface_formats() {
+    use crate::icons::{IconDef, register};
+    use crate::scene::IconDraw;
+
+    let square = |gradient| IconDef {
+        fill: "M0 0H24V24H0Z",
+        stroke: "",
+        width: 0.,
+        gradient,
+    };
+    register(vec![
+        square(Some(Box::new(|w, h| {
+            Some([226, 22, 126, 255].repeat((w * h) as usize))
+        }))),
+        square(None),
+    ]);
+    let mut scene = Scene::default();
+    for (x, icon, color) in [
+        (0., 0, rgb(0)),
+        (5., 0, rgb(0).with_alpha(0.45)),
+        (10., 1, rgb(0xe2167e).with_alpha(0.45)),
+    ] {
+        let rect = Rect::new(x, 0., 5., 5.);
+        scene.layers[0].icons.push(IconDraw {
+            icon,
+            rect,
+            clip: rect,
+            color,
+        });
+    }
+    let mut text = TextSystem::new(Fonts::empty());
+    for format in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb] {
+        let Some(mut gpu) = Gpu::headless_format(15, 5, format) else {
+            return;
+        };
+        let frame = gpu.capture(&scene, &mut text.fonts, 1., rgb(0x24231f));
+        let middle = &frame[2 * 15 * 4..][..60];
+        assert_eq!(middle[..4], [226, 22, 126, 255]);
+        assert_ne!(middle[..20], middle[20..40]);
+        assert_eq!(middle[20..40], middle[40..60]);
+    }
+}
+
+#[test]
 fn alpha_matches_the_atlas_on_both_surface_formats() -> Result<(), String> {
     let pixels = [
         200, 70, 10, 128, 100, 235, 91, 72, 0, 0, 255, 255, 255, 23, 100, 0,

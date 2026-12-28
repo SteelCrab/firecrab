@@ -38,7 +38,7 @@ fn draw(several: bool) -> Vec<Part> {
         bar(415, 55, 152, 28, 7., "soft").alpha(after(2.1)),
     ];
     for (i, (ic, n)) in [
-        ("openai", "Codex"),
+        ("codex", "Codex"),
         ("claude", "Claude"),
         ("gemini", "Gemini"),
         ("grok", "Grok"),
@@ -142,7 +142,7 @@ fn account(work: bool, several: bool) -> Part {
             rect(0, 0, 404, 58, 10.).edge("ink", 1).alpha(selected),
             dot(18, 29, 6, "page").edge("faint", 1.5).detail(),
             dot(18, 29, on * 4, "ink").detail(),
-            logo(34, 21, "openai", 16., 1),
+            logo(34, 21, "codex", 16., 1),
             text(60, 26, name, "b", 148.),
             text(60, 43, sub, "s", 148.),
             group(

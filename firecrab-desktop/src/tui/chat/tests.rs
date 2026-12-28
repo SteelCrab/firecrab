@@ -46,6 +46,17 @@ fn chatting(events: Vec<ai::Event>) -> (Tui, ChatId, Instant) {
 }
 
 #[test]
+fn text_only_chats_keep_the_diamond_beside_a_codex_title() {
+    let (mut app, _, now) = chatting(vec![]);
+    app.session
+        .ai
+        .as_mut()
+        .unwrap()
+        .start("1", ai::NewChat::new(Provider::Codex, "audit"));
+    assert!(screen(&mut app, now, 160, 45).contains("◇ audit"));
+}
+
+#[test]
 fn each_interruption_explains_what_happened_and_offers_the_right_next_step() {
     let w = Words::EN;
     for (note, help, expected) in [

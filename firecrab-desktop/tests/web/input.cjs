@@ -144,6 +144,35 @@ test('the selected size survives frames and only the last key resizes the screen
   assert.equal(events[1].w, 1280)
 })
 
+test('the model button recognises whole names behind provider prefixes', () => {
+  const agent = { replaceChildren(mark) { this.mark = mark } }
+  const draft = {}
+  const symbols = require('node:fs').readFileSync('assets/web/scene.svg', 'utf8')
+  const globals = {
+    draft, agent, head: null, vm: { id: '1' }, state: { ai: { vms: {} } },
+    context: { agent() {} }, provider: () => draft.provider,
+    attr() {}, element() {}, label: () => 'Default',
+    document: { querySelectorAll: () => Array.from(symbols.matchAll(/<symbol id="(film-\w+)"[^>]*data-models="([^"]*)"/g),
+      ([, id, models]) => ({ id, dataset: { models } })) },
+    svg: (_, attrs) => ({ ...attrs, append(use) { this.href = use.href } }),
+  }
+  load('ai', 'export function providerMark(', 'export async function action(', '', globals)
+  const refresh = load('chat', 'function refresh()', '    text(preset,', '}; refresh', globals)
+  for (const [provider, model, href] of [
+    ['Codex', 'gPt-5', '#film-codex'], ['Codex', null, '#film-codex'],
+    ['Claude', 'GPT', '#film-codex'], ['OpenCode', 'o3-mini', '#film-opencode'],
+    ['OpenRouter', 'openrouter/anthropic/SoNNeT-5', '#film-claude'],
+    ['Cursor', 'openrouter/magistral-small', '#film-mistral'],
+    ['Copilot', 'groking', '#film-copilot'], ['Custom', 'gptish', '#film-custom'],
+    ['Codex', 'Qwen-3', '#film-qwen'], ['Claude', 'glm-5', '#film-glm'],
+  ]) {
+    Object.assign(draft, { provider, model })
+    refresh()
+    assert.equal(agent.mark.href, href)
+    assert.equal(agent.mark.width, 14)
+  }
+})
+
 test('the composer uses the default when a model or its effort disappears', () => {
   const chat = require('node:fs').readFileSync('assets/web/chat.js', 'utf8')
   const code = chat.slice(chat.indexOf('  function refresh()'), chat.indexOf('    text(preset,'))
@@ -153,7 +182,7 @@ test('the composer uses the default when a model or its effort disappears', () =
   const refresh = vm.runInNewContext(code + '}\nrefresh', {
     draft, agent, head:null, vm:{id:'1'}, state:{ai:{vms:{}}},
     context:{agent:()=>data}, provider:()=>draft.provider,
-    attr(){}, element(){}, providerMark(){}, label:()=> 'Default',
+    attr(){}, element(){}, modelMark(){}, label:()=> 'Default',
   })
   refresh()
   assert.equal(draft.effort, null)

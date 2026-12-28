@@ -99,6 +99,7 @@ Cargo metadata. It checks the same features it builds.
 Both programs use the Rust standard library. The static guest tool also
 includes musl. Keep [the Rust notice](packaging/rust-std.txt) and
 [the musl copyright](packaging/musl.txt) with their notices. See
-[assets.txt](packaging/assets.txt) for the Simple Icons marks (CC0 1.0) and
-the two fonts used to render lettering on the sample screen. The marks
-belong to their owners. The interface reads fonts from the operating system.
+[assets.txt](packaging/assets.txt) for the Simple Icons marks (CC0 1.0),
+the provider marks from LobeHub (MIT) and the two fonts used to render
+lettering on the sample screen. The marks belong to their owners. The
+interface reads fonts from the operating system.

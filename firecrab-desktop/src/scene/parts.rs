@@ -254,7 +254,11 @@ pub(super) fn logo(
         y,
         Kind::Logo {
             name,
-            colour: name,
+            colour: if crate::marks::Mark::named(name).is_some() {
+                "ink"
+            } else {
+                name
+            },
             size,
             lit: lit.into(),
         },

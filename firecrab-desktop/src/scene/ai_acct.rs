@@ -132,7 +132,7 @@ fn account(y: i32, n: Key, amount: Num, full: Num) -> Part {
     let mut parts = vec![
         rect(0, 0, 152, 70, 9.),
         text(12, 44, "ai.gauge.week", "s", 125.),
-        logo(12, 12, "openai", 16., 1),
+        logo(12, 12, "codex", 16., 1),
         text(36, 24.5, n, "b", 66.),
         bar(12, 52, 128, 5, 2.5, "soft"),
     ];

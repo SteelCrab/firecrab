@@ -199,17 +199,22 @@ impl Stage {
                 size,
                 lit,
             } => {
-                if let Some(id) = marks::id(name) {
-                    let at = self.rect(x, y, size, size);
-                    label(ui, at, fronts, |ui, a| {
-                        if lit < 1. {
-                            ui.p.icon(id, at, c("faint").with_alpha(a))
-                        }
-                        if lit > 0. {
-                            ui.p.icon(id, at, c(colour).with_alpha(a * lit as f32))
-                        }
-                    })
-                }
+                let at = self.rect(x, y, size, size);
+                let draw = |ui: &mut Ui, ink| {
+                    if let Some(mark) = crate::marks::Mark::named(name) {
+                        mark.paint(ui.p, at, self.dark, ink);
+                    } else if let Some(id) = marks::id(name) {
+                        ui.p.icon(id, at, ink);
+                    }
+                };
+                label(ui, at, fronts, |ui, a| {
+                    if lit < 1. {
+                        draw(ui, c("faint").with_alpha(a))
+                    }
+                    if lit > 0. {
+                        draw(ui, c(colour).with_alpha(a * lit as f32))
+                    }
+                })
             }
             Kind::Sign {
                 name,

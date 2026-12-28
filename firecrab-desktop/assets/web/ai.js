@@ -11,10 +11,22 @@ export function label(key, fields = {}) {
 }
 
 export function providerMark(provider, size = 16) {
-  const mark = svg('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true, class: 'logo provider' })
-  const claude = provider === 'Claude'
-  mark.classList.toggle('claude', claude)
-  mark.append(svg('use', { href: claude ? '#film-claude' : '#film-openai' }))
+  return modelMark(provider, '', size)
+}
+
+const providers = new Map()
+const makers = new Map()
+for (const { id, dataset } of document.querySelectorAll('symbol[data-models]')) {
+  providers.set(id.slice('film-'.length), id)
+  for (const word of dataset.models.split(' ')) if (word) makers.set(word, id)
+}
+
+export function modelMark(provider, name, size = 14) {
+  const parts = (name ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u)
+  const maker = parts.find(word => makers.has(word))
+  const id = makers.get(maker) ?? providers.get(provider.toLowerCase()) ?? 'film-custom'
+  const mark = svg('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true, class: 'logo' })
+  mark.append(svg('use', { href: '#' + id }))
   return mark
 }
 

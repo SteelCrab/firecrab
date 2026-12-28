@@ -11,8 +11,7 @@
   --ubuntu:light-dark(#e95420,#f0683a); --debian:light-dark(#b8123e,#ec5a7c);
   --fedora:light-dark(#3c6eb4,#74a5e4); --alpine:light-dark(#0d597f,#58a6d0);
   --nginx:light-dark(#009639,#35b866); --postgres:light-dark(#4169e1,#7f9bf0);
-  --claude:light-dark(#c9603f,#e08463); --gemini:light-dark(#2f74e0,#7aa9ff);
-  --slack:light-dark(#b8175a,#f0598f); --openai:var(--ink); --grok:var(--ink);
+  --slack:light-dark(#b8175a,#f0598f);
   --white:#fff; --close:#ff5f57; --minimize:#febc2e; --expand:#28c840;
   --term:light-dark(#24231d,#11100d); --terminalTitle:#f1efe8;
   --terminalInfo:#a7a498; --terminalButton:#24231d; --terminalText:#d9d6cb;

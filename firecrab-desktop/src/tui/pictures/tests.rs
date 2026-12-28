@@ -184,6 +184,33 @@ fn sixel_keeps_every_logo_pixel_and_stops_inside_its_cells() {
 }
 
 #[test]
+fn the_codex_knot_fits_in_two_chat_cells() {
+    let mut app = app(Protocol::Kitty, Store::sample());
+    app.session.attach_ai(Mock::chats(Words::EN));
+    let (_, wire) = draw(&mut app, 160, 45);
+    let pic = Picture::provider(crate::ai::Provider::Codex);
+    assert_eq!(kitty_images(&wire)[&pic.id()], (2, 1, pic.png()));
+    let (w, h, pixels) = read_sixel(&sixel::encode(pic, (12, 24)));
+    assert_eq!((w, h), (24, 24));
+    assert_eq!(pixels[12 * w + 12], 0);
+    assert!(pixels.contains(&1));
+    assert_eq!(pic.raster().2.len(), 1);
+
+    let mut ids = std::collections::HashSet::new();
+    for mark in crate::marks::MARKS.iter() {
+        assert!(ids.insert(Picture::Mark(mark, false).id()));
+        for dark in [false, true] {
+            let pic = Picture::Mark(mark, dark);
+            let png = resvg::tiny_skia::Pixmap::decode_png(&pic.png()).unwrap();
+            assert_eq!((png.width(), png.height()), (40, 40));
+            let (_, _, palette, mask) = pic.raster();
+            assert!(!palette.is_empty(), "{}", mark.key);
+            assert!(mask.contains(&0) && mask.contains(&1), "{}", mark.key);
+        }
+    }
+}
+
+#[test]
 fn changing_the_palette_leaves_the_shape_and_transparency_intact() {
     for logo in Logo::ALL {
         for tab in [false, true] {

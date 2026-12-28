@@ -480,6 +480,10 @@ fn is_text(value: &str) -> bool {
     value.starts_with("scene.")
         || matches!(
             value,
-            "terminal.open" | "state.starting" | "group.service.name" | "guide.browser"
+            "terminal.open"
+                | "state.starting"
+                | "group.service.name"
+                | "guide.browser"
+                | "ai.gauge.week"
         )
 }

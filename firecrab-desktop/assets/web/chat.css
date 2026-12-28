@@ -12,7 +12,7 @@
 .chat-head .chat-chip { font-size: 13px; font-weight: 600; color: var(--ink); }
 .chat-head .chat-chip + .icon { margin-inline-start: auto; }
 .chat-chip { border-radius: 7px; height: 26px; padding-inline: 5px; min-width: 0; color: var(--ink2); font-size: 12px; gap: 5px; }
-.chat-chip span, .chat-head bdi, .chat-next span {
+.chat-chip span, .chat-head bdi, .chat-next span, .chat-pick bdi, .chat-options span, .chat-model-row small {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .chat-chip[aria-expanded=true] { background: var(--hover); color: var(--ink); }
@@ -168,8 +168,8 @@
 .chat-model-row small { display: block; font-size: 11.5px; color: var(--muted); }
 .chat-model-row[aria-pressed=false] > svg:last-child { visibility: hidden; }
 .chat-models > div:last-child:not(:empty) { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-.chat-pick span { text-align: end; color: var(--ink2); }
-.chat-pick[aria-expanded=true] svg { transform: rotate(90deg); }
+.chat-pick span { display: flex; align-items: center; justify-content: end; gap: 6px; color: var(--ink2); }
+.chat-pick[aria-expanded=true] > svg { transform: rotate(90deg); }
 .chat-options { padding-inline-start: 8px; }
 .chat-options [aria-pressed=true] { font-weight: 600; }
 .chat-efforts { display: flex; flex-wrap: wrap; padding: 2px; gap: 1px; background: var(--hover); border-radius: 8px; }

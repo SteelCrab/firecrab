@@ -1,5 +1,5 @@
 import { attr, button, element, icon, iconButton, move, rows, state, svg, text, visible, words } from './app.js'
-import { action, label, providerMark } from './ai.js'
+import { action, label, modelMark, providerMark } from './ai.js'
 import { message, question, updateMessage } from './chat-prose.js'
 import { stepIcon } from './work.js'
 
@@ -121,7 +121,8 @@ function models(context, vm, draft, update) {
   }
 
   function modelMenu(models, model) {
-    const value = element('span', '', model?.name ?? label('ai.default'))
+    const name = model?.name ?? label('ai.default')
+    const value = element('span', '', modelMark(selected(), name), element('bdi', '', name))
     const toggle = button(label('ai.model'), () => {
       if (list.hidden) {
         list.hidden = false
@@ -144,6 +145,7 @@ function models(context, vm, draft, update) {
         update()
         controls.querySelector('.chat-pick')?.focus()
       }, 'chat-model-row')
+      option.prepend(modelMark(selected(), item.name))
       option.append(icon('check', 14))
       attr(option, 'aria-pressed', item.id === draft.model)
       list.append(option)
@@ -303,7 +305,7 @@ export function composer(context) {
     const title = [name, modelName, effort].filter(Boolean).join(' · ')
     if (agent.title !== title) {
       const display = model ? [modelName, effort].filter(Boolean).join(' · ') : title
-      agent.replaceChildren(providerMark(name, 14), element('span', '', display))
+      agent.replaceChildren(modelMark(name, modelName), element('span', '', display))
       agent.title = title
       attr(agent, 'aria-label', title)
     }

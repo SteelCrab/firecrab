@@ -1,8 +1,10 @@
 //! The window's icons, in a 24 x 24 box.
 
 use podbag_ui::icons::{self, IconDef};
+use podbag_ui::{Color, Paint, Rect, rgb};
 
 use crate::distro::Logo;
+use crate::marks::{MARKS, Mark};
 
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,8 +41,6 @@ pub enum Icon {
     Again,
     Ext,
     Doc,
-    Claude,
-    Codex,
     Dashboard,
     Shield,
     Account,
@@ -62,16 +62,53 @@ impl Icon {
         self as u16
     }
 
-    pub fn agent(provider: crate::ai::Provider) -> u16 {
-        if provider == crate::ai::Provider::Claude {
-            Self::Claude.id()
-        } else {
-            Self::Codex.id()
+    pub fn model(provider: crate::ai::Provider, name: &str) -> &'static Mark {
+        for word in name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(mark) = MARKS.iter().find(|m| {
+                m.models
+                    .split_ascii_whitespace()
+                    .any(|s| s.eq_ignore_ascii_case(word))
+            }) {
+                return mark;
+            }
         }
+        Mark::provider(provider)
     }
 
     pub fn logo(logo: Logo) -> u16 {
         Self::Logos as u16 + logo as u16
+    }
+}
+
+impl Mark {
+    fn rgba(&self, dark: bool, width: u32, height: u32) -> Option<Vec<u8>> {
+        let image = self.draw(dark, width, height)?;
+        let pixels = image.pixels().iter().flat_map(|pixel| {
+            let c = pixel.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        });
+        Some(pixels.collect())
+    }
+
+    pub fn paint(&self, p: &mut Paint, at: Rect, dark: bool, ink: Color) {
+        let id = self.icon(dark);
+        if self.layers.is_empty() {
+            p.icon(id, at, ink);
+            return;
+        }
+        for (i, layer) in self.layers.iter().enumerate() {
+            let color = layer
+                .tint
+                .map_or(ink, |t| rgb(t[usize::from(dark)]).with_alpha(ink.a));
+            p.icon(
+                id + i as u16,
+                at,
+                color.with_alpha(f32::from(layer.opacity) / 255.),
+            );
+        }
     }
 }
 
@@ -92,11 +129,13 @@ pub fn install() {
         stroke,
         fill: "",
         width,
+        gradient: None,
     };
     let solid = |fill| IconDef {
         stroke: "",
         fill,
         width: 0.,
+        gradient: None,
     };
     let mut all = vec![
         line("M12 5.5v13M5.5 12h13", 1.6),
@@ -166,14 +205,6 @@ pub fn install() {
         line("M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4", 1.6),
         line("M9 6H6v12h12v-3M13 5h6v6M19 5l-8 8", 1.6),
         line("M6.500 4h7l4 4v12h-11zM13.500 4v4h4M9 12.500h6M9 16h6", 1.6),
-        line(
-            "M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M3 8l18 8M16 3 8 21",
-            1.8,
-        ),
-        line(
-            "M12 2l9 5v10l-9 5-9-5V7zM7 5v10l9 5M17 19V9L8 4M3 12l9 5 9-5M3 12l9-5 9 5",
-            1.6,
-        ),
         line("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", 1.6),
         line("M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6zM9 12l2 2 4-4", 1.6),
         line(
@@ -204,6 +235,23 @@ pub fn install() {
     ];
     all.extend(Logo::ALL.map(|logo| solid(logo.outline())));
     crate::app::scene::marks::install(&mut all);
+    for mark in MARKS.iter() {
+        for layer in &mark.layers {
+            all.push(if mark.key == "custom" {
+                line(layer.path, 1.6)
+            } else {
+                solid(layer.path)
+            });
+        }
+        if mark.layers.is_empty() {
+            for dark in [false, true] {
+                all.push(IconDef {
+                    gradient: Some(Box::new(move |w, h| mark.rgba(dark, w, h))),
+                    ..solid("")
+                });
+            }
+        }
+    }
     crate::app::scene::install();
     let _ = IMAGE_BASE.set(all.len() as u16);
     for image in crate::images::all() {
@@ -219,6 +267,60 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_keep_the_text_ink_and_opacity_in_dimmed_rows() {
+        use podbag_ui::{Cx, Event, View, testing::Harness};
+
+        struct Row;
+        impl View for Row {
+            type Message = ();
+            fn event(&mut self, _: Event<()>, _: &mut Cx) {}
+            fn paint(&mut self, p: &mut Paint) {
+                for key in ["codex", "kimi", "lmstudio"] {
+                    Mark::named(key).unwrap().paint(
+                        p,
+                        p.bounds(),
+                        p.system_dark(),
+                        rgb(0x915124).with_alpha(0.45),
+                    );
+                }
+            }
+        }
+        let mut row = Harness::new(Row, 16., 16.);
+        for dark in [false, true] {
+            row.set_dark(dark);
+            let icons = &row.scene().layers[0].icons;
+            assert_eq!(icons.len(), 5);
+            assert!(icons.iter().all(|i| i.color.a <= 0.45));
+            assert_eq!(
+                icons
+                    .iter()
+                    .filter(|i| i.color == rgb(0x915124).with_alpha(0.45))
+                    .count(),
+                3
+            );
+        }
+    }
+
+    #[test]
+    fn a_named_model_keeps_its_maker_behind_a_provider_prefix() {
+        use crate::ai::Provider::*;
+        for (provider, model, maker) in [
+            (Codex, "openrouter/anthropic/SoNNeT-5", Claude),
+            (Claude, "openai/gPt-5", Codex),
+            (OpenCode, "o3-mini", OpenCode),
+            (Cursor, "groking", Cursor),
+            (Copilot, "gptish", Copilot),
+            (Grok, "google/gemini-pro", Gemini),
+        ] {
+            assert_eq!(
+                Icon::model(provider, model).key,
+                Mark::provider(maker).key,
+                "{model}"
+            );
+        }
+    }
 
     #[test]
     fn the_logos_are_in_the_order_of_their_ids() {

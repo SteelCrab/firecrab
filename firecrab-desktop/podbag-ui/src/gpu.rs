@@ -356,15 +356,18 @@ impl Gpu {
         let mut glyphs: Vec<CustomGlyph> = Vec::new();
         for (i, l) in scene.layers.iter().enumerate() {
             glyphs.clear();
-            glyphs.extend(l.icons.iter().map(|ic| CustomGlyph {
-                id: ic.icon,
-                left: 0.,
-                top: 0.,
-                width: ic.rect.w,
-                height: ic.rect.h,
-                color: Some(glyph_color(ic.color)),
-                snap_to_physical_pixel: true,
-                metadata: 0,
+            glyphs.extend(l.icons.iter().map(|ic| {
+                let color = glyph_color(ic.color);
+                CustomGlyph {
+                    id: icons::glyph_id(ic.icon, color.a()),
+                    left: 0.,
+                    top: 0.,
+                    width: ic.rect.w,
+                    height: ic.rect.h,
+                    color: Some(color),
+                    snap_to_physical_pixel: true,
+                    metadata: 0,
+                }
             }));
             let texts = l.texts.iter().map(|t| TextArea {
                 buffer: &t.layout.buffer,

@@ -66,12 +66,11 @@ pub(super) fn tone(ui: &Ui, dark: bool, tone: view::Tone) -> Color {
 }
 
 pub(super) fn mark(ui: &mut Ui, r: Rect, provider: Provider, dark: bool) {
-    let ink = if provider == Provider::Claude {
-        rgb(if dark { 0xef9375 } else { 0xc65c39 })
-    } else {
-        ui.theme.ink
-    };
-    ui.p.icon(Icon::agent(provider), r.center(16., 16.), ink);
+    model_mark(ui, r.center(16., 16.), provider, "", dark, ui.theme.ink);
+}
+
+fn model_mark(ui: &mut Ui, r: Rect, provider: Provider, name: &str, dark: bool, ink: Color) {
+    Icon::model(provider, name).paint(ui.p, r, dark, ink);
 }
 
 pub(super) fn right(

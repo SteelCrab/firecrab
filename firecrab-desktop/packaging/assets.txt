@@ -2,11 +2,43 @@ Artwork and lettering
 =====================
 
 The distribution logos and image and program marks in the app, including
-the terminal artwork derived from them, use Simple Icons (CC0 1.0).
+the terminal artwork derived from them, use Simple Icons (CC0 1.0) except
+for the provider marks below.
 https://simpleicons.org/
 https://creativecommons.org/publicdomain/zero/1.0/
 Names and marks belong to their respective owners. They identify products
 and do not imply endorsement.
+
+The provider marks come from @lobehub/icons-static-svg 1.107.0 (MIT).
+Codex and GPT use the OpenAI knot (openai.svg). Copilot uses
+githubcopilot.svg and GLM uses zai.svg. The same package supplies Grok,
+OpenCode, Cursor, OpenRouter, Groq, Ollama and LM Studio. Claude,
+Antigravity, MiniMax, DeepSeek, Gemini, Kimi, Qwen and Mistral use the
+-color.svg variants. Some tones and opacities change for contrast on
+light and dark backgrounds. Custom uses the app's own plug symbol.
+https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 The sample page includes rendered glyphs from NanumGothic Bold by NHN
 Corporation (SIL Open Font License 1.1) and DejaVu Sans (Bitstream Vera

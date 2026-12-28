@@ -1,20 +1,27 @@
 use ratatui::style::Color;
 
 use super::super::logos::Colors;
+use crate::ai::Provider;
 use crate::distro::Logo;
+use crate::marks::Mark;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tui) enum Picture {
     Logo(Logo, bool),
     Tab(Logo, bool),
     Crab,
+    Mark(&'static Mark, bool),
 }
 
 impl Picture {
+    pub fn provider(provider: Provider) -> Self {
+        Self::Mark(Mark::provider(provider), !Colors::light())
+    }
+
     pub fn cells(self) -> (u16, u16) {
         match self {
             Self::Logo(..) => (18, 9),
-            Self::Tab(..) => (2, 1),
+            Self::Tab(..) | Self::Mark(..) => (2, 1),
             Self::Crab => (24, 10),
         }
     }
@@ -24,6 +31,7 @@ impl Picture {
             Self::Logo(logo, on) => 32 + 2 * logo as u8 + u8::from(on),
             Self::Tab(logo, on) => 64 + 2 * logo as u8 + u8::from(on),
             Self::Crab => 96,
+            Self::Mark(mark, _) => 97 + mark.index,
         }
     }
 
@@ -36,6 +44,7 @@ impl Picture {
         }
         match self {
             Self::Crab => png!("crab"),
+            Self::Mark(..) => unreachable!(),
             Self::Logo(Alpine, _) => png!("alpine"),
             Self::Logo(Debian, _) => png!("debian"),
             Self::Logo(Fedora, _) => png!("fedora"),
@@ -73,6 +82,12 @@ impl Picture {
     }
 
     pub fn png(self) -> Vec<u8> {
+        if let Self::Mark(mark, dark) = self {
+            return mark
+                .draw(dark, 40, 40)
+                .and_then(|image| image.encode_png().ok())
+                .unwrap_or_default();
+        }
         let mut data = self.source().to_vec();
         if self != Self::Crab {
             // IHDR comes first, then the palette. Each level of opacity has the same ink.
@@ -87,6 +102,19 @@ impl Picture {
     }
 
     pub fn raster(self) -> (usize, usize, Vec<[u8; 3]>, Vec<u8>) {
+        if let Self::Mark(mark, dark) = self {
+            let mut palette = Vec::new();
+            let mut pixels = vec![0; 40 * 40];
+            if let Some(image) = mark.draw(dark, 40, 40) {
+                for (ink, pixel) in pixels.iter_mut().zip(image.pixels()) {
+                    if pixel.alpha() >= 128 {
+                        let c = pixel.demultiply();
+                        *ink = swatch(&mut palette, [c.red(), c.green(), c.blue()]);
+                    }
+                }
+            }
+            return (40, 40, palette, pixels);
+        }
         let data = self.source();
         let palette = if self == Self::Crab {
             data[44..41 + number(&data[33..])]
@@ -112,6 +140,26 @@ impl Picture {
             .collect();
         (number(&data[16..]), number(&data[20..]), palette, pixels)
     }
+}
+
+// Sixel draws a pass per colour. Keep gradients within a small palette.
+fn swatch(palette: &mut Vec<[u8; 3]>, rgb: [u8; 3]) -> u8 {
+    let mut closest = (0, u32::MAX);
+    for (i, entry) in palette.iter().enumerate() {
+        let distance = entry
+            .iter()
+            .zip(rgb)
+            .map(|(a, b)| u32::from(a.abs_diff(b)).pow(2))
+            .sum();
+        if distance < closest.1 {
+            closest = (i, distance);
+        }
+    }
+    if closest.1 <= 100 || palette.len() == 32 {
+        return closest.0 as u8 + 1;
+    }
+    palette.push(rgb);
+    palette.len() as u8
 }
 
 fn number(bytes: &[u8]) -> usize {

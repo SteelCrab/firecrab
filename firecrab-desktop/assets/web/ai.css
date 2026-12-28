@@ -13,8 +13,6 @@
 .side-chat bdi + bdi { font-size: 11px; color: var(--muted); font-weight: 400; }
 .side-chat bdi[data-tone=Now] { color: var(--agent); }
 .side-chat bdi[data-tone=Warn] { color: var(--amber); }
-.logo.provider { flex: none; color: var(--ink2); }
-.logo.claude { color: light-dark(#bf583b, #f19972); }
 .side-waiting:not(:empty) {
   background: var(--amber); border-radius: 20px; font-size: 10px; line-height: 14px; min-width: 14px;
   color: var(--page); padding-inline: 3px; margin-inline-start: auto; text-align: center;

@@ -53,6 +53,39 @@ fn unusual_times_show_the_first_or_the_last_picture() {
 }
 
 #[test]
+fn no_film_shows_a_translation_key_as_text() {
+    use crate::words::Words;
+
+    // Include labels that disappear before the end of a step.
+    fn reveal(parts: &mut [Part]) {
+        for part in parts {
+            part.opacity = 1.into();
+            if let Kind::Group { parts } = &mut part.kind {
+                reveal(parts);
+            }
+        }
+    }
+
+    let scenes = KEYS.into_iter().map(|key| Scene::new(key).unwrap());
+    for mut scene in scenes.chain([
+        ai_acct::scene(false),
+        use_acct::scene(false),
+        ai_ctl::scene(true),
+    ]) {
+        let labels = scene.labels();
+        reveal(&mut scene.parts);
+        for shape in scene.at(scene.length) {
+            if let Kind::Text { value, .. } = shape.kind
+                && crate::lang::Lang::En.get(value).is_some()
+            {
+                assert_ne!(shape.label(&Words::EN), value, "{}", scene.key);
+                assert!(labels.contains(&value), "{}: {value}", scene.key);
+            }
+        }
+    }
+}
+
+#[test]
 fn every_step_has_a_picture_and_wires_only_turn_at_right_angles() {
     for key in KEYS {
         let scene = Scene::new(key).unwrap();

@@ -10,6 +10,7 @@ mod work;
 
 use super::form::Edit;
 use super::input::Hit;
+use super::pictures::Picture;
 use super::screen::{BOLD, DIM, NORMAL, REVERSE, Screen, Width};
 use super::sidebar::{Link, middle};
 use super::{Effect, Tui};
@@ -532,12 +533,14 @@ impl Tui {
                 ink(s, row.tone).patch(style),
             );
         } else {
-            let sign = if head.provider == Provider::Claude {
-                "✳"
-            } else {
-                "◇"
-            };
-            s.put(3, y, sign, style);
+            if !s.picture(2, y, Picture::provider(head.provider)) {
+                let sign = if head.provider == Provider::Claude {
+                    "✳"
+                } else {
+                    "◇"
+                };
+                s.put(3, y, sign, style);
+            }
             s.put(5, y, &middle(&row.title, room), style);
         }
     }

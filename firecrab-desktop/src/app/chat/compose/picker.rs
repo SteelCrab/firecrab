@@ -53,7 +53,7 @@ fn chip(
     let mut inner = at;
     let icon = inner.cut_left(16.).center_v(16.);
     if let Some(p) = agent {
-        mark(ui, icon, p, dark);
+        model_mark(ui, icon, p, text, dark, ui.theme.ink2);
     } else {
         ui.p.icon(Icon::Shield.id(), icon, ui.theme.ink2);
     }
@@ -349,7 +349,11 @@ impl Picker {
                     }
                     ui.repaint();
                 }
-                ui.label(at.inset(9., 0., 26., 0.), &label, ui.style(), ui.theme.ink);
+                let mut inner = at.inset(9., 0., 26., 0.);
+                let icon = inner.cut_left(14.).center_v(14.);
+                model_mark(ui, icon, draft.provider, &label, popup.dark, ui.theme.ink);
+                inner.cut_left(6.);
+                ui.label(inner, &label, ui.style(), ui.theme.ink);
             }
         });
     }
@@ -434,7 +438,8 @@ impl Picker {
                     ui.repaint();
                 }
                 let mut inner = at.inset(7., 3., 26., 3.);
-                mark(ui, inner.cut_left(16.), p, popup.dark);
+                let icon = inner.cut_left(16.).center_v(16.);
+                model_mark(ui, icon, p, "", popup.dark, ink);
                 inner.cut_left(8.);
                 ui.label(
                     inner.cut_top(19.),
@@ -516,8 +521,12 @@ impl Picker {
                     .map(|m| view::detail(&m.name))
                     .unwrap_or_else(|| w.t("ai.default").into());
                 let style = ui.style().with_size(12.);
-                let width = (ui.text(&label, style).width.ceil() + 3.).min(inner.w);
-                ui.label(inner.cut_right(width), &label, style, ink);
+                let width = ui.text(&label, style).width.ceil() + 3.;
+                let mut value = inner.cut_right(14. + 6. + width);
+                let icon = value.cut_left(14.).center_v(14.);
+                model_mark(ui, icon, draft.provider, &label, popup.dark, ink);
+                value.cut_left(6.);
+                ui.label(value, &label, style, ink);
             }
             if !enabled {
                 ui.label(
