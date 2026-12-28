@@ -28,9 +28,13 @@ test -s "$icon"
 for file in LICENSE THIRD_PARTY_NOTICES; do
     test -s "$licenses/$file"
     test -s "$licenses/fc-screen/$file"
+    test -s "$licenses/fc-window/$file"
+    test -s "$licenses/fc-wire/$file"
 done
-grep -Fq 'Rich Felker' "$licenses/fc-screen/THIRD_PARTY_NOTICES"
-grep -Fq 'The Rust Project Developers' "$licenses/fc-screen/THIRD_PARTY_NOTICES"
+for program in fc-screen fc-window; do
+    grep -Fq 'Rich Felker' "$licenses/$program/THIRD_PARTY_NOTICES"
+    grep -Fq 'The Rust Project Developers' "$licenses/$program/THIRD_PARTY_NOTICES"
+done
 if command -v dpkg >/dev/null && [ -e "$copyright" ]; then
     test -s "$copyright"
 fi

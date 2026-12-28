@@ -605,10 +605,17 @@ impl Desktop {
     }
 
     pub(super) fn ask_to_quit(&mut self, cx: &mut Cx) {
-        if self.session.unfinished().is_none() {
-            cx.quit();
+        if self.waiting_for_windows {
             return;
         }
+        if self.session.unfinished().is_none() {
+            if self.close_windows() {
+                cx.quit();
+            }
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        crate::macos::reply_to_quit(false);
         self.quitting = true;
         cx.focus(None);
         self.show_again(cx);
@@ -634,7 +641,10 @@ impl Desktop {
             y + 32. - r.y
         });
         if answer.0 {
-            ui.p.quit();
+            self.quitting = false;
+            if self.close_windows() {
+                ui.p.quit();
+            }
         } else if escape || answer.1 {
             self.quitting = false;
             ui.focus(None);

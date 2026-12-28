@@ -644,7 +644,7 @@ impl Desktop {
         };
         let label = match &lack {
             Lack::Off => Some(label::TURN_ON),
-            Lack::Starting | Lack::Computer(_) => None,
+            Lack::Starting => None,
             Lack::Podbag { .. } | Lack::Windows => Some(lack.prepare_label()),
             Lack::Kernel(_) => Some(label::NEW),
             _ => Some(label::TRY_AGAIN),
@@ -692,34 +692,7 @@ impl Desktop {
         if let Some(detail) = lack.kernel_parts() {
             r.y += ui.paragraph(r.x, r.y, r.w, &detail, ui.style().with_size(12.), t.muted) + 8.;
         }
-        if let Lack::Computer(tools) = lack {
-            for tool in tools {
-                let mut row = r.with_h(36.);
-                if let Some(args) = tool.command {
-                    let command = args.join(" ");
-                    if look::button(
-                        ui,
-                        Id::of(("tool", id, &tool.name)),
-                        row.cut_right(86.).center_v(28.),
-                        w.of(label::COPY),
-                        Kind::Soft,
-                        true,
-                    ) {
-                        ui.p.clipboard().write(command.clone());
-                        self.messages.push(self.words.copied(None), false);
-                    }
-                    ui.label(
-                        row,
-                        &format!("{}   {command}", tool.name),
-                        ui.style().mono(),
-                        t.ink,
-                    );
-                } else {
-                    ui.label(row, &tool.name, ui.style(), t.ink);
-                }
-                r.y += 36.;
-            }
-        } else if matches!(lack, Lack::Starting | Lack::Busy) {
+        if matches!(lack, Lack::Starting | Lack::Busy) {
             ui.repaint_at(ui.now() + Duration::from_secs(1));
         }
     }

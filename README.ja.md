@@ -128,7 +128,7 @@ curl -fsSL https://firecrab.dev/install.sh | bash
 
 - Linux版とWindows版のアプリはまだプレビュー段階です。今回のリリースでは、Windows版アプリとLinux版のウインドウを実機でテストしていません。
 - パソコンとサンドボックスの間では、まだフォルダーを共有できません。
-- X11が必要なLinuxプログラムは開けません。また、Linuxアプリのウインドウでは、日本語、韓国語、中国語などの入力方式をまだ使えません。
+- Linuxアプリは個別のウインドウで開きます。X11が必要なアプリは開けません。
 - `firecrab shell`を使えるのはmacOSだけです。作成できるサンドボックスはUbuntuだけです。
 
 [既知の制限をすべて見る](https://firecrab.dev/ja/docs/known-limits)

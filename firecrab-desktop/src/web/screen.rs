@@ -24,7 +24,6 @@ struct Viewer {
 struct Channel {
     viewers: Vec<Viewer>,
     last: Vec<u8>,
-    pressed: HashMap<String, input::Pressed>,
     agent: Option<Text>,
     launch: u64,
     problem: Option<(Text, Instant)>,
@@ -120,14 +119,9 @@ impl State {
                 }
                 present
             });
-            while let Some(tab) = ch
-                .pressed
-                .keys()
-                .find(|tab| !ch.viewers.iter().any(|v| &v.tab == *tab))
-                .cloned()
-            {
-                ch.release(screens, vm, &tab);
-            }
+            screens.release_where(vm, |owner| {
+                owner.is_some_and(|tab| !ch.viewers.iter().any(|v| v.tab == tab))
+            });
             if ch.viewers.is_empty() {
                 if ch.watching {
                     screens.look(vm, false);
@@ -241,7 +235,7 @@ impl Channel {
         if !self.live {
             self.agent = None;
             self.watching = false;
-            self.pressed.clear();
+            screens.release_where(vm, |tab| tab.is_some());
             if let Some((title, at)) = screens.last_title(vm) {
                 status["title"] = title.into();
                 status["at"] = json!(

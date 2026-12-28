@@ -1,6 +1,6 @@
-import { attr, button, dialog, element, failure, icon, iconButton, request, rows, screenStream, state, svg, text, visible, words } from './app.js'
+import { attr, button, copy, dialog, element, failure, icon, iconButton, request, rows, screenStream, state, svg, text, visible, words } from './app.js'
 import { action, label } from './ai.js'
-import { copy, installDetails, task } from './guest-actions.js'
+import { installDetails, task } from './guest-actions.js'
 import { appIcon } from './guest-apps.js'
 import { stepIcon } from './work.js'
 import { addTab } from './terminal.js'

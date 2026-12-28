@@ -708,3 +708,24 @@ fn automatic_approval_leaves_the_step_without_an_extra_card() {
         assert!(!talk.shown().items.iter().any(|i| matches!(i, Item::Ask(_))));
     }
 }
+
+#[test]
+fn claude_resolved_model_keeps_the_default_and_the_selected_alias() {
+    for choice in [None, Some("opus[1m]".to_owned())] {
+        let mut talk = Talk::new(Provider::Claude, Rights::default());
+        talk.select(choice.clone(), None);
+        run(
+            &mut talk,
+            Event::Ready {
+                session: None,
+                model: Some("claude-opus-5-6".into()),
+                effort: None,
+            },
+        );
+        assert_eq!(talk.shown().model, choice);
+        assert_eq!(
+            talk.shown().running_model.as_deref(),
+            Some("claude-opus-5-6")
+        );
+    }
+}

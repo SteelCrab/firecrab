@@ -1,15 +1,56 @@
-use super::Desktop;
+use super::{Desktop, Jobs, Msg, WindowEvent};
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+impl Desktop {
+    pub(super) fn close_windows(&mut self) -> bool {
+        if self.waiting_for_windows {
+            return false;
+        }
+        if !self.session.sample
+            && let Jobs::Threads { send, .. } = &self.session.jobs
+        {
+            self.waiting_for_windows = true;
+            let send = send.clone();
+            std::thread::spawn(move || {
+                let closed = crate::guest::apps::quit_windows(std::time::Duration::from_secs(5));
+                send(Msg::Window(WindowEvent::WindowsClosed(closed)));
+            });
+            return false;
+        }
+        self.answer_quit(true)
+    }
+
+    pub(super) fn answer_quit(&mut self, yes: bool) -> bool {
+        self.waiting_for_windows = false;
+        if yes {
+            self.cleanup();
+            if !self.session.sample {
+                crate::guest::access::end_all_forwards();
+                crate::terminals::end_all();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        crate::macos::reply_to_quit(yes);
+        yes
+    }
+
+    fn cleanup(&mut self) {
+        if std::mem::replace(&mut self.cleaned_up, true) {
+            return;
+        }
         if let Some(desk) = &mut self.session.ai {
             for id in desk.quit() {
                 desk.stop(&id);
             }
         }
-        if let Some(browser) = self.browser.get() {
-            self.session.shutdown_handle().shutdown_with(Some(browser));
-        }
+        self.session
+            .shutdown_handle()
+            .shutdown_with(self.browser.get());
         self.session.terminals.close_all();
     }
 }
@@ -23,7 +64,10 @@ impl Desktop {
         let window = self.session.shutdown_handle();
         let browser = self.browser.clone();
         std::thread::spawn(move || {
-            if let Some(signal) = signals.forever().next() {
+            for signal in signals.forever() {
+                if !crate::guest::apps::quit_windows(std::time::Duration::from_secs(5)) {
+                    continue;
+                }
                 window.shutdown_with(browser.get());
                 crate::guest::access::end_all_forwards();
                 crate::terminals::end_all();
@@ -72,6 +116,20 @@ mod tests {
         window.session.run(form.line());
         web.run(form.line());
         (window, web, replies)
+    }
+
+    #[test]
+    fn cleanup_is_complete_before_the_quit_answer_even_while_the_loop_is_alive() {
+        use podbag_ui::testing::Harness;
+        use podbag_ui::ui::UiView;
+        let (window, _web, replies) = busy_window();
+        let mut h = Harness::new(UiView::new(window), 900., 700.);
+        h.message(Msg::Menu(super::super::MenuChoice::Quit));
+        if !h.quit_requested() {
+            h.click_id(podbag_ui::Id::of("confirm"));
+        }
+        assert!(h.quit_requested());
+        assert_eq!(replies.try_iter().count(), 2);
     }
 
     #[test]

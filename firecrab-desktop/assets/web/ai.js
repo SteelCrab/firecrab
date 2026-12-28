@@ -23,8 +23,8 @@ for (const { id, dataset } of document.querySelectorAll('symbol[data-models]')) 
 
 export function modelMark(provider, name, size = 14) {
   const parts = (name ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u)
-  const maker = parts.find(word => makers.has(word))
-  const id = makers.get(maker) ?? providers.get(provider.toLowerCase()) ?? 'film-custom'
+  const maker = parts.map(word => makers.get(word) ?? makers.get(word.replace(/\d+$/, ''))).find(Boolean)
+  const id = maker ?? providers.get(provider.toLowerCase()) ?? 'film-custom'
   const mark = svg('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true, class: 'logo' })
   mark.append(svg('use', { href: '#' + id }))
   return mark

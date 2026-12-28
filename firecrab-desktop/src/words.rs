@@ -236,23 +236,38 @@ impl Words {
         self.vm_state(vm.state)
     }
 
-    pub(crate) fn startup_failure(self, name: &str, created: bool, detail: Option<&str>) -> String {
-        let detail = detail.map(|raw| crate::cli::explain(raw, self, None).text);
-        let message = match (created, detail.as_deref()) {
+    pub(crate) fn startup_failure(
+        self,
+        name: &str,
+        created: bool,
+        detail: Option<&str>,
+    ) -> crate::cli::Issue {
+        let detail = detail.map(|raw| crate::cli::explain(raw, self, None));
+        let message = match (created, detail.as_ref().map(|issue| issue.text.as_str())) {
             (true, Some(reason)) => self.fill("power.made_not_on_why", &[("reason", reason)]),
             (false, Some(reason)) => self.fill("power.start_problem_why", &[("reason", reason)]),
             (true, None) => self.t("power.made_not_on").into(),
             (false, None) => self.t("power.start_problem").into(),
         };
-        format!("{name} · {message}")
+        crate::cli::Issue {
+            text: format!("{name} · {message}"),
+            details: detail.and_then(|issue| issue.details),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn startup_issue(self, vm: &Vm) -> Option<crate::cli::Issue> {
+        if vm.state != VmState::Error {
+            return None;
+        }
+        let detail = vm.startup_error.as_deref()?;
+        Some(self.startup_failure(&vm.name, false, Some(detail)))
     }
 
     pub fn notices(self, vm: &Vm) -> Vec<String> {
         let mut notices = Vec::new();
-        if vm.state == VmState::Error
-            && let Some(detail) = vm.startup_error.as_deref()
-        {
-            notices.push(self.startup_failure(&vm.name, false, Some(detail)));
+        if let Some(issue) = self.startup_issue(vm) {
+            notices.push(issue.text);
         }
         if vm.last_stop.as_deref() == Some("forced") {
             notices.push(self.t("power.forced").into());

@@ -459,7 +459,7 @@ fn a_missing_section_fails_alone_and_original_diagnostics_survive() {
     assert!(pages.engine("1").known().is_some());
     for lack in [
         Lack::Kernel(vec![]),
-        Lack::Computer(vec![]),
+        Lack::NoScreen,
         Lack::Asleep,
         Lack::Podbag {
             found: Some("0.3".into()),

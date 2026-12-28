@@ -68,6 +68,7 @@ pub(crate) struct WindowTarget {
     title: String,
 }
 
+#[cfg(feature = "window")]
 impl WindowTarget {
     pub fn find(&self, windows: &[super::WindowRow]) -> Option<u64> {
         let mut matches = windows.iter().filter(|w| match self.id {

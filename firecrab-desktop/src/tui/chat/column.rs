@@ -305,7 +305,12 @@ impl Tui {
         let model = shown
             .and_then(|a| a.model.as_deref())
             .or(c.draft.model.as_deref());
-        let model = view::model_name(&models, model, w);
+        let model = view::active_model(
+            &models,
+            model,
+            shown.and_then(|s| s.running_model.as_deref()),
+            w,
+        );
         let effort = shown
             .and_then(|a| a.effort.as_deref())
             .or(c.draft.effort.as_deref())

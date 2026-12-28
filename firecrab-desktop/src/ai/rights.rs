@@ -117,8 +117,9 @@ impl Rights {
 }
 
 pub fn decide(rights: Rights, what: &What, extra: &[Reach]) -> Rule {
-    if let What::Tool { .. } = what {
-        return if rights[Reach::Command] == Rule::Block {
+    if let What::Tool { server, .. } = what {
+        // Account connectors operate outside the sandbox, even on the most permissive preset.
+        return if server == "codex_apps" || server.is_empty() {
             Rule::Ask
         } else {
             Rule::Allow

@@ -1,7 +1,7 @@
 use super::*;
 use crate::ai::{Step, What};
 use crate::guest::podbag::{Container, State};
-use podbag_ui::widgets::logs::{LogView, log_view};
+use podbag_ui::widgets::logs::{LogView, log_height, log_view};
 
 #[derive(Default)]
 pub(super) struct Detail {
@@ -10,7 +10,26 @@ pub(super) struct Detail {
 }
 
 impl Detail {
-    pub(super) fn height(step: &Step) -> f32 {
+    fn lines(step: &Step, w: Words, mono: Option<String>) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(mono) = mono {
+            lines.extend(mono.split('\n').map(str::to_owned));
+        }
+        if let What::Container { name, .. } = &step.what {
+            lines.push(view::detail(name));
+        }
+        if step.output.cut > 0 {
+            lines.push(w.t("ai.cut").into());
+        }
+        lines.extend(step.output.text.lines().map(view::detail));
+        lines
+    }
+
+    fn wraps(lines: &[String]) -> bool {
+        lines.iter().all(|line| line.len() < 4096)
+    }
+
+    pub(super) fn height(ui: &mut Ui, width: f32, step: &Step, w: Words) -> f32 {
         match &step.what {
             What::Container { .. } => 120.,
             What::Files(files) => (files
@@ -20,12 +39,18 @@ impl Detail {
                 + 44.)
                 .clamp(90., 260.),
             _ => {
-                let n = if let What::Command { line, .. } = &step.what {
-                    line.lines().count().max(line.chars().count().div_ceil(36))
-                } else {
-                    1
-                };
-                (55. + (n + step.output.text.lines().count()) as f32 * 20.).clamp(100., 260.)
+                if step.output.text.lines().nth(11).is_some() {
+                    return 260.;
+                }
+                let header =
+                    if matches!(step.what, What::Command { .. }) || !step.output.text.is_empty() {
+                        33.
+                    } else {
+                        0.
+                    };
+                let lines = Self::lines(step, w, view::line(step, w).mono);
+                let height = log_height(ui, width - 12., &lines, Self::wraps(&lines));
+                (header + 10. + height).clamp(100., 260.)
             }
         }
     }
@@ -166,18 +191,8 @@ impl Detail {
                 },
             );
         } else {
-            let mut lines = Vec::new();
-            if let Some(mono) = line.mono {
-                lines.extend(mono.split('\n').map(str::to_owned));
-            }
-            if let What::Container { name, .. } = &step.what {
-                lines.push(view::detail(name));
-            }
-            if step.output.cut > 0 {
-                lines.push(w.t("ai.cut").into());
-            }
-            lines.extend(step.output.text.lines().map(view::detail));
-            self.output.wrap = lines.iter().all(|s| s.len() < 4096);
+            let lines = Self::lines(step, w, line.mono);
+            self.output.wrap = Self::wraps(&lines);
             self.output.update_output(lines, step.state.active());
             log_view(
                 ui,

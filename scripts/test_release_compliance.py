@@ -102,10 +102,12 @@ class ReleaseComplianceTests(unittest.TestCase):
     def test_cargo_workspace_runtime_dependencies_are_included(self):
         with tempfile.TemporaryDirectory() as tmp:
             metadata = self.cargo_fixture(Path(tmp))
-            metadata["packages"][0]["name"] = "firecrab-api"
-            runtime, build = rc.cargo_sets(metadata)
-        self.assertEqual(runtime, {"runtime"})
-        self.assertEqual(build, {"dev", "macro"})
+            for name in ("firecrab-api", "fc-screen", "fc-window", "fc-wire"):
+                with self.subTest(name=name):
+                    metadata["packages"][0]["name"] = name
+                    runtime, build = rc.cargo_sets(metadata)
+                    self.assertEqual(runtime, {"runtime"})
+                    self.assertEqual(build, {"dev", "macro"})
 
     def test_vendored_ui_keeps_one_runtime_license(self):
         with tempfile.TemporaryDirectory() as tmp:

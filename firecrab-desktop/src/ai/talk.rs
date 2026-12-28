@@ -85,6 +85,7 @@ private_debug!(Event, Order);
 pub(super) const MAX_TEXT: usize = 256 * 1024;
 
 pub struct Talk {
+    provider: Provider,
     rights: Rights,
     shown: Shown,
     saved: usize,
@@ -118,8 +119,9 @@ impl Talk {
     pub fn new(provider: Provider, rights: Rights) -> Self {
         Self::restore(provider, rights, Shown::default())
     }
-    pub fn restore(_provider: Provider, rights: Rights, shown: Shown) -> Self {
+    pub fn restore(provider: Provider, rights: Rights, shown: Shown) -> Self {
         Self {
+            provider,
             rights,
             saved: shown.items.len(),
             dirty: BTreeSet::new(),
@@ -246,6 +248,7 @@ impl Talk {
         vec![Order::Stop]
     }
     pub fn select(&mut self, model: Option<String>, effort: Option<String>) {
+        self.shown.running_model = None;
         self.shown.model = model;
         self.shown.effort = effort;
     }
@@ -326,7 +329,9 @@ impl Talk {
                 if session.is_some() {
                     self.shown.session = session;
                 }
-                if model.is_some() {
+                if self.provider == Provider::Claude {
+                    self.shown.running_model = model;
+                } else if model.is_some() {
                     self.shown.model = model;
                 }
                 if effort.is_some() {
@@ -504,7 +509,7 @@ impl Talk {
         if self.stopping || !self.seen.insert(id.clone()) {
             return vec![];
         }
-        let decision = if manual || matches!(&what,What::Tool{server,..} if server.is_empty()) {
+        let decision = if manual {
             Rule::Ask
         } else {
             decide(self.rights, &what, &[reach])
@@ -704,7 +709,10 @@ impl Ask {
         if !matches!(self.what, What::Question(_)) {
             self.choices.push(Choice::Once);
         }
-        if !rows.contains(&Reach::Sandbox) && rights.rule(rows) == Rule::Ask {
+        if !matches!(self.what, What::Tool { .. })
+            && !rows.contains(&Reach::Sandbox)
+            && rights.rule(rows) == Rule::Ask
+        {
             self.always
                 .extend(rows.iter().copied().filter(|&r| rights[r] == Rule::Ask));
             if !self.always.is_empty() {

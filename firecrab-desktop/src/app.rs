@@ -109,6 +109,7 @@ pub trait TrayView {
 
 pub enum WindowEvent {
     Show,
+    WindowsClosed(bool),
     ProgramIcon(String, Option<Image>),
     Folder(usize, String, Option<PathBuf>),
     Failed(String),
@@ -156,6 +157,8 @@ pub struct Desktop {
     commands: commands::Page,
     setup: first::Setup,
     quitting: bool,
+    waiting_for_windows: bool,
+    cleaned_up: bool,
     last_stop_prompt: Option<u64>,
     stop_number: u64,
     stop_painted: Option<Id>,
@@ -336,6 +339,8 @@ impl Desktop {
             setup: first::Setup::default(),
             chats: chat::Chats::default(),
             quitting: false,
+            waiting_for_windows: false,
+            cleaned_up: false,
             last_stop_prompt: None,
             stop_number: 0,
             stop_painted: None,
@@ -819,6 +824,7 @@ impl Desktop {
             .cloned()
             .collect();
         let mut y = area.y;
+        let startup = self.words.startup_issue(vm);
         for (i, text) in self.session.notices(vm).iter().enumerate() {
             y += if i == 0 { 14. } else { 6. };
             y += selectable_text(
@@ -830,6 +836,22 @@ impl Desktop {
                 style,
                 t.amber,
             );
+            if let Some(issue) = &startup
+                && issue.details.is_some()
+                && issue.text == *text
+            {
+                let at = Rect::new(area.x, y + 4., area.w, 28.);
+                if let Some(action) = messages::controls_with_id(
+                    ui,
+                    at,
+                    self.words,
+                    issue,
+                    Id::of(("startup-details", &vm.id)),
+                ) {
+                    self.respond(ui, action);
+                }
+                y += 34.;
+            }
         }
         if !can {
             return y - area.y;
@@ -1414,7 +1436,7 @@ impl UiApp for Desktop {
                 self.quitting = true;
                 ui.open_popup(None);
                 ui.focus(None);
-            } else {
+            } else if self.close_windows() {
                 ui.p.quit();
             }
         }
@@ -1522,6 +1544,11 @@ impl UiApp for Desktop {
                 }
             }
             Msg::Window(WindowEvent::Show) => self.reopen(cx),
+            Msg::Window(WindowEvent::WindowsClosed(yes)) => {
+                if self.waiting_for_windows && self.answer_quit(yes) {
+                    cx.quit();
+                }
+            }
             Msg::Menu(MenuChoice::Open) => self.show_again(cx),
             Msg::Menu(MenuChoice::Quit) => self.ask_to_quit(cx),
             Msg::Menu(MenuChoice::Terminal(vm)) if self.terminals_here() => {

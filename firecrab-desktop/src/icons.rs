@@ -68,9 +68,12 @@ impl Icon {
             .filter(|s| !s.is_empty())
         {
             if let Some(mark) = MARKS.iter().find(|m| {
-                m.models
-                    .split_ascii_whitespace()
-                    .any(|s| s.eq_ignore_ascii_case(word))
+                m.models.split_ascii_whitespace().any(|s| {
+                    s.eq_ignore_ascii_case(word)
+                        || s.eq_ignore_ascii_case(
+                            word.trim_end_matches(|c: char| c.is_ascii_digit()),
+                        )
+                })
             }) {
                 return mark;
             }
@@ -306,6 +309,9 @@ mod tests {
     #[test]
     fn a_named_model_keeps_its_maker_behind_a_provider_prefix() {
         use crate::ai::Provider::*;
+        for model in ["qwen3-coder", "qwen2.5-coder:7b"] {
+            assert_eq!(Icon::model(Codex, model).key, "qwen", "{model}");
+        }
         for (provider, model, maker) in [
             (Codex, "openrouter/anthropic/SoNNeT-5", Claude),
             (Claude, "openai/gPt-5", Codex),

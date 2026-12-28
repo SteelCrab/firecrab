@@ -114,6 +114,10 @@ impl Codex {
             unknown: 0,
         }
     }
+    pub(super) fn control(&mut self, rights: Rights) {
+        self.rights = rights;
+    }
+
     pub fn start(&self) -> Out {
         Out::send(initialize())
     }

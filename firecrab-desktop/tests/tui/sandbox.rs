@@ -590,3 +590,17 @@ fn a_size_preset_sets_cpu_memory_and_disk_together() {
     keys(&mut app, &[Left, Left, Enter]);
     assert!(matches!(mock.asked().as_slice(), [Action::Create(new)] if new.disk_gb == 8));
 }
+
+#[test]
+fn boot_details_are_available_without_a_boot_log_command() {
+    let mock = sample(|s| {
+        s.vms[0].state = VmState::Error;
+        s.vms[0].startup_error = Some("failed stage\nsecond line".into());
+    });
+    let (_, mut app) = open(mock, Store::sample(), false);
+    keys(&mut app, &[Tab, Char('1')]);
+    let page = text(&draw(&mut app, 100, 30));
+    assert!(page.contains("failed stage") && !page.contains("second line"));
+    key(&mut app, Char('e'));
+    assert!(text(&draw(&mut app, 100, 30)).contains("second line"));
+}

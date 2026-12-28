@@ -57,8 +57,15 @@ def main():
         app = (stage / "Firecrab.app").rename(folder / "Firecrab.app")
         (folder / "Applications").symlink_to("/Applications")
         sign = signer(stage)
-        for item in (app / "Contents/MacOS/firecrab-ui", app):
-            run("codesign", "--force", "--options", "runtime", *sign, item)
+        library = app / "Contents/Frameworks/Firecrab.dylib"
+        helper = app / "Contents/Helpers/Firecrab App.app"
+        terminal = app / "Contents/MacOS/firecrab-ui"
+        for item in (library, helper, terminal, app):
+            # Developer ID gives both executables and the shared library the
+            # same team. Local ad hoc builds have no team for dyld to match.
+            development = sign == ["--sign", "-"] and item in (helper, app)
+            options = [] if development else ["--options", "runtime"]
+            run("codesign", "--force", *options, *sign, item)
         for attempt in range(3):
             result = subprocess.run(["hdiutil", "create", "-quiet", "-volname", "Firecrab",
                                      "-srcfolder", folder, "-fs", "HFS+", "-format", "UDZO",

@@ -218,7 +218,11 @@ pub enum Problem {
     Snap(String),
     NoSpace,
     NoFile,
-    WindowTimeout,
+    WindowMissing,
+    WindowLimit,
+    Graphics,
+    WindowInstall,
+    WindowArchitecture,
     WindowClosed,
     AllOnly,
     RepairNeeded,
@@ -255,7 +259,11 @@ impl Problem {
             Self::Protected(_) => "apps_protected",
             Self::Snap(_) => "apps_snap",
             Self::NoSpace => "apps_space",
-            Self::WindowTimeout => "guest.window_timeout",
+            Self::WindowMissing => "guest.window_missing",
+            Self::WindowLimit => "guest.window_limit",
+            Self::Graphics => "guest.window_graphics",
+            Self::WindowInstall => "guest.window_install",
+            Self::WindowArchitecture => "guest.window_arch",
             Self::WindowClosed => "guest.window_closed",
             Self::Ended(_) => "guest.window_ended",
             Self::Root(_) => "guest.window_root",
@@ -289,19 +297,17 @@ pub(super) fn valid_package(name: &str) -> bool {
 
 pub(super) fn prepare(family: Family) -> &'static str {
     match family {
-        Family::Apt => "waypipe dbus fonts-noto-cjk fonts-noto-core adwaita-icon-theme",
+        Family::Apt => "dbus fonts-noto-cjk fonts-noto-core adwaita-icon-theme",
         Family::Dnf4 | Family::Dnf5 => {
-            "waypipe dbus-daemon google-noto-sans-fonts google-noto-sans-cjk-fonts google-noto-sans-arabic-fonts google-noto-sans-devanagari-fonts google-noto-sans-thai-fonts adwaita-icon-theme"
+            "dbus-daemon google-noto-sans-fonts google-noto-sans-cjk-fonts google-noto-sans-arabic-fonts google-noto-sans-devanagari-fonts google-noto-sans-thai-fonts adwaita-icon-theme"
         }
         Family::Apk2 | Family::Apk3 => {
-            "waypipe dbus font-noto font-noto-cjk font-noto-arabic font-noto-devanagari font-noto-thai adwaita-icon-theme"
+            "dbus font-noto font-noto-cjk font-noto-arabic font-noto-devanagari font-noto-thai adwaita-icon-theme"
         }
         Family::Zypper => {
-            "waypipe dbus-1 google-noto-sans-fonts google-noto-sans-cjk-fonts google-noto-sans-arabic-fonts google-noto-sans-devanagari-fonts google-noto-sans-thai-fonts adwaita-icon-theme"
+            "dbus-1 google-noto-sans-fonts google-noto-sans-cjk-fonts google-noto-sans-arabic-fonts google-noto-sans-devanagari-fonts google-noto-sans-thai-fonts adwaita-icon-theme"
         }
-        Family::Pacman => {
-            "waypipe dbus noto-fonts-cjk noto-fonts adwaita-icon-theme pacman-contrib"
-        }
+        Family::Pacman => "dbus noto-fonts-cjk noto-fonts adwaita-icon-theme pacman-contrib",
     }
 }
 
@@ -309,8 +315,7 @@ pub(super) fn protected(family: Family, name: &str) -> bool {
     let name = name.split(':').next().unwrap_or_default();
     matches!(
         name,
-        "waypipe"
-            | "dbus"
+        "dbus"
             | "dbus-daemon"
             | "dbus-broker"
             | "dbus-user-session"

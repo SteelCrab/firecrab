@@ -266,6 +266,9 @@ fn apply(
                 terminals.close(id);
                 if state.terms.sign_in.as_ref().is_some_and(|s| s.2 == id) {
                     state.terms.sign_in = None;
+                    if let Some(desk) = &mut state.session.ai {
+                        desk.refresh_agents(&vm);
+                    }
                 }
             }
             Event::Again {} => {

@@ -1,4 +1,4 @@
-import { act, announce, attr, button, dialog, element, failure, icon, iconButton, newSandbox, request, state,
+import { act, announce, attr, button, copy, dialog, element, failure, iconButton, newSandbox, request, state,
   text, words } from './app.js'
 import { openTerminal } from './terminal.js'
 
@@ -82,17 +82,6 @@ export function events(vm) {
 
 export function busy(vm, name) {
   return events(vm).find(e => e.busyName === name && e.type === 'busy')
-}
-
-export function copy(value, control, address = false) {
-  if (!navigator.clipboard) return failure(words.copyError)
-  return navigator.clipboard.writeText(value).then(() => {
-    announce(address ? t('copy.done') + ' · ' + value : t('copy.done'))
-    if (!control) return
-    const checked = icon('check', 14)
-    control.prepend(checked)
-    setTimeout(() => checked.remove(), 1200)
-  }).catch(() => failure(words.copyError))
 }
 
 // A reply can arrive before or after the matching state revision. Only the tab
@@ -255,7 +244,7 @@ export function unavailable(vm, change) {
     line.append(element('i'), element('i'), element('i'))
     return line
   }
-  const { action, tools } = change
+  const { action } = change
   const doing = busy(vm.id, action === 'prepareWindows' ? 'app:@packages' : '@engine')
   line.append(element('p', '', doing?.text || change.text))
   if (doing) return line
@@ -273,12 +262,6 @@ export function unavailable(vm, change) {
     line.append(button(t('guest.repair'), () => task(vm.id, { kind: 'repair' }), 'button'))
   } else if (action === 'retry' || change.state === 'failed') {
     line.append(button(words.TRY_AGAIN, () => task(vm.id, { kind: 'refresh' }), 'button'))
-  }
-  for (const tool of tools ?? []) {
-    const row = element('div', 'guest-tool', element('bdi', '', tool.name))
-    if (tool.command) row.append(element('code', '', tool.command),
-      iconButton('copy', words.COPY, (_, node) => copy(tool.command, node)))
-    line.append(row)
   }
   return line
 }

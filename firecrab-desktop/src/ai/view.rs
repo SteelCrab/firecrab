@@ -248,6 +248,23 @@ pub fn detail(value: &str) -> String {
     visible(value).replace('\n', "�")
 }
 
+pub fn active_model(
+    models: &[Model],
+    choice: Option<&str>,
+    running: Option<&str>,
+    words: Words,
+) -> String {
+    let Some(id) = running else {
+        return model_name(models, choice, words);
+    };
+    let name = model_name(models, Some(id), words);
+    if choice.is_none() {
+        format!("{} · {name}", words.t("ai.default"))
+    } else {
+        name
+    }
+}
+
 pub fn model_name(models: &[Model], id: Option<&str>, words: Words) -> String {
     let selected = Model::selected(models, id);
     if let Some(id) = id {

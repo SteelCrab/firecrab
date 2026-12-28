@@ -151,7 +151,7 @@ impl History {
         self.revision = None;
     }
 
-    fn update(&mut self, items: &[Item], width: f32) {
+    fn update(&mut self, ui: &mut Ui, items: &[Item], width: f32, w: Words) {
         if width != self.width || self.heights.len() > items.len() {
             self.heights.clear();
             self.offsets.clear();
@@ -171,7 +171,7 @@ impl History {
                 if !group.hidden {
                     height += 28.;
                     if self.selected == Some(i) {
-                        height += super::detail::Detail::height(step) + 6.;
+                        height += super::detail::Detail::height(ui, width - 30., step, w) + 6.;
                     }
                 }
                 self.heights[i] = height;
@@ -199,7 +199,7 @@ impl History {
         let mut reveal = 0f32;
         let mut removed = 0.;
         if changed || self.width != area.w {
-            self.update(items, area.w);
+            self.update(ui, items, area.w, w);
         }
         let before = self.scroll.content_height();
         let mut scroll = std::mem::take(&mut self.scroll);
@@ -350,7 +350,9 @@ impl History {
                                         && !self.groups[old].hidden
                                         && let Item::Step(previous) = &items[old]
                                     {
-                                        removed = super::detail::Detail::height(previous) + 6.;
+                                        removed =
+                                            super::detail::Detail::height(ui, at.w, previous, w)
+                                                + 6.;
                                     }
                                     self.show(i);
                                 }
@@ -360,7 +362,7 @@ impl History {
                                 ui.repaint();
                             }
                             if self.selected == Some(i) {
-                                let height = super::detail::Detail::height(step);
+                                let height = super::detail::Detail::height(ui, at.w, step, w);
                                 self.detail
                                     .paint(ui, at.with_h(height), step, containers, w, dark);
                                 at.y += height + 6.;

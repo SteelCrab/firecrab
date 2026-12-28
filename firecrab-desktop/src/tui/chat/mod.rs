@@ -531,7 +531,8 @@ impl Tui {
                 ink(s, row.tone).patch(style),
             );
         } else {
-            if !s.picture(2, y, Picture::provider(head.provider)) {
+            let picture = Picture::provider(head.provider, self.pictures.light, style == REVERSE);
+            if !picture.is_some_and(|pic| s.picture(2, y, pic)) {
                 let sign = if head.provider == Provider::Claude {
                     "✳"
                 } else {
@@ -586,6 +587,10 @@ impl Tui {
                     _ => view::detail(&reason),
                 };
                 self.say(text, true);
+            }
+            News::LoginStopped { vm, provider } => {
+                self.cancel_wait(&vm, provider);
+                self.clear_login(&vm, provider);
             }
             News::LoggedIn { vm, provider } => self.clear_login(&vm, provider),
             News::Terminal { vm, command, .. } => self.login_terminal(vm, command),

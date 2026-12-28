@@ -98,7 +98,7 @@ impl Setup {
                 }
                 account.terminal = Some(terminal(host.clone(), place?, command, words));
             }
-            News::LoggedIn { vm, provider } => {
+            News::LoggedIn { vm, provider } | News::LoginStopped { vm, provider } => {
                 self.accounts.remove(&(vm, provider));
             }
             News::Prepared { vm, provider, step } => {
@@ -331,6 +331,25 @@ mod tests {
         });
         setup.hear(login(url), Words::EN, &host, None);
         assert!(!show(&mut setup, &mut desk));
+    }
+
+    #[test]
+    fn a_quiet_login_stop_clears_the_browser_indicator() {
+        let host: Arc<dyn Host> = Arc::new(Mock::sample());
+        let mut setup = Setup::default();
+        let vm = "3".to_owned();
+        let provider = Provider::Claude;
+        setup.before(&Task::Login {
+            vm: vm.clone(),
+            provider,
+        });
+        assert!(setup.accounts[&(vm.clone(), provider)].signing_in);
+        assert!(
+            setup
+                .hear(News::LoginStopped { vm, provider }, Words::EN, &host, None)
+                .is_none()
+        );
+        assert!(setup.accounts.is_empty());
     }
 
     #[test]

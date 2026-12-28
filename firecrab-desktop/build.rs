@@ -13,6 +13,8 @@ fn main() -> Result<(), embed_resource::CompilationResult> {
         let files = [
             ("FC_SCREEN_AARCH64", "fc-screen-aarch64"),
             ("FC_SCREEN_X86_64", "fc-screen-x86_64"),
+            ("FC_WINDOW_AARCH64", "fc-window-aarch64"),
+            ("FC_WINDOW_X86_64", "fc-window-x86_64"),
         ];
         for (name, file) in files {
             let path = dir.join(file);

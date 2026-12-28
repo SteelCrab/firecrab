@@ -128,7 +128,7 @@ curl -fsSL https://firecrab.dev/install.sh | bash
 
 - Linux와 Windows용 앱은 아직 미리 보기입니다. Windows용 앱과 리눅스용 창은 이번 릴리스에서 실제 컴퓨터로 시험하지 않았습니다.
 - 내 컴퓨터와 샌드박스가 함께 쓰는 폴더는 아직 없습니다.
-- X11이 필요한 리눅스 프로그램은 열 수 없습니다. 리눅스 앱의 창에는 아직 한국어, 일본어, 중국어처럼 입력기로 쓰는 글자를 입력할 수 없습니다.
+- 리눅스 앱은 별도 창에서 열립니다. X11이 필요한 앱은 열 수 없습니다.
 - `firecrab shell`은 macOS에서만 쓸 수 있고, Ubuntu 샌드박스만 만듭니다.
 
 [알려진 한계 모두 보기](https://firecrab.dev/docs/known-limits)

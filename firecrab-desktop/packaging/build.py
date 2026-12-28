@@ -42,8 +42,12 @@ def notices(out, root, targets, features):
         if record["name"] == "option-ext":
             record["source"] = f"https://crates.io/api/v1/crates/option-ext/{record['version']}/download"
     text = compliance.render_notices(records, tools)
-    extra = "assets.txt" if root == APP else "musl.txt"
-    for file in ("rust-std.txt", extra):
+    extras = ["rust-std.txt"]
+    if root == APP:
+        extras.append("assets.txt")
+    elif root.name != "fc-wire":
+        extras.append("musl.txt")
+    for file in extras:
         text += "\n" + (APP / "packaging" / file).read_text(encoding="utf-8")
     out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(APP.parent / "LICENSE", out / "LICENSE")
@@ -70,9 +74,11 @@ def main():
         features = ["--features", ",".join(LINUX_FEATURES)]
     licenses = target / "notices"
     notices(licenses, APP, [host], features)
-    notices(licenses / "fc-screen", APP / "fc-screen", GUESTS, [])
+    for name in ("fc-screen", "fc-window", "fc-wire"):
+        notices(licenses / name, APP / name, GUESTS, [])
     if not args.notices_only:
-        subprocess.run(["cargo", "build", "--release", "--locked", "--bins",
+        extra = ["--example", "firecrab_macos"] if host.endswith("-apple-darwin") else []
+        subprocess.run(["cargo", "build", "--release", "--locked", "--bins", *extra,
                         "--target-dir", target, *features], cwd=APP, check=True)
 
 

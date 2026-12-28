@@ -14,8 +14,15 @@ pub(in crate::tui) enum Picture {
 }
 
 impl Picture {
-    pub fn provider(provider: Provider) -> Self {
-        Self::Mark(Mark::provider(provider), !Colors::light())
+    pub fn provider(provider: Provider, light: Option<bool>, reversed: bool) -> Option<Self> {
+        let mark = Mark::provider(provider);
+        if light.is_none()
+            && !mark.layers.is_empty()
+            && mark.layers.iter().all(|l| l.tint.is_none())
+        {
+            return None;
+        }
+        Some(Self::Mark(mark, light.unwrap_or(false) == reversed))
     }
 
     pub fn cells(self) -> (u16, u16) {
@@ -31,7 +38,7 @@ impl Picture {
             Self::Logo(logo, on) => 32 + 2 * logo as u8 + u8::from(on),
             Self::Tab(logo, on) => 64 + 2 * logo as u8 + u8::from(on),
             Self::Crab => 96,
-            Self::Mark(mark, _) => 97 + mark.index,
+            Self::Mark(mark, dark) => 97 + 2 * mark.index + u8::from(dark),
         }
     }
 

@@ -186,9 +186,10 @@ fn sixel_keeps_every_logo_pixel_and_stops_inside_its_cells() {
 #[test]
 fn the_codex_knot_fits_in_two_chat_cells() {
     let mut app = app(Protocol::Kitty, Store::sample());
+    app.pictures.light = Some(false);
     app.session.attach_ai(Mock::chats(Words::EN));
     let (_, wire) = draw(&mut app, 160, 45);
-    let pic = Picture::provider(crate::ai::Provider::Codex);
+    let pic = Picture::provider(crate::ai::Provider::Codex, Some(false), false).unwrap();
     assert_eq!(kitty_images(&wire)[&pic.id()], (2, 1, pic.png()));
     let (w, h, pixels) = read_sixel(&sixel::encode(pic, (12, 24)));
     assert_eq!((w, h), (24, 24));
@@ -198,8 +199,8 @@ fn the_codex_knot_fits_in_two_chat_cells() {
 
     let mut ids = std::collections::HashSet::new();
     for mark in crate::marks::MARKS.iter() {
-        assert!(ids.insert(Picture::Mark(mark, false).id()));
         for dark in [false, true] {
+            assert!(ids.insert(Picture::Mark(mark, dark).id()));
             let pic = Picture::Mark(mark, dark);
             let png = resvg::tiny_skia::Pixmap::decode_png(&pic.png()).unwrap();
             assert_eq!((png.width(), png.height()), (40, 40));
@@ -384,4 +385,40 @@ fn the_korean_sidebar_leaves_room_for_the_name_of_a_stopped_sandbox() {
         .filter(|s| *s != " ")
         .collect();
     assert!(row.contains("legacy") && row.contains("꺼짐"), "{row}");
+}
+
+#[test]
+fn a_reversed_chat_row_has_its_own_picture_with_the_opposite_ink() {
+    use crate::ai::Provider;
+    use crate::marks::Mark;
+    use crate::tui::sidebar::Link;
+    for light in [false, true] {
+        let mut app = app(Protocol::Kitty, Store::sample());
+        app.pictures.light = Some(light);
+        let chats = Mock::chats(Words::EN);
+        let id = chats
+            .chats("3")
+            .iter()
+            .find(|h| h.provider == Provider::Codex)
+            .unwrap()
+            .chat
+            .clone();
+        app.session.attach_ai(chats);
+        let (_, wire) = draw(&mut app, 160, 45);
+        let mark = Mark::provider(Provider::Codex);
+        let normal = Picture::Mark(mark, !light);
+        assert_eq!(kitty_images(&wire)[&normal.id()].2, normal.png());
+        app.bar.focus = Some(Link::Chat("3".into(), id));
+        let (_, wire) = draw(&mut app, 160, 45);
+        let selected = Picture::Mark(mark, light);
+        assert_eq!(kitty_images(&wire)[&selected.id()].2, selected.png());
+    }
+}
+
+#[test]
+fn a_colourless_mark_stays_text_without_a_known_background() {
+    let mut app = app(Protocol::Kitty, Store::sample());
+    app.session.attach_ai(Mock::chats(Words::EN));
+    let (buf, _) = draw(&mut app, 160, 45);
+    assert!(buf.content.iter().any(|cell| cell.symbol() == "◇"));
 }

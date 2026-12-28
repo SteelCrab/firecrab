@@ -157,13 +157,13 @@ function models(context, vm, draft, update) {
   node.refresh = chat => {
     head = chat
     const provider = selected()
-    const id = head?.model ?? draft.model
+    const id = head ? head.model : draft.model
     const models = available(provider)
     const model = models.find(m => m.id === id)
     for (const choice of choices.children) {
       const active = choice.provider === provider
       const known = standard(choice.provider)
-      text(choice.querySelector('small'), active && id ? model?.name ?? head?.modelName ?? id : known)
+      text(choice.querySelector('small'), active ? head?.runningModel ?? (id ? model?.name ?? head?.modelName ?? id : known) : known)
       choice.disabled = Boolean(head)
       attr(choice, 'aria-pressed', active)
     }
@@ -267,9 +267,9 @@ export function composer(context) {
       if (!choice?.efforts.includes(draft.effort)) draft.effort = null
     }
     const rights = state.ai.vms[vm.id]?.rights
-    const model = head?.model ?? draft.model
+    const model = head ? head.model : draft.model
     const effort = head?.effort ?? draft.effort
-    const modelName = data?.models?.find(m => m.id === model)?.name ?? head?.modelName ?? model ?? data?.defaultModel ?? label('ai.default')
+    const modelName = head?.runningModel ?? data?.models?.find(m => m.id === model)?.name ?? head?.modelName ?? model ?? data?.defaultModel ?? label('ai.default')
     const title = [name, modelName, effort].filter(Boolean).join(' · ')
     const maker = model ? modelName : data?.models?.find(m => m.standard)?.name
     if (agent.title !== title || agent.markName !== maker) {
@@ -312,7 +312,7 @@ export function composer(context) {
     send.disabled = true
     const ok = await context.send(vm, head, {
       text: value, provider: name, folder: head?.folder ?? context.folder(),
-      model: head?.model ?? current.model, effort: head?.effort ?? current.effort,
+      model: head ? head.model : current.model, effort: head?.effort ?? current.effort,
     })
     sending = false
     if (ok && current.text === value) {

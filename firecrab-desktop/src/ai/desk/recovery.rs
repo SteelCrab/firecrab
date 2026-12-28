@@ -68,5 +68,10 @@ fn a_terminal_login_slows_after_ten_minutes_and_stops_quietly() {
         assert_eq!(desk.logins["dev"].0, at(next));
     }
     desk.poll_logins(at(3600));
-    assert!(desk.logins.is_empty() && desk.news().is_empty());
+    assert!(desk.logins.is_empty());
+    assert!(
+        matches!(desk.news().as_slice(), [News::LoginStopped { vm, provider: Provider::Claude }] if vm == "dev")
+    );
+    assert!(!desk.poll_logins(at(3615)));
+    assert!(desk.news().is_empty());
 }

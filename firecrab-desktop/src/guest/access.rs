@@ -122,7 +122,7 @@ fn response(raw: &[u8], what: &str) -> Result<Vec<u8>, Lack> {
     Ok(body.to_vec())
 }
 
-fn private_dir(path: &Path) -> Result<(), Lack> {
+pub(super) fn private_dir(path: &Path) -> Result<(), Lack> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -162,7 +162,7 @@ fn unchanged(path: &Path, bytes: &[u8]) -> bool {
     fs::read(path).is_ok_and(|old| old == bytes)
 }
 
-fn store(path: &Path, bytes: &[u8]) -> Result<(), Lack> {
+pub(super) fn store(path: &Path, bytes: &[u8]) -> Result<(), Lack> {
     if unchanged(path, bytes) {
         return Ok(());
     }
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_bridge_uses_the_two_files_of_a_pinned_connection() {
+    fn an_unshared_connection_uses_the_two_pinned_files() {
         let dir = tempfile::tempdir().unwrap();
         let access = Access::at(dir.path().join("%h fixture"), "http://127.0.0.1").unwrap();
         let vm = Place {

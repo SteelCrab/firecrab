@@ -898,6 +898,10 @@ impl Desk {
         let mut changed = false;
         self.logins.retain(|vm, (next, end)| {
             if now >= *end {
+                self.news.push(News::LoginStopped {
+                    vm: vm.clone(),
+                    provider: Provider::Claude,
+                });
                 changed = true;
                 return false;
             }

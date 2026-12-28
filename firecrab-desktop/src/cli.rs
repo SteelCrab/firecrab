@@ -386,11 +386,12 @@ impl Cli {
                         VmState::Running => return Ok(()),
                         VmState::Starting | VmState::Resuming => {}
                         _ => {
-                            return Err(self.words().startup_failure(
+                            let issue = self.words().startup_failure(
                                 &vm.name,
                                 created,
                                 vm.startup_error.as_deref(),
-                            ));
+                            );
+                            return Err(issue.into_error());
                         }
                     }
                 }

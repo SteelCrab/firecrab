@@ -212,6 +212,9 @@ impl Desktop {
                     .setup
                     .insert((vm, provider), Setup::Failed(reason));
             }
+            LoginStopped { vm, provider } => {
+                self.chats.setup.remove(&(vm, provider));
+            }
             LoggedIn { vm, provider } => {
                 self.signed_in(&vm, provider);
                 self.chats.setup.remove(&(vm, provider));

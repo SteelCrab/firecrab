@@ -1,6 +1,5 @@
-import { attr, button, element, iconButton, words } from './app.js'
+import { attr, button, copy, element, iconButton, words } from './app.js'
 import { action, label } from './ai.js'
-import { copy } from './guest-actions.js'
 import { fileView } from './work.js'
 
 function spans(node, parts) {

@@ -254,7 +254,7 @@ fn a_new_dependency_stops_both_rechecks_before_deleting_anything() {
     vm.put("remove", &old.replace("libdraw", "different"));
     assert!(matches!(apps.apply(&plan, 1), Err(Problem::Changed(_))));
     vm.put("remove", &old);
-    vm.put("exact", &vm.get("exact").replace("libdraw", "waypipe"));
+    vm.put("exact", &vm.get("exact").replace("libdraw", "dbus"));
     let job = apps.apply(&plan, 1).unwrap();
     assert_eq!(finish(&apps, &job), Status::Changed);
     assert!(!vm.get("calls").contains("apt-get -y"));
@@ -475,7 +475,7 @@ fn frame() -> String {
 fn only_marked_programs_get_signals_and_a_native_close_is_tried_first() {
     let vm = Sandbox::apt();
     for (pid, name) in [
-        (211, "waypipe"),
+        (211, "fc-window"),
         (212, "dbus-daemon"),
         (213, "draw"),
         (214, "other"),
@@ -588,8 +588,8 @@ fn preparing_windows_works_on_ubuntu_without_a_dbus_daemon_package() {
     let vm = Sandbox::apt();
     vm.apps().plan(&Act::PrepareWindows).unwrap();
     let calls = vm.get("calls");
-    assert!(calls.contains("waypipe dbus fonts-noto-cjk"));
-    assert!(!calls.contains("waypipe dbus-daemon"));
+    assert!(calls.contains("dbus fonts-noto-cjk"));
+    assert!(!calls.contains("dbus-daemon"));
 }
 
 #[test]

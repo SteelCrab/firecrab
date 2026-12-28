@@ -22,7 +22,7 @@ pub(super) fn seconds() -> u64 {
 
 pub(super) struct Local {
     pub access: Arc<Access>,
-    pub display: Mutex<apps::Display>,
+    pub display: apps::Display,
     cache: PathBuf,
 }
 
@@ -30,9 +30,7 @@ impl Local {
     fn new(root: &std::path::Path, url: &str) -> Result<Self, Lack> {
         Ok(Self {
             access: Arc::new(Access::at(root.join("ssh"), url)?),
-            display: Mutex::new(
-                apps::Display::new(root.join("display")).map_err(|_| Lack::Invalid)?,
-            ),
+            display: apps::Display::new(root.join("display")).map_err(|_| Lack::Invalid)?,
             cache: root.join("downloads"),
         })
     }

@@ -3,8 +3,8 @@
 //! change everything through it, so they always agree with each other and with the command.
 //!
 //! The faces share what they know (`session`), what they say (`words`, `guide`, `tips`) and
-//! what they remember (`settings`). Only `app`, `icons`, `look`, `macos` and `tray` belong to
-//! the window alone.
+//! what they remember (`settings`). Only `app`, `appwin`, `icons`, `look`, `macos` and `tray`
+//! belong to the window alone.
 
 pub mod ai;
 pub mod args;
@@ -41,6 +41,8 @@ pub mod words;
 
 #[cfg(feature = "window")]
 pub mod app;
+#[cfg(feature = "window")]
+pub mod appwin;
 #[cfg(feature = "window")]
 pub mod icons;
 #[cfg(feature = "window")]

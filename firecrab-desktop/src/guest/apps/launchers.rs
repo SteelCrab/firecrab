@@ -39,13 +39,17 @@ pub struct Launcher {
     pub package: Option<String>,
 }
 
+pub(super) fn key(vm: &str, id: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{vm}\0{id}")))[..16].into()
+}
+
 impl Launcher {
     pub(super) fn belongs_to(&self, vm: &Place) -> bool {
         self.vm == vm.name && self.vm_id.as_ref().is_none_or(|id| *id == vm.id)
     }
 
     fn key(&self) -> String {
-        format!("{:x}", Sha256::digest(format!("{}\0{}", self.vm, self.id)))[..16].into()
+        key(&self.vm, &self.id)
     }
 
     fn title(&self) -> String {
@@ -348,8 +352,9 @@ impl Launchers {
             .collect::<String>();
         let (vm, id) = (&item.vm, &item.id);
         let text = format!(
-            "[Desktop Entry]\nType=Application\nVersion=1.5\nName={name}\nExec=\"{quoted}\" --open-app {vm} {id}\nTryExec={}\nStartupWMClass={id}\nTerminal=false\nCategories={categories}\nX-Firecrab-Sandbox={vm}\nX-Firecrab-App={id}\n",
-            desktop_value(exe)
+            "[Desktop Entry]\nType=Application\nVersion=1.5\nName={name}\nExec=\"{quoted}\" --open-app {vm} {id}\nTryExec={}\nStartupWMClass=firecrab-{}\nTerminal=false\nCategories={categories}\nX-Firecrab-Sandbox={vm}\nX-Firecrab-App={id}\n",
+            desktop_value(exe),
+            item.key()
         );
         write(path, text.as_bytes())
     }
@@ -562,6 +567,7 @@ mod tests {
                     let text = fs::read_to_string(path).unwrap();
                     assert_eq!(text.lines().filter(|l| l.starts_with("Exec=")).count(), 1);
                     assert!(text.contains("%%F"));
+                    assert!(text.contains(&format!("\nStartupWMClass=firecrab-{}\n", pin.key())));
                 }
                 Menu::Mac => {
                     assert!(

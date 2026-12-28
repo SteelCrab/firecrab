@@ -456,7 +456,7 @@ impl Gpu {
 /// The adapter that wgpu picks (a GPU first), then a software one: WARP on Windows,
 /// llvmpipe or SwiftShader elsewhere. Machines without a working GPU driver, such as
 /// virtual machines and CI runners, still get a device.
-fn open_device(
+pub fn open_device(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {

@@ -58,9 +58,8 @@ impl Error {
                 Lack::Cgroup => "guest.podbag_cgroup",
                 Lack::Newer(version) => return fill("guest.podbag_newer", &[("version", version)]),
                 Lack::Kernel(_) => "guest.kernel",
-                Lack::Computer(_) => "guest.computer",
                 Lack::Windows => "guest.windows",
-                Lack::NoScreen(_) => "guest.no_screen",
+                Lack::NoScreen => "guest.no_screen",
             },
         };
         fill(key, &[])

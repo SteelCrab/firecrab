@@ -420,6 +420,9 @@ pub struct Shown {
     pub session: Option<String>,
     pub title: Option<String>,
     pub model: Option<String>,
+    /// The agent's resolved id is for display only, never for a resume command.
+    #[serde(skip)]
+    pub running_model: Option<String>,
     pub effort: Option<String>,
     pub parents: std::collections::BTreeMap<String, String>,
     pub following: Option<String>,

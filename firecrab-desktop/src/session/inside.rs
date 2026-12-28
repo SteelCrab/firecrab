@@ -364,7 +364,8 @@ enum Message {
     Step(Key, crate::guest::Step),
     Log(u64, crate::guest::shell::End),
     Lines(u64),
-    WindowEnded(Key),
+    WindowStarted(Key, &'static str),
+    WindowEnded(Key, Option<apps::Problem>),
     Ssh(u64, bool),
 }
 
@@ -817,7 +818,8 @@ impl Pages {
             Message::Step(key, step) => self.actions.progress(&key, step),
             Message::Log(id, end) => self.end_log(id, end),
             Message::Lines(id) => self.lines(id),
-            Message::WindowEnded(key) => self.window_ended(&key),
+            Message::WindowStarted(key, notice) => self.window_started(key, notice),
+            Message::WindowEnded(key, problem) => self.window_ended(key, problem),
             Message::Ssh(serial, ready) => self.checked_ssh(serial, ready),
         }
     }

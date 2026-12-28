@@ -138,6 +138,10 @@ pub enum News {
         vm: String,
         rights: Rights,
     },
+    LoginStopped {
+        vm: String,
+        provider: Provider,
+    },
     LoginFailed {
         vm: String,
         provider: Provider,

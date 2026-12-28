@@ -45,6 +45,16 @@ pub(super) fn last_lines(text: &str) -> Vec<String> {
 pub(super) struct Answer(BTreeMap<String, (i32, String)>);
 
 impl Answer {
+    pub(super) fn entry(&self, id: &str, lang: &str) -> Result<Entry, Problem> {
+        if !valid_id(id) {
+            return Err(Problem::Invalid);
+        }
+        desktop::entries(self.get("files")?, lang, &Default::default(), None)
+            .into_iter()
+            .find(|entry| entry.app.id == id)
+            .ok_or(Problem::Missing)
+    }
+
     pub(super) fn get(&self, key: &str) -> Result<&str, Problem> {
         match self.0.get(key) {
             Some((0, body)) => Ok(body),
@@ -123,7 +133,7 @@ pub struct Apps<'s> {
     icons: Mutex<BTreeMap<String, Arc<Icon>>>,
     /// Apps that said they need root, so they no longer open as the account of
     /// `firecrab shell`.
-    pub(super) needs_root: Mutex<BTreeSet<String>>,
+    pub(super) needs_root: Arc<Mutex<BTreeSet<String>>>,
     pub(super) launchers: Option<super::launchers::Launchers>,
 }
 
@@ -150,7 +160,7 @@ impl<'s> Apps<'s> {
             orders: Mutex::default(),
             updates: Mutex::default(),
             icons: Mutex::default(),
-            needs_root: Mutex::default(),
+            needs_root: Arc::default(),
             launchers: None,
         })
     }
@@ -181,17 +191,6 @@ impl<'s> Apps<'s> {
             args,
             Limit::READ.time.saturating_sub(start.elapsed()),
         )
-    }
-
-    pub(super) fn entry(&self, id: &str) -> Result<Entry, Problem> {
-        if !valid_id(id) {
-            return Err(Problem::Invalid);
-        }
-        let files = self.ask(&[("files", desktop::FILES)], &[])?;
-        desktop::entries(files.get("files")?, "en", &Default::default(), None)
-            .into_iter()
-            .find(|entry| entry.app.id == id)
-            .ok_or(Problem::Missing)
     }
 
     pub fn installed(&self, lang: &str) -> Result<Vec<App>, Problem> {
@@ -229,7 +228,9 @@ impl<'s> Apps<'s> {
         let mut rows = vec![];
         for entry in entries {
             let mut app = entry.app;
-            app.icon = entry.icon.and_then(|name| icons.get(&name).cloned());
+            app.icon = entry
+                .icon
+                .and_then(|name| icons.get(&name).map(|icon| icon.hash.clone()));
             app.in_launcher = pins
                 .iter()
                 .any(|p| p.belongs_to(&self.vm) && p.id == app.id);
@@ -241,17 +242,25 @@ impl<'s> Apps<'s> {
                 .map(|p| p.version.clone());
             rows.push(app);
         }
+        *self.icons.lock().map_err(|_| Problem::Busy)? = icons;
         Ok(rows)
+    }
+
+    pub(super) fn launch_icon(&self, name: &str) -> Option<Arc<Icon>> {
+        if let Some(icon) = self.icons.lock().ok()?.get(name) {
+            return Some(icon.clone());
+        }
+        self.load_icons(&[name], Instant::now()).ok()?.remove(name)
     }
 
     fn load_icons(
         &self,
         names: &[&str],
         start: Instant,
-    ) -> Result<BTreeMap<String, String>, Problem> {
-        let mut hashes = BTreeMap::new();
+    ) -> Result<BTreeMap<String, Arc<Icon>>, Problem> {
+        let mut icons = BTreeMap::new();
         if names.is_empty() {
-            return Ok(hashes);
+            return Ok(icons);
         }
         let paths = ["128x128", "64x64", "48x48", "256x256"]
             .map(|size| format!("/usr/share/icons/hicolor/{size}/apps/\"$1\".png"))
@@ -267,7 +276,6 @@ impl<'s> Apps<'s> {
             names,
             Limit::READ.time.saturating_sub(start.elapsed()),
         )?;
-        let mut cache = BTreeMap::new();
         for (name, b64) in answer
             .get("icons")?
             .lines()
@@ -277,16 +285,19 @@ impl<'s> Apps<'s> {
                 && let Ok(bytes) = STANDARD.decode(b64)
                 && let Some(icon) = Icon::read(bytes)
             {
-                hashes.insert(name.into(), icon.hash.clone());
-                cache.insert(icon.hash.clone(), Arc::new(icon));
+                icons.insert(name.into(), Arc::new(icon));
             }
         }
-        *self.icons.lock().map_err(|_| Problem::Busy)? = cache;
-        Ok(hashes)
+        Ok(icons)
     }
 
     pub fn icon(&self, hash: &str) -> Option<Arc<Icon>> {
-        self.icons.lock().ok()?.get(hash).cloned()
+        self.icons
+            .lock()
+            .ok()?
+            .values()
+            .find(|icon| icon.hash == hash)
+            .cloned()
     }
 
     pub fn find(&self, text: &str) -> Result<Vec<Found>, Problem> {
@@ -361,19 +372,19 @@ impl Family {
     pub(super) fn inventory(self) -> (&'static str, &'static str) {
         match self {
             Self::Apt => (
-                r#"dpkg-query -S '/usr/share/applications/*.desktop' '/usr/local/share/applications/*.desktop' /bin/sh /sbin/init /usr/bin/waypipe /usr/bin/dbus-run-session /usr/sbin/sshd /usr/bin/apt-get /usr/bin/podbag 2>/dev/null || [ "$?" = 1 ]"#,
+                r#"dpkg-query -S '/usr/share/applications/*.desktop' '/usr/local/share/applications/*.desktop' /bin/sh /sbin/init /usr/bin/dbus-run-session /usr/sbin/sshd /usr/bin/apt-get /usr/bin/podbag 2>/dev/null || [ "$?" = 1 ]"#,
                 r#"dpkg --print-architecture && dpkg-query -W -f='${binary:Package}\t${Version}\t${Installed-Size}\t${db:Status-Abbrev}\n'"#,
             ),
             Self::Dnf4 | Self::Dnf5 | Self::Zypper => (
-                r#"rpm -qa --qf '[%{FILENAMES}\t%{NAME}\n]' | awk -F '\t' '$1 ~ /\/applications\/[^\/]+\.desktop$/ || $1 ~ /\/(init|sh|sshd|waypipe|dbus-run-session|dbus-daemon|dnf5?|zypper|podbag)$/'"#,
+                r#"rpm -qa --qf '[%{FILENAMES}\t%{NAME}\n]' | awk -F '\t' '$1 ~ /\/applications\/[^\/]+\.desktop$/ || $1 ~ /\/(init|sh|sshd|dbus-run-session|dbus-daemon|dnf5?|zypper|podbag)$/'"#,
                 r#"rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{SIZE}\n'"#,
             ),
             Self::Apk2 | Self::Apk3 => (
-                r#"apk info -W /usr/share/applications/*.desktop /bin/sh /sbin/init /usr/bin/waypipe /usr/bin/dbus-run-session /usr/sbin/sshd /sbin/apk /usr/bin/podbag 2>/dev/null || :"#,
+                r#"apk info -W /usr/share/applications/*.desktop /bin/sh /sbin/init /usr/bin/dbus-run-session /usr/sbin/sshd /sbin/apk /usr/bin/podbag 2>/dev/null || :"#,
                 r#"awk '/^[PVI]:/ || !NF' /lib/apk/db/installed"#,
             ),
             Self::Pacman => (
-                r#"pacman -Qo /usr/share/applications/*.desktop /bin/sh /sbin/init /usr/bin/waypipe /usr/bin/dbus-run-session /usr/bin/sshd /usr/bin/pacman /usr/bin/podbag 2>/dev/null || :"#,
+                r#"pacman -Qo /usr/share/applications/*.desktop /bin/sh /sbin/init /usr/bin/dbus-run-session /usr/bin/sshd /usr/bin/pacman /usr/bin/podbag 2>/dev/null || :"#,
                 r#"pacman -Qoq /usr/share/applications/*.desktop 2>/dev/null | sort -u | xargs -r pacman -Rddp --noconfirm --print-format '%n	%v	%s'"#,
             ),
         }

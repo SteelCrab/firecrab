@@ -1,18 +1,16 @@
-use std::io::{Read, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
-use super::super::access::Access;
 use super::super::account::account;
-use super::super::shell::{Lack, Limit, nonce, quote};
-use super::desktop::Entry;
-use super::display::{Bridge, Display};
-use super::query::last_lines;
-use super::{Apps, Problem, valid_id};
+use super::super::shell::{Limit, nonce, quote};
+use super::desktop::{self, Entry};
+use super::display::{Display, Ended, Window, WindowHost};
+use super::{Apps, Problem, server, valid_id};
+use fc_wire::{Host, VERSION};
 
 const FILE_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -138,7 +136,8 @@ impl Apps<'_> {
         {
             return Err(Problem::Invalid);
         }
-        let entry = self.entry(id)?;
+        let files = self.ask(&[("files", desktop::FILES)], &[])?;
+        let entry = files.entry(id, "en")?;
         let dir = format!("/run/firecrab/files/{}", nonce()?);
         let path = format!("{dir}/{name}");
         arguments(&entry, Some(&path))?;
@@ -204,19 +203,19 @@ impl Apps<'_> {
     /// The host can forward only the two ids in a registered launcher.
     pub fn open_registered(
         &self,
-        access: &Access,
-        display: &Mutex<Display>,
+        host: &dyn WindowHost,
+        display: &Display,
         id: &str,
         lang: &str,
     ) -> Result<Window, Problem> {
         self.registered(id)?;
-        self.launch(access, display, id, lang, None)
+        self.launch(host, display, id, lang, None)
     }
 
     pub fn launch(
         &self,
-        access: &Access,
-        display: &Mutex<Display>,
+        host: &dyn WindowHost,
+        display: &Display,
         id: &str,
         lang: &str,
         file: Option<&Document>,
@@ -224,115 +223,90 @@ impl Apps<'_> {
         if file.is_some_and(|doc| doc.app != id || doc.vm != self.vm.id) || !valid_id(lang) {
             return Err(Problem::Invalid);
         }
-        let entry = self.entry(id)?;
+        let program = host.program()?;
+        let files = self.ask(&[("files", desktop::FILES), ("server", server::CHECK)], &[])?;
+        let entry = files.entry(id, lang)?;
         let argv = arguments(&entry, file.map(|d| d.path.as_str()))?;
-        self.as_account(id, |user| {
-            let tag = nonce()?;
-            let account = user.map(|user| run_as(user, file)).unwrap_or_default();
-            let guest = script(&tag, id, lang, entry.directory.as_deref(), &argv, &account);
-            self.window(access, display, &tag, guest)
-        })
+        self.install_window(files.get("server").map_err(|_| Problem::WindowInstall)?)?;
+        let icon = entry
+            .icon
+            .as_deref()
+            .and_then(|name| self.launch_icon(name));
+        let args = display.args(&self.vm, &entry.app, lang, icon.as_deref());
+        let (user, attempt) = self.first_account(id)?;
+        let account = user
+            .as_deref()
+            .map(|user| run_as(user, file))
+            .unwrap_or_default();
+        let start = Host::Start {
+            version: VERSION,
+            dir: format!("/run/firecrab/apps/{}", nonce()?),
+            script: script(id, lang, entry.directory.as_deref(), &argv, &account),
+            user,
+        };
+        let mut window = display.bridge(host, &self.vm, program, &args, start)?;
+        window.attempt = attempt;
+        Ok(window)
     }
 
-    /// Opens as the account of `firecrab shell`, or as root where the sandbox cannot have
-    /// one. An app that says it needs root opens once more as root and is remembered: the
-    /// account has sudo without a password, so root gives it nothing new.
-    fn as_account<W>(
-        &self,
-        id: &str,
-        mut open: impl FnMut(Option<&str>) -> Result<W, Problem>,
-    ) -> Result<W, Problem> {
+    fn first_account(&self, id: &str) -> Result<(Option<String>, Attempt), Problem> {
         if self
             .needs_root
             .lock()
             .map_err(|_| Problem::Busy)?
             .contains(id)
         {
-            return open(None);
+            return Ok((None, Attempt::Remembered));
         }
-        let Some(user) = account(self.shell, &self.vm, &mut || {})? else {
-            return match open(None) {
-                Err(Problem::Ended(lines)) if refuses_root(&lines) => Err(Problem::Root(lines)),
-                result => result,
-            };
-        };
-        match open(Some(&user)) {
-            Err(Problem::Ended(lines)) if needs_root(&lines) => {
-                self.needs_root
-                    .lock()
-                    .map_err(|_| Problem::Busy)?
-                    .insert(id.into());
-                open(None)
-            }
-            result => result,
+        match account(self.shell, &self.vm, &mut || {})? {
+            None => Ok((None, Attempt::NoAccount)),
+            Some(user) => Ok((
+                Some(user),
+                Attempt::User(id.into(), self.needs_root.clone()),
+            )),
         }
     }
+}
 
-    fn window(
-        &self,
-        access: &Access,
-        display: &Mutex<Display>,
-        tag: &str,
-        guest: String,
-    ) -> Result<Window, Problem> {
-        let dir = format!("/run/firecrab/apps/{tag}");
-        let socket = format!("{dir}/waypipe");
-        let setup = self.ask(
-            &[(
-                "ready",
-                r#"
-command -v waypipe >/dev/null && command -v dbus-run-session >/dev/null || exit 1
-mkdir -p /run/firecrab/apps && chmod 711 /run/firecrab/apps && mkdir "$1" && chmod 700 "$1"
-"#,
-            )],
-            &[&dir],
-        )?;
-        if setup.get("ready").is_err() {
-            return Err(Lack::Windows.into());
+// The sandbox worker owns Apps. Only this per-boot set crosses over to
+// the watcher, so it need not take the worker while the app draws.
+pub(super) enum Attempt {
+    NoAccount,
+    Remembered,
+    User(String, Arc<Mutex<BTreeSet<String>>>),
+}
+
+impl Attempt {
+    fn retry(&self, result: Result<(), Problem>) -> Result<bool, Problem> {
+        match (self, result) {
+            (Self::NoAccount, Err(Problem::Ended(lines))) if refuses_root(&lines) => {
+                Err(Problem::Root(lines))
+            }
+            (Self::User(id, remembered), Err(Problem::Ended(lines))) if needs_root(&lines) => {
+                remembered
+                    .lock()
+                    .map_err(|_| Problem::Busy)?
+                    .insert(id.clone());
+                Ok(true)
+            }
+            (_, other) => other.map(|_| false),
         }
-        // Held only here: an app that waits for its account must not stop the others.
-        let bridge = display
-            .lock()
-            .map_err(|_| Problem::Busy)?
-            .bridge(access, &self.vm, &socket, guest, tag)?;
-        let mut window = Window::open(bridge, tag)?;
-        let began = Instant::now();
-        loop {
-            if let Some(ended) = window.ended()? {
-                return ending(ended).map(|()| window);
+    }
+}
+
+impl Window {
+    /// Only an early application exit can request a second launch.
+    pub(crate) fn first_picture(&mut self, cancelled: impl Fn() -> bool) -> Result<bool, Problem> {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !self.shown && Instant::now() < until {
+            if cancelled() {
+                return Err(super::super::shell::Lack::Stopped.into());
             }
-            let left = Duration::from_secs(20).saturating_sub(began.elapsed());
-            if left.is_zero() {
-                return Err(Problem::WindowTimeout);
-            }
-            let probe = self.shell.run(
-                &self.vm,
-                &[
-                    include_str!("life.sh"),
-                    r#"
-export LC_ALL=C
-if alive "$1"; then
-    sleep 2
-    alive "$1"
-else
-    sleep 0.1
-    exit 1
-fi"#,
-                ]
-                .concat(),
-                &[&dir],
-                Limit {
-                    time: left.min(Limit::READ.time),
-                    bytes: 1024,
-                },
-            )?;
-            if probe.code == 0 {
-                return match window.ended()? {
-                    Some(ended) => ending(ended).map(|()| window),
-                    None => Ok(window),
-                };
+            if let Some(ended) = self.started(Duration::from_millis(100))? {
+                return self.attempt.retry(ending(ended));
             }
         }
+        Ok(false)
     }
 }
 
@@ -426,8 +400,7 @@ fn early_exit(lines: Vec<String>) -> Problem {
     Problem::Ended(lines)
 }
 
-/// Prepares the folder for the account, then sets `$@` to the command that becomes it.
-/// Nothing of the account runs before the folder and the socket are its own.
+/// Prepare the staged file before switching to the account.
 fn run_as(user: &str, file: Option<&Document>) -> String {
     let staged = file
         .map(|doc| {
@@ -444,8 +417,7 @@ $entry
 EOF
 case $uid:$gid in *[!0-9:]*|0:*|:*|*:) exit 1;; esac
 case $home in /*) ;; *) exit 1;; esac
-for n in 1 2 3 4 5; do [ ! -S "$XDG_RUNTIME_DIR/waypipe" ] || break; sleep 1; done
-chmod go+x /run/firecrab && chown -h "$uid:$gid" "$XDG_RUNTIME_DIR/waypipe" && chown "$uid:$gid" "$XDG_RUNTIME_DIR" || exit 1
+chmod go+x /run/firecrab || exit 1
 {staged}
 cd -- "$home" || exit 1
 set -- setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME="$home" USER="$name" LOGNAME="$name" SHELL="${{login:-/bin/sh}}"
@@ -454,15 +426,7 @@ set -- setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME="$home" USER
     )
 }
 
-/// The last line is `<tag> <code>`, printed after everything of the app.
-fn script(
-    tag: &str,
-    id: &str,
-    lang: &str,
-    directory: Option<&str>,
-    argv: &[String],
-    account: &str,
-) -> String {
+fn script(id: &str, lang: &str, directory: Option<&str>, argv: &[String], account: &str) -> String {
     let args = argv.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
     let observer = quote(&[include_str!("life.sh"), include_str!("frame.sh")].concat());
     let locale = include_str!("locale.sh").replace("@language@", &lang.replace('-', "_"));
@@ -471,121 +435,12 @@ fn script(
         .unwrap_or_default();
     format!(
         r#"umask 077
-export XDG_RUNTIME_DIR=/run/firecrab/apps/{tag}
-printf '%s\n' '{id}' > "$XDG_RUNTIME_DIR/id"
 {locale}
 {account}
 {cd}
-"$@" waypipe -n --unlink-socket -s "$XDG_RUNTIME_DIR/waypipe" server -- dbus-run-session -- sh -c {observer} sh '{id}' {args} </dev/null 2>&1 | tail -n 20 | cut -c 1-800
-code=
-[ -f "$XDG_RUNTIME_DIR/code" ] && [ ! -L "$XDG_RUNTIME_DIR/code" ] && code=$(head -c 4 "$XDG_RUNTIME_DIR/code")
-rm -f "$XDG_RUNTIME_DIR/pid" "$XDG_RUNTIME_DIR/id" "$XDG_RUNTIME_DIR/bus" "$XDG_RUNTIME_DIR/waypipe" "$XDG_RUNTIME_DIR/code"
-rmdir "$XDG_RUNTIME_DIR" 2>/dev/null || :
-case $code in ''|*[!0-9]*) ;; *) printf '%s %s\n' '{tag}' "$code";; esac
+exec "$@" dbus-run-session -- sh -c {observer} sh '{id}' {args}
 "#
     )
-}
-
-/// Only the last line of stdout can carry the code, and only with the tag of this launch.
-fn exit_code<'a>(out: &'a str, tag: &str) -> (&'a str, Option<i32>) {
-    let body = out.strip_suffix('\n').unwrap_or(out);
-    let (rest, last) = body.rsplit_once('\n').unwrap_or(("", body));
-    match last
-        .strip_prefix(tag)
-        .and_then(|s| s.strip_prefix(' '))
-        .and_then(|n| n.parse::<u8>().ok())
-    {
-        Some(code) => (rest, Some(code.into())),
-        None => (out, None),
-    }
-}
-
-/// The exit code of an app, if the guest could tell it, and its last lines.
-pub struct Ended {
-    pub code: Option<i32>,
-    pub lines: Vec<String>,
-}
-
-pub struct Window {
-    child: Child,
-    tag: String,
-    _bridge: Bridge,
-}
-
-impl Window {
-    fn open(mut bridge: Bridge, tag: &str) -> Result<Self, Problem> {
-        let mut child = spawn(&mut bridge.command)?;
-        if let Err(error) = child
-            .stdin
-            .take()
-            .ok_or(Problem::Invalid)?
-            .write_all(&bridge.input)
-        {
-            stop(&mut child);
-            return Err(Lack::from(error).into());
-        }
-        bridge.input.fill(0);
-        bridge.input.clear();
-        Ok(Self {
-            child,
-            tag: tag.into(),
-            _bridge: bridge,
-        })
-    }
-
-    /// Waypipe reports connections but does not confirm a mapped window.
-    pub fn key(&self) -> &'static str {
-        "apps_started"
-    }
-
-    pub fn ended(&mut self) -> Result<Option<Ended>, Problem> {
-        if self.child.try_wait().map_err(Lack::from)?.is_none() {
-            return Ok(None);
-        }
-        let mut out = vec![];
-        if let Some(stdout) = self.child.stdout.take() {
-            stdout
-                .take(65536)
-                .read_to_end(&mut out)
-                .map_err(Lack::from)?;
-        }
-        let mut err = vec![];
-        if let Some(stderr) = self.child.stderr.take() {
-            stderr
-                .take(65536)
-                .read_to_end(&mut err)
-                .map_err(Lack::from)?;
-        }
-        let out = String::from_utf8_lossy(&out);
-        let (out, code) = exit_code(&out, &self.tag);
-        let text = format!("{out}\n{}", String::from_utf8_lossy(&err));
-        Ok(Some(Ended {
-            code,
-            lines: last_lines(&text),
-        }))
-    }
-}
-
-fn spawn(cmd: &mut Command) -> Result<Child, Problem> {
-    Ok(cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(Lack::from)?)
-}
-
-pub(super) fn stop(child: &mut Child) {
-    if matches!(child.try_wait(), Ok(None)) {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-}
-
-impl Drop for Window {
-    fn drop(&mut self) {
-        stop(&mut self.child);
-    }
 }
 
 #[cfg(test)]
@@ -593,7 +448,7 @@ mod tests {
     use super::*;
     use crate::guest::account::{CREATE_ACCOUNT, valid_account};
     use crate::guest::apps::App;
-    use crate::guest::shell::{End, Line, Output, Place, Shell, Stop};
+    use crate::guest::shell::{End, Lack, Line, Output, Place, Shell, Stop};
     fn example(exec: &str) -> Entry {
         Entry {
             app: App::default(),
@@ -626,18 +481,10 @@ mod tests {
 
     #[test]
     fn the_mark_belongs_to_the_program_and_shell_words_are_quoted() {
-        let script = script(
-            "fca",
-            "draw",
-            "ko",
-            None,
-            &["draw".into(), "a'$(date)".into()],
-            "",
-        );
-        assert!(script.contains("server -- dbus-run-session --"));
+        let script = script("draw", "ko", None, &["draw".into(), "a'$(date)".into()], "");
+        assert!(script.contains("dbus-run-session --"));
         assert!(script.contains("'a'\\''$(date)'"));
         assert!(script.find("FIRECRAB_APP").unwrap() > script.find("dbus-run-session").unwrap());
-        assert!(script.contains("tail -n 20"));
     }
 
     #[test]
@@ -659,28 +506,6 @@ mod tests {
             end(Some(1), &["Error: cannot open display: :0"]),
             Err(Problem::X11)
         );
-    }
-
-    #[test]
-    fn a_forged_code_line_in_the_output_is_not_believed() {
-        let tag = "fc0123";
-        assert_eq!(
-            exit_code("fc0123 0\nbroken\nfc0123 3\n", tag),
-            ("fc0123 0\nbroken", Some(3))
-        );
-        for out in [
-            "fc0123 0\nbroken\n",
-            "fc9999 0\n",
-            "exit 0\n",
-            "fc0123 0 more\n",
-            "fc0123 300\n",
-            "fc0123 -1\n",
-            "fc0123  0\n",
-            "",
-        ] {
-            assert_eq!(exit_code(out, tag), (out, None), "{out:?}");
-        }
-        assert_eq!(exit_code("fc0123 143", tag), ("", Some(143)));
     }
 
     /// Answers the account script with `answers`, and the family check with apt.
@@ -710,8 +535,53 @@ mod tests {
                     err: vec![],
                 });
             }
+            if script.contains("fc-window") && script.contains("mktemp")
+                || args.last() == Some(&"ask")
+            {
+                return Ok(Output {
+                    code: 0,
+                    out: vec![],
+                    err: vec![],
+                });
+            }
             let word = script.split_once("printf '").unwrap().1;
             let word = word.split_whitespace().next().unwrap();
+            if script.contains(" BEGIN files") {
+                let data = STANDARD.encode(
+                    "[Desktop Entry]\nType=Application\nName=Draw\nExec=draw\nIcon=paint\n",
+                );
+                let files = format!("/usr/share/applications/draw.desktop\t{data}");
+                let mut out = format!("{word} BEGIN files\n{files}\n{word} END files 0\n");
+                if script.contains(" BEGIN server") {
+                    out.push_str(&format!(
+                        "{word} BEGIN server\naarch64\n{word} END server 0\n"
+                    ));
+                }
+                for name in ["owners", "details", "ledger", "running"] {
+                    if !script.contains(&format!(" BEGIN {name}")) {
+                        continue;
+                    }
+                    out.push_str(&format!("{word} BEGIN {name}\n\n{word} END {name} 0\n"));
+                }
+                return Ok(Output {
+                    code: 0,
+                    out: out.into_bytes(),
+                    err: vec![],
+                });
+            }
+            if script.contains(" BEGIN icons") {
+                self.asked
+                    .lock()
+                    .unwrap()
+                    .push((args.join(" "), limit.time));
+                let data = STANDARD.encode(b"<svg><path d='M1 1'/></svg>");
+                return Ok(Output {
+                    code: 0,
+                    out: format!("{word} BEGIN icons\npaint\t{data}\n{word} END icons 0\n")
+                        .into_bytes(),
+                    err: vec![],
+                });
+            }
             Ok(Output {
                 code: 0,
                 out: format!("{word} BEGIN family\napt\n{word} END family 0\n").into_bytes(),
@@ -739,14 +609,71 @@ mod tests {
         Apps::connect(shell, vm).unwrap()
     }
 
+    fn as_account(
+        apps: &Apps<'_>,
+        mut open: impl FnMut(Option<&str>) -> Result<(), Problem>,
+    ) -> Result<(), Problem> {
+        let (user, attempt) = apps.first_account("org.gnome.Nautilus")?;
+        if attempt.retry(open(user.as_deref()))? {
+            let (user, retry) = apps.first_account("org.gnome.Nautilus")?;
+            assert!(!retry.retry(open(user.as_deref()))?);
+        }
+        Ok(())
+    }
+
     /// Opens with `lines` as the output of every run, and returns the accounts it ran as.
     fn open(apps: &Apps<'_>, lines: &[&str]) -> (Result<(), Problem>, Vec<Option<String>>) {
         let mut runs = vec![];
-        let result = apps.as_account("org.gnome.Nautilus", |user| {
+        let result = as_account(apps, |user| {
             runs.push(user.map(str::to_owned));
             Err(Problem::Ended(lines.iter().map(|&l| l.into()).collect()))
         });
         (result, runs)
+    }
+
+    #[cfg(all(unix, fc_screen))]
+    #[test]
+    fn a_slow_picture_does_not_delay_close_another_start_or_refresh() {
+        use std::process::Command;
+        struct Local;
+        impl WindowHost for Local {
+            fn open(&self, _: &Place, _: &str) -> Result<Command, Lack> {
+                let mut command = Command::new("sh");
+                command.args(["-c", "exec cat >/dev/null"]);
+                Ok(command)
+            }
+            fn program(&self) -> Result<Command, Problem> {
+                let mut command = Command::new("sh");
+                command.args([
+                    "-c",
+                    r#"echo 'fc: {"event":"shown"}' >&2; exec cat >/dev/null"#,
+                ]);
+                Ok(command)
+            }
+        }
+        let shell = guest(&[("ready pista\n", 0), ("ready pista\n", 0)]);
+        let apps = apps(&shell);
+        let root = tempfile::tempdir().unwrap();
+        let display = Display::new(root.path().into()).unwrap();
+        let first = apps.launch(&Local, &display, "draw", "en", None).unwrap();
+        apps.close("draw", &mut |_| false).unwrap();
+        let second = apps.launch(&Local, &display, "draw", "en", None).unwrap();
+        assert_eq!(apps.installed("en").unwrap()[0].id, "draw");
+        for mut window in [first, second] {
+            assert!(!window.shown);
+            assert!(!window.first_picture(|| false).unwrap());
+            assert!(window.shown);
+        }
+    }
+
+    #[test]
+    fn opening_a_listed_app_does_not_fetch_its_icon_twice() {
+        let shell = guest(&[]);
+        let apps = apps(&shell);
+        let rows = apps.installed("en").unwrap();
+        let icon = apps.launch_icon("paint").unwrap();
+        assert_eq!(rows[0].icon.as_ref(), Some(&icon.hash));
+        assert_eq!(shell.asked.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -754,7 +681,7 @@ mod tests {
         let shell = guest(&[("ready pista\n", 0)]);
         let apps = apps(&shell);
         let mut runs = vec![];
-        let result = apps.as_account("org.gnome.Nautilus", |user| {
+        let result = as_account(&apps, |user| {
             runs.push(user.map(str::to_owned));
             Ok(())
         });
@@ -895,7 +822,7 @@ mod tests {
             .filter(|path| std::path::Path::new(path).exists())
     }
 
-    /// Runs the real guest script with stand-ins for waypipe, D-Bus and the account tools.
+    /// Runs the real guest script with stand-ins for D-Bus and the account tools.
     #[cfg(unix)]
     fn run_guest(shell: &str, app: &str, user: Option<&str>) -> (tempfile::TempDir, String) {
         use std::fs;
@@ -914,10 +841,6 @@ mod tests {
         let stat = format!("1 (fake name) S {}67\n", "0 ".repeat(18));
         fs::write(root.path().join("proc/1/stat"), stat).unwrap();
         let bin = root.path().join("bin");
-        program(
-            &bin.join("waypipe"),
-            r#"while [ "$1" != -- ]; do shift; done; shift; exec "$@""#,
-        );
         program(&bin.join("dbus-run-session"), r#"shift; exec "$@""#);
         program(
             &bin.join("setpriv"),
@@ -933,10 +856,8 @@ mod tests {
         );
         program(&bin.join("chown"), &format!(r#"echo "$*" >> {path}/chown"#));
         program(&bin.join("draw"), app);
-        let socket = root.path().join("run/firecrab/apps/fctest/waypipe");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let account = user.map(|user| run_as(user, None)).unwrap_or_default();
-        let guest = script("fctest", "draw", "en", None, &["draw".into()], &account)
+        let guest = script("draw", "en", None, &["draw".into()], &account)
             .replace("/run/firecrab", &format!("{path}/run/firecrab"))
             .replace("/proc/self/stat", "/proc/1/stat")
             .replace("/proc/$1/stat", "/proc/1/stat")
@@ -944,13 +865,21 @@ mod tests {
         let out = std::process::Command::new(shell)
             .arg("-s")
             .env(
+                "XDG_RUNTIME_DIR",
+                root.path().join("run/firecrab/apps/fctest"),
+            )
+            .env(
                 "PATH",
                 format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
             .stdin(fs::File::open(write(&root, &guest)).unwrap())
             .output()
             .unwrap();
-        assert!(!root.path().join("run/firecrab/apps/fctest").exists());
+        assert!(out.status.success());
+        assert_eq!(
+            fs::read_to_string(root.path().join("run/firecrab/apps/fctest/id")).unwrap(),
+            "draw\n"
+        );
         (root, String::from_utf8(out.stdout).unwrap())
     }
 
@@ -963,18 +892,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_guest_reports_the_code_of_the_app_after_its_output_and_a_signal_as_128_and_more() {
+    fn the_guest_records_the_real_exit_code_even_after_a_forged_line_or_a_signal() {
         for shell in shells() {
-            let (_root, out) = run_guest(shell, "echo 'fctest 0'; echo broken; exit 3", None);
-            assert!(
-                out.ends_with("fctest 0\nbroken\nfctest 3\n"),
-                "{shell}: {out}"
-            );
-            assert_eq!(exit_code(&out, "fctest").1, Some(3));
-            let (_root, out) = run_guest(shell, "echo closed", None);
-            assert_eq!(exit_code(&out, "fctest"), ("closed", Some(0)), "{shell}");
-            let (root, out) = run_guest(shell, "kill -TERM $$", None);
-            assert_eq!(out, "fctest 143\n", "{shell}");
+            let code = |root: &tempfile::TempDir| {
+                std::fs::read_to_string(root.path().join("run/firecrab/apps/fctest/code")).unwrap()
+            };
+            let (root, out) = run_guest(shell, "echo 'fctest 0'; echo broken; exit 3", None);
+            assert_eq!(out, "fctest 0\nbroken\n");
+            assert_eq!(code(&root), "3\n");
+            let (root, out) = run_guest(shell, "echo closed", None);
+            assert_eq!(out, "closed\n");
+            assert_eq!(code(&root), "0\n");
+            let (root, _) = run_guest(shell, "kill -TERM $$", None);
+            assert_eq!(code(&root), "143\n");
             assert!(!root.path().join("setpriv").exists());
             assert!(!root.path().join("chown").exists());
         }
@@ -982,30 +912,15 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_account_gets_its_folder_and_socket_before_anything_runs_as_it() {
+    fn the_app_and_its_bus_run_under_the_account_in_its_home() {
         for shell in shells() {
-            let app = r#"echo "$HOME $USER $LOGNAME $SHELL $(pwd)"; exit 4"#;
+            let app = r#"[ "$HOME" = "$PWD" ] && [ "$USER" = pista ] && [ "$LOGNAME" = pista ] && [ "$SHELL" = /bin/bash ] && echo ready"#;
             let (root, out) = run_guest(shell, app, Some("pista"));
-            let path = root.path().to_str().unwrap();
-            let home = format!("{path}/home/pista");
-            assert_eq!(
-                out,
-                format!("{home} pista pista /bin/bash {home}\nfctest 4\n"),
-                "{shell}"
-            );
-            let read = |name| std::fs::read_to_string(root.path().join(name)).unwrap();
-            let dir = format!("{path}/run/firecrab/apps/fctest");
-            assert_eq!(
-                read("chown"),
-                format!("-h 1000:1001 {dir}/waypipe\n1000:1001 {dir}\n")
-            );
-            let setpriv = read("setpriv");
-            assert!(
-                setpriv.starts_with(&format!(
-                    "--reuid=1000 --regid=1001 --init-groups env HOME={home} USER=pista LOGNAME=pista SHELL=/bin/bash waypipe "
-                )),
-                "{setpriv}"
-            );
+            assert_eq!(out, "ready\n");
+            let args = std::fs::read_to_string(root.path().join("setpriv")).unwrap();
+            assert!(args.starts_with("--reuid=1000 --regid=1001 --init-groups env "));
+            assert!(args.contains(" dbus-run-session -- "));
+            assert!(!root.path().join("chown").exists());
         }
     }
 }
@@ -1061,7 +976,7 @@ fn the_desktop_reader_keeps_only_absolute_working_directories_and_quotes_them() 
         );
         let entries = super::desktop::entries(&files, "ko", &Default::default(), None);
         assert_eq!(entries[0].directory.as_deref(), want);
-        let command = script("fcexample", "draw", "ko", want, &["draw".into()], "");
+        let command = script("draw", "ko", want, &["draw".into()], "");
         assert_eq!(
             command.contains("cd -- '/opt/Pete'\\''s work' || exit 1"),
             want.is_some()

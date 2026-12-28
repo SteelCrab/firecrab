@@ -12,6 +12,7 @@ use crate::session::inside::Key;
 use crate::words::{Words, label};
 
 struct Message {
+    serial: usize,
     vm: Option<String>,
     /// The failed row that also shows this error.
     key: Option<Key>,
@@ -22,17 +23,22 @@ struct Message {
 
 impl Message {
     fn close(&self) -> Id {
-        let id = Id::of(("close-error", self.text.as_str()));
-        match &self.key {
-            Some(key) => id.with(key),
-            None => id,
-        }
+        Id::of(("close-error", self.serial))
+    }
+
+    fn repair(&self) -> Id {
+        Id::of(("error-repair", self.serial))
+    }
+
+    fn details(&self) -> Id {
+        Id::of(("error-details", self.serial))
     }
 }
 
 #[derive(Default)]
 pub(super) struct Messages {
     items: Vec<Message>,
+    next_serial: usize,
     previous: Option<Id>,
 }
 
@@ -85,12 +91,14 @@ impl Messages {
             }
         }
         self.items.push(Message {
+            serial: self.next_serial,
             vm,
             key,
             text,
             issue,
             until: (!failed).then(|| Instant::now() + Duration::from_secs(4)),
         });
+        self.next_serial += 1;
     }
 
     pub fn resolved(
@@ -117,11 +125,12 @@ impl Messages {
     }
 
     pub fn focused(&self, ui: &Ui) -> bool {
-        ui.has_focus(Id::of("service-update"))
-            || self
-                .items
-                .iter()
-                .any(|m| m.until.is_none() && ui.has_focus(m.close()))
+        self.items.iter().any(|m| {
+            m.until.is_none()
+                && [m.close(), m.details(), m.repair()]
+                    .into_iter()
+                    .any(|id| ui.has_focus(id))
+        })
     }
 
     pub fn keeps_focus(&self, ui: &Ui) -> bool {
@@ -176,14 +185,9 @@ impl Messages {
                 let layout = three_lines(ui, text, style, max - padding);
                 let mut actions = Vec::new();
                 if let Some(repair) = issue.and_then(|i| i.repair.as_ref()) {
-                    let id = if matches!(repair, Repair::Update) {
-                        Id::of("service-update")
-                    } else {
-                        Id::of(("error-repair", index))
-                    };
-                    actions.push((id, repair.label(words)));
+                    actions.push((item.repair(), repair.label(words)));
                 }
-                let details = Id::of(("error-details", index));
+                let details = item.details();
                 if issue.is_some_and(|i| i.details.is_some()) {
                     actions.push((details, words.t("word.details")));
                 }
@@ -394,6 +398,16 @@ impl super::Desktop {
 }
 
 pub(super) fn controls(ui: &mut Ui, at: Rect, words: Words, issue: &Issue) -> Option<Response> {
+    controls_with_id(ui, at, words, issue, Id::of("show-details"))
+}
+
+pub(super) fn controls_with_id(
+    ui: &mut Ui,
+    at: Rect,
+    words: Words,
+    issue: &Issue,
+    details: Id,
+) -> Option<Response> {
     let mut tools = super::Tools {
         right: at.right(),
         middle: at.y + 14.,
@@ -401,7 +415,7 @@ pub(super) fn controls(ui: &mut Ui, at: Rect, words: Words, issue: &Issue) -> Op
     if let Some(raw) = &issue.details
         && tools.button(
             ui,
-            Id::of("show-details"),
+            details,
             words.t("word.details"),
             super::Kind::Soft,
             true,
@@ -421,4 +435,17 @@ pub(super) fn controls(ui: &mut Ui, at: Rect, words: Words, issue: &Issue) -> Op
         return Some(Response::Repair(repair.clone()));
     }
     None
+}
+
+#[test]
+fn errors_with_the_same_text_have_separate_controls() {
+    let mut messages = Messages::default();
+    for name in ["dev", "web"] {
+        messages.issue(Issue {
+            title: Some(name.into()),
+            text: "missing".into(),
+            ..Issue::default()
+        });
+    }
+    assert_ne!(messages.items[0].close(), messages.items[1].close());
 }

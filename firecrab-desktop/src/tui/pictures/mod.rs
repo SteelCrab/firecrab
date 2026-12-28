@@ -34,6 +34,7 @@ enum Protocol {
 
 #[derive(Default)]
 pub(super) struct Pictures {
+    pub(super) light: Option<bool>,
     choice: Choice,
     protocol: Option<Protocol>,
     area: Rect,

@@ -128,7 +128,7 @@ Penjelasan lengkapnya ada di [panduan arsitektur](public-docs/reference/architec
 
 - Aplikasi untuk Linux dan Windows masih dalam tahap pratinjau. Untuk rilis ini, aplikasi Windows dan jendela di Linux belum diuji di komputer fisik.
 - Komputer Anda dan sandbox belum bisa berbagi folder.
-- Program Linux yang memerlukan X11 tidak bisa dibuka. Metode input, misalnya untuk bahasa Korea, Jepang, dan Tionghoa, juga belum berfungsi di jendela aplikasi Linux.
+- Firecrab membuka aplikasi Linux di jendela masing-masing. Aplikasi yang memerlukan X11 tidak bisa dibuka.
 - `firecrab shell` hanya berfungsi di macOS dan hanya membuat sandbox Ubuntu.
 
 [Lihat semua batasan](https://firecrab.dev/id/docs/known-limits)

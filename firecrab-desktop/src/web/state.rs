@@ -452,7 +452,7 @@ impl State {
             "state": s.state_text(vm), "facts": w.facts(vm),
             "can": self.controls(vm), "folders": folders, "connecting": connecting.is_some(),
             "delete": s.delete_question(&vm.id, &vm.name), "connect": w.connect(&vm.name),
-            "stopQuestion": s.stop_question(&vm.id), "notices": s.notices(vm),
+            "stopQuestion": s.stop_question(&vm.id), "notices": s.notices(vm), "startupIssue": s.words.startup_issue(vm),
             "terminals": self.terminal_rows(&vm.id),
         })
     }

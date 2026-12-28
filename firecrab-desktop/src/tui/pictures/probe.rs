@@ -60,18 +60,16 @@ fn candidate(get: impl Fn(&str) -> String) -> Option<Terminal> {
 impl Terminal {
     fn query(self) -> &'static [u8] {
         match self {
-            Self::Kitty => b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c",
-            Self::Foot => b"\x1b[16t\x1b[c",
-            Self::Windows => b"\x1b[c",
-            Self::Iterm => b"",
+            Self::Kitty => b"\x1b]11;?\x1b\\\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c",
+            Self::Foot => b"\x1b]11;?\x1b\\\x1b[16t\x1b[c",
+            Self::Windows | Self::Iterm => b"\x1b]11;?\x1b\\\x1b[c",
         }
     }
 
     fn answered(self, answers: &Answers) -> bool {
         match self {
-            Self::Iterm => true,
+            Self::Iterm | Self::Windows => answers.da,
             Self::Kitty => answers.da && answers.kitty.is_some(),
-            Self::Windows => answers.da,
             Self::Foot => answers.da && answers.cell.is_some(),
         }
     }
@@ -101,7 +99,7 @@ impl Tui {
             && (terminal == Terminal::Iterm || (area.width >= 64 && area.height >= 20))
         {
             let mut answers = Answers::default();
-            if !terminal.query().is_empty() {
+            {
                 let mut output = io::stdout();
                 output.write_all(terminal.query())?;
                 output.flush()?;
@@ -113,6 +111,7 @@ impl Tui {
                     answers.push(byte);
                 }
             }
+            self.pictures.light = answers.light.or_else(Colors::light);
             self.pictures.protocol = terminal.protocol(&answers);
             if !terminal.answered(&answers) {
                 replies = Replies::waiting(terminal, answers);
@@ -127,6 +126,7 @@ impl Tui {
 
 #[derive(Default)]
 struct Answers {
+    light: Option<bool>,
     bytes: Vec<u8>,
     kitty: Option<bool>,
     da: bool,
@@ -137,9 +137,14 @@ struct Answers {
 impl Answers {
     // Keep the unfinished prefix across the deadline, even in the middle of an APC.
     fn push(&mut self, byte: u8) -> bool {
-        if self.bytes.starts_with(b"\x1b_") {
-            if self.bytes.ends_with(b"\x1b") && byte == b'\\' {
-                if self.bytes.starts_with(b"\x1b_Gi=31;") {
+        let osc = self.bytes.starts_with(b"\x1b]");
+        if osc || self.bytes.starts_with(b"\x1b_") {
+            let st = self.bytes.ends_with(b"\x1b") && byte == b'\\';
+            if st || (osc && byte == 7) {
+                if let Some(colour) = self.bytes.strip_prefix(b"\x1b]11;rgb:") {
+                    let colour = colour.strip_suffix(b"\x1b").unwrap_or(colour);
+                    self.light = std::str::from_utf8(colour).ok().and_then(background);
+                } else if self.bytes.starts_with(b"\x1b_Gi=31;") {
                     self.kitty = Some(self.bytes == b"\x1b_Gi=31;OK\x1b");
                 }
                 self.bytes.clear();
@@ -157,7 +162,7 @@ impl Answers {
         }
         match self.bytes.as_slice() {
             [] => return false,
-            b"\x1b" if !matches!(byte, b'_' | b'[') => {
+            b"\x1b" if !matches!(byte, b'_' | b'[' | b']') => {
                 self.bytes.clear();
                 return false;
             }
@@ -187,6 +192,23 @@ impl Answers {
     }
 }
 
+fn background(text: &str) -> Option<bool> {
+    let component = |part: &str| {
+        if !(1..=4).contains(&part.len()) || !part.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(u32::from_str_radix(part, 16).ok()? * 255 / ((1 << (4 * part.len())) - 1))
+    };
+    let mut parts = text.split('/');
+    let r = component(parts.next()?)?;
+    let g = component(parts.next()?)?;
+    let b = component(parts.next()?)?;
+    parts
+        .next()
+        .is_none()
+        .then_some(299 * r + 587 * g + 114 * b >= 128000)
+}
+
 fn cell_size(text: &str) -> Option<(u16, u16)> {
     let (height, width) = text.split_once(';')?;
     let (w, h) = (width.parse().ok()?, height.parse().ok()?);
@@ -196,6 +218,32 @@ fn cell_size(text: &str) -> Option<(u16, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn osc_eleven_reports_the_background_before_the_last_device_attributes() {
+        for (colour, light) in [
+            ("\x1b]11;rgb:ffff/eeee/ffff\x07", Some(true)),
+            ("\x1b]11;rgb:1/00/1a2\x1b\\", Some(false)),
+            ("\x1b]11;rgb:1/2/12345\x07", None),
+            ("\x1b]10;rgb:ff/ff/ff\x07", None),
+        ] {
+            let mut answers = Answers::default();
+            for byte in colour.bytes().chain(b"\x1b[?62;4c".iter().copied()) {
+                assert!(answers.push(byte));
+            }
+            assert!(answers.da && answers.sixel);
+            assert_eq!(answers.light, light);
+        }
+        for term in [
+            Terminal::Kitty,
+            Terminal::Iterm,
+            Terminal::Foot,
+            Terminal::Windows,
+        ] {
+            let query = term.query();
+            assert!(query.starts_with(b"\x1b]11;?\x1b\\") && query.ends_with(b"\x1b[c"));
+        }
+    }
 
     #[test]
     fn multiplexers_and_unsupported_terminals_do_not_get_probes() {

@@ -978,8 +978,14 @@ fn a_terminal_login_stops_quietly_after_an_hour() {
     d.frame(now);
     d.login("dev", Provider::Claude);
     d.frame(now + Duration::from_secs(3600));
+    let notices = d.news();
     assert!(
-        !d.news()
+        notices
+            .iter()
+            .any(|n| matches!(n,News::LoginStopped{vm,provider:Provider::Claude} if vm == "dev"))
+    );
+    assert!(
+        !notices
             .iter()
             .any(|n| matches!(n,News::LoginFailed{vm,provider:Provider::Claude,..} if vm=="dev"))
     );

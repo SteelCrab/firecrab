@@ -166,6 +166,7 @@ test('the model button recognises whole names behind provider prefixes', () => {
     ['OpenRouter', 'openrouter/anthropic/SoNNeT-5', '#film-claude'],
     ['Cursor', 'openrouter/magistral-small', '#film-mistral'],
     ['Copilot', 'groking', '#film-copilot'], ['Custom', 'gptish', '#film-custom'],
+    ['Codex', 'qwen3-coder', '#film-qwen'], ['Codex', 'qwen2.5-coder:7b', '#film-qwen'],
     ['Codex', 'Qwen-3', '#film-qwen'], ['Claude', 'glm-5', '#film-glm'],
   ]) {
     Object.assign(draft, { provider, model })

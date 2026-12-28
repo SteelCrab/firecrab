@@ -64,11 +64,17 @@ impl Session {
         let words = self.words;
         let key = vm.id.clone();
         self.busy.insert(key.clone(), Action::Stop(key.clone()));
+        let progress = match &self.jobs {
+            super::Jobs::Threads { send, .. } => Some(send.clone()),
+            super::Jobs::Inline => None,
+        };
         self.job(move |host| {
-            let mut action = Action::Stop(key.clone());
+            let action = Action::Delete(key.clone());
             let result = try_job(|| {
                 turn_off(host, &vm, words, save)?;
-                action = Action::Delete(key.clone());
+                if let Some(send) = progress {
+                    send(Msg::Deleting(key.clone()));
+                }
                 host.act(&action)?;
                 host.guests().removed(&vm);
                 Ok(())

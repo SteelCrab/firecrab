@@ -29,6 +29,12 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 Entries land here as work merges, and move under the next version heading when that release is cut.
 
+### Changed
+
+- Firecrab Desktop opens Linux apps in separate windows on macOS, Windows
+  and Linux. The window software ships with Firecrab. Windows and Linux
+  remain in preview.
+
 ## [0.5.2] - 2026-12-28
 
 ### Added

@@ -70,6 +70,7 @@ fn main() -> ExitCode {
         Way::Browser { port, open } => web::run(host(words), store, words, port, open),
         Way::Window => window(args.mock, words),
     };
+    firecrab_desktop::guest::apps::end_all();
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

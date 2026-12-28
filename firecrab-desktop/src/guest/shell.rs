@@ -39,19 +39,6 @@ pub enum Part {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tool {
-    pub name: String,
-    pub command: Option<Vec<String>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Screen {
-    X11Only,
-    NoWslg,
-    NoWayland,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lack {
     Off,
     Starting,
@@ -67,9 +54,8 @@ pub enum Lack {
     Kernel(Vec<Part>),
     Cgroup,
     Newer(String),
-    Computer(Vec<Tool>),
     Windows,
-    NoScreen(Screen),
+    NoScreen,
 }
 
 impl From<io::Error> for Lack {
@@ -154,8 +140,12 @@ pub trait Shell: Send + Sync {
 
 /// Plain text. Views must still use text nodes, never HTML.
 pub fn clean(s: &str) -> String {
+    clean_line(s, 200)
+}
+
+pub(super) fn clean_line(s: &str, limit: usize) -> String {
     s.chars().filter(|c| !c.is_control() && !matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
-        .take(200).map(|c| match c {'<' => '‹', '>' => '›', _ => c}).collect()
+        .take(limit).map(|c| match c {'<' => '‹', '>' => '›', _ => c}).collect()
 }
 
 pub fn nonce() -> Result<String, Lack> {

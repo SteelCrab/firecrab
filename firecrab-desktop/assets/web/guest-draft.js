@@ -1,6 +1,6 @@
-import { attr, button, dialog, element, failure, iconButton, input, mark, request, rows,
+import { attr, button, copy, dialog, element, failure, iconButton, input, mark, request, rows,
   state, svg, text, visible, words } from './app.js'
-import { copy, named, t, task } from './guest-actions.js'
+import { named, t, task } from './guest-actions.js'
 
 const secrets = new Map()
 

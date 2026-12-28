@@ -128,7 +128,7 @@ The [architecture guide](public-docs/reference/architecture.md) has the details.
 
 - The apps for Linux and Windows are still a preview. We have not tested the Windows app and the Linux window on physical computers for this release.
 - Your computer and a sandbox cannot share a folder yet.
-- Linux programs that need X11 cannot open. Input methods, such as those for Korean, Japanese and Chinese, do not work in the windows of Linux apps yet.
+- Firecrab opens Linux apps in their own windows. Apps that require X11 cannot open.
 - `firecrab shell` works on macOS only and makes Ubuntu sandboxes only.
 
 [All known limits](https://firecrab.dev/en/docs/known-limits)

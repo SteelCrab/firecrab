@@ -2,6 +2,7 @@
 # the builds of the CLI and the services.
 [workspace]
 members = ["podbag-ui"]
+exclude = ["fc-wire"]
 
 [package]
 name = "firecrab-desktop"
@@ -26,6 +27,13 @@ required-features = ["window"]
 name = "firecrab-ui"
 path = "src/bin/firecrab-ui.rs"
 
+# Both signed macOS bundles load the same code. Other packages use the binaries.
+[[example]]
+name = "firecrab_macos"
+path = "packaging/macos.rs"
+crate-type = ["cdylib"]
+required-features = ["window"]
+
 [[example]]
 name = "pictures"
 required-features = ["window"]
@@ -38,12 +46,32 @@ required-features = ["window"]
 default = ["window"]
 window = [
     "dep:podbag-ui",
+    "dep:wgpu",
+    "dep:arboard",
+    "dep:png",
+    "dep:x11rb",
+    "dep:objc2-quartz-core",
+    "objc2-app-kit/NSEvent",
+    "objc2-app-kit/NSImage",
+    "objc2-app-kit/NSPasteboard",
+    "objc2-app-kit/NSScreen",
+    "objc2-app-kit/NSTextInputContext",
+    "objc2-app-kit/NSView",
+    "objc2-app-kit/objc2-quartz-core",
+    "objc2-foundation/NSData",
+    "objc2-foundation/NSProcessInfo",
+    "objc2-foundation/NSGeometry",
+    "windows-sys/Win32_Graphics_Dwm",
+    "windows-sys/Win32_Graphics_Gdi",
+    "windows-sys/Win32_UI_Shell",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
     "dep:rfd",
     "windows-sys/Win32_Foundation",
     "windows-sys/Win32_UI_Accessibility",
     "windows-sys/Win32_Security_Authorization",
     "windows-sys/Win32_Storage_FileSystem",
     "windows-sys/Win32_System_IO",
+    "windows-sys/Win32_System_DataExchange",
     "windows-sys/Win32_System_Pipes",
 ]
 # Linux: the tray item, through GTK and libayatana-appindicator. GNOME shows none without
@@ -51,6 +79,10 @@ window = [
 linux-tray = ["window", "dep:tray-icon", "dep:gtk"]
 
 [dependencies]
+fc-wire = { path = "fc-wire" }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan", "gles"], optional = true }
+arboard = { version = "=3.7.0", optional = true }
+png = { version = "0.18", optional = true }
 lz4_flex = { version = "0.13.2", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
 # The interface layer of Podbag Desktop: winit, wgpu and glyphon on all three systems.
 podbag-ui = { path = "podbag-ui", optional = true }
@@ -87,6 +119,7 @@ open = "5"
 
 # The window buttons at the height of the tabs, and the browser. podbag-ui and winit use the same crates.
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer"], optional = true }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSToolbar", "NSUserInterfaceLayout", "NSWindow", "NSWorkspace"] }
@@ -94,6 +127,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["blo
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-icon = { version = "0.25", default-features = false, features = ["libappindicator"], optional = true }
+x11rb = { version = "0.13", optional = true, features = ["xfixes"] }
 gtk = { version = "0.18", optional = true }
 
 [target.'cfg(unix)'.dependencies]

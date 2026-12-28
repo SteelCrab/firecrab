@@ -300,7 +300,7 @@ fn a_service_mismatch_offers_the_update_page_in_the_window() {
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of("terminal"));
     assert!(h.shows(Words::KO.t("guest.needs_update")));
-    h.click_id(Id::of("service-update"));
+    h.click_id(Id::of(("error-repair", 0usize)));
     assert!(h.shows(Words::KO.t("group.update.name")));
     assert_eq!(
         mock.update_reads.load(std::sync::atomic::Ordering::Relaxed),
@@ -2088,7 +2088,7 @@ fn only_four_distinct_errors_stay_and_each_can_be_closed() {
     }
     assert!(!h.shows("one failed"));
     assert!(h.shows("two failed"));
-    h.click_id(Id::of(("close-error", "four failed")));
+    h.click_id(Id::of(("close-error", 3usize)));
     assert!(!h.shows("four failed"));
     assert!(h.shows("five failed"));
 }
@@ -2143,7 +2143,7 @@ fn closing_an_error_by_key_gives_focus_back_and_tab_still_reaches_the_page() {
     for key in [NamedKey::Space, NamedKey::Enter] {
         let (_, mut h) = open(Mock::sample());
         h.message(Msg::Window(WindowEvent::Failed("disk full".into())));
-        let close = Id::of(("close-error", "disk full"));
+        let close = Id::of(("close-error", 0usize));
         let at = h.hitbox(close).unwrap();
         assert_eq!((at.w, at.h), (24., 24.));
         assert_eq!(at.right(), SIZE.0 - 24.);
@@ -2164,7 +2164,7 @@ fn closing_an_error_with_the_pointer_returns_to_the_new_name() {
     h.click_id(Id::of("new"));
     h.click_id(Id::of("new-name"));
     h.message(Msg::Window(WindowEvent::Failed("offline".into())));
-    h.click_id(Id::of(("close-error", "offline")));
+    h.click_id(Id::of(("close-error", 0usize)));
     assert!(!h.shows("offline"));
     assert_eq!(h.focused(), Some(Id::of("new-name")));
 }
@@ -2176,7 +2176,7 @@ fn clicking_an_error_keeps_the_keyboard_on_the_same_button() {
     let before = h.focused();
     assert!(before.is_some());
     h.message(Msg::Window(WindowEvent::Failed("offline".into())));
-    h.click_id(Id::of(("close-error", "offline")));
+    h.click_id(Id::of(("close-error", 0usize)));
     assert_eq!(h.focused(), before);
 }
 
@@ -3169,4 +3169,42 @@ fn closing_a_nested_search_restores_the_original_command_and_its_inputs() {
     assert!(h.shows("볼륨 삭제") && h.shows("cache (8 GB)"));
     h.click_id(Id::of("command-back"));
     assert!(h.hitbox(menu).is_some());
+}
+
+#[test]
+fn boot_detail_can_be_read_even_without_the_boot_log_command() {
+    let (_, mut h) = in_language(
+        sample(|s| {
+            s.vms[0].state = VmState::Error;
+            s.vms[0].startup_error = Some("failed stage\nsecond line".into());
+        }),
+        false,
+    );
+    h.click_id(Id::of(("vm", "1")));
+    assert!(h.shows("failed stage"));
+    assert!(!h.shows("second line"));
+    let details = Id::of(("startup-details", "1"));
+    assert!(h.hitbox(details).is_some());
+    h.click_id(details);
+    assert!(h.shows("second line"));
+}
+
+#[test]
+fn notice_buttons_keep_their_identity_after_an_earlier_notice_resolves() {
+    let (host, mut h) = open(Mock::sample());
+    h.message(Msg::Done {
+        key: "1".into(),
+        action: Action::Stop("1".into()),
+        result: Err("first".into()),
+    });
+    h.message(Msg::Window(WindowEvent::Failed(
+        "unreachable: offline".into(),
+    )));
+    let repair = Id::of(("error-repair", 1usize));
+    let details = Id::of(("error-details", 1usize));
+    assert!(h.hitbox(repair).is_some() && h.hitbox(details).is_some());
+    host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Stopped;
+    h.message(Msg::Snapshot(host.snapshot()));
+    assert!(!h.shows("first"));
+    assert!(h.hitbox(repair).is_some() && h.hitbox(details).is_some());
 }

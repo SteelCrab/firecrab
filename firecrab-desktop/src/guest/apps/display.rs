@@ -1,32 +1,65 @@
+//! The window process owns both ends of the SSH stream after START.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use super::super::access::Access;
-#[cfg(any(target_os = "linux", windows))]
-use super::super::shell::Screen;
-use super::super::shell::{Lack, Place, Tool};
-use super::Problem;
+use fc_wire::{Args, Failure, Host, Report, Size};
 
-#[cfg(target_os = "macos")]
-use std::sync::{Arc, Weak};
-#[cfg(unix)]
-use {
-    super::launch::stop,
-    std::{
-        env, fs,
-        os::unix::fs::{DirBuilderExt, FileTypeExt},
-        path::Path,
-        process::{Child, Stdio},
-        time::{Duration, Instant},
-    },
-};
+use super::super::access::{Access, private_dir, store};
+use super::super::shell::{Lack, Place, clean_line};
+use super::query::last_lines;
+use super::{App, Icon, Problem, launchers, server};
 
-/// One per desktop. The directory must be private and short enough for Unix sockets.
-pub struct Display {
-    #[cfg(unix)]
-    root: PathBuf,
+fn program_at(exe: &std::path::Path) -> PathBuf {
     #[cfg(target_os = "macos")]
-    compositor: Weak<Cocoa>,
+    if let Some(bin) = exe.parent().filter(|p| p.ends_with("Contents/MacOS"))
+        && let Some(contents) = bin.parent()
+    {
+        let helper = contents.join("Helpers/Firecrab App.app/Contents/MacOS/firecrab-app");
+        if helper.is_file() {
+            return helper;
+        }
+    }
+    exe.with_file_name(format!("firecrab-desktop{}", std::env::consts::EXE_SUFFIX))
+}
+
+pub trait WindowHost {
+    fn open(&self, vm: &Place, line: &str) -> Result<Command, Lack>;
+
+    fn program(&self) -> Result<Command, Problem> {
+        #[cfg(target_os = "linux")]
+        if !["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|s| !s.is_empty()))
+        {
+            return Err(Lack::NoScreen.into());
+        }
+        let exe = std::env::current_exe().map_err(|_| Problem::WindowMissing)?;
+        let path = program_at(&exe);
+        if !path.is_file() {
+            return Err(Problem::WindowMissing);
+        }
+        Ok(Command::new(path))
+    }
+}
+
+impl WindowHost for Access {
+    fn open(&self, vm: &Place, line: &str) -> Result<Command, Lack> {
+        let mut ssh = self.ssh(vm)?;
+        ssh.args(["-T", "-o", "ClearAllForwardings=yes"])
+            .arg(format!("root@{}", vm.address))
+            .arg(line);
+        Ok(ssh)
+    }
+}
+
+pub struct Display {
+    root: PathBuf,
 }
 
 impl Display {
@@ -34,424 +67,388 @@ impl Display {
         if !root.is_absolute() {
             return Err(Problem::Invalid);
         }
-        Ok(Self {
-            #[cfg(unix)]
-            root,
-            #[cfg(target_os = "macos")]
-            compositor: Weak::new(),
-        })
+        Ok(Self { root })
     }
-}
 
-pub(super) struct Bridge {
-    pub command: Command,
-    pub input: Vec<u8>,
-    #[cfg(unix)]
-    client: Child,
-    #[cfg(unix)]
-    socket: PathBuf,
-    #[cfg(target_os = "macos")]
-    _cocoa: Arc<Cocoa>,
-}
-
-impl Drop for Bridge {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            stop(&mut self.client);
-            let _ = fs::remove_file(&self.socket);
+    pub(super) fn args(&self, vm: &Place, app: &App, lang: &str, icon: Option<&Icon>) -> Args {
+        let key = format!("firecrab-{}", launchers::key(&vm.name, &app.id));
+        let folder = private_dir(&self.root).ok().map(|_| &self.root);
+        let size = folder
+            .map(|dir| dir.join(&key))
+            .filter(|path| {
+                path.symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= 128)
+            })
+            .and_then(|path| std::fs::File::open(path).ok())
+            .and_then(|file| serde_json::from_reader::<_, Size>(file.take(128)).ok())
+            .filter(|s| s.w != 0 && s.h != 0);
+        let icon = icon.and_then(|icon| {
+            let path = folder?.join(&key).with_extension("png");
+            store(&path, &icon.bytes).ok()?;
+            Some(path)
+        });
+        Args {
+            key,
+            sandbox: vm.name.clone(),
+            app: app.name.clone(),
+            terminal: app.categories.iter().any(|c| c == "TerminalEmulator"),
+            lang: lang.into(),
+            icon,
+            size,
         }
     }
-}
 
-#[cfg(unix)]
-fn which(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .chain([
-            PathBuf::from("/opt/homebrew/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ])
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file())
-}
-
-#[cfg(unix)]
-fn socket(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket())
-}
-
-#[cfg(unix)]
-fn start(cmd: &mut Command, path: &Path) -> Result<Child, Problem> {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(Lack::from)?;
-    let began = Instant::now();
-    while !socket(path) {
-        if began.elapsed() >= Duration::from_secs(5) || !matches!(child.try_wait(), Ok(None)) {
-            stop(&mut child);
-            return Err(Problem::NoAnswer);
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    Ok(child)
-}
-
-#[cfg(target_os = "macos")]
-struct Cocoa {
-    child: Option<Child>,
-    display: PathBuf,
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for Cocoa {
-    fn drop(&mut self) {
-        if let Some(child) = &mut self.child {
-            stop(child);
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn missing(name: &str) -> Problem {
-    let command = which("brew").map(|_| {
-        vec![
-            "brew".into(),
-            "install".into(),
-            "J-x-Z/tap/cocoa-way".into(),
-            "J-x-Z/tap/waypipe-darwin".into(),
-        ]
-    });
-    Lack::Computer(vec![Tool {
-        name: name.into(),
-        command,
-    }])
-    .into()
-}
-
-#[cfg(target_os = "macos")]
-impl Display {
-    fn cocoa(&mut self) -> Result<Arc<Cocoa>, Problem> {
-        if let Some(cocoa) = self.compositor.upgrade() {
-            return Ok(cocoa);
-        }
-        let runtime = env::temp_dir().join("cocoa-way");
-        let mut child = None;
-        let began = Instant::now();
-        let display = loop {
-            if let Some(display) = cocoa_display(&runtime) {
-                break display;
-            }
-            if let Some(owned) = &mut child {
-                if began.elapsed() >= Duration::from_secs(5)
-                    || !matches!(Child::try_wait(owned), Ok(None))
-                {
-                    stop(owned);
-                    return Err(Problem::NoAnswer);
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            } else {
-                let mut cmd = Command::new(which("cocoa-way").ok_or_else(|| missing("cocoa-way"))?);
-                child = Some(
-                    cmd.env("COCOA_WAY_PRESENTATION", "rootless")
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .map_err(Lack::from)?,
-                );
-            }
+    pub(super) fn bridge(
+        &self,
+        host: &dyn WindowHost,
+        vm: &Place,
+        mut program: Command,
+        args: &Args,
+        start: Host,
+    ) -> Result<Window, Problem> {
+        let mut packet = vec![];
+        start.write(&mut packet).map_err(|_| Problem::Invalid)?;
+        let json = serde_json::to_string(args).map_err(|_| Problem::Invalid)?;
+        let mut ssh = host.open(vm, server::START)?;
+        ssh.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let ssh = Process::spawn(ssh, None)?;
+        let (mut input, output, errors) = {
+            let mut child = ssh.0.lock().map_err(|_| Problem::Busy)?;
+            (
+                child.stdin.take().ok_or(Problem::Invalid)?,
+                child.stdout.take().ok_or(Problem::Invalid)?,
+                child.stderr.take().ok_or(Problem::Invalid)?,
+            )
         };
-        let server = Arc::new(Cocoa { child, display });
-        self.compositor = Arc::downgrade(&server);
-        Ok(server)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn missing(name: &str) -> Problem {
-    let command = [
-        ("apt-get", "install"),
-        ("dnf", "install"),
-        ("pacman", "-Syu"),
-        ("zypper", "install"),
-        ("apk", "add"),
-    ]
-    .into_iter()
-    .find(|(cmd, _)| which(cmd).is_some())
-    .map(|(cmd, action)| vec![cmd.into(), action.into(), "waypipe".into()]);
-    Lack::Computer(vec![Tool {
-        name: name.into(),
-        command,
-    }])
-    .into()
-}
-
-#[cfg(unix)]
-impl Display {
-    pub(super) fn bridge(
-        &mut self,
-        access: &Access,
-        vm: &Place,
-        remote: &str,
-        guest: String,
-        tag: &str,
-    ) -> Result<Bridge, Problem> {
-        let mut command = access.ssh(vm)?;
-        use std::os::unix::fs::PermissionsExt;
-        #[cfg(target_os = "linux")]
-        if env::var_os("WAYLAND_DISPLAY").is_none() {
-            return Err(Lack::NoScreen(if env::var_os("DISPLAY").is_some() {
-                Screen::X11Only
-            } else {
-                Screen::NoWayland
-            })
-            .into());
-        }
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.root)
+        let tail = thread::Builder::new()
+            .spawn(move || tail(errors))
             .map_err(Lack::from)?;
-        let meta = fs::symlink_metadata(&self.root).map_err(Lack::from)?;
-        if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
-            return Err(Problem::Invalid);
-        }
-        let local = self.root.join(format!("w-{}", &tag[2..18]));
-        let path = local.to_str().ok_or(Problem::Invalid)?;
-        if path.len() >= 104 || path.contains(':') {
-            return Err(Problem::Invalid);
-        }
-        let mut cmd = Command::new(which("waypipe").ok_or_else(|| {
-            missing(if cfg!(target_os = "macos") {
-                "waypipe-darwin"
-            } else {
-                "waypipe"
+        let (sent, receive) = mpsc::channel();
+        thread::Builder::new()
+            .spawn(move || {
+                let _ = sent.send(input.write_all(&packet).map(|_| input));
             })
-        })?);
-        #[cfg(target_os = "macos")]
-        let cocoa = self.cocoa()?;
-        #[cfg(target_os = "macos")]
-        cmd.env("WAYLAND_DISPLAY", &cocoa.display).env(
-            "XDG_RUNTIME_DIR",
-            cocoa.display.parent().ok_or(Problem::Invalid)?,
-        );
-        cmd.args([
-            "-n",
-            "--title-prefix",
-            &format!("[{}] ", vm.name),
-            "-s",
-            path,
-            "client",
-        ]);
-        let client = start(&mut cmd, &local)?;
-        command.args([
-            "-T",
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-R",
-            &format!("{remote}:{path}"),
-            &format!("root@{}", vm.address),
-            "sh -s",
-        ]);
-        Ok(Bridge {
-            command,
-            input: guest.into_bytes(),
-            client,
-            socket: local,
-            #[cfg(target_os = "macos")]
-            _cocoa: cocoa,
+            .map_err(Lack::from)?;
+        let input = receive
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| Problem::NoAnswer)?
+            .map_err(Lack::from)?;
+        program
+            .arg("--app-window")
+            .arg(json)
+            .stdin(output)
+            .stdout(input);
+        // Command retains its Stdio handles even after spawn.
+        let control = Arc::new(Control::default());
+        let viewer = Process::spawn(program, Some(control.clone()))?;
+        let reports = viewer
+            .0
+            .lock()
+            .map_err(|_| Problem::Busy)?
+            .stderr
+            .take()
+            .ok_or(Problem::Invalid)?;
+        let (send, events) = mpsc::channel();
+        let size = self.root.join(&args.key);
+        let connection = ssh.0.clone();
+        let process = viewer.0.clone();
+        thread::Builder::new()
+            .spawn(move || {
+                let mut noise = Vec::new();
+                let result = read_reports(reports, &send, size, &control, &mut noise);
+                let viewer_status = reap(&process);
+                let status = reap(&connection);
+                let lines = tail.join().unwrap_or_default();
+                let end = result.and_then(|end| match end {
+                    Some(ended) => Ok(ended),
+                    None if viewer_status? == Some(0) => Ok(Ended {
+                        code: status?,
+                        lines,
+                    }),
+                    None if noise.is_empty() => Err(Problem::WindowClosed),
+                    None => Err(Problem::Ended(noise)),
+                });
+                let _ = send.send(Event::End(end));
+            })
+            .map_err(Lack::from)?;
+        Ok(Window {
+            _viewer: viewer,
+            attempt: super::launch::Attempt::Remembered,
+            shown: false,
+            _ssh: ssh,
+            events,
+            end: None,
         })
     }
 }
 
-#[cfg(any(windows, test))]
-mod wsl {
-    pub const ARGS: [&str; 8] = [
-        "-d",
-        "firecrab-debian",
-        "-u",
-        "root",
-        "--exec",
-        "sh",
-        "-s",
-        "--",
-    ];
-    pub const SESSION: &str = r#"
-export WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir
-umask 077
-d=/run/firecrab-waypipe-@tag@
-mkdir -m 700 "$d" || exit 1
-trap 'if [ -n "$worker" ]; then kill "$worker" 2>/dev/null; wait "$worker"; fi; rm -f "$d/operator" "$d/known" "$d/socket"; rmdir "$d"' EXIT
-base64 -d > "$d/operator" <<'IDENTITY'
-@identity@
-IDENTITY
-base64 -d > "$d/known" <<'KNOWN'
-@known@
-KNOWN
-waypipe -n -s "$d/socket" client </dev/null >/dev/null 2>&1 &
-worker=$!
-for n in 1 2 3 4 5; do [ ! -S "$d/socket" ] || break; sleep 1; done
-[ -S "$d/socket" ] || exit 1
-ssh -F none -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$d/known" -o HostKeyAlias=firecrab-microvm-@vm@ -i "$d/operator" -R "@remote@:$d/socket" root@@address@ 'sh -s' <<'GUEST_@tag@'
-@guest@
-GUEST_@tag@
-"#;
+type Shared = Arc<Mutex<Child>>;
+#[derive(Default)]
+struct Control {
+    listening: AtomicBool,
+    question: AtomicBool,
 }
 
-#[cfg(any(windows, test))]
-fn session_input(
-    access: &Access,
-    vm: &Place,
-    remote: &str,
-    guest: &str,
-    tag: &str,
-) -> Result<String, Problem> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    use std::fs;
-    let (identity, known) = access.ssh_files(vm);
-    let input = wsl::SESSION
-        .replace("@tag@", tag)
-        .replace(
-            "@identity@",
-            &STANDARD.encode(fs::read(identity).map_err(Lack::from)?),
-        )
-        .replace(
-            "@known@",
-            &STANDARD.encode(fs::read(known).map_err(Lack::from)?),
-        )
-        .replace("@vm@", &vm.id)
-        .replace("@address@", &vm.address)
-        .replace("@remote@", remote)
-        .replace("@guest@", guest);
-    Ok(input)
+struct Entry {
+    child: Weak<Mutex<Child>>,
+    viewer: Option<Arc<Control>>,
 }
 
-#[cfg(windows)]
-impl Display {
-    pub(super) fn bridge(
-        &mut self,
-        access: &Access,
-        vm: &Place,
-        remote: &str,
-        guest: String,
-        tag: &str,
-    ) -> Result<Bridge, Problem> {
-        use std::os::windows::process::CommandExt;
-        if !super::valid_id(&vm.id) || vm.address.parse::<std::net::IpAddr>().is_err() {
-            return Err(Problem::Invalid);
-        }
-        access.ssh(vm)?;
-        let mut command = Command::new("wsl.exe");
-        command.creation_flags(0x08000000).args(&wsl::ARGS[..5]);
-        let check = command
-            .args([
-                "sh",
-                "-c",
-                "test -S /mnt/wslg/runtime-dir/wayland-0 || exit 2; command -v waypipe >/dev/null",
-            ])
-            .status()
+struct Children {
+    list: Vec<Entry>,
+    closing: bool,
+}
+
+static CHILDREN: Mutex<Option<Children>> = Mutex::new(Some(Children {
+    list: Vec::new(),
+    closing: false,
+}));
+
+struct Process(Shared);
+
+impl Process {
+    fn spawn(mut command: Command, viewer: Option<Arc<Control>>) -> Result<Self, Problem> {
+        let mut children = CHILDREN.lock().map_err(|_| Problem::Busy)?;
+        let children = children
+            .as_mut()
+            .filter(|c| !c.closing)
+            .ok_or(Lack::Stopped)?;
+        let child = command.stderr(Stdio::piped()).spawn().map_err(Lack::from)?;
+        let child = Arc::new(Mutex::new(child));
+        children.list.retain(|p| p.child.strong_count() != 0);
+        children.list.push(Entry {
+            child: Arc::downgrade(&child),
+            viewer,
+        });
+        Ok(Self(child))
+    }
+}
+
+fn stop(child: &Mutex<Child>) {
+    let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        stop(&self.0);
+    }
+}
+
+// Signal handlers and the main thread can exit before the watcher threads get to Drop.
+pub fn end_all() {
+    let children = CHILDREN.lock().unwrap_or_else(|e| e.into_inner()).take();
+    for child in children
+        .into_iter()
+        .flat_map(|c| c.list)
+        .filter_map(|p| p.child.upgrade())
+    {
+        stop(&child);
+    }
+}
+
+fn reap(ssh: &Mutex<Child>) -> Result<Option<i32>, Problem> {
+    let began = Instant::now();
+    loop {
+        let status = ssh
+            .lock()
+            .map_err(|_| Problem::Busy)?
+            .try_wait()
             .map_err(Lack::from)?;
-        if check.code() == Some(2) {
-            return Err(Lack::NoScreen(Screen::NoWslg).into());
+        if let Some(status) = status {
+            return Ok(status.code());
         }
-        if !check.success() {
-            return Err(Lack::Computer(vec![Tool {
-                name: "waypipe".into(),
-                command: Some(vec![
-                    "wsl.exe".into(),
-                    "-d".into(),
-                    "firecrab-debian".into(),
-                    "-u".into(),
-                    "root".into(),
-                    "--exec".into(),
-                    "apt-get".into(),
-                    "install".into(),
-                    "waypipe".into(),
-                ]),
-            }])
-            .into());
+        if began.elapsed() >= Duration::from_secs(3) {
+            stop(ssh);
+            return Ok(None);
         }
-        let mut command = Command::new("wsl.exe");
-        command.creation_flags(0x08000000).args(wsl::ARGS);
-        let input = session_input(access, vm, remote, &guest, tag)?;
-        Ok(Bridge {
-            command,
-            input: input.into_bytes(),
-        })
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn tail(mut errors: impl Read) -> Vec<String> {
+    let mut bytes = vec![];
+    let mut buf = [0; 8192];
+    loop {
+        match errors.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                bytes.extend_from_slice(&buf[..n]);
+                bytes.drain(..bytes.len().saturating_sub(65536));
+            }
+        }
+    }
+    last_lines(&String::from_utf8_lossy(&bytes))
+}
+
+fn read_reports(
+    reader: impl Read,
+    send: &mpsc::Sender<Event>,
+    path: PathBuf,
+    control: &Control,
+    noise: &mut Vec<String>,
+) -> Result<Option<Ended>, Problem> {
+    let mut input = BufReader::new(reader);
+    let mut line = vec![];
+    let mut shown = false;
+    let mut end = None;
+    loop {
+        line.clear();
+        // Driver diagnostics can be arbitrarily long, even without a newline.
+        let n = input
+            .by_ref()
+            .take(66_000)
+            .read_until(b'\n', &mut line)
+            .map_err(Lack::from)?;
+        if n == 0 {
+            return Ok(end);
+        }
+        if n == 66_000 && !line.ends_with(b"\n") {
+            input.skip_until(b'\n').map_err(Lack::from)?;
+            continue;
+        }
+        match std::str::from_utf8(&line).ok().and_then(Report::parse) {
+            Some(Report::Listening) => control.listening.store(true, Ordering::Release),
+            Some(Report::Question { open }) => control.question.store(open, Ordering::Release),
+            Some(Report::Shown) if !shown => {
+                shown = true;
+                let _ = send.send(Event::Shown);
+            }
+            Some(Report::Size { w, h }) if w != 0 && h != 0 => {
+                if path.parent().is_some_and(|dir| private_dir(dir).is_ok())
+                    && let Ok(bytes) = serde_json::to_vec(&Size { w, h })
+                {
+                    let _ = store(&path, &bytes);
+                }
+            }
+            Some(Report::Ended { code, lines }) => {
+                end = Some(Ended {
+                    code,
+                    lines: lines
+                        .iter()
+                        .map(|s| clean_line(s, 800))
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                });
+            }
+            Some(Report::Failed { why }) => {
+                return Err(match why {
+                    Failure::NoScreen => Lack::NoScreen.into(),
+                    Failure::Graphics => Problem::Graphics,
+                    Failure::Limit | Failure::Broken => Problem::WindowLimit,
+                    Failure::NoAnswer => Problem::NoAnswer,
+                });
+            }
+            None => {
+                let text = clean_line(String::from_utf8_lossy(&line).trim(), 800);
+                if !text.is_empty() {
+                    if noise.len() == 20 {
+                        noise.remove(0);
+                    }
+                    noise.push(text);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Ended {
+    pub code: Option<i32>,
+    pub lines: Vec<String>,
+}
+
+enum Event {
+    Shown,
+    End(Result<Ended, Problem>),
+}
+
+pub struct Window {
+    _viewer: Process,
+    pub(super) attempt: super::launch::Attempt,
+    pub(super) shown: bool,
+    _ssh: Process,
+    events: mpsc::Receiver<Event>,
+    end: Option<Result<Ended, Problem>>,
+}
+
+impl Window {
+    pub fn key(&self) -> &'static str {
+        "apps_started"
+    }
+
+    pub(super) fn started(&mut self, wait: Duration) -> Result<Option<Ended>, Problem> {
+        match self.events.recv_timeout(wait) {
+            Ok(Event::End(ended)) => self.end = Some(ended),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Problem::WindowClosed),
+            Ok(Event::Shown) => self.shown = true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        self.end.clone().transpose()
+    }
+
+    pub fn ended(&mut self) -> Result<Option<Ended>, Problem> {
+        if self.end.is_some() {
+            return self.end.clone().transpose();
+        }
+        self.started(Duration::ZERO)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::wsl;
-    #[test]
-    fn the_bridge_input_contains_both_files_written_by_the_pinned_connection() {
-        use super::{Access, Place};
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        let dir = tempfile::tempdir().unwrap();
-        let access = Access::at(dir.path().join("%h fixture"), "http://127.0.0.1").unwrap();
-        let vm = Place {
-            id: "dev".into(),
-            address: "192.0.2.1".into(),
-            ..Default::default()
+mod tests;
+
+// No new bridge may appear between the last reply and the end of the session.
+#[cfg(any(test, feature = "window"))]
+pub(crate) fn quit_windows(wait: Duration) -> bool {
+    let mut pending = {
+        let mut guard = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(children) = guard.as_mut() else {
+            return true;
         };
-        let command = access.pinned(&vm, false, "fixture", b"sample").unwrap();
-        assert!(!command.get_args().any(|arg| arg == "-i"));
-        let input = super::session_input(&access, &vm, "/run/test", "example-guest", "example-tag")
-            .unwrap();
-        assert!(input.contains(&STANDARD.encode(b"sample")));
-        assert!(input.contains(&STANDARD.encode(b"firecrab-microvm-dev ssh-ed25519 fixture\n")));
-        assert!(
-            input.contains("192.0.2.1")
-                && input.contains("/run/test")
-                && input.contains("example-guest")
-        );
-    }
-
-    #[test]
-    fn wslg_receives_no_credentials_in_the_command_line() {
-        assert_eq!(
-            &wsl::ARGS[..5],
-            ["-d", "firecrab-debian", "-u", "root", "--exec"]
-        );
-        assert!(wsl::SESSION.contains("umask 077"));
-        assert!(wsl::SESSION.contains("StrictHostKeyChecking=yes"));
-        assert!(wsl::SESSION.contains("XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir"));
-        assert!(wsl::SESSION.contains("wayland-0"));
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn cocoa_display(dir: &Path) -> Option<PathBuf> {
-    use std::os::unix::net::UnixStream;
-    fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
-        entry
-            .file_name()
-            .to_str()?
-            .strip_prefix("wayland-")?
-            .parse::<u32>()
-            .ok()?;
-        if !socket(&entry.path()) {
-            return None;
+        if children.closing {
+            return false;
         }
-        UnixStream::connect(entry.path()).ok()?;
-        Some(entry.path())
-    })
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn the_compositor_can_be_running_on_a_numbered_display() {
-    let tmp = tempfile::Builder::new()
-        .rand_bytes(5)
-        .prefix("c")
-        .tempdir()
-        .unwrap();
-    let path = tmp.path().join("wayland-7");
-    let _socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    assert_eq!(cocoa_display(tmp.path()), Some(path));
+        children.closing = true;
+        children
+            .list
+            .iter()
+            .filter_map(|entry| Some((entry.child.upgrade()?, entry.viewer.clone()?, false)))
+            .collect::<Vec<_>>()
+    };
+    let until = Instant::now() + wait;
+    loop {
+        let mut blocked = false;
+        let mut waiting = false;
+        pending.retain_mut(|(child, control, asked)| {
+            let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return false;
+            }
+            if !*asked && control.listening.load(Ordering::Acquire) {
+                *asked = super::quit::request(child.id());
+            }
+            if control.question.load(Ordering::Acquire) {
+                blocked = true;
+            } else {
+                waiting = true;
+            }
+            true
+        });
+        if !waiting || Instant::now() >= until {
+            if blocked {
+                if let Some(children) = CHILDREN.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                {
+                    children.closing = false;
+                }
+                return false;
+            }
+            end_all();
+            return true;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }

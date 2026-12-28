@@ -37,7 +37,8 @@ try {
             throw "Incorrect version information for $name"
         }
     }
-    foreach ($file in 'LICENSE', 'THIRD_PARTY_NOTICES', 'fc-screen\LICENSE', 'fc-screen\THIRD_PARTY_NOTICES') {
+    foreach ($file in 'LICENSE', 'THIRD_PARTY_NOTICES', 'fc-screen\LICENSE', 'fc-screen\THIRD_PARTY_NOTICES',
+                      'fc-window\LICENSE', 'fc-window\THIRD_PARTY_NOTICES', 'fc-wire\LICENSE', 'fc-wire\THIRD_PARTY_NOTICES') {
         if ((Get-Item (Join-Path $root $file)).Length -eq 0) { throw "Empty $file" }
     }
     if (!(Test-Path $link)) { throw 'Start menu shortcut missing' }
@@ -45,9 +46,11 @@ try {
     if ($shortcut.TargetPath -ne (Join-Path $root 'firecrab-desktop.exe')) {
         throw "Unexpected shortcut target $($shortcut.TargetPath)"
     }
-    $guest = Get-Content -Raw (Join-Path $root 'fc-screen\THIRD_PARTY_NOTICES')
-    if ($guest -notmatch 'Rich Felker' -or $guest -notmatch 'The Rust Project Developers') {
-        throw 'Incomplete fc-screen notices'
+    foreach ($helper in 'fc-screen', 'fc-window') {
+        $guest = Get-Content -Raw (Join-Path $root "$helper\THIRD_PARTY_NOTICES")
+        if ($guest -notmatch 'Rich Felker' -or $guest -notmatch 'The Rust Project Developers') {
+            throw "Incomplete $helper notices"
+        }
     }
     $gui = Start-Process (Join-Path $root 'firecrab-desktop.exe') -ArgumentList '--mock' -PassThru
     try {

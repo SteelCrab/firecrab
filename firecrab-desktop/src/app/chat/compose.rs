@@ -251,6 +251,9 @@ impl Desktop {
             draft.model.clone_from(&head.model);
             draft.effort.clone_from(&head.effort);
         }
+        let running_model = h
+            .and_then(|h| d.shown(&h.chat))
+            .and_then(|s| s.running_model.clone());
         let rights = d.rights(&vm.id);
         let models = d.models(&vm.id, draft.provider);
         let ready = running
@@ -314,6 +317,7 @@ impl Desktop {
             picker::Context {
                 vm,
                 models: &models,
+                running_model: running_model.as_deref(),
                 preset: rights.preset(),
                 running,
                 existing: h.is_some(),

@@ -11,7 +11,9 @@ from unittest.mock import patch
 import build
 
 HERE = Path(__file__).resolve().parent
-NOTICES = {"LICENSE", "THIRD_PARTY_NOTICES", "fc-screen/LICENSE", "fc-screen/THIRD_PARTY_NOTICES"}
+NOTICES = {prefix + name
+           for prefix in ("", "fc-screen/", "fc-window/", "fc-wire/")
+           for name in ("LICENSE", "THIRD_PARTY_NOTICES")}
 PROGRAMS = {"firecrab-desktop", "firecrab-ui"}
 
 
@@ -33,6 +35,8 @@ def screen_directory(folder):
         build.main()
         check.assert_called_once_with(folder.resolve())
         cargo.assert_called_once()
+        command = cargo.call_args.args[0]
+        assert command[command.index("--example") + 1] == "firecrab_macos"
         assert os.environ["FC_SCREEN_DIR"] == str(folder.resolve())
 
 

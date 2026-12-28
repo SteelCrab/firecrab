@@ -741,13 +741,18 @@ window.addEventListener('resize', () => {
   positionMenu()
 })
 
-function showReasons(values) {
+function showReasons(values, issue) {
   if (!values.length) return reasons.remove()
   if (!reasons.isConnected) screen.after(reasons)
-  rows(reasons, values, (_, i) => i, () => {
+  rows(reasons, values.map(value => ({ value, issue: issue?.text === value ? issue : null })), (_, i) => i, () => {
     const line = element('p', 'attention')
-    line.update = value => text(line, value)
-    return line
+    const tools = element('div')
+    const row = element('div', '', line, tools)
+    row.update = ({ value, issue }) => {
+      text(line, value)
+      updateRemedies(tools, issue)
+    }
+    return row
   })
 }
 
@@ -763,17 +768,30 @@ function showMaking() {
   making.title = line
 }
 
-function copyButton(label, content) {
-  return iconButton('copy', label, async (_, node) => {
-    try {
-      await navigator.clipboard.writeText(content())
-      announce(words.text['copy.done'])
-      node.replaceChildren(icon('check'))
-      setTimeout(() => node.replaceChildren(icon('copy')), 1200)
-    } catch {
-      failure(words.copyError)
+export async function copy(value, control, address = false) {
+  try {
+    await navigator.clipboard.writeText(value)
+  } catch {
+    failure(words.copyError)
+    return false
+  }
+  const done = words.text['copy.done']
+  announce(address ? done + ' · ' + value : done)
+  if (control) {
+    const check = icon('check', 14)
+    if (control.classList.contains('icon')) {
+      control.replaceChildren(check)
+      setTimeout(() => check.replaceWith(icon('copy')), 1200)
+    } else {
+      control.prepend(check)
+      setTimeout(() => check.remove(), 1200)
     }
-  })
+  }
+  return true
+}
+
+function copyButton(label, content) {
+  return iconButton('copy', label, (_, node) => copy(content(), node))
 }
 
 let first
@@ -915,7 +933,7 @@ function render() {
       if (main.contains(focused)) focusPage()
     } else edges()
     screen.update(vm)
-    showReasons(vm.notices)
+    showReasons(vm.notices, vm.startupIssue)
     folders.update(vm)
   } else if (side.active === 'sandbox' && !vm) notice(state.notice)
   updateMenu()

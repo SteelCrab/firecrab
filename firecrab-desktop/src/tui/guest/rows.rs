@@ -220,23 +220,6 @@ impl Tui {
                         r.name = "@packages".into();
                         r.action("guest.prepare", Do::PrepareApps);
                     }
-                    Lack::Computer(tools) => {
-                        r.title = tools
-                            .iter()
-                            .map(|t| t.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        r.detail = lack.message(w);
-                        r.value = tools
-                            .iter()
-                            .filter_map(|t| t.command.as_ref())
-                            .map(|cmd| cmd.join(" "))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        if !r.value.is_empty() {
-                            r.action(label::COPY, Do::Copy);
-                        }
-                    }
                     _ => r.action(label::TRY_AGAIN, Do::Retry),
                 }
             }

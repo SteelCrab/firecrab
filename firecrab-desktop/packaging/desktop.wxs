@@ -31,6 +31,22 @@
             <File Id="ScreenNotices" Source="$(var.Notices)\fc-screen\THIRD_PARTY_NOTICES" KeyPath="yes" />
           </Component>
         </Directory>
+        <Directory Id="WindowHelper" Name="fc-window">
+          <Component Id="WindowGuestLicense">
+            <File Id="WindowLicense" Source="$(var.Notices)\fc-window\LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="WindowGuestNotices">
+            <File Id="WindowNotices" Source="$(var.Notices)\fc-window\THIRD_PARTY_NOTICES" KeyPath="yes" />
+          </Component>
+        </Directory>
+        <Directory Id="WireHelper" Name="fc-wire">
+          <Component Id="WireGuestLicense">
+            <File Id="WireLicense" Source="$(var.Notices)\fc-wire\LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="WireGuestNotices">
+            <File Id="WireNotices" Source="$(var.Notices)\fc-wire\THIRD_PARTY_NOTICES" KeyPath="yes" />
+          </Component>
+        </Directory>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
@@ -56,6 +72,10 @@
       <ComponentRef Id="Notices" />
       <ComponentRef Id="GuestLicense" />
       <ComponentRef Id="GuestNotices" />
+      <ComponentRef Id="WindowGuestLicense" />
+      <ComponentRef Id="WindowGuestNotices" />
+      <ComponentRef Id="WireGuestLicense" />
+      <ComponentRef Id="WireGuestNotices" />
     </Feature>
   </Package>
 </Wix>

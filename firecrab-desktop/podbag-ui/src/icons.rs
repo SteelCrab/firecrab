@@ -67,18 +67,34 @@ pub fn register(defs: Vec<IconDef>) {
         .enumerate()
         .filter_map(|(i, d)| d.gradient.as_ref().map(|_| i as u16))
         .collect();
-    assert!(defs.len() + 256 * gradients.len() <= usize::from(CHECK));
+    assert!(defs.len() + FADED * gradients.len() <= usize::from(CHECK));
     let _ = ICONS.set(Icons { defs, gradients });
+}
+
+// The sixteenth level uses the ordinary opaque glyph.
+const FADED: usize = 15;
+fn fade(alpha: u8) -> usize {
+    (usize::from(alpha) + 8) / 17
+}
+
+#[test]
+fn a_gradient_fade_uses_sixteen_opacities_including_both_endpoints() {
+    let levels = (0..=255)
+        .map(fade)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(levels.len(), 16);
+    assert_eq!((fade(0), fade(255)), (0, 15));
+    assert_eq!((fade(8), fade(9), fade(246), fade(247)), (0, 1, 14, 15));
 }
 
 // Glyphon ignores the ink of colour glyphs and caches by id and size.
 // Reserve a block of ids per gradient so two rows can have different opacity.
 pub(crate) fn glyph_id(icon: u16, alpha: u8) -> u16 {
-    if alpha < 255
+    if fade(alpha) < FADED
         && let Some(icons) = ICONS.get()
         && let Some(i) = icons.gradients.iter().position(|&id| id == icon)
     {
-        return (icons.defs.len() + 256 * i + usize::from(alpha)) as u16;
+        return (icons.defs.len() + FADED * i + fade(alpha)) as u16;
     }
     icon
 }
@@ -166,8 +182,8 @@ pub(crate) fn rasterize(req: RasterizeCustomGlyphRequest) -> Option<RasterizedCu
             (def, 255)
         } else {
             let key = id - icons.defs.len();
-            let icon = *icons.gradients.get(key / 256)?;
-            (&icons.defs[usize::from(icon)], key as u8)
+            let icon = *icons.gradients.get(key / FADED)?;
+            (&icons.defs[usize::from(icon)], ((key % FADED) * 17) as u8)
         }
     };
     let (w, h) = (req.width as u32, req.height as u32);

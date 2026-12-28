@@ -40,7 +40,6 @@ pub(super) enum Do {
     Prepare,
     PrepareApps,
     NewSandbox,
-    Copy,
     Open,
     Address,
     Restart,
@@ -603,7 +602,6 @@ impl Tui {
                     inside.dismiss(&key.clone());
                 }
             }
-            Copy => return Some(Effect::CopyOutput(value)),
             Details => self.guest.report = Some((r.lines.clone(), 0)),
             AddApps => self.add_to(&vm),
             Open | Address => {

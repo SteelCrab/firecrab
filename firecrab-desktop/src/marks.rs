@@ -2,15 +2,30 @@
 
 use crate::ai::{Provider, view};
 use resvg::{tiny_skia, usvg};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 pub struct Mark {
     pub key: &'static str,
     pub(crate) models: &'static str,
     pub(crate) index: u8,
     pub(crate) layers: Vec<Layer>,
     body: &'static str,
+    trees: [OnceLock<Option<usvg::Tree>>; 2],
+}
+
+impl PartialEq for Mark {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+    }
+}
+
+impl Eq for Mark {}
+
+impl std::hash::Hash for Mark {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.index.hash(state);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -65,6 +80,7 @@ pub static MARKS: LazyLock<Vec<Mark>> = LazyLock::new(|| {
                 index,
                 layers,
                 body,
+                trees: Default::default(),
             };
             // Each gradient needs one glyph per theme. Flat marks use one per layer.
             index += if mark.layers.is_empty() {
@@ -93,7 +109,7 @@ impl Mark {
     }
 
     // Resolve CSS colours before passing the embedded paths to the SVG renderer.
-    pub(crate) fn draw(&self, dark: bool, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
+    fn parse(&self, dark: bool) -> Option<usvg::Tree> {
         let ink = if dark { "#f1efe8" } else { "#26251e" };
         let mut svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" color="{ink}" fill="currentColor">"#
@@ -107,12 +123,31 @@ impl Mark {
         }
         svg.push_str(body);
         svg.push_str("</svg>");
-        let tree =
-            usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default())
-                .ok()?;
+        usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()
+    }
+
+    fn tree(&self, dark: bool) -> Option<&usvg::Tree> {
+        self.trees[usize::from(dark)]
+            .get_or_init(|| self.parse(dark))
+            .as_ref()
+    }
+
+    pub(crate) fn draw(&self, dark: bool, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
+        let tree = self.tree(dark)?;
         let transform = tiny_skia::Transform::from_scale(w as f32 / 24., h as f32 / 24.);
         let mut image = tiny_skia::Pixmap::new(w, h)?;
-        resvg::render(&tree, transform, &mut image.as_mut());
+        resvg::render(tree, transform, &mut image.as_mut());
         Some(image)
     }
+}
+
+#[test]
+fn a_gradient_reuses_one_tree_per_tone_across_sizes_and_fades() {
+    let mark = MARKS.iter().find(|m| m.layers.is_empty()).unwrap();
+    let first = mark.tree(false).unwrap();
+    let _ = mark.draw(false, 12, 24).unwrap();
+    let second = mark.tree(false).unwrap();
+    let night = mark.tree(true).unwrap();
+    assert!(std::ptr::eq(first.root(), second.root()));
+    assert!(!std::ptr::eq(first.root(), night.root()));
 }

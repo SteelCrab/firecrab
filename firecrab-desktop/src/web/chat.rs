@@ -181,6 +181,14 @@ fn summary(head: &Head, shown: Option<&Shown>, vm: &str, revision: u64, w: Words
         "priority":priority,"asks":head.asks,"folder":head.folder,"model":head.model,"modelName":head.model.as_deref().map(|id|view::model_name(&[],Some(id),w)),"effort":head.effort,"revision":revision,
         "questions":[],"last":[],"count":0,"waiting":[],"loaded":shown.is_some()});
     let Some(s) = shown else { return value };
+    if s.running_model.is_some() {
+        value["runningModel"] = json!(view::active_model(
+            &[],
+            head.model.as_deref(),
+            s.running_model.as_deref(),
+            w
+        ));
+    }
     let questions: Vec<_> = s
         .items
         .iter()

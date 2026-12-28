@@ -37,16 +37,30 @@ test('a short failure has no Details', () => {
 })
 
 test('copy notices name the address and keep other values private', async () => {
-  const src = fs.readFileSync('assets/web/guest-actions.js', 'utf8')
-  const code = src.slice(src.indexOf('export function copy('), src.indexOf('const waiting =')).replace('export ', '')
+  const src = fs.readFileSync('assets/web/app.js', 'utf8')
+  const code = src.slice(src.indexOf('export async function copy('), src.indexOf('function copyButton(')).replace('export ', '')
   const notes = []
   const copy = vm.runInNewContext(code + '\ncopy', {
     navigator: { clipboard: { writeText: async () => {} } },
-    t: () => 'Copied', words: {}, announce: line => notes.push(line), failure: assert.fail,
+    words: { text: { 'copy.done': 'Copied' } }, announce: line => notes.push(line), failure: assert.fail,
   })
   await copy('127.0.0.1:8000', null, true)
-  await copy('private sample')
+  assert.equal(await copy('private sample'), true)
   assert.deepEqual(notes, ['Copied · 127.0.0.1:8000', 'Copied'])
+})
+
+test('a failed clipboard write never announces success or reveals the value', async () => {
+  const src = fs.readFileSync('assets/web/app.js', 'utf8')
+  const code = src.slice(src.indexOf('export async function copy('), src.indexOf('function copyButton(')).replace('export ', '')
+  for (const clipboard of [undefined, { writeText: async () => { throw new Error('denied') } }]) {
+    const notes = []
+    const copy = vm.runInNewContext(code + '\ncopy', {
+      navigator: { clipboard },
+      words: { copyError: 'Copy failed' }, announce: assert.fail, failure: line => notes.push(line),
+    })
+    assert.equal(await copy('private sample'), false)
+    assert.deepEqual(notes, ['Copy failed'])
+  }
 })
 
 test('the sandbox restores the chosen container, detail tab and scroll position', () => {

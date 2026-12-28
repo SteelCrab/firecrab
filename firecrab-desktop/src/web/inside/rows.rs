@@ -124,7 +124,7 @@ impl Inside {
 pub(super) fn lack(lack: &Lack, words: Words) -> Value {
     let action = match lack {
         Lack::Off => Some("start"),
-        Lack::Starting | Lack::Computer(_) => None,
+        Lack::Starting => None,
         Lack::Podbag { .. } => Some("prepare"),
         Lack::Windows => Some("prepareWindows"),
         Lack::Kernel(_) => Some("new"),
@@ -136,17 +136,6 @@ pub(super) fn lack(lack: &Lack, words: Words) -> Value {
     }
     if let Some(detail) = lack.kernel_parts() {
         value["detail"] = json!(detail);
-    }
-    if let Lack::Computer(tools) = lack {
-        value["tools"] = Value::Array(
-            tools
-                .iter()
-                .map(|tool| {
-                    let command = tool.command.as_ref().map(|words| words.join(" "));
-                    json!({"name":tool.name, "command":command})
-                })
-                .collect(),
-        );
     }
     value
 }

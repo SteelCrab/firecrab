@@ -1,8 +1,7 @@
-import { attr, button, element, films, icon, iconButton, mark, state, svg, text, visible, words } from './app.js'
+import { attr, button, copy, element, films, icon, iconButton, mark, state, svg, text, visible, words } from './app.js'
 import { label } from './ai.js'
 import { screenView } from './screen.js'
 import { emptyTerminal } from './terminal.js'
-import { copy } from './guest-actions.js'
 import { sign } from './sidebar.js'
 
 const paths = {

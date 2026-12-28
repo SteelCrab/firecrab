@@ -10,7 +10,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-RUNTIME_ROOTS = {"firecrab-api", "firecrab-helper", "firecrab-cli", "firecrab-desktop", "fc-screen"}
+RUNTIME_ROOTS = {"firecrab-api", "firecrab-helper", "firecrab-cli", "firecrab-desktop", "fc-screen", "fc-window", "fc-wire"}
 NOTICE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT", "AUTHORS")
 
 # Keep the mechanical release gate deliberately small and fail closed. These are

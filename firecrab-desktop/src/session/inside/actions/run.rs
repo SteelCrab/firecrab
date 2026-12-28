@@ -4,12 +4,12 @@ pub(super) enum Output {
     Waiting(Box<Request>, Activity),
     Question {
         act: Act,
-        changes: Plan,
+        changes: Box<Plan>,
         changed: bool,
     },
     Done(podbag::Done, Option<(String, Secret)>),
     Unconfirmed(podbag::Error, Option<(String, Secret)>),
-    Window(apps::Window),
+    Window(apps::Window, bool),
     Address {
         port: u16,
         local: u16,
@@ -81,7 +81,7 @@ fn program(
         let plan = link.programs(words, false, move |apps| preview(apps, &real_act, words))?;
         return Ok(Output::Question {
             act: act.into(),
-            changes: Plan::Apps(plan),
+            changes: Box::new(Plan::Apps(plan)),
             changed: approved.is_some(),
         });
     }
@@ -105,11 +105,11 @@ fn program(
         )
     });
     match result {
-        Ok(Some(window)) => Ok(Output::Window(window)),
+        Ok(Some(window)) => Ok(Output::Window(window, false)),
         Ok(None) => Ok(Output::Done(podbag::Done::default(), None)),
         Err(Problem::Changed(plan)) => Ok(Output::Question {
             act: act.into(),
-            changes: Plan::Apps(*plan),
+            changes: Box::new(Plan::Apps(*plan)),
             changed: true,
         }),
         Err(error) => Err(error),
@@ -166,7 +166,7 @@ fn container(
     if ask {
         return Ok(Output::Question {
             act: act.into(),
-            changes: Plan::Podbag(confirmed),
+            changes: Box::new(Plan::Podbag(confirmed)),
             changed: false,
         });
     }
@@ -194,7 +194,7 @@ fn container(
             };
             Ok(Output::Question {
                 act,
-                changes: Plan::Podbag(*plan),
+                changes: Box::new(Plan::Podbag(*plan)),
                 changed: true,
             })
         }
@@ -311,7 +311,7 @@ impl Request {
                     })
                     .map_err(app)?
                 {
-                    Some(window) => Ok(Output::Window(window)),
+                    Some(window) => Ok(Output::Window(window, true)),
                     None => Ok(Output::Done(podbag::Done::default(), None)),
                 }
             }

@@ -11,7 +11,7 @@
 .inside .menu button { min-height: 30px; height: auto; white-space: normal; overflow-wrap: anywhere; padding-block: 5px; }
 .inside .menu-at { flex: none; }
 .guest-head, .guest-group, .guest-tabs, .guest-row, .guest-intro, .guest-tools,
-.guest-issue, .guest-summary, .guest-storage, .guest-columns, .guest-compose, .guest-tool {
+.guest-issue, .guest-summary, .guest-storage, .guest-columns, .guest-compose {
   display: flex; align-items: center; gap: 10px;
 }
 .guest-head { min-height: 44px; margin-top: -18px; margin-bottom: 4px; }
@@ -125,8 +125,6 @@
 }
 .guest-unavailable p, .guest-issue p { flex: 1; overflow-wrap: anywhere; min-width: 0; white-space: pre-wrap; }
 .guest-unavailable .button { color: var(--ink); }
-.guest-tool { flex-basis: 100%; flex-wrap: wrap; }
-.guest-tool code { overflow-wrap: anywhere; }
 .guest-reading { display: grid; align-content: center; gap: 6px; grid-template-columns: 100%; min-height: 138px; }
 .managing .guest-reading { min-height: 46px; }
 .guest-reading i { height: 6px; border-radius: 3px; background: var(--sunken); width: 75%; visibility: hidden;

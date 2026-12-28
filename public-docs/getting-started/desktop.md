@@ -72,13 +72,11 @@ See the [macOS](macos.md) or [Windows](windows.md) guide for details.
 
 ## Linux apps
 
-Linux apps open on the computer running the desktop session.
-Check what your computer needs first.
-
-- On macOS, install Homebrew. Use the tap shown in the app to install
-  `cocoa-way` and `waypipe-darwin`.
-- On Linux, use a Wayland session and install `waypipe`.
-- On Windows, use WSLg and install `waypipe`.
+Each Linux app opens in its own window on the computer running Firecrab
+Desktop. Firecrab includes the window software for macOS, Windows and Linux.
+On Linux, sign in to a graphical desktop. Both X11 and Wayland desktops work
+as hosts. If you use the terminal or browser interface, keep
+`firecrab-desktop` next to `firecrab-ui`.
 
 Select **Linux apps** in a running sandbox. Choose an installed app to open
 its window. To add an app, open **Linux apps** under **Manage**, choose one
@@ -116,7 +114,8 @@ Review the installation and sign in. Check **Permissions** before you
 start a **New chat**. Codex runs read-only commands without asking.
 With **Allow all**, commands and file changes need no approval.
 The app still asks before turning off the sandbox.
-If you allow every action individually, no action needs your approval.
+MCP tools in the sandbox run without asking. ChatGPT connectors need
+your approval each time because they can use an account outside the sandbox.
 
 Up to six chats can run at once. Signing out stops that account's chats.
 Quitting Firecrab Desktop stops all running chats.

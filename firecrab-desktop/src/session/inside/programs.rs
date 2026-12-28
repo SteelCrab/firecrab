@@ -52,7 +52,14 @@ impl Applications for Apps<'_> {
         words: Words,
     ) -> Result<Option<apps::Window>, Problem> {
         let local = link.local_access()?.ok_or(Problem::Invalid)?;
-        Apps::open_registered(self, &local.access, &local.display, id, words.lang.tag()).map(Some)
+        Apps::open_registered(
+            self,
+            local.access.as_ref(),
+            &local.display,
+            id,
+            words.lang.tag(),
+        )
+        .map(Some)
     }
 
     fn direct(
@@ -65,7 +72,13 @@ impl Applications for Apps<'_> {
             Act::Launch(id) => {
                 let local = link.local_access()?.ok_or(Problem::Invalid)?;
                 return self
-                    .launch(&local.access, &local.display, id, words.lang.tag(), None)
+                    .launch(
+                        local.access.as_ref(),
+                        &local.display,
+                        id,
+                        words.lang.tag(),
+                        None,
+                    )
                     .map(Some);
             }
             Act::Close(id) => self.close(id, &mut |_| false)?,

@@ -1409,3 +1409,20 @@ fn service_details_are_separate_from_the_first_read_and_folder_notices() {
     );
     assert_eq!(state["state"]["folderIssue"]["details"], raw);
 }
+
+#[test]
+fn boot_details_follow_the_short_reason() {
+    let mock = Mock::sample();
+    let raw = "failed stage\nsecond line";
+    {
+        let mut state = mock.state.lock().unwrap();
+        let vm = &mut state.as_mut().unwrap().vms[0];
+        vm.state = VmState::Error;
+        vm.startup_error = Some(raw.into());
+    }
+    let page = Page::start(mock, Store::sample(), false);
+    let state = page.ready();
+    let vm = &state["state"]["vms"][0];
+    assert_eq!(vm["startupIssue"]["details"], raw);
+    assert_eq!(vm["startupIssue"]["text"], vm["notices"][0]);
+}

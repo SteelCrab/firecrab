@@ -215,19 +215,15 @@ fn marked_permissions_are_silent_and_never_allow_a_blocked_screen_action() {
 }
 
 #[test]
-fn other_tools_are_silent_unless_commands_are_blocked_and_unmarked_forms_still_ask() {
+fn sandbox_tools_are_silent_and_unmarked_forms_still_ask() {
     for rule in [Rule::Allow, Rule::Ask, Rule::Block] {
         let mut rights = Rights::default();
         rights[Reach::Command] = rule;
         let mut driver = codex::Codex::new(rights, ".", None);
         driver.line(&json!({"method":"turn/started","params":{"turn":{"id":"one"}}}));
         let out = driver.line(&approval(12, "tools"));
-        if rule == Rule::Block {
-            assert!(matches!(out.events.as_slice(), [Event::Asks { .. }]));
-        } else {
-            assert!(out.events.is_empty());
-            assert_eq!(out.send[0]["result"]["action"], "accept");
-        }
+        assert!(out.events.is_empty());
+        assert_eq!(out.send[0]["result"]["action"], "accept");
         driver.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"c","server":"screen","tool":"click"}}}));
         for (id, server) in [(13, "tools"), (14, "screen")] {
             let mut form = approval(id, server);
@@ -303,4 +299,30 @@ fn a_stop_that_crosses_the_end_of_codexs_turn_does_not_affect_the_next() {
             .events
             .is_empty()
     );
+}
+
+#[test]
+fn account_connectors_always_ask_and_local_tools_do_not() {
+    for preset in [Preset::LookOnly, Preset::Ask, Preset::Approve, Preset::All] {
+        let rights = preset.rights();
+        let mut driver = codex::Codex::new(rights, ".", None);
+        let mut talk = Talk::new(Provider::Codex, rights);
+        talk.say("go");
+        driver.line(&json!({"method":"turn/started","params":{"turn":{"id":"one"}}}));
+        for (id, server) in [(1, "codex_apps"), (2, "screen"), (3, "sandbox")] {
+            let out = driver.line(&approval(id, server));
+            if server == "codex_apps" {
+                assert!(out.send.is_empty());
+                for event in out.events {
+                    talk.on(event, SystemTime::UNIX_EPOCH);
+                }
+                let ask = talk.shown().asks().next().unwrap();
+                assert!(matches!(&ask.what, What::Tool {server,..} if server == "codex_apps"));
+                assert!(!ask.choices.contains(&Choice::Always));
+            } else {
+                assert!(out.events.is_empty());
+                assert_eq!(out.send.len(), 1);
+            }
+        }
+    }
 }

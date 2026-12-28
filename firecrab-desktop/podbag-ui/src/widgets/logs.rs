@@ -106,12 +106,33 @@ impl LogView {
     }
 }
 
+const PAD_X: f32 = 14.;
+const PAD_Y: f32 = 12.;
+
+fn style() -> TextStyle {
+    TextStyle::new(12.5).mono().line_height(LINE_H)
+}
+
+/// Space for a short log, including the same padding and wrapping used in log_view.
+pub fn log_height(ui: &mut Ui, width: f32, lines: &[String], wrap: bool) -> f32 {
+    let inner = (width - PAD_X * 2.).max(1.);
+    let content = if wrap {
+        lines
+            .iter()
+            .map(|line| ui.p.layout_wrapped(line, style(), inner).height)
+            .sum::<f32>()
+    } else {
+        lines.len() as f32 * LINE_H
+    };
+    PAD_Y * 2. + content
+}
+
 /// Paints the lines in a bordered box; `empty` shows while there are none.
 pub fn log_view(ui: &mut Ui, id: Id, rect: Rect, view: &mut LogView, empty: &str) {
     let t = ui.theme;
     ui.p.bordered(rect, 8., t.surface, 1., t.line);
-    let inner = rect.inset(14., 12., 14., 12.);
-    let style = TextStyle::new(12.5).mono().line_height(LINE_H);
+    let inner = rect.pad(PAD_X, PAD_Y);
+    let style = style();
     // The data changed under the selection: move it or drop it.
     if let Some(mut s) = ui.selection(id) {
         if view.cleared {

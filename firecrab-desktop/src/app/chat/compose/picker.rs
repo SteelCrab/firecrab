@@ -9,6 +9,7 @@ const AGENTS: [Provider; 2] = [Provider::Claude, Provider::Codex];
 
 pub(super) struct Context<'a> {
     pub vm: &'a Vm,
+    pub running_model: Option<&'a str>,
     pub models: &'a [Model],
     pub preset: Option<Preset>,
     pub running: bool,
@@ -17,6 +18,7 @@ pub(super) struct Context<'a> {
 
 impl Context<'_> {
     fn mark_name<'a>(&'a self, id: Option<&'a str>) -> &'a str {
+        let id = self.running_model.or(id);
         Model::selected(self.models, id).map_or(id.unwrap_or_default(), |m| &m.name)
     }
 }
@@ -192,7 +194,7 @@ impl Picker {
             dark,
         );
         area.cut_left(12.);
-        let name = view::model_name(ctx.models, draft.model.as_deref(), w);
+        let name = view::active_model(ctx.models, draft.model.as_deref(), ctx.running_model, w);
         let tip = format!("{} · {name}", view::provider(draft.provider));
         let agent = chip(
             ui,
@@ -419,7 +421,7 @@ impl Picker {
                 let at = r.cut_top(ROW);
                 let id = popup.id.with(p);
                 let label = if selected {
-                    view::model_name(ctx.models, draft.model.as_deref(), w)
+                    view::active_model(ctx.models, draft.model.as_deref(), ctx.running_model, w)
                 } else if let Some(d) = &mut app.session.ai
                     && let View::Ready(models) = d.models(&ctx.vm.id, p)
                 {
@@ -517,7 +519,8 @@ impl Picker {
                     inner.cut_right(16.).center_v(16.),
                     t.muted,
                 );
-                let label = view::model_name(ctx.models, draft.model.as_deref(), w);
+                let label =
+                    view::active_model(ctx.models, draft.model.as_deref(), ctx.running_model, w);
                 let style = ui.style().with_size(12.);
                 let width = ui.text(&label, style).width.ceil() + 3.;
                 let mut value = inner.cut_right(14. + 6. + width);

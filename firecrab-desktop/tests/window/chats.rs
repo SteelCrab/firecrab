@@ -770,7 +770,7 @@ fn the_model_chip_tracks_the_agent_when_it_reports_its_model_late() {
             effort: Some("high".into()),
         }],
     );
-    assert!(h.shows("Opus 5.6"));
+    assert!(h.shows(&format!("{} · Opus 5.6", Words::EN.t("ai.default"))));
     assert!(h.shows("keep this"));
     h.click_id(Id::of("chat-model"));
     assert!(h.shows("high"));
@@ -1011,4 +1011,28 @@ fn the_sidebar_shows_busy_chats_before_the_newest_and_opens_the_rest() {
     assert!(h.shows("대화 2개"));
     h.click_id(Id::of(("more-chats", "1")));
     assert!(h.shows("Conversation 3"));
+}
+
+#[test]
+fn short_command_details_fit_all_four_lines() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    let mut step = ai::Step::new(
+        "short",
+        What::Command {
+            line: "cd ui\nnpm ci\nnpm test".into(),
+            folder: "/workspace".into(),
+        },
+    );
+    step.state = ai::StepState::Done;
+    step.output = ai::Tail::from("12 passed");
+    load(
+        &mut h,
+        Shown {
+            items: vec![Item::Step(step)],
+            ..running()
+        },
+    );
+    h.click_id(Id::of(("work-step", id(), "short")));
+    let log = h.hitbox(Id::of(("work-log", "short"))).unwrap();
+    assert!(log.h >= 4. * 19., "{}", log.h);
 }

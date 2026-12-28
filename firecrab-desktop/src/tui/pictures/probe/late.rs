@@ -67,7 +67,9 @@ impl Replies {
         if let Some(marker) = self.marker.take() {
             if !matches!(
                 (marker, code),
-                ('[', KeyCode::Char('?' | '6')) | ('_', KeyCode::Char('G'))
+                ('[', KeyCode::Char('?' | '6'))
+                    | ('_', KeyCode::Char('G'))
+                    | (']', KeyCode::Char('1'))
             ) {
                 self.next = Some(event);
                 return Some(Event::Key(KeyCode::Char(marker).into()));
@@ -86,14 +88,22 @@ impl Replies {
         if let KeyCode::Char(c) = code
             && c.is_ascii()
         {
-            if modifiers.contains(KeyModifiers::ALT) && matches!(c, '_' | '\\') {
+            if modifiers.contains(KeyModifiers::ALT) && matches!(c, '_' | ']' | '\\') {
                 answers.push(27);
-            } else if cfg!(windows) && answers.bytes.is_empty() && matches!(c, '[' | '_') {
+            } else if cfg!(windows) && answers.bytes.is_empty() && matches!(c, '[' | '_' | ']') {
                 // A console event with no virtual key may have lost the leading ESC.
                 self.marker = Some(c);
                 return None;
             }
-            if answers.push(c as u8) {
+            let byte = if c == 'g'
+                && modifiers.contains(KeyModifiers::CONTROL)
+                && answers.bytes.starts_with(b"\x1b]")
+            {
+                7
+            } else {
+                c as u8
+            };
+            if answers.push(byte) {
                 self.escape = false;
                 return None;
             }
@@ -124,9 +134,11 @@ mod tests {
     fn no_fragment_of_a_late_reply_is_a_key_even_in_a_delete_dialog() {
         let kitty = b"\x1b_Gi=31;ERROR: ysq\x1b\\\x1b[?62;4c";
         let foot = b"\x1b[6;20;10t\x1b[?62;4c";
+        let colour = b"\x1b]11;rgb:ffff/eeee/aaaa\x1b\\\x1b[?62;4c";
         for (terminal, reply) in [
             (Terminal::Kitty, kitty.as_slice()),
             (Terminal::Foot, foot.as_slice()),
+            (Terminal::Iterm, colour.as_slice()),
         ] {
             for at in 0..=reply.len() {
                 let mut answers = Answers::default();

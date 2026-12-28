@@ -38,7 +38,7 @@ fn a_faded_colour_glyph_matches_a_mask_on_both_surface_formats() {
     for (x, icon, color) in [
         (0., 0, rgb(0)),
         (5., 0, rgb(0).with_alpha(0.45)),
-        (10., 1, rgb(0xe2167e).with_alpha(0.45)),
+        (10., 1, rgb(0xe2167e).with_alpha(7. / 15.)),
     ] {
         let rect = Rect::new(x, 0., 5., 5.);
         scene.layers[0].icons.push(IconDraw {

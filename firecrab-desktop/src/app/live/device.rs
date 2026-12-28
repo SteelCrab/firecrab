@@ -29,7 +29,7 @@ fn pixel(area: Rect, pos: Point, size: (u16, u16)) -> (u16, u16) {
 
 impl Device {
     pub fn release(&mut self, screens: &mut Screens, vm: &str) {
-        screens.release(vm);
+        screens.release_where(vm, |tab| tab.is_none());
         screens.stop_paste(vm);
         self.keys = Keyboard::default();
         self.wheel = (0., 0.);

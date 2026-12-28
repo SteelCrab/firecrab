@@ -27,6 +27,8 @@ cp -R "$target/notices/." "$licenses/"
 for file in LICENSE THIRD_PARTY_NOTICES; do
     test -s "$licenses/$file"
     test -s "$licenses/fc-screen/$file"
+    test -s "$licenses/fc-window/$file"
+    test -s "$licenses/fc-wire/$file"
 done
 cat > "$work/control" <<EOF
 Package: $name
@@ -75,6 +77,8 @@ fi
 mkdir -p "$root/usr/share/doc/$name"
 cat "$licenses/LICENSE" "$licenses/THIRD_PARTY_NOTICES" \
     "$licenses/fc-screen/LICENSE" "$licenses/fc-screen/THIRD_PARTY_NOTICES" \
+    "$licenses/fc-window/LICENSE" "$licenses/fc-window/THIRD_PARTY_NOTICES" \
+    "$licenses/fc-wire/LICENSE" "$licenses/fc-wire/THIRD_PARTY_NOTICES" \
     > "$root/usr/share/doc/$name/copyright"
 if [ "${STAGE_ONLY:-}" = 1 ]; then
     echo "$work"

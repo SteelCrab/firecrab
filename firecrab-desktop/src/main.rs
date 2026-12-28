@@ -16,7 +16,13 @@ use firecrab_desktop::{cli, icons, mock, session};
 use podbag_ui::ui::UiView;
 use podbag_ui::{App, ImageData, WindowOptions};
 
-fn main() {
+pub(crate) fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--app-window")
+    {
+        return firecrab_desktop::appwin::run();
+    }
     let sample = std::env::args_os().skip(1).any(|arg| arg == "--mock");
     let mut store = if sample {
         Store::sample()

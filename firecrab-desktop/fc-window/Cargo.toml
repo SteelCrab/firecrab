@@ -1,0 +1,27 @@
+[workspace]
+
+[package]
+name = "fc-window"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+fc-wire = { path = "../fc-wire" }
+rustix = { version = "1", features = ["fs", "process", "mm", "event", "time", "pipe", "thread", "stdio"] }
+wayland-server = "0.31.14"
+wayland-protocols = { version = "0.32.13", features = ["server", "unstable", "staging"] }
+wayland-protocols-misc = { version = "0.3.12", features = ["server"] }
+
+[dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+png = "0.18"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

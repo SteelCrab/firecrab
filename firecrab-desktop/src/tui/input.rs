@@ -695,6 +695,11 @@ impl Tui {
         if self.place().abilities.folder && !self.session.is_busy(&format!("connect {}", vm.id)) {
             buttons.push(Button::new("f", w.of(label::CONNECT_FOLDER)));
         }
+        if w.startup_issue(vm)
+            .is_some_and(|issue| issue.details.is_some())
+        {
+            buttons.push(Button::new("e", w.t("word.details")));
+        }
         if free && self.session.boot_log(&vm.id).is_some() {
             buttons.push(Button::new("o", w.t("power.boot_log")));
         }
@@ -729,6 +734,12 @@ impl Tui {
                     name: vm.name.clone(),
                     folder: self.folder.clone(),
                 });
+            }
+            Char('e') => {
+                self.issue(self.words.startup_issue(vm)?, true);
+                if let Some(message) = &mut self.message {
+                    message.expanded = true;
+                }
             }
             Char('o') => self.open_boot_log(&id),
             Char('s') if vm.state.can_start() => self.act(Action::Start(id)),

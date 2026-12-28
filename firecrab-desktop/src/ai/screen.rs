@@ -9,6 +9,7 @@ mod windows;
 
 pub use windows::{Matches, WindowRow, Windows, address, choices, opening_host};
 
+#[cfg(feature = "window")]
 pub(crate) use agent::WindowTarget;
 pub use agent::{ScreenAct, ScreenAction, claude, codex, tool};
 pub use install::PROGRAM;
@@ -18,7 +19,7 @@ pub use setup::Sizes;
 use super::{Holder, Host};
 use crate::words::{Text, Words};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime};
@@ -252,6 +253,12 @@ impl Shared {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Input {
+    Key(u32),
+    Button(String),
+}
+
 struct Sandbox {
     shared: Shared,
     send: Option<mpsc::SyncSender<Control>>,
@@ -260,8 +267,8 @@ struct Sandbox {
     last: Option<Instant>,
     size: Option<Point>,
     paste: VecDeque<String>,
-    pressed: BTreeSet<u32>,
-    buttons: BTreeSet<String>,
+    // The helper sees a single viewer. None is the native window, Some is a browser tab.
+    pressed: BTreeMap<Input, BTreeSet<Option<String>>>,
 }
 
 pub struct Screens {
@@ -590,8 +597,7 @@ impl Screens {
             last: None,
             size: None,
             paste: VecDeque::new(),
-            pressed: BTreeSet::new(),
-            buttons: BTreeSet::new(),
+            pressed: BTreeMap::new(),
         };
         if let Some(host) = self.host.clone() {
             if !cfg!(fc_screen) {
@@ -688,7 +694,6 @@ impl Screens {
             } else {
                 vm.paste.clear();
                 vm.pressed.clear();
-                vm.buttons.clear();
             }
             if self.host.is_none()
                 && !s.removal
@@ -786,43 +791,74 @@ impl Screens {
         self.send(vm, stream::MOVE, json!({"x":x,"y":y}));
     }
     pub fn button(&mut self, vm: &str, button: &str, down: bool) {
-        if !matches!(button, "left" | "middle" | "right") {
-            return;
-        }
-        if let Some(s) = self.sandboxes.get_mut(vm) {
-            if down {
-                s.buttons.insert(button.into());
-            } else {
-                s.buttons.remove(button);
-            }
-        }
-        self.send(vm, stream::BUTTON, json!({"button":button,"down":down}));
+        self.input(vm, None, Input::Button(button.into()), down);
     }
+
     pub fn scroll(&mut self, vm: &str, dx: i32, dy: i32) {
         self.send(vm, stream::SCROLL, json!({"dx":dx,"dy":dy}));
     }
+
     pub fn key(&mut self, vm: &str, keysym: u32, down: bool) {
-        if let Some(s) = self.sandboxes.get_mut(vm) {
-            if down {
-                s.pressed.insert(keysym);
-            } else {
-                s.pressed.remove(&keysym);
+        self.input(vm, None, Input::Key(keysym), down);
+    }
+
+    pub(crate) fn input(&mut self, vm: &str, tab: Option<&str>, input: Input, down: bool) {
+        if matches!(&input, Input::Button(b) if !matches!(b.as_str(), "left" | "middle" | "right"))
+        {
+            return;
+        }
+        let Some(s) = self.sandboxes.get_mut(vm) else {
+            return;
+        };
+        let viewer = tab.map(str::to_owned);
+        if down {
+            let viewers = s.pressed.entry(input.clone()).or_default();
+            let first = viewers.is_empty();
+            let added = viewers.insert(viewer);
+            // Native key repeats are separate events.
+            if !first && (added || tab.is_some()) {
+                return;
+            }
+        } else {
+            let Some(viewers) = s.pressed.get_mut(&input) else {
+                return;
+            };
+            if !viewers.remove(&viewer) || !viewers.is_empty() {
+                return;
+            }
+            s.pressed.remove(&input);
+        }
+        self.send_input(vm, input, down);
+    }
+
+    fn send_input(&mut self, vm: &str, input: Input, down: bool) {
+        match input {
+            Input::Key(keysym) => self.send(vm, stream::KEY, json!({"keysym":keysym,"down":down})),
+            Input::Button(button) => {
+                self.send(vm, stream::BUTTON, json!({"button":button,"down":down}))
             }
         }
-        self.send(vm, stream::KEY, json!({"keysym":keysym,"down":down}));
     }
-    pub fn release(&mut self, vm: &str) {
+
+    pub(crate) fn release_where(&mut self, vm: &str, release: impl Fn(Option<&str>) -> bool) {
         let Some(screen) = self.sandboxes.get_mut(vm) else {
             return;
         };
-        let keys = std::mem::take(&mut screen.pressed);
-        let buttons = std::mem::take(&mut screen.buttons);
-        for key in keys {
-            self.key(vm, key, false);
+        let mut released = Vec::new();
+        screen.pressed.retain(|input, viewers| {
+            viewers.retain(|v| !release(v.as_deref()));
+            if viewers.is_empty() {
+                released.push(input.clone());
+            }
+            !viewers.is_empty()
+        });
+        for input in released {
+            self.send_input(vm, input, false);
         }
-        for button in buttons {
-            self.button(vm, &button, false);
-        }
+    }
+
+    pub fn release(&mut self, vm: &str) {
+        self.release_where(vm, |_| true);
     }
 
     pub fn text(&mut self, vm: &str, text: &str) {
@@ -954,7 +990,7 @@ fn chunks(text: &str) -> Option<VecDeque<String>> {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, feature = "window"))]
+#[cfg(test)]
 impl Screens {
     pub(crate) fn record_input(&mut self, vm: &str) -> impl Fn() -> Vec<Value> + use<> {
         let (send, receive) = mpsc::sync_channel(128);

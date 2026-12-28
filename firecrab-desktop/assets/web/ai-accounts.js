@@ -1,8 +1,8 @@
-import { act, attr, button, element, enabled, icon, mark, menuButton, newSandbox, rows,
+import { act, attr, button, copy, element, enabled, icon, mark, menuButton, newSandbox, rows,
   state, text, visible, words } from './app.js'
 import { action, label, providerMark } from './ai.js'
 import { openTerminal } from './terminal.js'
-import { copy, panel } from './guest-actions.js'
+import { panel } from './guest-actions.js'
 import { sign } from './sidebar.js'
 
 function gauge() {

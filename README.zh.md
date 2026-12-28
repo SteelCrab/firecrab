@@ -128,7 +128,7 @@ curl -fsSL https://firecrab.dev/install.sh | bash
 
 - Linux 版和 Windows 版应用仍处于预览阶段。这次发布前，我们没有在实体电脑上测试 Windows 版应用和 Linux 版的窗口。
 - 你的电脑和沙盒之间还不能共享文件夹。
-- 需要 X11 的 Linux 程序无法打开。Linux 应用的窗口里也还不能使用中文、日文、韩文等输入法。
+- Linux 应用会在单独的窗口中打开。需要 X11 的应用无法打开。
 - `firecrab shell` 只能在 macOS 上使用，并且只能创建 Ubuntu 沙盒。
 
 [查看全部已知限制](https://firecrab.dev/zh-Hans/docs/known-limits)

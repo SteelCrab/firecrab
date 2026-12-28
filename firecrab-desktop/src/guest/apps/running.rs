@@ -9,7 +9,7 @@ marked() {
     for proc in /proc/[0-9]*; do
         [ -r "$proc/environ" ] || continue
         case "$(cat "$proc/comm" 2>/dev/null)" in
-            waypipe*|dbus-*|dbus|systemd*|sshd*) continue;;
+            fc-window|dbus-*|dbus|systemd*|sshd*) continue;;
         esac
         grep -Fzxq "FIRECRAB_APP=$1" "$proc/environ" 2>/dev/null && printf '%s\n' "${proc##*/}"
     done

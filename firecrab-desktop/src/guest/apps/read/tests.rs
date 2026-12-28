@@ -63,7 +63,6 @@ fn each_manager_identifies_the_owner_and_shows_additions_removals_and_updates() 
 fn a_dependency_of_firecrab_or_an_unrecognized_list_blocks_removal() {
     for (f, d) in samples() {
         for needed in [
-            "waypipe",
             "dbus",
             "podbag",
             "openssh-server",

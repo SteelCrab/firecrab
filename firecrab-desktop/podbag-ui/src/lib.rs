@@ -32,6 +32,7 @@ mod window_frame;
 pub use app::{App, Proxy, WindowOptions};
 pub use focus::FocusKind;
 pub use geom::{Color, Point, Rect, rgb, rgba};
+pub use gpu::open_device;
 pub use host::{Cx, Event, NavButton, Synthetic, View, WindowRequest};
 pub use image::{Image, ImageData};
 pub use input::{Clipboard, KeyPress, ScrollDelta, shortcut_letter, shortcut_modifier};

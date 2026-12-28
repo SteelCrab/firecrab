@@ -1011,27 +1011,73 @@ impl Pages {
         });
     }
 
-    fn watch_window(&mut self, key: Key, mut window: apps::Window) {
+    fn watch_window(&mut self, key: Key, mut window: apps::Window, registered: bool) {
+        let Some(link) = self.row(&key.vm).map(|row| row.link.clone()) else {
+            return;
+        };
         let (close, closed) = mpsc::channel();
         self.actions.windows.insert(key.clone(), close);
         let tx = self.send.clone();
+        let words = self.words;
         std::thread::spawn(move || {
-            while let Err(mpsc::RecvTimeoutError::Timeout) =
-                closed.recv_timeout(Duration::from_secs(1))
-            {
-                if !matches!(window.ended(), Ok(None)) {
-                    if let Some(tx) = tx {
-                        send(&tx, Message::WindowEnded(key));
+            let cancelled = || !matches!(closed.try_recv(), Err(mpsc::TryRecvError::Empty));
+            let wait = || -> Result<(), Problem> {
+                if window.first_picture(cancelled)? {
+                    drop(window);
+                    if cancelled() {
+                        return Ok(());
                     }
-                    break;
+                    let id = key.target().to_owned();
+                    let connection = link.clone();
+                    window = link
+                        .programs(words, false, move |apps| {
+                            if registered {
+                                apps.open_registered(&connection, &id, words)
+                            } else {
+                                apps.direct(&connection, &App::Launch(id), words)
+                            }
+                        })?
+                        .ok_or(Problem::Invalid)?;
+                    if window.first_picture(cancelled)? {
+                        return Err(Problem::Invalid);
+                    }
                 }
+                if let Some(tx) = &tx {
+                    send(tx, Message::WindowStarted(key.clone(), window.key()));
+                }
+                while let Err(mpsc::RecvTimeoutError::Timeout) =
+                    closed.recv_timeout(Duration::from_secs(1))
+                {
+                    if window.ended()?.is_some() {
+                        break;
+                    }
+                }
+                Ok(())
+            };
+            let result = wait();
+            if let Some(tx) = tx {
+                send(&tx, Message::WindowEnded(key, result.err()));
             }
         });
     }
 
-    pub(super) fn window_ended(&mut self, key: &Key) {
-        if self.actions.windows.remove(key).is_some() {
+    pub(super) fn window_started(&mut self, key: Key, notice: &'static str) {
+        if self.actions.windows.contains_key(&key) {
+            self.changed(&key.vm, key.queue);
+            self.news.push(News::Done {
+                key,
+                result: podbag::Done::default(),
+                notice: Some(notice),
+            });
+        }
+    }
+
+    pub(super) fn window_ended(&mut self, key: Key, problem: Option<apps::Problem>) {
+        if self.actions.windows.remove(&key).is_some() {
             self.changed(&key.vm, Queue::Apps);
+            if let Some(problem) = problem {
+                self.failed(key, Failure::apps(problem, self.words));
+            }
         }
     }
 
@@ -1225,7 +1271,7 @@ impl Pages {
                 act,
                 changes,
                 changed,
-            }) => self.ask(i, act, changes, changed),
+            }) => self.ask(i, act, *changes, changed),
             Ok(Output::Unconfirmed(error, _)) => {
                 self.failed(key, Failure::podbag(error, self.words))
             }
@@ -1264,16 +1310,7 @@ impl Pages {
                 self.news.push(News::Processes { key, lines })
             }
             Ok(Output::Found(rows)) => self.news.push(News::Found { key, rows }),
-            Ok(Output::Window(window)) => {
-                let notice = Some(window.key());
-                self.watch_window(key.clone(), window);
-                self.changed(&key.vm, queue);
-                self.news.push(News::Done {
-                    key,
-                    result: podbag::Done::default(),
-                    notice,
-                });
-            }
+            Ok(Output::Window(window, registered)) => self.watch_window(key, window, registered),
             Ok(Output::Done(result, _)) => {
                 let container = result.name.as_ref().unwrap_or(&key.name);
                 if follows {

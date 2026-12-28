@@ -101,6 +101,14 @@ pub(crate) fn explain(raw: &str, words: Words, vm: Option<&Vm>) -> Issue {
 }
 
 impl Issue {
+    /// Host actions return plain text. Keep the summary readable for direct callers.
+    pub(super) fn into_error(self) -> String {
+        match self.details {
+            Some(raw) => format!("{}\n{raw}", self.text),
+            None => self.text,
+        }
+    }
+
     pub(crate) fn refresh(&mut self, session: &Session) {
         if let Some(Action::Start(id)) = &self.goal
             && self
@@ -168,7 +176,20 @@ impl Session {
             Action::Disconnect { .. } => label::DISCONNECT,
             Action::Resolve { .. } => label::RESOLVE,
         });
-        let mut issue = explain(raw, self.words, vm);
+        let mut issue = if let Some((summary, detail)) = raw.split_once('\n')
+            && matches!(
+                action,
+                Action::Start(_) | Action::Create(_) | Action::Terminal { .. }
+            )
+            && let startup =
+                self.words
+                    .startup_failure(name, matches!(action, Action::Create(_)), Some(detail))
+            && startup.text == summary
+        {
+            startup
+        } else {
+            explain(raw, self.words, vm)
+        };
         issue.title = Some(
             self.words
                 .fill("notice.failed", &[("name", name), ("action", label)]),
@@ -285,4 +306,22 @@ fn a_repair_only_offers_to_stop_the_selected_local_sandbox() {
             "{path} remote={remote} ambiguous={ambiguous}"
         );
     }
+}
+
+#[test]
+fn a_failed_start_keeps_the_original_detail_in_the_action_notice() {
+    use crate::{
+        host::Host,
+        mock::Mock,
+        session::{Jobs, Msg},
+    };
+    let host = std::sync::Arc::new(Mock::sample());
+    let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
+    let _ = session.apply(Msg::Snapshot(host.snapshot()));
+    let raw = "first line\nlast line";
+    let startup = Words::EN.startup_failure("dev", false, Some(raw));
+    let error = startup.clone().into_error();
+    let issue = session.action_issue(&Action::Start("1".into()), &error);
+    assert_eq!(issue.details.as_deref(), Some(raw));
+    assert_eq!(issue.text, startup.text);
 }

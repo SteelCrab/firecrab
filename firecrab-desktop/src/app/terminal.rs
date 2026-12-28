@@ -140,6 +140,9 @@ impl Desktop {
         self.terms.frames.remove(&key);
         if self.terms.back.as_ref().is_some_and(|b| b.key == key) {
             self.terms.back = None;
+            if let Some(desk) = &mut self.session.ai {
+                desk.refresh_agents(vm);
+            }
         }
         if self.terms.chosen.get(vm) != Some(&key) {
             return;

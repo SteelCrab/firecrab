@@ -87,7 +87,7 @@ function sandboxGroup(id, context) {
           notice.classList.add('guest-muted')
           line.append(notice)
         } else if (apps) line.append(appError(id, entry))
-        else if (entry.tools || entry.action) {
+        else if (entry.action) {
           const help = unavailable(vm, entry)
           const error = issue(vm.id, entry)
           help.append(error.lastChild)

@@ -82,6 +82,8 @@ pub enum Msg {
         saved: bool,
     },
     Downloaded,
+    /// The stop was verified and the delete request can begin.
+    Deleting(String),
     /// An action ended.
     Done {
         key: String,
@@ -711,6 +713,12 @@ impl Session {
                     _ => Vec::new(),
                 }
             }
+            Msg::Deleting(key) => {
+                if let Some(action @ Action::Stop(_)) = self.busy.get_mut(&key) {
+                    *action = Action::Delete(key);
+                }
+                Vec::new()
+            }
             Msg::Done {
                 key,
                 action,
@@ -873,6 +881,50 @@ mod tests {
     use super::*;
     use crate::mock::Mock;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn delete_stays_failed_until_the_sandbox_disappears() {
+        let host = Arc::new(Mock::sample());
+        let mut s = Session::new(host.clone(), Jobs::Inline, Words::EN);
+        let _ = s.apply(Msg::Snapshot(host.snapshot()));
+        let request = s.deletion("1").unwrap();
+        host.state.lock().unwrap().as_mut().unwrap().vms[0].state = crate::host::VmState::Stopped;
+        let news = s.confirm_delete(&request);
+        assert!(
+            news.iter().any(
+                |n| matches!(n, News::Failed(issue) if !issue.resolved(s.snapshot().unwrap()))
+            )
+        );
+    }
+
+    #[test]
+    fn delete_label_follows_the_verified_stop() {
+        let host = Arc::new(Mock::sample());
+        let (mut s, _asked, replies) = threaded(host.clone());
+        let _ = s.apply(Msg::Snapshot(host.snapshot()));
+        let request = s.deletion("1").unwrap();
+        let _ = s.confirm_delete(&request);
+        assert_eq!(
+            s.state_text(s.vm("1").unwrap()),
+            Words::EN.t("state.stopping")
+        );
+        let _ = s.apply(
+            replies
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+        );
+        assert_eq!(
+            s.state_text(s.vm("1").unwrap()),
+            Words::EN.t("state.deleting")
+        );
+        let _ = s.apply(
+            replies
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+        );
+        let _ = s.apply(Msg::Refreshed(s.requested, host.snapshot()));
+        assert!(!s.busy.contains_key("1"));
+    }
 
     fn threaded(host: Arc<Mock>) -> (Session, Receiver<()>, Receiver<Msg>) {
         let (send, replies) = channel();

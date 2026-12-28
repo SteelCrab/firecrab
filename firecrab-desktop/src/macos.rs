@@ -1,6 +1,7 @@
 //! macOS: the window buttons at the height of the tabs.
 
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::RcBlock;
 use objc2::MainThreadMarker;
@@ -113,8 +114,8 @@ pub fn on_quit(quit: impl Fn() + Send + Sync + 'static) {
     type Method = extern "C-unwind" fn(*mut AnyObject, Sel, *mut NSApplication) -> Reply;
     extern "C-unwind" fn request(_: *mut AnyObject, _: Sel, _: *mut NSApplication) -> Reply {
         if let Some(send) = QUIT.get() {
-            send();
-            Reply::TerminateCancel
+            TERMINATING.store(true, Ordering::Release);
+            quit_request(send)
         } else {
             Reply::TerminateNow
         }
@@ -133,6 +134,21 @@ pub fn on_quit(quit: impl Fn() + Send + Sync + 'static) {
             c"Q@:@".as_ptr(),
         );
     }
+}
+
+static TERMINATING: AtomicBool = AtomicBool::new(false);
+
+pub fn reply_to_quit(yes: bool) {
+    if let Some(main) = MainThreadMarker::new()
+        && TERMINATING.swap(false, Ordering::AcqRel)
+    {
+        NSApplication::sharedApplication(main).replyToApplicationShouldTerminate(yes);
+    }
+}
+
+fn quit_request(send: impl Fn()) -> objc2_app_kit::NSApplicationTerminateReply {
+    send();
+    objc2_app_kit::NSApplicationTerminateReply::TerminateLater
 }
 
 pub fn language(words: crate::words::Words) {
@@ -163,4 +179,10 @@ pub fn language(words: crate::words::Words) {
             item.setTitle(&NSString::from_str(words.t(key)));
         }
     }
+}
+
+#[test]
+fn asking_an_open_application_to_quit_allows_time_for_a_save_prompt() {
+    use objc2_app_kit::NSApplicationTerminateReply as Reply;
+    assert_eq!(quit_request(|| {}), Reply::TerminateLater);
 }

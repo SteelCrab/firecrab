@@ -242,6 +242,14 @@ enum Driver {
     Codex(codex::Codex),
     Claude(claude::Claude),
 }
+impl Driver {
+    fn control(&mut self, rights: Rights) {
+        match self {
+            Self::Claude(d) => d.control(rights),
+            Self::Codex(d) => d.control(rights),
+        }
+    }
+}
 fn drive(
     host: &dyn Host,
     head: Head,
@@ -367,9 +375,7 @@ fn exchange(
                     .chain(early.by_ref())
                     .chain(rx.try_iter())
                 {
-                    if let Driver::Claude(d) = &mut driver {
-                        d.control(act.rights);
-                    }
+                    driver.control(act.rights);
                     for order in act.orders {
                         let out = match &mut driver {
                             Driver::Codex(d) => d.order(order),
@@ -487,4 +493,25 @@ mod tests {
         assert!(output.status.success());
         assert!(output.stdout == b"\"project-mcp\"\n");
     }
+}
+
+#[test]
+fn a_running_codex_turn_uses_the_new_screen_permission() {
+    use serde_json::json;
+    let mut rights = Rights::default();
+    rights[Reach::Screen] = Rule::Ask;
+    let mut driver = Driver::Codex(codex::Codex::new(rights, ".", None));
+    rights[Reach::Screen] = Rule::Allow;
+    driver.control(rights);
+    let Driver::Codex(mut d) = driver else {
+        unreachable!()
+    };
+    d.line(&json!({"method":"turn/started","params":{"turn":{"id":"one"}}}));
+    d.line(&json!({"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"c","server":"screen","tool":"click"}}}));
+    let out = d.line(
+        &json!({"method":"mcpServer/elicitation/request","id":10,"params":{
+        "turnId":"one","serverName":"screen","mode":"form",
+        "_meta":{"codex_approval_kind":"mcp_tool_call"}}}),
+    );
+    assert_eq!(out.send[0]["result"]["action"], "accept");
 }

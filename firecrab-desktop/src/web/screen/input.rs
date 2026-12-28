@@ -1,66 +1,7 @@
 use super::{Instant, Mutex, State, Value, json, lock};
 use serde::Deserialize;
 
-use crate::ai::screen::Screens;
-use std::collections::HashSet;
-
-#[derive(Default)]
-pub(super) struct Pressed {
-    keys: HashSet<u32>,
-    buttons: HashSet<String>,
-}
-
-impl super::Channel {
-    fn key(&mut self, screens: &mut Screens, vm: &str, tab: &str, key: u32, down: bool) {
-        let keys = &mut self.pressed.entry(tab.into()).or_default().keys;
-        let changed = if down {
-            keys.insert(key)
-        } else {
-            keys.remove(&key)
-        };
-        if changed
-            && !self
-                .pressed
-                .iter()
-                .any(|(id, p)| id != tab && p.keys.contains(&key))
-        {
-            screens.key(vm, key, down);
-        }
-    }
-
-    fn button(&mut self, screens: &mut Screens, vm: &str, tab: &str, button: String, down: bool) {
-        let buttons = &mut self.pressed.entry(tab.into()).or_default().buttons;
-        let changed = if down {
-            buttons.insert(button.clone())
-        } else {
-            buttons.remove(&button)
-        };
-        if changed
-            && !self
-                .pressed
-                .iter()
-                .any(|(id, p)| id != tab && p.buttons.contains(&button))
-        {
-            screens.button(vm, &button, down);
-        }
-    }
-
-    pub(super) fn release(&mut self, screens: &mut Screens, vm: &str, tab: &str) {
-        let Some(pressed) = self.pressed.remove(tab) else {
-            return;
-        };
-        for key in pressed.keys {
-            if !self.pressed.values().any(|p| p.keys.contains(&key)) {
-                screens.key(vm, key, false);
-            }
-        }
-        for button in pressed.buttons {
-            if !self.pressed.values().any(|p| p.buttons.contains(&button)) {
-                screens.button(vm, &button, false);
-            }
-        }
-    }
-}
+use crate::ai::screen::Input as Control;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,9 +81,7 @@ pub(in crate::web) fn request(
             let key = desk.screens.problem(&vm).unwrap_or("screen.check_busy");
             return Ok(json!({"problem":words.t(key)}));
         }
-        if let Some(c) = state.screen.channels.get_mut(&vm) {
-            c.pressed.clear();
-        }
+
         return Ok(json!({}));
     }
     let screens = &mut desk.screens;
@@ -222,11 +161,13 @@ pub(in crate::web) fn request(
             Event::Size { w, h } if c.live && !screens.windows(&vm).opening => {
                 screens.size(&vm, w, h)
             }
-            Event::Release => c.release(screens, &vm, tab),
+            Event::Release => screens.release_where(&vm, |owner| owner == Some(tab)),
             _ if !c.live => return Err(409),
             Event::Move { x, y } => screens.point(&vm, x, y),
-            Event::Button { button, down } => c.button(screens, &vm, tab, button, down),
-            Event::Key { key, down } => c.key(screens, &vm, tab, key, down),
+            Event::Button { button, down } => {
+                screens.input(&vm, Some(tab), Control::Button(button), down)
+            }
+            Event::Key { key, down } => screens.input(&vm, Some(tab), Control::Key(key), down),
             Event::Text { text } => screens.text(&vm, &text),
             Event::Scroll { dx, dy } => screens.scroll(&vm, dx, dy),
             _ => return Err(409),

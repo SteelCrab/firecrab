@@ -820,3 +820,24 @@ fn selecting_a_screen_step_reveals_its_window_only_when_we_can_still_identify_it
         );
     }
 }
+
+#[test]
+fn native_focus_loss_does_not_release_browser_input() {
+    let mut screens = Screens::sample();
+    screens.prepare("dev");
+    let sent = screens.record_input("dev");
+    screens.input("dev", Some("tab"), screen::Input::Key(42), true);
+    screens.input(
+        "dev",
+        Some("tab"),
+        screen::Input::Button("left".into()),
+        true,
+    );
+    assert_eq!(sent().len(), 2);
+    screens.key("dev", 42, true);
+    screens.button("dev", "left", true);
+    Device::default().release(&mut screens, "dev");
+    assert!(sent().is_empty());
+    screens.release_where("dev", |tab| tab == Some("tab"));
+    assert_eq!(sent().len(), 2);
+}
