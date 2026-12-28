@@ -2,7 +2,7 @@ use super::{
     Dialog, Effect, Tui, dialog,
     form::{Edit, next},
     guest::Out,
-    screen::{Button, DIM, NORMAL, REVERSE, Screen},
+    screen::{Button, Columns, DIM, NORMAL, REVERSE, Screen},
 };
 use crate::session::ports::{Protocol, Rule, number, scope};
 use ratatui::{
@@ -209,6 +209,7 @@ impl Tui {
             }
         } else {
             keys.push(Button::new("+", w.t("apps.add")));
+            let columns = Columns::dialog(p.room(), 0);
             for (i, row) in rows.iter().enumerate() {
                 let label = row.rule.map_or_else(|| row.guest.to_string(), Rule::label);
                 let note = if row.waiting {
@@ -223,7 +224,7 @@ impl Tui {
                 } else {
                     DIM
                 };
-                p.row(Span::styled(format!("{label}  {note}"), style), None);
+                p.row(Span::styled(columns.line(&label, note, ""), style), None);
                 if panel.at == i {
                     p.focus = Some(i);
                     if let Some(number) = &retry {

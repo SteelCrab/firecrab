@@ -33,7 +33,18 @@ fn network_keys_add_and_remove_an_attachment_before_restarting() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     let _ = screen(&mut app);
     key(&mut app, Char('a'));
-    assert!(screen(&mut app).contains("172.31.240.10  On"));
+    let networks = screen(&mut app);
+    let row = networks
+        .lines()
+        .find(|r| r.contains("172.31.240.10"))
+        .unwrap();
+    assert!(
+        row.split_once("172.31.240.10")
+            .unwrap()
+            .1
+            .trim_start()
+            .starts_with("On")
+    );
     keys(&mut app, &[Char('+'), Enter]);
     assert!(screen(&mut app).contains("lab"));
     keys(&mut app, &[Down, Char('d')]);

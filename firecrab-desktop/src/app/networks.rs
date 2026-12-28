@@ -1,5 +1,6 @@
-use super::ports::{Grid, caption};
+use super::ports::{action_width, caption};
 use super::*;
+use crate::look::grid::{Caption, PICTURE_ROW, Row as Grid, switch};
 use crate::session::networks::{Form, Row, View};
 use std::time::{Duration, Instant};
 
@@ -37,10 +38,10 @@ fn internet(
     offline: bool,
     enabled: bool,
 ) -> bool {
-    if r.w < 44. {
+    if r.w < 28. {
         return false;
     }
-    let at = r.with_w(44.).center_v(24.);
+    let at = r.with_w(28.).center_v(30.);
     ui.tooltip(
         id,
         at,
@@ -51,7 +52,7 @@ fn internet(
         }),
     );
     let mut value = *on && !offline;
-    if podbag_ui::widgets::switch::switch(ui, id, at, &mut value, enabled && !offline) {
+    if switch(ui, id, at, &mut value, enabled && !offline) {
         *on = value;
         return true;
     }
@@ -87,21 +88,21 @@ impl Desktop {
         }
         let can =
             !self.session.is_busy(&vm.id) && !vm.state.moving() && vm.state != VmState::Unknown;
-        let width = Grid::width(ui, w);
-        let mut r = area.inset(0., 18., 0., 0.);
-        let head = r.cut_top(32.);
-        let h = Grid::row(head, width);
+        let width = action_width(ui, w);
+        let mut r = area.inset(0., grid::HEAD_GAP, 0., 0.);
+        let head = r.cut_top(grid::HEAD);
+        let h = Grid::new(head, width);
         let style = ui.style().with_size(13.);
-        ui.label(
-            head.with_w(h.extra.x - head.x),
+        ui.caption(
+            head.with_w(h.state.x - head.x),
             w.t("group.network.name"),
             style.weight(600),
             t.ink,
         );
-        if h.extra.w > 0. {
+        if h.state.w > 0. {
             caption(
                 ui,
-                h.extra,
+                h.state,
                 w.t("option.--egress.label"),
                 style,
                 t.muted,
@@ -138,9 +139,9 @@ impl Desktop {
         let add = form.as_ref().is_some_and(|e| e.draft.old.is_none());
         let mut problem = None;
         for row in view.rows.iter().map(Some).chain(add.then_some(None)) {
-            let rect = r.cut_top(44.);
+            let rect = r.cut_top(PICTURE_ROW);
             ui.p.fill(rect.with_h(1.), t.line);
-            let g = Grid::row(rect, width);
+            let g = Grid::new(rect, width).with_detail();
             if let Some(e) = &mut form
                 && e.draft.old.as_ref() == row.map(|r| &r.id)
             {
@@ -193,7 +194,7 @@ impl Desktop {
         );
         caption(
             ui,
-            g.one,
+            g.name,
             &row.name,
             ui.style().weight(600).with_size(13.),
             t.ink,
@@ -210,9 +211,12 @@ impl Desktop {
         } else {
             id.with("ip")
         };
-        let font = ui.style().mono().with_size(13.);
-        let width = (ui.text(address, font).width.ceil() + 2.).min(g.two.w - 4.);
-        let at = g.two.with_w(width).center_v(20.);
+        let font = ui
+            .style()
+            .mono()
+            .with_size(if g.detail.h < 30. { 11.5 } else { 13. });
+        let width = (ui.text(address, font).width.ceil() + 2.).min(g.detail.w - 4.);
+        let at = g.detail.with_w(width).center_v(20.);
         if row.address.is_empty() {
             ui.label(at, address, font, ink);
         } else {
@@ -235,7 +239,7 @@ impl Desktop {
         if internet(
             ui,
             w,
-            g.extra,
+            g.state,
             id.with("internet"),
             &mut on,
             row.offline,
@@ -321,10 +325,10 @@ impl Desktop {
             );
         }
         let pick = g
-            .one
+            .name
             .inset(0., 0., 8., 0.)
-            .with_w((g.one.w - 8.).min(168.))
-            .center_v(30.);
+            .with_w((g.name.w - 8.).min(168.))
+            .center_v(30_f32.min(g.name.h - 2.));
         if f.network.is_empty() {
             if text_field(ui, &mut e.name, pick, None, true) {
                 f.name = e.name.content().trim().into();
@@ -349,14 +353,17 @@ impl Desktop {
                 }
             }
         }
-        let ip = g.two.with_w((g.two.w - 8.).min(200.)).center_v(30.);
+        let ip = g
+            .detail
+            .with_w((g.detail.w - 8.).min(200.))
+            .center_v(30_f32.min(g.detail.h - 2.));
         if !f.network.is_empty() {
             if text_field(ui, &mut e.ip, ip, None, true) {
                 f.address = e.ip.content().trim().into();
             }
             ui.tooltip(Id::of("net-address"), ip, w.t("sandbox.address"));
         } else {
-            ui.label(ip, w.t("pictures.auto"), ui.style(), ui.theme.muted);
+            ui.caption(ip, w.t("pictures.auto"), ui.style(), ui.theme.muted);
         }
         let offline = view
             .choices
@@ -365,7 +372,7 @@ impl Desktop {
         internet(
             ui,
             w,
-            g.extra,
+            g.state,
             Id::of("net-internet"),
             &mut f.internet,
             offline,

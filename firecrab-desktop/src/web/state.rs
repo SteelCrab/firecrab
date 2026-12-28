@@ -465,7 +465,7 @@ impl State {
             "opening": (vm.state.can_start() && s.opening(&vm.id)) || vm.state == VmState::Starting || matches!(s.doing(&vm.id), Some(Action::Start(_))),
             "on": on, "off": vm.state.can_start(), "error": vm.state == VmState::Error,
             "running": vm.state == Running && !working, "prompt": vm.state == Running && !working, "busy": working,
-            "progress":s.progress(vm), "step":s.step(vm),
+            "progress":s.progress(vm), "step":s.step(vm), "moving":vm.state.moving(),
             "networks":s.network_view(vm),
             "ports":s.ports_here().then(||s.port_rows(vm)),
             "portsScope":crate::session::ports::scope(w), "udp":cfg!(target_os="linux"),
@@ -500,7 +500,8 @@ impl State {
         });
         json!({
             "folder": row.folder.to_string_lossy(), "path": short_path(&row.folder),
-            "state": state, "attention": attention, "conflict": conflict,
+            "state": w.folder_status(row, &state), "note": state,
+            "attention": attention, "conflict": conflict,
             "busy": s.is_busy(&key_of(&disconnect)),
             "resolving": s.is_busy(&format!("resolve {}", row.vm_id)),
         })

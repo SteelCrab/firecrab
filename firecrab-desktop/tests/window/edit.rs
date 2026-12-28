@@ -149,7 +149,7 @@ fn right_aligned_list_headings_end_before_their_buttons() {
             .iter()
             .flat_map(|layer| &layer.texts)
             .find(|t| {
-                t.layout.text() == heading
+                t.layout.text().trim_matches(['\u{2067}', '\u{2069}']) == heading
                     && t.clip.y <= button.y
                     && t.clip.bottom() >= button.bottom()
             })
@@ -221,4 +221,40 @@ fn a_stack_card_offers_only_cpu_and_memory_choices() {
     h.click_id(Id::of(("edit-value", 0usize, 2u32)));
     h.click_id(Id::of(("edit-value", 1usize, 2048u32)));
     assert!(h.hitbox(Id::of("edit-save")).is_some());
+}
+
+#[test]
+fn overview_rows_keep_the_same_columns_with_an_empty_action_or_end_cell() {
+    let (_, mut h) = in_language(Mock::interactive(), false);
+    for width in [1000., 735., 500.] {
+        h.resize(width, 1000.);
+        h.repaint();
+        let x = |label| {
+            h.scene()
+                .layers
+                .iter()
+                .flat_map(|l| &l.texts)
+                .find(|t| t.layout.text() == label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .x
+        };
+        let at = |id| h.hitbox(id).unwrap_or_else(|| panic!("missing {id:?}"));
+        assert_eq!(x("sandbox"), x("~/work/hello"));
+        assert_eq!(x("sandbox"), x("3000"));
+        assert_eq!(x("Internet"), x("Synced"));
+        assert_eq!(x("Synced"), x("Conflicts · 2"));
+        assert_eq!(
+            at(Id::of(("net-edit", "n1"))).x,
+            at(of_folder("resolve", "work/shop-api")).x
+        );
+        assert_eq!(at(Id::of("net-add")).x, at(Id::of("port-add")).x);
+        assert_eq!(
+            at(Id::of("port-add")).x,
+            at(of_folder("folder-menu", "work/hello")).x
+        );
+        assert_eq!(
+            at(Id::of(("network", "n1")).with("internet")).x,
+            x("Internet")
+        );
+    }
 }

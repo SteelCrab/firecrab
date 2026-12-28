@@ -1,7 +1,7 @@
 use super::{
     Dialog, Effect, Tui, dialog,
     form::{Edit, next},
-    screen::{Button, DIM, NORMAL, REVERSE, Screen},
+    screen::{Button, Columns, DIM, NORMAL, REVERSE, Screen},
 };
 use crate::session::networks::{Form, View};
 use ratatui::{
@@ -233,6 +233,14 @@ impl Tui {
             if view.add {
                 keys.push(Button::new("+", w.t("apps.add")));
             }
+            let states = [internet(true), internet(false), w.t("net.remove")];
+            let width = states
+                .iter()
+                .map(|s| s.width())
+                .max()
+                .unwrap_or(0)
+                .min(p.room() / 3);
+            let columns = Columns::dialog(p.room(), width);
             for (i, row) in view.rows.iter().enumerate() {
                 let confirm = panel
                     .confirm
@@ -258,7 +266,7 @@ impl Tui {
                     internet(row.internet)
                 };
                 p.row(
-                    Span::styled(format!("{}  {ip}  {value}", row.name), style),
+                    Span::styled(columns.line(&row.name, ip, value), style),
                     None,
                 );
                 if panel.at == i {

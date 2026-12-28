@@ -1419,6 +1419,7 @@
   "folder.conflicts#one": "С обеих сторон изменён {count} файл",
   "folder.conflicts#few": "С обеих сторон изменено {count} файла",
   "folder.conflicts#many": "С обеих сторон изменено {count} файлов",
+  "folder.conflict_count": "Конфликты · {count}",
   "folder.connected": "Папка подключена.",
   "folder.disconnected": "Папка отключена. Файлы остались с обеих сторон.",
   "folder.connect_title": "Подключить эту папку к песочнице {name}?",

@@ -1411,6 +1411,7 @@
   "folder.moving": "Wird verschoben",
   "folder.conflicts#one": "{count} Datei auf beiden Seiten geändert",
   "folder.conflicts#other": "{count} Dateien auf beiden Seiten geändert",
+  "folder.conflict_count": "Konflikte · {count}",
   "folder.connected": "Der Ordner ist verbunden.",
   "folder.disconnected": "Verbindung getrennt. Die Dateien bleiben auf beiden Seiten erhalten.",
   "folder.connect_title": "Diesen Ordner mit der Sandbox {name} verbinden?",

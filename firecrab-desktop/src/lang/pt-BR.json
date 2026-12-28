@@ -1419,6 +1419,7 @@
   "folder.conflicts#one": "{count} arquivo alterado nos dois lados",
   "folder.conflicts#many": "{count} arquivos alterados nos dois lados",
   "folder.conflicts#other": "{count} arquivos alterados nos dois lados",
+  "folder.conflict_count": "Conflitos · {count}",
   "folder.connected": "A pasta foi conectada.",
   "folder.disconnected": "Pasta desconectada. Os arquivos ficam nos dois lados.",
   "folder.connect_title": "Conectar esta pasta ao sandbox {name}?",

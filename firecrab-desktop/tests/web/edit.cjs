@@ -8,7 +8,8 @@ function mount(file, component) {
   const document = {}
   function element(tag, style, ...children) {
     return {
-      tag, style, children, dataset: {}, classList: { add() {}, toggle() {} },
+      tag, style, children, dataset: {},
+      classList: { add() {}, toggle(name, on) { this[name] = on } },
       focus() { document.activeElement = this }, select() {}, setAttribute() {},
       append(...nodes) { this.children.push(...nodes) },
       replaceChildren(...nodes) { this.children = nodes },
@@ -147,4 +148,15 @@ test('a network removed during editing returns focus to Add', () => {
   list.children[1].children.find(n => n.text === 'edit.open').click()
   section.update({ ...sandbox, networks: { ...networks, rows: [rows[0]] } })
   assert.equal(document.activeElement, top.children[2])
+})
+
+test('only the first available suggested port has a primary action', () => {
+  const { section } = mount('ports', 'portSection')
+  section.update({ ...sandbox, ports: [
+    { guest: 1000, waiting: true },
+    { guest: 2000, free: 2000 },
+    { guest: 3000, free: 3000 },
+  ] })
+  const primary = section.children[1].children.map(row => row.children[3].classList.strong)
+  assert.deepEqual(Array.from(primary), [false, true, false])
 })

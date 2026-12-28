@@ -52,3 +52,54 @@ test('blank cells and a status dot keep the same list columns', async () => {
     await browser.close()
   }
 })
+
+test('the address and the Internet switch stay in the overview grid at every width', async () => {
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<main id="sandbox"></main>')
+    for (const file of ['app', 'sidebar', 'edit']) {
+      await page.addStyleTag({ path: fileURLToPath(new URL('../../assets/web/' + file + '.css', import.meta.url)) })
+    }
+    for (const width of [400, 560, 635, 736, 952]) {
+      for (const dir of ['ltr', 'rtl']) {
+        const measures = await page.evaluate(({ width, dir }) => {
+          const main = document.querySelector('main')
+          main.dir = dir
+          main.style.width = width + 'px'
+          main.innerHTML = ['network-list', 'port-list', 'folders'].map((kind, i) => {
+            const row = i === 2 ? 'folder' : 'with-detail'
+            const name = i === 2 ? 'row-title' : 'row-name'
+            const detail = i === 2 ? '' : '<bdi class="row-detail">172.31.240.10</bdi>'
+            const state = i ? '<span class="row-state">Synced</span>' :
+              '<button class="row-state row-switch" role="switch" aria-checked="true"></button>'
+            const button = i === 1 ? '' : '<button class="button row-action">Edit</button>'
+            return '<section class="sandbox-list list-rows ' + kind + '">' +
+              '<div class="list-row with-picture ' + row + '"><i class="row-icon"></i>' +
+              '<span class="' + name + '">Name</span>' + detail + state + button +
+              '<button class="icon row-end">×</button></div></section>'
+          }).join('')
+          const edge = dir === 'rtl' ? 'right' : 'left'
+          return [...main.querySelectorAll('.list-row')].map(row => {
+            const x = selector => row.querySelector(selector)?.getBoundingClientRect()[edge]
+            return {
+              height: row.offsetHeight,
+              start: x('.row-name,.row-title'), state: x('.row-state'), action: x('.row-action'), end: x('.row-end'),
+              detail: row.querySelector('.row-detail')?.offsetWidth,
+              toggle: row.querySelector('.row-switch')?.offsetWidth,
+            }
+          })
+        }, { width, dir })
+        for (const cell of ['start', 'state', 'action', 'end']) {
+          const xs = measures.map(m => m[cell]).filter(x => x !== undefined)
+          assert.ok(Math.max(...xs) - Math.min(...xs) < 0.01, cell)
+        }
+        assert.ok(measures.every(m => m.height === 52))
+        assert.ok(measures[0].detail > 0)
+        assert.equal(measures[0].toggle, 28)
+      }
+    }
+  } finally {
+    await browser.close()
+  }
+})

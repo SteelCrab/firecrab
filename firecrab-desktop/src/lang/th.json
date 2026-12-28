@@ -1403,6 +1403,7 @@
   "folder.copying": "กำลังคัดลอก",
   "folder.moving": "กำลังย้าย",
   "folder.conflicts#other": "มีไฟล์ที่แก้ไขทั้งสองฝั่ง {count} ไฟล์",
+  "folder.conflict_count": "ข้อขัดแย้ง · {count}",
   "folder.connected": "เชื่อมต่อโฟลเดอร์แล้ว",
   "folder.disconnected": "ตัดการเชื่อมต่อแล้ว ไฟล์ยังอยู่ทั้งสองฝั่ง",
   "folder.connect_title": "เชื่อมต่อโฟลเดอร์นี้กับแซนด์บ็อกซ์ {name} ไหม",

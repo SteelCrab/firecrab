@@ -6,7 +6,7 @@ import { t } from './guest-actions.js'
 function internet(change) {
   const node = button('', (_, control, clicks) => {
     if (clicks < 2) change()
-  }, 'net-internet')
+  }, 'net-internet row-switch row-state')
   attr(node, 'role', 'switch')
   attr(node, 'aria-label', t('option.--egress.label'))
   node.update = (on, offline, ready) => {
@@ -31,9 +31,10 @@ function allowed(address, network) {
 export function networkSection() {
   let current, form, confirm, timeout
   const plus = iconButton('plus', t('net.add'), () => edit(null))
+  plus.classList.add('row-end')
   const title = element('h3', '', t('group.network.name'))
-  const heading = element('span', 'net-column', t('option.--egress.label'))
-  const top = element('div', 'sandbox-grid grid-head', title, heading, plus)
+  const heading = element('span', 'net-column row-state', t('option.--egress.label'))
+  const top = element('div', 'list-row grid-head', title, heading, plus)
   const list = element('div')
   const error = element('p', 'net-error')
   attr(error, 'role', 'alert')
@@ -43,7 +44,7 @@ export function networkSection() {
   })
   const warning = element('div', 'net-warning', notice, dismiss)
   attr(notice, 'role', 'status')
-  const section = element('section', 'sandbox-list network-list', top, list, error, warning)
+  const section = element('section', 'sandbox-list network-list list-rows', top, list, error, warning)
   function close() {
     const previous = form
     form = confirm = null
@@ -83,7 +84,11 @@ export function networkSection() {
     }, 'button strong')
     const cancel = iconButton('close', t('word.cancel'), close)
     const badge = changeButton(22)
-    const node = element('div', 'sandbox-grid net-edit', badge, element('div', '', pick, name), ip, toggle, save, cancel)
+    cancel.classList.add('row-end')
+    badge.classList.add('row-icon')
+    ip.classList.add('row-detail')
+    save.classList.add('row-action')
+    const node = element('div', 'list-row with-picture with-detail net-edit', badge, element('div', 'row-name', pick, name), ip, toggle, save, cancel)
     function check() {
       const selected = current.networks.choices.find(n => n.id === pick.value)
       const fresh = !pick.value
@@ -133,8 +138,8 @@ export function networkSection() {
   }
   function row() {
     let item
-    const name = element('b')
-    const ip = button('', () => copy(item.address, ip), 'network-address')
+    const name = element('b', 'row-name')
+    const ip = button('', () => copy(item.address, ip), 'network-address row-detail')
     ip.dir = 'ltr'
     const toggle = internet(() => {
       const form = { old: item.id, network: item.id, name: '', address: item.address, internet: !item.internet }
@@ -155,7 +160,10 @@ export function networkSection() {
       section.update(current)
     })
     const badge = changeButton(22)
-    const node = element('div', 'sandbox-grid', badge, name, ip, toggle, change, remove)
+    badge.classList.add('row-icon')
+    change.classList.add('row-action')
+    remove.classList.add('row-end')
+    const node = element('div', 'list-row with-picture with-detail', badge, name, ip, toggle, change, remove)
     node.editButton = change
     node.update = next => {
       item = next

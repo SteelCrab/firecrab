@@ -1403,6 +1403,7 @@
   "folder.copying": "Đang sao chép",
   "folder.moving": "Đang di chuyển",
   "folder.conflicts#other": "Có {count} tệp thay đổi ở cả hai bên",
+  "folder.conflict_count": "Xung đột · {count}",
   "folder.connected": "Đã kết nối thư mục.",
   "folder.disconnected": "Đã ngắt kết nối. Các tệp vẫn còn ở cả hai bên.",
   "folder.connect_title": "Kết nối thư mục này với sandbox {name}?",

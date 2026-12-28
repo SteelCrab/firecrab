@@ -1403,6 +1403,7 @@
   "folder.copying": "コピー中",
   "folder.moving": "移動中",
   "folder.conflicts#other": "両方で変更されたファイルが{count}件あります",
+  "folder.conflict_count": "競合 · {count}",
   "folder.connected": "フォルダーを接続しました。",
   "folder.disconnected": "接続を解除しました。ファイルは両方に残ります。",
   "folder.connect_title": "サンドボックス「{name}」にこのフォルダーを接続しますか？",

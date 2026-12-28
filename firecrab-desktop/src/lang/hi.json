@@ -1411,6 +1411,7 @@
   "folder.moving": "जगह बदल रही है",
   "folder.conflicts#one": "दोनों तरफ़ {count} फ़ाइल बदली",
   "folder.conflicts#other": "दोनों तरफ़ {count} फ़ाइलें बदलीं",
+  "folder.conflict_count": "टकराव · {count}",
   "folder.connected": "फ़ोल्डर जुड़ गया।",
   "folder.disconnected": "कनेक्शन हट गया। फ़ाइलें दोनों तरफ़ रहेंगी।",
   "folder.connect_title": "यह फ़ोल्डर सैंडबॉक्स {name} से जोड़ें?",

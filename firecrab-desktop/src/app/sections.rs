@@ -168,7 +168,7 @@ impl Desktop {
     fn sandbox_title(&mut self, ui: &mut Ui, mut head: Rect, vm: &Vm) {
         let t = ui.theme;
         let dark = self.dark(ui);
-        head.cut_right(12.);
+        head.cut_right(INSET);
         let text = self.words.t("ai.chat");
         let width = look::button_width(ui, text);
         if look::button(
@@ -230,7 +230,14 @@ impl Desktop {
         let state = progress.as_deref().unwrap_or_else(|| self.short_state(vm));
         let small = ui.style().with_size(12.5);
         let dot = vm.state == VmState::Running && !self.session.is_busy(&vm.id);
-        let power = look::button_width(ui, self.power_label(vm));
+        let overview = !self.work_open() && self.nav.section(&vm.id) == Section::Overview;
+        let moving = progress.is_some() || vm.state.moving();
+        let state = if overview && moving { "" } else { state };
+        let power = if overview || moving {
+            0.
+        } else {
+            look::button_width(ui, self.power_label(vm))
+        };
         let reserve = power + 19. + if dot { 12. } else { 0. };
         let state_width =
             (ui.text(state, small).width.ceil() + 1.).min((head.w - reserve - 24.).max(0.));
@@ -248,12 +255,14 @@ impl Desktop {
         }
         ui.caption(head.cut_left(state_width), state, small, t.muted);
         head.cut_left(9.);
-        self.power_button(
-            ui,
-            vm,
-            Id::of("title-power"),
-            head.cut_left(power).center_v(27.),
-        );
+        if power > 0. {
+            self.power_button(
+                ui,
+                vm,
+                Id::of("title-power"),
+                head.cut_left(power).center_v(27.),
+            );
+        }
     }
 
     fn sections(&mut self, ui: &mut Ui, area: &mut Rect, vm: &Vm, current: Section) {

@@ -652,7 +652,7 @@ impl Session {
             Action::Delete(id) => self.vm(id).cloned(),
             _ => None,
         };
-        if let Action::Start(id) = &action {
+        if let Action::Start(id) | Action::Stop(id) = &action {
             self.starting(id);
         }
         if let Action::Terminal { vm, .. } = &action

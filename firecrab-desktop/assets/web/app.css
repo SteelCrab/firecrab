@@ -112,6 +112,24 @@ main[tabindex="-1"]:focus, [role="region"][tabindex="-1"]:focus { outline: none;
 @container (max-width: 560px) {
   .list-row { grid-template-columns: var(--first) minmax(0, 1fr) 0 var(--state) var(--action) var(--last); }
   .list-row > .row-detail { display: none; }
+  .list-row.with-detail { grid-template-rows: 1fr 1fr; }
+  .list-row.with-detail > * { grid-row: 1 / 3; }
+  .list-row.with-detail > .row-name { grid-row: 1; }
+  .list-row.with-detail > .row-detail { display: block; grid-column: 2; grid-row: 2; }
+}
+button.row-switch {
+  position: relative; width: 28px; height: 28px; padding: 0;
+  --track:var(--faint);
+}
+.row-switch::before, .row-switch::after {
+  content: ""; position: absolute; border-radius: 8px; inset-inline-start: 0;
+  top: 6px; width: 28px; height: 16px; background: var(--track);
+}
+.row-switch::after { inset-inline-start: 2px; top: 8px; width: 12px; height: 12px; background: white; }
+.row-switch[aria-checked=true] { --track: light-dark(#2f9e5b,#4cc27c); }
+.row-switch[aria-checked=true]::after { inset-inline-start: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .row-switch::after { transition: inset-inline-start 150ms var(--out); }
 }
 
 /* ----- The bar with a tab for each sandbox ----- */
@@ -183,22 +201,15 @@ main { flex: 1; width: min(100% - 40px, 960px); margin: 0 auto; padding: 18px 0 
 
 /* ----- Connected folders ----- */
 
-.folders { margin-top: 12px; }
-.folders h2 { font-size: 12px; font-weight: 400; line-height: 36px; color: var(--muted); }
-.folder { display: flex; align-items: center; gap: 8px 10px; min-height: 42px; border-top: 1px solid var(--line); }
-.folder > svg { color: var(--muted); }
+.folder .row-icon { display: grid; place-items: center; color: var(--muted); }
 .path { font: 12.5px/18px var(--mono); }
 /* The end of a path says which folder it is, so the start is what gets cut. */
-.folder .path { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.folder .path { direction: inherit; text-align: start; }
 .folder .path bdi { direction: ltr; unicode-bidi: isolate; }
 .folder .state { font-size: 12.5px; color: var(--muted); }
 .folder .state.attention { color: var(--amber); }
-.folder.long { flex-wrap: wrap; padding: 6px 0 9px; }
-.folder.long .state { order: 9; flex-basis: 100%; padding-inline-start: 26px; }
-.connect { display: flex; align-items: center; gap: 10px; width: 100%; height: 42px; border-top: 1px solid var(--line); color: var(--ink2); }
-.connect:focus-visible { outline-offset: -5px; }
-@media (hover: hover) { .connect:hover:enabled { color: var(--ink); } }
-.about-folders { padding-inline-start: 26px; color: var(--muted); }
+.folder .state span { text-overflow: ellipsis; overflow: hidden; }
+.about-folders { padding-inline-start: var(--first); color: var(--muted); }
 .folders > .attention { padding: 11px 0; border-top: 1px solid var(--line); color: var(--amber); }
 
 /* ----- One message instead of the sandboxes ----- */
@@ -360,11 +371,6 @@ input.path { font: 13px/20px var(--mono); }
   .prompt { flex-wrap: wrap; padding: 12px 16px; }
   .prompt p, .prompt .shell { flex-basis: 100%; }
   .prompt .button { flex: 1; height: 36px; }
-  .folder { flex-wrap: wrap; padding: 8px 0; }
-  .folder .path { flex-basis: calc(100% - 74px); }
-  .folder .menu-at { order: 1; }
-  .folder .state { order: 2; flex: 1; padding-inline-start: 26px; }
-  .folder .button { order: 3; }
   .tip > div { width: calc(100% - 24px); flex-wrap: wrap; gap: 0 12px; padding: 4px 0; }
   .tip p { flex-basis: calc(100% - 40px); }
   .tip nav { margin-inline-start: auto; }

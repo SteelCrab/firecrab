@@ -1443,6 +1443,7 @@
   "folder.conflicts#few": "تغيّرت {count} ملفات على الجانبين",
   "folder.conflicts#many": "تغيّر {count} ملفًا على الجانبين",
   "folder.conflicts#other": "تغيّر {count} ملف على الجانبين",
+  "folder.conflict_count": "تعارضات · {count}",
   "folder.connected": "تم ربط المجلد.",
   "folder.disconnected": "أُلغي الربط. تبقى الملفات على الجانبين.",
   "folder.connect_title": "ربط هذا المجلد بالبيئة المعزولة {name}؟",

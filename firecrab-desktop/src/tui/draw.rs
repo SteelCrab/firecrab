@@ -11,7 +11,8 @@ use crate::words::{Words, label};
 use super::input::Hit;
 use super::pictures::Picture;
 use super::screen::{
-    BOLD, Button, DIM, NORMAL, REVERSE, Screen, button_rows, buttons_width, prefix, tail, wrap,
+    BOLD, Button, Columns, DIM, NORMAL, REVERSE, Screen, button_rows, buttons_width, prefix, tail,
+    wrap,
 };
 use super::sidebar::Link;
 use super::{Dialog, Message, Tui};
@@ -594,10 +595,20 @@ impl Tui {
             }
         }
         let room = (bottom - y).saturating_sub(detail.len());
+        let width = rows
+            .iter()
+            .map(|row| {
+                let (state, warn) = w.folder(row);
+                state.width() + if warn { 2 } else { 0 }
+            })
+            .max()
+            .unwrap_or(0)
+            .min(s.w / 2);
+        let status = Columns::new(s.w, 0).detail.min(s.w - width - 2);
         let start = selected.map_or(0, |i| (i + 1).saturating_sub(room));
         for (i, row) in rows.iter().enumerate().skip(start).take(room) {
             let active = Some(i) == selected;
-            s.folder(y, row, w, active, active && !detail.is_empty());
+            s.folder(y, row, w, active, active && !detail.is_empty(), status);
             s.hit(0, y, s.w, Hit::Folder(i));
             y += 1;
             if active {
@@ -611,7 +622,7 @@ impl Tui {
             && y < bottom
         {
             let text = w.of(label::COPYING);
-            let x = s.w - 2 - text.width();
+            let x = status;
             s.put(4, y, &tail(&short_path(folder), x - 6), NORMAL);
             s.put(x, y, text, DIM);
         }
@@ -747,7 +758,15 @@ impl Screen<'_> {
         y
     }
 
-    fn folder(&mut self, y: usize, row: &Folder, words: Words, active: bool, below: bool) {
+    fn folder(
+        &mut self,
+        y: usize,
+        row: &Folder,
+        words: Words,
+        active: bool,
+        below: bool,
+        status: usize,
+    ) {
         let (mut state, warning) = words.folder(row);
         if below {
             state.clear();
@@ -759,7 +778,7 @@ impl Screen<'_> {
             state.truncate(prefix(&state, self.w / 2 - 1).len());
             state.push('…');
         }
-        let x = self.w - 2 - state.width().min(self.w - 8);
+        let x = status.min(self.w - 2 - state.width().min(self.w - 8));
         let room = x.saturating_sub(6).max(1);
         let path = short_path(&row.folder);
         let path = if path.width() > room {

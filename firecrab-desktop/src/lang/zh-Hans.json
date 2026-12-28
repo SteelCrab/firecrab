@@ -1403,6 +1403,7 @@
   "folder.copying": "正在复制",
   "folder.moving": "正在移动",
   "folder.conflicts#other": "有 {count} 个文件在两边都改过",
+  "folder.conflict_count": "冲突 · {count}",
   "folder.connected": "文件夹已连接。",
   "folder.disconnected": "已断开连接。两边都保留文件。",
   "folder.connect_title": "要将此文件夹连接到沙盒 {name} 吗？",

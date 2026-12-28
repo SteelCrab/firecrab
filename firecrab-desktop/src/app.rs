@@ -61,7 +61,7 @@ use crate::host::{
     Action, Choices, Folder, Host, Keep, NewSandbox, Snapshot, Trouble, Vm, VmState, short_path,
 };
 use crate::icons::Icon;
-use crate::look::grid::INSET;
+use crate::look::grid::{self, INSET};
 use crate::look::{self, Entry, Kind, MenuState};
 use crate::nav::{Nav, Page, Section};
 use crate::session::{CREATE, News, SERVICE, Session, Shutdown, key_of};
@@ -94,8 +94,6 @@ const WIDEST: f32 = 960.;
 /// The part that looks like a terminal: what the sandbox is, and the line below it.
 const FACTS: f32 = 228.;
 const PROMPT: f32 = 54.;
-/// One line of the folders.
-const ROW: f32 = 42.;
 /// Follows the sandboxes outside the window.
 pub trait TrayView {
     fn show(&mut self, snapshot: Option<&Snapshot>, words: Words);
@@ -277,44 +275,42 @@ impl Tools {
     }
 }
 
-/// A folder and how it is doing. A long explanation that does not fit next to the folder goes
-/// below it, unless `short`. Returns the height.
 fn folder_line(
     ui: &mut Ui,
-    r: Rect,
+    line: Rect,
+    row: grid::Row,
     folder: &Path,
-    text: &str,
+    state: &str,
+    note: &str,
     attention: bool,
-    short: bool,
-) -> f32 {
+) {
+    use crate::look::grid::Caption;
     let t = ui.theme;
-    let ink = if attention { t.amber } else { t.muted };
     let style = ui.style().with_size(12.5);
     let mono = style.mono();
-    let mut line = r;
-    let mark = line.cut_left(16.).center_v(16.);
-    line.cut_left(10.);
-    ui.p.icon(Icon::Folder.id(), mark, t.muted);
+    ui.p.fill(line.with_h(1.), t.line);
+    ui.p.icon(Icon::Folder.id(), row.icon.center(18., 18.), t.muted);
     let path = short_path(folder);
-    let width = ui.text(text, style).width.ceil() + 1.;
-    let below = !short && ui.text(&path, mono).width + 20. + width > line.w;
-    let mut height = r.h;
-    let baseline = if below {
-        let y = r.bottom() - 9.;
-        height += 3. + look::paragraph(ui, (line.x, y), line.w, text, style, ink);
-        look::baseline(ui, line, &path, mono)
-    } else {
-        let state = line.cut_right(width);
-        ui.label(state, text, style, ink);
-        line.cut_right(20.);
-        look::baseline(ui, state, text, style)
-    };
-    let end = look::path_end(&path, |text| ui.text(text, mono).width <= line.w);
+    let at = row.title().inset(0., 0., 8., 0.);
+    let end = look::path_end(&path, |s| ui.text(s, mono).width <= at.w);
     if end != path {
-        ui.tooltip(Id::of(("folder-path", folder)), line, &path);
+        let id = Id::of(("folder-path", folder));
+        ui.p.hitbox(at, id, CursorIcon::Default);
+        ui.tooltip(id, at, &path);
     }
-    look::line(ui, (line.x, baseline), line.w, &end, mono, t.ink);
-    height
+    ui.caption(at, &end, mono, t.ink);
+    let short = cut(ui, state, row.state.w - 6., style);
+    ui.caption(
+        row.state,
+        &short,
+        style,
+        if attention { t.amber } else { t.muted },
+    );
+    if short != note {
+        let id = Id::of(("folder-state", folder));
+        ui.p.hitbox(row.state, id, CursorIcon::Default);
+        ui.tooltip(id, row.state, note);
+    }
 }
 
 impl Desktop {
@@ -638,6 +634,9 @@ impl Desktop {
     // ----- Painting -----
 
     fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm) -> f32 {
+        if self.session.progress(vm).is_some() || vm.state.moving() {
+            return line.right();
+        }
         let mut tools = Tools {
             right: line.right(),
             middle: line.y + line.h / 2.,
@@ -748,29 +747,36 @@ impl Desktop {
         if !can {
             return y - area.y;
         }
-        y += 12.;
         let connecting = match self.session.doing(&format!("connect {}", vm.id)) {
             Some(Action::Connect { folder, .. }) => Some(folder.clone()),
             _ => None,
         };
-        let width = ui
-            .text(self.words.of(label::CONNECT_FOLDER), ui.style())
-            .width
-            .ceil()
-            + 26.;
-        ui.label(
-            Rect::new(area.x, y, (area.w - width - 8.).max(0.), 36.),
+        use crate::look::grid::Caption;
+        y += grid::HEAD_GAP;
+        let width = ports::action_width(ui, self.words);
+        let mut head = Rect::new(area.x, y, area.w, grid::HEAD);
+        let plus = head.cut_right(grid::PICTURE).center_v(grid::PICTURE);
+        ui.caption(
+            head,
             self.words.of(label::FOLDERS),
-            style.with_size(12.),
-            t.muted,
+            style.with_size(13.).weight(600),
+            t.ink,
         );
-        self.paint_connect(
+        if look::icon_button(
             ui,
-            Rect::new(area.right() - width, y, width, 36.),
-            vm,
+            Id::of("connect"),
+            plus,
+            Icon::Plus,
+            self.words.of(label::CONNECT_FOLDER),
+            false,
             connecting.is_none(),
-        );
-        y += 36.;
+        ) {
+            ui.focus(None);
+            let title = self.words.of(label::CHOOSE_FOLDER);
+            let news = self.session.pick_folder(vm.id.clone(), title);
+            self.hear(news);
+        }
+        y += head.h;
         if let Some(error) = &error {
             ui.p.fill(Rect::new(area.x, y, area.w, 1.), t.line);
             y += 11.;
@@ -785,29 +791,43 @@ impl Desktop {
             }
         }
         for row in &rows {
-            y += self.paint_folder(ui, Rect::new(area.x, y, area.w, ROW), vm, row);
+            let line = Rect::new(area.x, y, area.w, grid::PICTURE_ROW);
+            self.paint_folder(ui, line, grid::Row::new(line, width), vm, row);
+            y += line.h;
         }
 
         // The folder that is being connected, until the command lists it.
-        let line = Rect::new(area.x, y, area.w, ROW);
+        let line = Rect::new(area.x, y, area.w, grid::PICTURE_ROW);
         if let Some(folder) = &connecting
             && !rows.iter().any(|row| row.folder == *folder)
         {
             let text = self.words.of(label::COPYING);
-            y += folder_line(ui, line, folder, text, false, true);
+            folder_line(
+                ui,
+                line,
+                grid::Row::new(line, width),
+                folder,
+                text,
+                text,
+                false,
+            );
+            y += line.h;
         }
         if rows.is_empty() && connecting.is_none() && error.is_none() {
             let text = self.words.of(label::ABOUT_FOLDERS);
-            y += look::paragraph(ui, (area.x + 26., y), area.w - 26., text, style, t.muted);
+            y += look::paragraph(
+                ui,
+                (area.x + grid::FIRST, y),
+                area.w - grid::FIRST,
+                text,
+                style,
+                t.muted,
+            );
         }
         y - area.y
     }
 
-    fn paint_folder(&mut self, ui: &mut Ui, r: Rect, vm: &Vm, row: &Folder) -> f32 {
-        let mut tools = Tools {
-            right: r.right(),
-            middle: r.y + r.h / 2.,
-        };
+    fn paint_folder(&mut self, ui: &mut Ui, r: Rect, cells: grid::Row, vm: &Vm, row: &Folder) {
         let disconnect = Action::Disconnect {
             vm: vm.id.clone(),
             folder: row.folder.clone(),
@@ -829,7 +849,7 @@ impl Desktop {
             ),
             Entry::new(id("disconnect"), self.words.of(label::DISCONNECT), free),
         ];
-        let at = tools.take(28.);
+        let at = cells.end;
         let tip = self.words.of(label::MORE);
         let chosen = look::menu(
             ui,
@@ -848,7 +868,7 @@ impl Desktop {
         }
         if !row.conflicts.is_empty() {
             let label = self.words.of(label::RESOLVE);
-            if tools.button(ui, id("resolve"), label, Kind::Soft, free) {
+            if look::button(ui, id("resolve"), cells.button, label, Kind::Soft, free) {
                 self.dialog = Some(Dialog::Conflicts {
                     vm: vm.id.clone(),
                     folder: row.folder.clone(),
@@ -856,38 +876,9 @@ impl Desktop {
                 });
             }
         }
-        let (text, attention) = self.words.folder(row);
-        let line = r.with_w(tools.right - 2. - r.x);
-        let short = !attention || !row.conflicts.is_empty();
-        ui.p.fill(r.with_h(1.), ui.theme.line);
-        folder_line(ui, line, &row.folder, &text, attention, short)
-    }
-
-    fn paint_connect(&mut self, ui: &mut Ui, r: Rect, vm: &Vm, enabled: bool) {
-        let t = ui.theme;
-        let id = Id::of("connect");
-        let mut ink = t.ink2;
-        if enabled {
-            ui.p.hitbox(r, id, CursorIcon::Pointer);
-            ui.focusable(id, FocusKind::Activate, r.inset(0., 7., 0., 6.), 5.);
-            if ui.hovered(id) {
-                ink = t.ink;
-            }
-        } else {
-            ink = ink.with_alpha(0.45);
-        }
-        let mut line = r;
-        let mark = line.cut_left(16.).center_v(16.);
-        line.cut_left(10.);
-        ui.p.icon(Icon::Plus.id(), mark, ink);
-        let label = self.words.of(label::CONNECT_FOLDER);
-        ui.label(line, label, ui.style(), ink);
-        if enabled && ui.clicked(id) {
-            ui.focus(None);
-            let title = self.words.of(label::CHOOSE_FOLDER);
-            let news = self.session.pick_folder(vm.id.clone(), title);
-            self.hear(news);
-        }
+        let (note, attention) = self.words.folder(row);
+        let state = self.words.folder_status(row, &note);
+        folder_line(ui, r, cells, &row.folder, &state, &note, attention);
     }
 
     /// A message in the middle of `area`.
@@ -985,7 +976,10 @@ impl Desktop {
             return;
         };
         area.cut_top(18.);
-        let screen = area.cut_top((area.h - 276.).clamp(218., FACTS + PROMPT));
+        // At the default height, leave room for the first network and
+        // two folders under the three headings.
+        let lists = 3. * (grid::HEAD_GAP + grid::HEAD + grid::PICTURE_ROW);
+        let screen = area.cut_top((area.h - lists).clamp(212., FACTS + PROMPT));
         if !self.hidden {
             let news = self.session.watch_networks(&vm.id, ui.now());
             self.hear(news);

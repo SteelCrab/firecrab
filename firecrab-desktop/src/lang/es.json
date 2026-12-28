@@ -1419,6 +1419,7 @@
   "folder.conflicts#one": "Se modificó {count} archivo en ambos lados",
   "folder.conflicts#many": "Se modificaron {count} archivos en ambos lados",
   "folder.conflicts#other": "Se modificaron {count} archivos en ambos lados",
+  "folder.conflict_count": "Conflictos · {count}",
   "folder.connected": "La carpeta está conectada.",
   "folder.disconnected": "Se desconectó la carpeta. Los archivos siguen en ambos lados.",
   "folder.connect_title": "¿Conectar esta carpeta al sandbox {name}?",

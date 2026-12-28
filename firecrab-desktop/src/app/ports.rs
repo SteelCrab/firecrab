@@ -1,4 +1,5 @@
 use super::*;
+use crate::look::grid::{Caption, PICTURE_ROW, Row as Grid};
 use crate::session::ports::{Protocol, Row, Rule, number, scope};
 
 pub(super) struct Form {
@@ -37,45 +38,20 @@ impl Form {
     }
 }
 
-pub(super) struct Grid {
-    pub icon: Rect,
-    pub one: Rect,
-    pub two: Rect,
-    pub extra: Rect,
-    pub button: Rect,
-    pub end: Rect,
-}
-impl Grid {
-    pub fn width(ui: &mut Ui, w: Words) -> f32 {
-        [
-            "edit.save",
-            "edit.open",
-            "net.remove",
-            "word.copy",
-            "word.open",
-            "folder.connect",
-            "apps.add",
-        ]
-        .iter()
-        .map(|key| look::button_width(ui, w.t(key)))
-        .fold(72., f32::max)
-    }
-
-    pub fn row(mut r: Rect, width: f32) -> Self {
-        let icon = r.cut_left(44.).with_w(28.).center_v(28.);
-        let end = r.cut_right(32.).inset(4., 0., 0., 0.).center_v(28.);
-        let button = r.cut_right(width).center_v(30.);
-        let extra = r.cut_right(if r.w >= 420. { 110. } else { 0. });
-        let one = r.cut_left(r.w / 2.);
-        Self {
-            icon,
-            one,
-            two: r,
-            extra,
-            button,
-            end,
-        }
-    }
+pub(super) fn action_width(ui: &mut Ui, w: Words) -> f32 {
+    [
+        "edit.save",
+        "edit.open",
+        "net.remove",
+        "word.copy",
+        "word.open",
+        "folder.connect",
+        "apps.add",
+        "conflict.resolve",
+    ]
+    .iter()
+    .map(|key| look::button_width(ui, w.t(key)))
+    .fold(72., f32::max)
 }
 
 pub(super) fn caption(
@@ -87,7 +63,7 @@ pub(super) fn caption(
     id: Id,
 ) {
     let short = cut(ui, text, (rect.w - 6.).max(0.), style);
-    ui.label(rect, &short, style, ink);
+    ui.caption(rect, &short, style, ink);
     if short != text {
         ui.p.hitbox(rect, id, CursorIcon::Default);
         ui.tooltip(id, rect, text);
@@ -98,14 +74,14 @@ impl Desktop {
     pub(super) fn paint_ports(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) -> f32 {
         let w = self.words;
         let t = ui.theme;
-        let mut r = area.inset(0., 18., 0., 0.);
-        let width = Grid::width(ui, w);
-        let mut header = r.cut_top(32.);
+        let mut r = area.inset(0., grid::HEAD_GAP, 0., 0.);
+        let width = action_width(ui, w);
+        let mut header = r.cut_top(grid::HEAD);
         let at = header.cut_right(28.).center_v(28.);
         let can = !self.session.is_busy(&vm.id) && !vm.state.moving();
         let title = w.t("containers.ports");
         let style = ui.style().with_size(13.).weight(600);
-        ui.label(header, title, style, t.ink);
+        ui.caption(header, title, style, t.ink);
         let tip = Id::of("port-scope");
         ui.p.hitbox(header, tip, CursorIcon::Default);
         ui.tooltip(tip, header, scope(w));
@@ -135,10 +111,11 @@ impl Desktop {
         if form.as_ref().is_some_and(|f| f.old.is_none()) {
             rows.insert(0, None);
         }
+        let mut primary = form.is_none() && self.network.form.is_none() && self.edit.is_none();
         for row in rows {
-            let rect = r.cut_top(44.);
+            let rect = r.cut_top(PICTURE_ROW);
             ui.p.fill(rect.with_h(1.), t.line);
-            let grid = Grid::row(rect, width);
+            let grid = Grid::new(rect, width);
             if let Some(edit) = &mut form
                 && edit.old == row.as_ref().and_then(|row| row.rule)
                 && (edit.old.is_some() || row.is_none())
@@ -147,7 +124,11 @@ impl Desktop {
                     form = None;
                 }
             } else if let Some(row) = row {
-                self.port_row(ui, grid, vm, row, can);
+                let next = primary
+                    && (row.retry.is_some()
+                        || (row.rule.is_none() && row.error.is_none() && !row.waiting));
+                primary &= !next;
+                self.port_row(ui, grid.with_detail(), vm, row, can, next);
             }
         }
         if self.port.is_none() {
@@ -160,8 +141,10 @@ impl Desktop {
         let t = ui.theme;
         let w = self.words;
         ui.p.icon(Icon::Plug.id(), g.icon.center(20., 20.), t.muted);
-        let width = 60_f32.min((g.button.x - g.one.x - 44.) / 2.);
-        let mut fields = Rect::new(g.one.x, g.one.y, g.button.x - g.one.x, g.one.h).center_v(30.);
+        let reserve = if cfg!(target_os = "linux") { 96. } else { 44. };
+        let width = 60_f32.min((g.button.x - g.name.x - reserve) / 2.);
+        let mut fields =
+            Rect::new(g.name.x, g.name.y, g.button.x - g.name.x, g.name.h).center_v(30.);
         let host = fields.cut_left(width);
         let arrow = fields.cut_left(32.);
         let guest = fields.cut_left(width);
@@ -231,7 +214,8 @@ impl Desktop {
         ) || ui.key_pressed(NamedKey::Escape).is_some()
     }
 
-    fn port_row(&mut self, ui: &mut Ui, g: Grid, vm: &Vm, row: Row, can: bool) {
+    fn port_row(&mut self, ui: &mut Ui, g: Grid, vm: &Vm, row: Row, can: bool, primary: bool) {
+        let action = if primary { Kind::Strong } else { Kind::Soft };
         let t = ui.theme;
         let w = self.words;
         let active = vm.state == VmState::Running;
@@ -246,24 +230,24 @@ impl Desktop {
         };
         ui.p.icon(
             icon,
-            g.icon.center(24., 24.),
+            g.icon,
             if dim { color.with_alpha(0.45) } else { color },
         );
         let id = Id::of(("port", row.rule, row.guest));
         let label = row.rule.map_or_else(|| row.guest.to_string(), Rule::label);
         caption(
             ui,
-            g.one,
+            g.name,
             &label,
             ui.style().mono().with_size(13.),
             if dim { t.muted } else { t.ink },
             id.with("number"),
         );
-        let description = g.two.with_w(g.two.w + g.extra.w);
+        let description = g.detail;
         if let Some(error) = &row.error {
             caption(
                 ui,
-                description,
+                g.state,
                 error,
                 ui.style().with_size(12.),
                 t.red,
@@ -295,7 +279,7 @@ impl Desktop {
                 id.with("retry"),
                 g.button,
                 &retry.host.to_string(),
-                Kind::Strong,
+                action,
                 can,
             ) {
                 let news = self.session.publish(&vm.id, row.rule, Some(retry));
@@ -327,14 +311,7 @@ impl Desktop {
                 "folder.connect"
             };
             let enabled = can && (row.free.is_some() || row.local.is_some());
-            if look::button(
-                ui,
-                id.with("connect"),
-                g.button,
-                w.t(key),
-                Kind::Strong,
-                enabled,
-            ) {
+            if look::button(ui, id.with("connect"), g.button, w.t(key), action, enabled) {
                 if let Some(local) = row.local {
                     let _ = self.session.inside.address(&vm.id, local, row.guest, true);
                 } else if let Some(host) = row.free {

@@ -93,8 +93,6 @@ main.commands { display: block; }
 .sections small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
 .sections small:empty { display: none; }
 .sandbox-actions { gap: 8px; margin-inline-start: auto; }
-#sandbox .folders { margin-top: 0; }
-#sandbox .folder { min-height: 46px; }
 #sandbox .about { min-height: 196px; }
 
 .phone :is(#sidebar,.handle) { display: none; }

@@ -25,12 +25,12 @@ const identify = rule => rule && rule.protocol + rule.hostPort
 const endpoint = rule => '127.0.0.1:' + rule.hostPort
 
 export function portSection() {
-  let current, form
+  let current, form, primary
   const plus = iconButton('plus', t('ports.add'), () => edit(null))
   const title = element('h3', '', t('containers.ports'))
   const header = element('div', 'grid-head', title, plus)
   const list = element('div')
-  const section = element('section', 'sandbox-list port-list', header, list)
+  const section = element('section', 'sandbox-list port-list list-rows', header, list)
   function close() {
     form = null
     section.update(current)
@@ -65,7 +65,9 @@ export function portSection() {
     const fields = element('div', 'port-fields', host, element('span', '', '→'), guest, protocol)
     fields.dir = 'ltr'
     const cancel = iconButton('close', t('word.cancel'), close)
-    const node = element('div', 'sandbox-grid', element('span', 'list-icon', plug()), fields, save, cancel)
+    save.classList.add('row-action')
+    cancel.classList.add('row-end')
+    const node = element('div', 'list-row with-picture', element('span', 'list-icon row-icon', plug()), fields, save, cancel)
     node.update = check
     node.onkeydown = event => {
       if (event.key === 'Escape') close()
@@ -82,10 +84,10 @@ export function portSection() {
   }
   function row() {
     let item
-    const logo = element('span', 'list-icon')
-    const number = element('bdi', 'rule-number')
+    const logo = element('span', 'list-icon row-icon')
+    const number = element('bdi', 'rule-number row-name')
     number.dir = 'ltr'
-    const program = element('span', 'port-program')
+    const program = element('span', 'port-program row-detail')
     const more = menuButton(false, () => {
       const { rule } = item
       const vm = current.id
@@ -98,7 +100,7 @@ export function portSection() {
     const ignore = iconButton('close', t('ports.ignore'), (_, control, clicks) => {
       if (clicks < 2) act('ignorePort', { vm: current.id, port: item.guest }, control)
     })
-    const last = element('div', 'list-last', more, ignore)
+    const last = element('div', 'list-last row-end', more, ignore)
     const use = button('', (_, control, clicks) => {
       if (clicks > 1) return
       const vm = current.id
@@ -109,11 +111,12 @@ export function portSection() {
       } else if (item.local) task(vm, { kind: 'address', name: item.local, port: item.guest, browser: true })
       else act('publish', { vm, old: null, new: { hostPort: item.free, guestPort: item.guest, protocol: 'tcp' } }, control)
     }, 'button')
-    const node = element('div', 'sandbox-grid', logo, number, program, use, last)
+    use.classList.add('row-action')
+    const node = element('div', 'list-row with-picture with-detail', logo, number, program, use, last)
     node.update = next => {
       item = next
       const rule = item.rule
-      if (item.logo) mark(logo, { logo: item.logo, on: true }, 24)
+      if (item.logo) mark(logo, { logo: item.logo, on: true }, 28)
       else if (logo.dataset.mark || !logo.firstChild) { delete logo.dataset.mark; logo.replaceChildren(plug()) }
       node.classList.toggle('suggested', !rule)
       node.classList.toggle('off', current.off)
@@ -121,6 +124,8 @@ export function portSection() {
       text(program, item.error ?? item.program)
       program.title = item.error ?? item.program
       program.classList.toggle('failed', !!item.error)
+      program.classList.toggle('row-state', !!item.error)
+      program.classList.toggle('row-detail', !item.error)
       visible(more, !!rule)
       visible(ignore, !rule && !item.waiting)
       ignore.title = item.error && !item.found ? words.CLOSE : t('ports.ignore')
@@ -129,7 +134,7 @@ export function portSection() {
       const label = item.retry ? String(item.retry.hostPort)
         : rule ? t(item.http ? 'word.open' : 'word.copy') : t(item.local ? 'word.open' : 'folder.connect')
       attr(use, 'aria-label', item.waiting ? t('ports.checking') : label)
-      use.classList.toggle('strong', !rule)
+      use.classList.toggle('strong', primary === item)
       use.classList.toggle('checking', item.waiting)
       text(use, item.waiting ? '' : label)
       use.title = rule ? endpoint(rule) : item.local ? t('ports.tunnel') : t('ports.number', { port: item.free })
@@ -147,6 +152,8 @@ export function portSection() {
     if (form?.rule && !vm.ports.some(item => identify(item.rule) === identify(form.rule))) form = null
     const entries = vm.ports.map(item => form?.rule && identify(item.rule) === identify(form.rule) ? form : item)
     if (form && !form.rule) entries.unshift(form)
+    const editing = form || document.querySelector?.('.sandbox-card.editing, .net-edit')
+    primary = editing ? null : entries.find(item => item.retry || (!item.rule && !item.waiting && !item.error))
     rows(list, entries, item => vm.id + ':' + (item === form ? 'edit' : identify(item.rule) ?? 'found' + item.guest),
       key => key.endsWith(':edit') ? form.node : row())
   }

@@ -116,6 +116,39 @@ pub(super) struct Columns {
 }
 
 impl Columns {
+    /// Dialog rows have no picture or trailing menu. Keep space for an
+    /// address even on a 40-column terminal.
+    pub fn dialog(room: usize, state: usize) -> Self {
+        let action = room.saturating_sub(state);
+        let detail = (action / 2).min(action.saturating_sub(17));
+        Self {
+            name: 0,
+            detail,
+            action,
+            more: room,
+        }
+    }
+
+    pub fn line(&self, name: &str, detail: &str, state: &str) -> String {
+        fn cell(value: &str, width: usize) -> String {
+            let room = width.saturating_sub(2);
+            let mut text = prefix(value, room).to_owned();
+            if text.len() < value.len() && room > 0 {
+                text = format!("{}…", prefix(value, room - 1));
+            }
+            text.push_str(&" ".repeat(width.saturating_sub(text.width())));
+            text
+        }
+        let mut line = cell(name, self.detail);
+        if state.is_empty() {
+            line.push_str(detail);
+        } else {
+            line.push_str(&cell(detail, self.action - self.detail));
+            line.push_str(state);
+        }
+        line
+    }
+
     pub fn new(width: usize, action: usize) -> Self {
         let more = width.saturating_sub(2);
         let action = more.saturating_sub(2 + action);

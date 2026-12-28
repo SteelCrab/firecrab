@@ -1419,6 +1419,7 @@
   "folder.conflicts#one": "{count} fichier modifié des deux côtés",
   "folder.conflicts#many": "{count} fichiers modifiés des deux côtés",
   "folder.conflicts#other": "{count} fichiers modifiés des deux côtés",
+  "folder.conflict_count": "Conflits · {count}",
   "folder.connected": "Le dossier est connecté.",
   "folder.disconnected": "Dossier déconnecté. Les fichiers restent des deux côtés.",
   "folder.connect_title": "Connecter ce dossier au bac à sable {name} ?",

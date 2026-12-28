@@ -373,6 +373,15 @@ impl Words {
         }
     }
 
+    pub(crate) fn folder_status(self, row: &Folder, note: &str) -> String {
+        let count = row.conflicts.len() as u64 + row.more_conflicts;
+        if count > 0 {
+            self.fill("folder.conflict_count", &[("count", &count.to_string())])
+        } else {
+            note.into()
+        }
+    }
+
     pub fn unfinished_sandbox(self, name: &str) -> String {
         self.fill("quit.sandbox", &[("name", name)])
     }

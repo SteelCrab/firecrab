@@ -72,7 +72,7 @@ fn the_first_sandbox_shows_with_its_folders() {
         "Ubuntu 26.04",
         "172.31.240.10",
         "최신 상태",
-        "양쪽에서 고친 파일 2개",
+        "충돌 · 2",
     ] {
         assert!(h.shows(text), "{text}");
     }
@@ -712,7 +712,7 @@ fn a_startup_failure_and_stop_notices_stay_above_the_folders_and_can_be_copied()
         }));
         let notice = Id::of(("notice", "1", 0_usize));
         let first = h.hitbox(notice).unwrap();
-        assert_eq!(first.y, 44. + 40. + 18. + 242. + 14.);
+        assert_eq!(first.y, 44. + 40. + 18. + 212. + 14.);
         let second = h.hitbox(Id::of(("notice", "1", 1_usize))).unwrap();
         assert_eq!(second.y, first.bottom() + 6.);
         h.click_id(notice);
@@ -3000,7 +3000,9 @@ fn the_title_keeps_power_in_place_on_every_tab() {
         .set_terminals(firecrab_desktop::mock::terminals("true"));
     w.repaint();
     let power = Id::of("title-power");
-    let title = w.hitbox(power).unwrap();
+    assert!(w.hitbox(power).is_none());
+    assert!(w.hitbox(Id::of("stop")).is_some());
+    let mut title_y = None;
     for tab in [
         #[cfg(unix)]
         Section::Terminal,
@@ -3009,7 +3011,8 @@ fn the_title_keeps_power_in_place_on_every_tab() {
         Section::Apps,
     ] {
         w.click_id(Id::of(("section", tab)));
-        assert_eq!(title.y, w.hitbox(power).unwrap().y);
+        let y = w.hitbox(power).unwrap().y;
+        assert_eq!(*title_y.get_or_insert(y), y);
         assert!(w.hitbox(Id::of("stop")).is_none());
     }
     w.click_id(power);

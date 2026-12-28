@@ -658,9 +658,10 @@ function makeScreen() {
     visible(log, vm.bootLog && !section.editing)
     text(log, vm.bootLog ?? '')
     const focused = restore ?? document.activeElement
-    visible(start, vm.off && !section.editing && !vm.edit.pending)
-    visible(stop, !vm.off && !section.editing && !vm.edit.pending)
-    visible(terminal, !section.editing)
+    const controlsVisible = !section.editing && !vm.progress && !vm.moving
+    visible(start, vm.off && controlsVisible && !vm.edit.pending)
+    visible(stop, !vm.off && controlsVisible && !vm.edit.pending)
+    visible(terminal, controlsVisible)
     text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
     terminal.title = vm.can.terminal ? '' : vm.state
     attr(more.firstChild, 'aria-label', vm.more)
@@ -669,7 +670,7 @@ function makeScreen() {
     enabled(terminal, vm.can.terminal && !(vm.off && vm.edit.pending))
     if (section.contains(focused) && focused.hidden && !section.editing && !vm.edit.pending) {
       const replacement = vm.off ? start : stop
-      if (replacement.disabled) {
+      if (replacement.disabled || replacement.hidden) {
         focusPage()
         restore = replacement
       } else replacement.focus({ preventScroll: true })
@@ -680,10 +681,11 @@ function makeScreen() {
 
 function folderRow() {
   const path = element('bdi')
-  const label = element('span', 'path', path)
-  const status = element('span', 'state')
+  const label = element('span', 'path row-title', path)
+  const status = element('span')
+  const cell = element('span', 'state row-state', status)
   let row
-  const resolve = button(words.RESOLVE, byKey => conflicts(current, row, byKey), 'button')
+  const resolve = button(words.RESOLVE, byKey => conflicts(current, row, byKey), 'button row-action')
   const more = menuButton(false, () => {
     const fields = { vm: current.id, folder: row.folder }
     return [
@@ -692,26 +694,19 @@ function folderRow() {
       { id: 'disconnect', label: words.DISCONNECT, disabled: row.busy, run: () => act('disconnect', fields) },
     ]
   })
-  const node = element('li', 'folder', icon('folder'), label, status, resolve, more)
-  let measured
+  more.classList.add('row-end')
+  const picture = element('span', 'row-icon', icon('folder', 18))
+  const node = element('li', 'folder list-row with-picture', picture, label, cell, resolve, more)
   node.update = item => {
-    if (row?.path !== item.path || row?.state !== item.state || Boolean(row?.conflict) !== Boolean(item.conflict)) measured = null
     row = item
     attr(label, 'title', row.path)
     text(path, row.path)
     text(status, row.state)
-    status.classList.toggle('attention', Boolean(row.attention))
+    cell.title = row.note ?? row.state
+    cell.classList.toggle('attention', Boolean(row.attention))
     visible(resolve, row.conflict)
     enabled(resolve, !row.busy)
     visible(more, row.folder)
-  }
-  node.measure = () => {
-    if (measured === node.clientWidth) return
-    measured = node.clientWidth
-    const long = row.attention && !row.conflict
-    if (!long) return node.classList.remove('long')
-    node.classList.remove('long')
-    node.classList.toggle('long', label.scrollWidth > label.clientWidth || status.offsetHeight > 24)
   }
   return node
 }
@@ -721,9 +716,9 @@ function makeFolders() {
   const about = element('p', 'about-folders')
   const issue = element('p', 'attention')
   const tools = element('div')
-  const connect = button(icon('plus'), byKey => chooseFolder(current, byKey), 'connect')
-  connect.append(document.createTextNode(words.CONNECT_FOLDER))
-  const section = element('section', 'folders', element('h2', '', words.FOLDERS), issue, tools, list, connect, about)
+  const connect = iconButton('plus', words.CONNECT_FOLDER, byKey => chooseFolder(current, byKey))
+  const header = element('div', 'grid-head', element('h3', '', words.FOLDERS), connect)
+  const section = element('section', 'folders sandbox-list list-rows', header, issue, tools, list, about)
   section.update = vm => {
     visible(section, state.folders)
     if (!state.folders) return
@@ -734,18 +729,11 @@ function makeFolders() {
     enabled(connect, !vm.connecting)
     text(about, words.ABOUT_FOLDERS)
     visible(about, !vm.folders.length && !state.folderError)
-    section.measure()
-  }
-  section.measure = () => {
-    for (const row of list.children) row.measure()
   }
   return section
 }
 
-window.addEventListener('resize', () => {
-  folders?.measure()
-  positionMenu()
-})
+window.addEventListener('resize', positionMenu)
 
 function showReasons(values, issue) {
   if (!values.length) return reasons.remove()

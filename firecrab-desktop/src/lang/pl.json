@@ -1419,6 +1419,7 @@
   "folder.conflicts#one": "Po obu stronach zmieniono {count} plik",
   "folder.conflicts#few": "Po obu stronach zmieniono {count} pliki",
   "folder.conflicts#many": "Po obu stronach zmieniono {count} plików",
+  "folder.conflict_count": "Konflikty · {count}",
   "folder.connected": "Połączono folder.",
   "folder.disconnected": "Rozłączono. Pliki pozostają po obu stronach.",
   "folder.connect_title": "Połączyć ten folder z piaskownicą {name}?",

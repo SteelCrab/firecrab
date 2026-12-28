@@ -1411,6 +1411,7 @@
   "folder.moving": "Taşınıyor",
   "folder.conflicts#one": "Her iki tarafta da {count} dosya değişti",
   "folder.conflicts#other": "Her iki tarafta da {count} dosya değişti",
+  "folder.conflict_count": "Çakışmalar · {count}",
   "folder.connected": "Klasör bağlandı.",
   "folder.disconnected": "Bağlantı kesildi. Dosyalar iki tarafta da kalır.",
   "folder.connect_title": "Bu klasör {name} adlı korumalı alana bağlansın mı?",

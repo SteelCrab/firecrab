@@ -1,4 +1,5 @@
 use super::*;
+use crate::look::grid::Caption;
 use crate::session::edit::{Draft, Field, OptionValue};
 
 pub(super) struct Form {
@@ -136,7 +137,7 @@ impl Desktop {
                 t.muted,
             );
             let short = cut(ui, key, title.w - 4., style);
-            ui.label(
+            ui.caption(
                 title,
                 &short,
                 style,
@@ -207,7 +208,7 @@ impl Desktop {
                 }
             }
             let short = cut(ui, &value, at.w, mono);
-            ui.label(at, &short, mono, ink);
+            ui.caption(at, &short, mono, ink);
             if !locked && short != value {
                 ui.tooltip(id, at, &value);
             }
@@ -220,6 +221,14 @@ impl Desktop {
         let mut line = r
             .inset(if r.w < 560. { 12. } else { 32. }, 0., 12., 0.)
             .center_v(30.);
+        if r.w < 560. {
+            line.y = r.bottom() - 33.;
+        }
+        let notice = if r.w < 560. && self.edit.is_none() && self.session.pending_edit(&vm.id) {
+            Some(r.inset(12., 2., 12., 34.))
+        } else {
+            None
+        };
         let mut button = |ui: &mut Ui, key: &str, label: &str, kind, enabled| {
             let width = look::button_width(ui, label);
             let width = if r.w < 560. {
@@ -278,22 +287,23 @@ impl Desktop {
             }
             return;
         }
+        if let Some(wait) = self.session.wait_text(vm) {
+            bar_text(ui, line, &wait, t.muted);
+            return;
+        }
+        if vm.state.moving() {
+            bar_text(ui, line, self.session.state_text(vm), t.muted);
+            return;
+        }
         let busy = self.session.is_busy(&vm.id);
         let free = !busy && !self.session.opening(&vm.id) && !vm.state.moving();
         let off = vm.state.can_start();
         let pending = self.session.pending_edit(&vm.id);
-        let terminal = if (off && self.session.opening(&vm.id))
-            || vm.state == VmState::Starting
-            || matches!(self.session.doing(&vm.id), Some(Action::Start(_)))
-        {
-            self.words.t("power.turning_on")
+        let terminal = self.words.of(if off {
+            label::ON_AND_TERMINAL
         } else {
-            self.words.of(if off {
-                label::ON_AND_TERMINAL
-            } else {
-                label::TERMINAL
-            })
-        };
+            label::TERMINAL
+        });
         if button(
             ui,
             "terminal",
@@ -370,6 +380,7 @@ impl Desktop {
                 self.session.undo_edit(&vm.id);
             }
         }
+        let mut line = notice.unwrap_or(line);
         if let Some(error) = self.session.edit_error(&vm.id) {
             bar_text(ui, line, error, t.red);
         } else if let Some(status) = self.session.editing_status(vm) {
@@ -378,12 +389,10 @@ impl Desktop {
             ui.p.rounded(line.cut_left(16.).with_w(7.).center_v(7.), 3.5, t.amber);
             bar_text(ui, line, self.words.t("edit.pending"), t.muted);
         } else if vm.state != VmState::Running || busy {
-            let wait = self.session.wait_text(vm);
             bar_text(
                 ui,
                 line,
-                wait.as_deref()
-                    .unwrap_or_else(|| self.session.state_text(vm)),
+                self.session.state_text(vm),
                 if vm.state == VmState::Error {
                     t.amber
                 } else {
@@ -447,7 +456,7 @@ impl Desktop {
 fn bar_text(ui: &mut Ui, at: Rect, text: &str, ink: podbag_ui::Color) {
     let style = ui.style().with_size(if at.w < 148. { 11.5 } else { 12.5 });
     let short = cut(ui, text, at.w.max(0.), style);
-    ui.label(at, &short, style, ink);
+    ui.caption(at, &short, style, ink);
     if short != text {
         let id = Id::of("edit-status");
         ui.p.hitbox(at, id, CursorIcon::Default);

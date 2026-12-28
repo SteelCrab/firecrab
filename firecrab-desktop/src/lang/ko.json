@@ -173,6 +173,7 @@
   "folder.copying": "복사 중",
   "folder.moving": "옮기는 중",
   "folder.conflicts#other": "양쪽에서 고친 파일 {count}개",
+  "folder.conflict_count": "충돌 · {count}",
   "folder.connected": "폴더를 연결했습니다.",
   "folder.disconnected": "연결을 해제했습니다. 파일은 양쪽에 그대로 있습니다.",
   "folder.connect_title": "{name}에 이 폴더를 연결할까요?",

@@ -24,7 +24,7 @@ export function controlWidth() {
   const ctx = document.createElement('canvas').getContext('2d')
   if (!ctx) return '72px'
   ctx.font = '500 12.5px ' + getComputedStyle(document.body).fontFamily
-  const keys = ['edit.save', 'edit.open', 'net.remove', 'word.copy', 'word.open', 'folder.connect', 'apps.add']
+  const keys = ['edit.save', 'edit.open', 'net.remove', 'word.copy', 'word.open', 'folder.connect', 'apps.add', 'conflict.resolve']
   const widths = keys.map(key => Math.ceil(ctx.measureText(words.text[key]).width) + 12)
   return Math.max(72, ...widths) + 'px'
 }
@@ -171,15 +171,16 @@ export function card(more, start, stop, terminal, logo, shell, log) {
     attr(name, 'aria-invalid', !!problem)
     visible(cancel, editing)
     visible(save, editing)
-    visible(open, !editing)
+    visible(open, !editing && !vm.moving && !vm.progress)
     visible(undo, !editing && edit.pending && !vm.busy)
-    visible(restart, !editing && edit.pending)
+    visible(restart, !editing && edit.pending && !vm.moving && !vm.progress)
     text(restart, vm.off ? t('edit.save') : t('containers.restart'))
     enabled(open, edit.ready)
     enabled(restart, edit.ready)
     const blocked = editing && edit.stack && (renamed || draft.diskGb !== draft.opened.diskGb)
     enabled(save, editing && edit.ready && !problem && !blocked && (renamed || fields.some(k => draft[k] !== draft.opened[k])))
-    const note = editing ? problem : edit.error || edit.working || (edit.pending ? t('edit.pending') : vm.running ? '' : [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · '))
+    const progress = vm.progress || vm.moving ? [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · ') : ''
+    const note = editing ? problem : progress || edit.error || edit.working || (edit.pending ? t('edit.pending') : vm.running ? '' : vm.state)
     visible(message, !vm.prompt || editing || !!note)
     message.classList.toggle('pending', !editing && edit.pending && !edit.error && !edit.working)
     message.classList.toggle('failed', !!(editing ? problem : edit.error))

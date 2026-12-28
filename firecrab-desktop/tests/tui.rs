@@ -152,8 +152,8 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
     │   Enter 터미널    a 네트워크   p 포트   e 수정   s 끄기   f 폴더 연결
     │  d 끄고 삭제…   C 주소 복사   Tab 다른 샌드박스
     │  연결된 폴더
-    │    ~/work/hello                                                최신 상태
-    │    ~/work/shop-api                              ! 양쪽에서 고친 파일 2개
+    │    ~/work/hello                      최신 상태
+    │    ~/work/shop-api                   ! 양쪽에서 고친 파일 2개
     │
     │
     │
@@ -185,8 +185,8 @@ fn the_actions_follow_the_chosen_folder() {
     │   Enter 여기서 터미널    r 해결하기   d 연결 해제   Esc 뒤로
     │  Tab 다른 샌드박스
     │  연결된 폴더
-    │    ~/work/hello                                                최신 상태
-    │  › ~/work/shop-api                              ! 양쪽에서 고친 파일 2개
+    │    ~/work/hello                      최신 상태
+    │  › ~/work/shop-api                   ! 양쪽에서 고친 파일 2개
     │
     │
     │
@@ -253,8 +253,8 @@ fn a_taken_name_is_marked_in_the_form() {
     │      │     더 찾기 ›                                          │
     │      │   크기      [작게] [보통] [크게]                       │
     │  연결│   CPU       ‹ 2 ›                                      │
-    │    ~/│   메모리    ‹ 4 GB ›                                   │최신 상태
-    │    ~/│   디스크    ‹ 16 GB ›                                  │ 파일 2개
+    │    ~/│   메모리    ‹ 4 GB ›                                   │
+    │    ~/│   디스크    ‹ 16 GB ›                                  │
     │      │                                                        │
     │      │    Enter 만들고 켜기    ↑↓ 이동   ←→ 바꾸기            │
     │      │   Esc 취소                                             │
@@ -292,8 +292,8 @@ fn a_folder_can_be_completed_from_the_list() {
     │   │   ~/work/tools/                                              │
     │   │   2개 더 있습니다                                            │
     │   │                                                              │
-    │   │                                                              │  상태
-    │   │    Enter 다음    Tab 이어 쓰기   ↑↓ 고르기   Esc 취소        │일 2개
+    │   │                                                              │
+    │   │    Enter 다음    Tab 이어 쓰기   ↑↓ 고르기   Esc 취소        │
     │   ╰──────────────────────────────────────────────────────────────╯
     │
     │
@@ -327,8 +327,8 @@ fn the_connection_question_shows_all_three_warnings() {
     │   │   폴더를 통째로 바꾸거나 백업에서 복원하기 전에는 연결을     │
     │   │   해제하세요. 반대쪽 파일이 삭제될 수 있습니다.              │
     │   │                                                              │
-    │   │                                                              │  상태
-    │   │    Enter 연결    Esc 취소                                    │일 2개
+    │   │                                                              │
+    │   │    Enter 연결    Esc 취소                                    │
     │   │                                                              │
     │   ╰──────────────────────────────────────────────────────────────╯
     │
@@ -393,8 +393,8 @@ fn the_conflict_question_says_where_the_other_file_goes() {
     │   │   샌드박스의 파일은 샌드박스 안 보관 폴더                    │
     │   │   (~/.local/share/firecrab/replaced)로 옮깁니다.             │
     │   │                                                              │
-    │   │                                                              │  상태
-    │   │    Enter 이 파일 남기기    ↑↓ 고르기   Esc 취소              │일 2개
+    │   │                                                              │
+    │   │    Enter 이 파일 남기기    ↑↓ 고르기   Esc 취소              │
     │   ╰──────────────────────────────────────────────────────────────╯
     │
     │
@@ -426,8 +426,8 @@ fn help_lists_the_keys() {
     │  │   c            대화                                            │
     │  │   C            주소 복사                                       │
     │  │   0            작업                                            │
-    │  │   @            한눈에 보기                                     │ 상태
-    │  │   R            컨트롤 범위                                     │  2개
+    │  │   @            한눈에 보기                                     │
+    │  │   R            컨트롤 범위                                     │
     │  │   L            AI 계정                                         │
     │  │   w            브라우저에서 열기                               │
     │  │   t  x         다음 팁, 팁 닫기                                │
@@ -527,7 +527,7 @@ fn a_narrow_screen_leaves_out_the_logo() {
   s 끄기   f 폴더 연결   d 끄고 삭제…
   C 주소 복사   Tab 다른 샌드박스
   연결된 폴더
-    ~/work/hello                       최신 상태
+    ~/work/hello        최신 상태
     ~/work/shop-api     ! 양쪽에서 고친 파일 2개
 
 ──────────────────────────────────────────────────

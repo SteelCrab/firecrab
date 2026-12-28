@@ -1419,6 +1419,7 @@
   "folder.conflicts#one": "{count} file modificato da entrambe le parti",
   "folder.conflicts#many": "{count} file modificati da entrambe le parti",
   "folder.conflicts#other": "{count} file modificati da entrambe le parti",
+  "folder.conflict_count": "Conflitti · {count}",
   "folder.connected": "La cartella è collegata.",
   "folder.disconnected": "Cartella scollegata. I file restano da entrambe le parti.",
   "folder.connect_title": "Collegare questa cartella al sandbox {name}?",

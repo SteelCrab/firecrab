@@ -1403,6 +1403,7 @@
   "folder.copying": "Menyalin",
   "folder.moving": "Memindahkan",
   "folder.conflicts#other": "{count} file berubah di kedua sisi",
+  "folder.conflict_count": "Konflik · {count}",
   "folder.connected": "Folder terhubung.",
   "folder.disconnected": "Koneksi diputus. File tetap ada di kedua sisi.",
   "folder.connect_title": "Hubungkan folder ini ke sandbox {name}?",

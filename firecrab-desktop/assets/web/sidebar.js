@@ -310,6 +310,9 @@ function sections(choose, ai) {
       mark(name, vm, 17)
       text(title, vm.shortName)
       title.title = vm.name
+      const moving = vm.progress || vm.moving
+      visible(status, active !== 'overview' || !moving)
+      visible(power, active !== 'overview' && !moving)
       text(status, vm.progress ?? statusOf(vm))
       status.classList.toggle('attention', vm.error)
       attr(chat, 'aria-pressed', ai.openVMs.has(vm.id))
@@ -324,7 +327,7 @@ function sections(choose, ai) {
           : tab.key === 'terminal' ? vm.terminals?.rows.length || null : count(vm.id, tab.key)
         text(tab.lastChild, n == null ? '' : String(n))
       }
-      visible(controls, active !== 'overview' && active !== 'terminal')
+      visible(controls, active !== 'overview' && active !== 'terminal' && !moving)
       text(power, vm.power)
       enabled(power, vm.off ? vm.can.start : vm.can.stop)
       text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)

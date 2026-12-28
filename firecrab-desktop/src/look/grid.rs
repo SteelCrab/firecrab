@@ -1,8 +1,10 @@
 //! Columns shared by lists. Empty cells keep their space.
 
-use podbag_ui::{Color, Rect, TextLayout, TextStyle, ui::Ui};
+use podbag_ui::{Color, CursorIcon, FocusKind, Id, Rect, TextLayout, TextStyle, rgb, ui::Ui};
 
 pub const ROW: f32 = 44.;
+pub const HEAD: f32 = 32.;
+pub const HEAD_GAP: f32 = 18.;
 pub const PICTURE_ROW: f32 = 52.;
 pub const PICTURE: f32 = 28.;
 pub const FIRST: f32 = 44.;
@@ -42,6 +44,16 @@ impl Row {
         }
     }
 
+    /// The address or program is essential. Stack it under the name if
+    /// there is no room for a separate column.
+    pub fn with_detail(mut self) -> Self {
+        if self.detail.w == 0. {
+            self.detail = self.name;
+            self.name = self.detail.cut_top(self.name.h / 2.);
+        }
+        self
+    }
+
     pub fn title(self) -> Rect {
         self.name.with_w(self.state.x - self.name.x)
     }
@@ -59,4 +71,29 @@ impl Caption for Ui<'_, '_> {
         let width = (self.text(text, style).width.ceil() + 1.).min(at.w);
         self.label(at.with_w(width), text, style, color)
     }
+}
+
+/// Keep the full area clickable around the smaller track.
+pub fn switch(ui: &mut Ui, id: Id, area: Rect, on: &mut bool, enabled: bool) -> bool {
+    let track = area.center(28., 16.);
+    let ink = if *on {
+        rgb(0x2f9e5b)
+    } else {
+        ui.theme.muted.with_alpha(0.4)
+    };
+    ui.p.rounded(track, 8., if enabled { ink } else { ink.with_alpha(0.35) });
+    let knob = track
+        .inset(if *on { 14. } else { 2. }, 2., 0., 2.)
+        .with_w(12.);
+    ui.p.rounded(knob, 6., rgb(0xffffff));
+    if !enabled {
+        return false;
+    }
+    ui.p.hitbox(area, id, CursorIcon::Pointer);
+    ui.focusable(id, FocusKind::Activate, track, 8.);
+    if ui.clicked(id) {
+        *on = !*on;
+        return true;
+    }
+    false
 }

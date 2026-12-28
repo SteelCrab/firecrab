@@ -23,7 +23,8 @@ impl Session {
         let mut previous = std::mem::take(&mut self.starts.since);
         for vm in &snapshot.vms {
             if vm.state.turning_on()
-                || matches!(self.doing(&vm.id), Some(Action::Start(_)))
+                || vm.state == VmState::Stopping
+                || matches!(self.doing(&vm.id), Some(Action::Start(_) | Action::Stop(_)))
                 || (vm.state.can_start() && self.opening(&vm.id))
             {
                 let since = previous.remove(&vm.id).unwrap_or_else(Instant::now);
@@ -91,6 +92,24 @@ fn the_time_keeps_counting_after_three_minutes_and_stops_when_running() {
         "켜는 중 · 3분 12초"
     );
     host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Running;
+    let _ = session.apply(super::Msg::Snapshot(host.snapshot()));
+    assert_eq!(session.progress(session.vm("1").unwrap()), None);
+}
+
+#[test]
+fn turning_off_reports_elapsed_time_until_stopped() {
+    use crate::host::Host;
+    let host = std::sync::Arc::new(crate::mock::Mock::sample());
+    host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Stopping;
+    let mut session = Session::new(host.clone(), super::Jobs::Inline, crate::words::Words::EN);
+    let _ = session.refresh();
+    let vm = session.vm("1").unwrap();
+    assert!(
+        session
+            .progress(vm)
+            .is_some_and(|s| s.starts_with(session.state_text(vm)) && s.contains(" · "))
+    );
+    host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Stopped;
     let _ = session.apply(super::Msg::Snapshot(host.snapshot()));
     assert_eq!(session.progress(session.vm("1").unwrap()), None);
 }
