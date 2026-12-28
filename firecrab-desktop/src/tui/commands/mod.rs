@@ -584,11 +584,10 @@ impl Tui {
             .map(|f| f.name.clone())
             .collect();
         let store = self.hints.store();
-        let auto = !self.remote
-            && !self.reduced
+        let open = !self.remote
             && store.get().films
             && !store.get().seen_films.contains(&form.command.path);
-        let mut player = film::Player::new(form, self.words, auto, self.reduced);
+        let mut player = film::Player::new(form, self.words, open, self.reduced);
         if store.get().folded(&form.command.path) {
             player.open = false;
             player.pause();

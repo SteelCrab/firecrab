@@ -32,7 +32,7 @@ pub(super) struct Player {
 }
 
 impl Player {
-    pub fn new(form: &crate::commands::Form, w: Words, auto: bool, reduced: bool) -> Self {
+    pub fn new(form: &crate::commands::Form, w: Words, open: bool, reduced: bool) -> Self {
         let film = demo::film(&form.command, w, |key| {
             w.lang
                 .get(key)
@@ -43,8 +43,8 @@ impl Player {
             film,
             time: 0.,
             last: None,
-            playing: auto && !reduced,
-            open: auto || reduced,
+            playing: open && !reduced,
+            open,
             choice: None,
             reduced,
             focus: false,

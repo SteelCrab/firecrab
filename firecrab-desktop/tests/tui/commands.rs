@@ -710,6 +710,28 @@ fn a_tab_switch_never_opens_a_terminal_when_enter_was_for_a_different_page() {
 }
 
 #[test]
+fn reducing_motion_never_overrides_hidden_command_guides() {
+    for reduced in [false, true] {
+        let (_, mut app) = open(
+            Mock::sample(),
+            Store::memory(Settings {
+                guided: true,
+                films: false,
+                ..Default::default()
+            }),
+            false,
+        );
+        app.apply(Msg::ReducedMotion(reduced));
+        find(&mut app, "image inspect");
+        let page = screen(&mut app);
+        assert!(
+            page.contains('▷') && !page.contains("How to use it"),
+            "{page}"
+        );
+    }
+}
+
+#[test]
 fn demonstrations_keep_text_keys_in_the_current_field() {
     let (_, mut app) = open(
         Mock::sample(),
