@@ -496,7 +496,7 @@ impl Desktop {
         ui.label(r, help, ui.style(), ui.theme.muted);
     }
 
-    fn open_link(&self, url: String) {
+    pub(super) fn open_link(&self, url: String) {
         if let menu::Opener::Background(open) = &self.open {
             let _ = open.send(menu::Open::Page(url, self.words));
         }

@@ -9,7 +9,7 @@ use super::text::{clean, cut};
 use crate::micromanager::ResourceError;
 use crate::micromanager::guest_ssh::{Output, Target};
 
-const SCRIPT: &str = include_str!("guest/account.sh");
+pub(super) const SCRIPT: &str = include_str!("guest/account.sh");
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Account {
@@ -108,7 +108,7 @@ fn read(result: Result<Output, ResourceError>) -> Result<Reply, Failure> {
 }
 
 /// The guest is not trusted: only the exact forms of the script are accepted.
-fn parse(stdout: &[u8], stderr: &[u8]) -> Result<Account, Failure> {
+pub(super) fn parse(stdout: &[u8], stderr: &[u8]) -> Result<Account, Failure> {
     let text = String::from_utf8_lossy(stdout);
     let text = text.strip_suffix('\n').unwrap_or(&text);
     Ok(match text {
@@ -163,7 +163,7 @@ pub(super) fn error_lines(stderr: &[u8]) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};

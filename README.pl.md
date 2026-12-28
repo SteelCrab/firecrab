@@ -55,9 +55,10 @@
 - **Tak samo na Macu, w Windows i w Linuksie.** Ta sama aplikacja, te same polecenia i ten sam Linux. Aplikacje dla systemów Windows i Linux są jeszcze w wersji zapoznawczej.
 - **Aplikacje dla systemu Linux w zwykłych oknach.** Kliknij aplikację w piaskownicy, a otworzy się w osobnym oknie na ekranie.
 - **Kontenery jednym kliknięciem.** Obrazy z Docker Hub działają bez zmian. Po uruchomieniu kontenera otwórz jego adres na localhost.
-- **AI pracuje w piaskownicy.** Powierz zadanie agentowi Codex lub Claude. Ty decydujesz, co agent może zrobić sam. W pozostałych przypadkach najpierw zapyta o zgodę.
+- **AI pracuje w piaskownicy.** Powierz zadanie agentowi Codex lub Claude. Możesz pozwolić na sterowanie ekranem, zezwolić tylko na podgląd lub zablokować dostęp.
 - **Twoje pliki zostają poza piaskownicą.** Piaskownica nie ma dostępu do zdjęć, dokumentów ani haseł. Nawet po jej usunięciu wszystko zostaje na miejscu.
 - **Okno, terminal lub przeglądarka.** Do tych samych piaskownic masz dostęp z każdego z tych miejsc. Gdy łączysz się z serwerem przez SSH, użyj interfejsu w terminalu.
+- Użyj [klucza SSH](public-docs/guides/ssh-keys.md), aby połączyć się z uruchomioną lokalną piaskownicą.
 - **Połączenia na diagramach.** Animacje w aplikacji pokazują, jak łączą się ze sobą sieci i pamięć masowa.
 
 W aplikacji możesz też zarządzać harmonogramami, sieciami i woluminami. Krótki film pokazuje, jak korzystać z każdego polecenia. Aplikacja obsługuje 18 języków.
@@ -128,7 +129,7 @@ Szczegóły znajdziesz w [opisie architektury](public-docs/reference/architectur
 
 - Aplikacje dla systemów Linux i Windows są jeszcze w wersji zapoznawczej. W tym wydaniu nie testowaliśmy aplikacji dla systemu Windows ani okna w Linuksie na fizycznych komputerach.
 - Nie można jeszcze współdzielić folderu między komputerem a piaskownicą.
-- Programy dla systemu Linux wymagające X11 nie otwierają się. W oknach aplikacji dla systemu Linux nie działają jeszcze metody wprowadzania tekstu w językach takich jak koreański, japoński czy chiński.
+- Aplikacje dla systemu Linux otwierają się w osobnych oknach. Nie można otworzyć aplikacji wymagających X11.
 - `firecrab shell` działa tylko w systemie macOS i tworzy wyłącznie piaskownice z Ubuntu.
 
 [Wszystkie znane ograniczenia](https://firecrab.dev/en/docs/known-limits)

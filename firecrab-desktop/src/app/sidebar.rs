@@ -5,7 +5,11 @@ use crate::nav::{self, Shelf, Sidebar, Tab};
 use std::time::{Duration, Instant};
 
 const STRIP: f32 = 52.;
-const PINNED: &[(&str, Icon)] = &[("container", Icon::Box), ("app", Icon::Win)];
+const PINNED: &[(&str, Icon)] = &[
+    ("container", Icon::Box),
+    ("app", Icon::Win),
+    ("ssh", Icon::Key),
+];
 const MANAGE: &[(&str, Icon)] = &[
     ("image", Icon::Image),
     ("network", Icon::Net),
@@ -254,6 +258,7 @@ impl Desktop {
                     let label = match key {
                         "container" => "sidebar.containers",
                         "app" => "sidebar.apps",
+                        "ssh" => "ssh.title",
                         _ => {
                             let Some(group) =
                                 self.session.commands.catalog().and_then(|c| c.group(key))

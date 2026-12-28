@@ -101,7 +101,7 @@ fn unknown(vms: &[ShellAccessVm], wanted: &str) -> Failure {
 }
 
 /// The rule of the API (`valid_vm_name` in firecrab-api).
-fn valid_vm_name(name: &str) -> bool {
+pub(super) fn valid_vm_name(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(|first: char| first.is_ascii_alphanumeric())
         && name

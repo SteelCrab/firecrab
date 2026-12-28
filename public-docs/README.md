@@ -26,6 +26,7 @@ On a Mac with microManager installed, `firecrab shell` does step 3 for you and o
 
 | Task | Guide |
 | --- | --- |
+| Use SSH from your computer or connect a sandbox to GitHub | [SSH keys](guides/ssh-keys.md) |
 | Open a Linux shell in a sandbox on a Mac | [Linux shell on macOS](guides/shell.md) |
 | Create VMs, use the console, and connect with SSH | [Dashboard](guides/dashboard.md) |
 | Configure and manage an app | [MicroService](guides/microservices.md) |

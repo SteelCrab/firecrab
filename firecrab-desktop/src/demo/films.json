@@ -221,6 +221,56 @@
       "links": [{"from": 0, "to": 1, "state": "Flow"}]
     }
   },
+  "ssh-key list": {
+    "values": {},
+    "out": ["id_ed25519\ton\tED25519", "dev\trunning\tGitHub key ready."],
+    "after": {
+      "things": [{"key": "ssh-key list", "kind": "Table", "name": "ssh-key list", "state": "On"}],
+      "links": []
+    }
+  },
+  "ssh-key on": {
+    "values": {"<KEY>": "id_ed25519"},
+    "out": ["id_ed25519\ton\tED25519"],
+    "after": {
+      "things": [
+        {"key": "id_ed25519", "kind": "Computer", "name": "id_ed25519", "state": "On"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
+  "ssh-key off": {
+    "values": {"<KEY>": "id_ed25519"},
+    "out": ["id_ed25519\toff\tED25519", "Open connections stay open."],
+    "after": {
+      "things": [
+        {"key": "id_ed25519", "kind": "Computer", "name": "id_ed25519", "state": "Off"},
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Cut"}]
+    }
+  },
+  "ssh-key new": {
+    "values": {"[NAME]": "firecrab"},
+    "out": ["firecrab\ton\tED25519 firecrab"],
+    "after": {
+      "things": [{"key": "firecrab", "kind": "Computer", "name": "firecrab", "state": "New"}],
+      "links": []
+    }
+  },
+  "ssh-key github": {
+    "values": {"<SANDBOX>": "dev", "--check": "true"},
+    "choices": {"<SANDBOX>": [["dev", "dev"], ["web-test", "web-test"]]},
+    "out": ["Connected to GitHub as octocat."],
+    "after": {
+      "things": [
+        {"key": "dev", "kind": "Sandbox", "name": "dev", "state": "On"},
+        {"key": "GitHub", "kind": "Internet", "name": "GitHub", "state": "On"}
+      ],
+      "links": [{"from": 0, "to": 1, "state": "Joined"}]
+    }
+  },
   "folder list": {
     "values": {},
     "out": [

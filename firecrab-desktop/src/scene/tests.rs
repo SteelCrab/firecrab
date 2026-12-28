@@ -476,3 +476,36 @@ fn the_three_screen_films_show_the_window_tab_and_the_chat_keeps_its_steps() {
         ) && p.opacity > 0.9));
     }
 }
+
+#[test]
+fn ssh_films_have_four_equal_steps_and_keep_the_private_keys_in_place() {
+    for key in ["guide/ssh", "use/ssh"] {
+        let film = Scene::ready(key).unwrap();
+        assert_eq!(film.seen_key(), "scene.ssh");
+        assert_eq!(film.length, 13.6);
+        assert_eq!(film.steps.len(), 4);
+        for i in 0..4 {
+            assert!((film.steps[i].0 - i as f32 * 3.4).abs() < 0.001);
+            assert!(film.steps[i].1.starts_with("ssh."));
+            assert_eq!(film.step(film.still(i)), i);
+            assert!(!film.at(film.still(i)).is_empty());
+        }
+    }
+    let film = Scene::new("guide/ssh").unwrap();
+    for frame in 0..=136 {
+        for shape in film.at(frame as f64 / 10.) {
+            match shape.kind {
+                Kind::Text {
+                    value: "ssh.secret",
+                    ..
+                } => assert!(shape.x < 200.),
+                Kind::Text {
+                    value: "ssh.secret_git",
+                    ..
+                } => assert!((205. ..395.).contains(&shape.x)),
+                _ => {}
+            }
+        }
+    }
+    assert!(film.labels().contains(&"ssh.public"));
+}

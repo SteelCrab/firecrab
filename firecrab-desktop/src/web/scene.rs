@@ -6,9 +6,11 @@ pub(super) fn known(key: &str) -> bool {
     let Some(name) = key.strip_prefix("scene.") else {
         return false;
     };
-    KEYS.iter()
-        .any(|k| *k == name || k.strip_prefix("ai/") == Some(name))
-        && !name.contains('/')
+    name == "ssh"
+        || KEYS
+            .iter()
+            .any(|k| *k == name || k.strip_prefix("ai/") == Some(name))
+            && !name.contains('/')
 }
 
 impl Films {

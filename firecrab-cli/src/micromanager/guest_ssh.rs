@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::resource::Error;
+use super::resource_error::Error;
 
 #[cfg(all(test, unix))]
 mod tests;
@@ -171,6 +171,77 @@ impl Target {
         command
     }
 
+    /// Forward only bytes. The management SSH process has its own connection,
+    /// so reconnecting the API tunnel does not close an editor's terminal.
+    pub fn relay(&self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        let status = {
+            let proxy = self
+                .proxy
+                .as_ref()
+                .ok_or_else(|| io::Error::other("missing relay"))?;
+            let command = proxy
+                .session
+                .replace("%h:%p", &format!("{}:22", self.address))
+                .replace("%%", "%");
+            Command::new("/bin/sh")
+                .args(["-c", &format!("exec {command}")])
+                .status()?
+        };
+        #[cfg(windows)]
+        let status = Command::new("wsl.exe")
+            .args([
+                "-d",
+                "firecrab-debian",
+                "-u",
+                "root",
+                "--exec",
+                "/bin/bash",
+                "-c",
+                WSL_RELAY,
+                "--",
+                &self.address.to_string(),
+                "22",
+            ])
+            .status()?;
+        #[cfg(any(target_os = "macos", windows))]
+        if !status.success() {
+            return Err(io::Error::other("SSH relay closed"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::net::{Shutdown, TcpStream};
+            let mut socket =
+                TcpStream::connect_timeout(&(self.address, 22).into(), Duration::from_secs(5))?;
+            socket.set_nodelay(true)?;
+            let mut writer = socket.try_clone()?;
+            std::thread::spawn(move || {
+                let _ = io::copy(&mut io::stdin().lock(), &mut writer);
+                let _ = writer.shutdown(Shutdown::Both);
+            });
+            use std::io::Write;
+            let mut out = io::stdout().lock();
+            let mut buf = [0; 65536];
+            loop {
+                let n = socket.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n])?;
+                out.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn host_key(&self) -> io::Result<String> {
+        let line = fs::read_to_string(&self.known)?;
+        line.trim_end()
+            .split_once(' ')
+            .map(|(_, key)| key.to_owned())
+            .ok_or_else(|| io::Error::other("missing host key"))
+    }
+
     pub fn login(&self, user: &str) -> String {
         format!("{user}@{}", self.address)
     }
@@ -277,6 +348,9 @@ fn private_write(path: &Path, data: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(windows)]
+const WSL_RELAY: &str = "exec 3<>/dev/tcp/$1/$2 || exit; exec 4<&0; cat <&3 & reader=$!; cat <&4 >&3 & writer=$!; wait -n; kill $reader $writer 2>/dev/null || :; wait";
+
 fn proxies(home: &Path) -> Result<Option<Proxies>, Error> {
     #[cfg(target_os = "macos")]
     {
@@ -339,10 +413,12 @@ fn proxies(home: &Path) -> Result<Option<Proxies>, Error> {
                 "MicroVM CLI access is unavailable in this container development instance.",
             ));
         }
-        let relay = r#"wsl.exe -d firecrab-debian -u root --exec /bin/bash -c "exec 3<>/dev/tcp/$1/$2 || exit; cat <&3 & reader=$!; cat >&3; kill $reader 2>/dev/null || :; wait $reader 2>/dev/null || :" -- %h %p"#;
+        let relay = format!(
+            r#"wsl.exe -d firecrab-debian -u root --exec /bin/bash -c "{WSL_RELAY}" -- %h %p"#
+        );
         Ok(Some(Proxies {
-            job: relay.into(),
-            session: relay.into(),
+            job: relay.clone(),
+            session: relay,
         }))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]

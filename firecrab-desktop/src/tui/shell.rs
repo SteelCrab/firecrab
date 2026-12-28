@@ -212,7 +212,7 @@ fn events(
         if let Some(text) = app.chat.private_copy.take() {
             let response = send.clone();
             thread::spawn(move || {
-                let _ = response.send(Answer::OutputCopied((!copy(&text)).then_some(text)));
+                let _ = response.send(copy_output(text));
             });
         }
         if let Some((vm, line)) = app.chat.terminal.take()
@@ -251,8 +251,7 @@ fn events(
                 Out::CopySecret => {
                     if let Some(text) = app.copy_secret() {
                         thread::spawn(move || {
-                            let _ =
-                                response.send(Answer::OutputCopied((!copy(&text)).then_some(text)));
+                            let _ = response.send(copy_output(text));
                         });
                     }
                 }
@@ -293,6 +292,17 @@ fn events(
             Effect::Browser => {
                 let _ = browse.send((app.hints.store(), app.words));
             }
+            Effect::Github(public) => {
+                use crate::session::ssh::{ADD, SETTINGS};
+                let url = if public.is_some() { ADD } else { SETTINGS };
+                let words = app.words;
+                thread::spawn(move || {
+                    if let Some(text) = public {
+                        let _ = answer.send(copy_output(text));
+                    }
+                    let _ = answer.send(Answer::Browser(open_address(url, words)));
+                });
+            }
             Effect::Inside(text) => {
                 let _ = paths.send(text);
             }
@@ -308,10 +318,10 @@ fn events(
             Effect::Copy(text) | Effect::CopyOutput(text) => {
                 thread::spawn(move || {
                     let result = try_job(|| {
-                        let ok = copy(&text);
                         if output {
-                            Answer::OutputCopied((!ok).then_some(text))
+                            copy_output(text)
                         } else {
+                            let ok = copy(&text);
                             Answer::Copied(text, ok)
                         }
                     });
@@ -421,6 +431,11 @@ fn receive(
         }
     }
     Ok(true)
+}
+
+// Unlike a public address, copied content never appears in the notification.
+fn copy_output(text: String) -> Answer {
+    Answer::OutputCopied((!copy(&text)).then_some(text))
 }
 
 fn copied_result(app: &mut Tui, fallback: Option<&str>, mut output: impl Write) {

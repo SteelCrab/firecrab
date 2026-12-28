@@ -55,9 +55,10 @@
 - **Les mêmes repères sur Mac, Windows et Linux.** Vous retrouvez la même app, les mêmes commandes et le même Linux. Les apps pour Windows et Linux sont encore en version préliminaire.
 - **Des apps Linux dans des fenêtres ordinaires.** Cliquez sur une app dans le bac à sable. Elle s’ouvre dans sa propre fenêtre sur votre écran.
 - **Des conteneurs en un clic.** Les images de Docker Hub s’utilisent telles quelles. Une fois le conteneur lancé, ouvrez son adresse sur localhost.
-- **L’IA travaille dans le bac à sable.** Confiez une tâche à Codex ou à Claude. Vous décidez des actions que l’agent peut effectuer seul. Pour le reste, il vous demande d’abord la permission.
+- **L’IA travaille dans le bac à sable.** Confiez une tâche à Codex ou à Claude. Vous pouvez autoriser le contrôle de l’écran, limiter l’accès à la consultation ou le bloquer.
 - **Vos fichiers restent à l’extérieur.** Le bac à sable n’a accès ni à vos photos, ni à vos documents, ni à vos mots de passe. Tout reste en place quand vous le supprimez.
 - **Fenêtre, terminal ou navigateur.** Retrouvez les mêmes bacs à sable dans l’interface qui vous convient. Si vous vous connectez à un serveur en SSH, utilisez l’interface du terminal.
+- Connectez-vous à un bac à sable local en cours d’exécution avec une [clé SSH](public-docs/guides/ssh-keys.md).
 - **Les connexions en images.** Des animations dans l’app vous montrent les liens entre les réseaux et le stockage.
 
 L’app permet aussi de planifier des tâches et de gérer des réseaux et des volumes. Une courte vidéo explique chaque commande. L’app est disponible en 18 langues.
@@ -128,7 +129,7 @@ Le [guide d’architecture](public-docs/reference/architecture.md) explique le f
 
 - Les apps pour Linux et Windows sont encore en version préliminaire. Pour cette version, nous n’avons testé ni l’app Windows ni la fenêtre Linux sur des machines physiques.
 - Vous ne pouvez pas encore partager de dossier entre votre ordinateur et un bac à sable.
-- Les programmes Linux qui nécessitent X11 ne s’ouvrent pas. Les méthodes de saisie du coréen, du japonais ou du chinois, par exemple, ne fonctionnent pas encore dans les fenêtres des apps Linux.
+- Chaque application Linux s’ouvre dans sa propre fenêtre. Les applications qui nécessitent X11 ne s’ouvrent pas.
 - `firecrab shell` fonctionne uniquement sous macOS et ne crée que des bacs à sable Ubuntu.
 
 [Voir toutes les limites connues](https://firecrab.dev/en/docs/known-limits)

@@ -55,9 +55,10 @@
 - **The same on Mac, Windows and Linux.** One app, one set of commands, the same Linux. The apps for Windows and Linux are still a preview.
 - **Linux apps in ordinary windows.** Click an app in the sandbox and it opens as a window on your screen.
 - **Containers start with a click.** Images from Docker Hub work as they are. Open them at a localhost address.
-- **AI works inside the sandbox.** Give work to Codex or Claude. You decide what they may do. For the rest they ask first.
+- **AI works inside the sandbox.** Give work to Codex or Claude. You can allow screen control, limit access to viewing or block access.
 - **Your files stay outside.** A sandbox cannot see your photos, documents or passwords. Delete it, and they are still there.
 - **Window, terminal, browser.** See the same sandboxes where it suits you. On a server over SSH, use the terminal screen.
+- Use an [SSH key](public-docs/guides/ssh-keys.md) to connect to a running local sandbox.
 - **See how it fits together.** Moving pictures in the app show how networks and storage connect.
 
 The app also has schedules, networks, volumes and a short how-to film for every command. It speaks 18 languages.

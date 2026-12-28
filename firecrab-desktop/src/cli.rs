@@ -531,6 +531,16 @@ fn old_version(text: &str) -> Option<bool> {
 }
 
 impl Host for Cli {
+    fn ssh_available(&self) -> bool {
+        true
+    }
+
+    fn ssh_key(&self, args: &[String]) -> Option<serde_json::Value> {
+        let path = self.path().ok()?;
+        let output = run(self.words(), &path, args, Some(Duration::from_secs(930))).ok()?;
+        serde_json::from_str(&output.out).ok()
+    }
+
     fn for_browser(self: Arc<Self>, words: Words) -> Arc<dyn Host> {
         Arc::new(Self {
             fixed: self.fixed.clone(),

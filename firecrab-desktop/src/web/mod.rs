@@ -12,6 +12,7 @@ mod navigation;
 mod page;
 mod scene;
 mod screen;
+mod ssh;
 mod state;
 mod terminal;
 mod text;

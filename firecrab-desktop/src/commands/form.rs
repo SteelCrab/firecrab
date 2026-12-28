@@ -117,6 +117,16 @@ impl Form {
         for field in &mut self.command.fields {
             field.problem = field.check(&self.command.path);
         }
+        if self.command.path == "ssh-key github"
+            && ["--check", "--new", "--remove"]
+                .iter()
+                .filter(|name| !self.value(name).is_empty())
+                .count()
+                > 1
+            && let Some(first) = self.command.fields.iter_mut().find(|f| f.name == "--new")
+        {
+            first.problem = Some("ssh.github_help");
+        }
         for group in &self.command.one_of {
             if group
                 .iter()
@@ -186,6 +196,9 @@ impl Form {
     }
 
     pub fn warning(&self, words: Words) -> Option<String> {
+        if self.command.path == "ssh-key github" && !self.value("--remove").is_empty() {
+            return Some(words.fill("ssh.confirm", &[("name", self.value("<SANDBOX>"))]));
+        }
         let mut warnings = Vec::new();
         if let Some(text) = self.command.warning {
             warnings.push(words.of(text));

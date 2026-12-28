@@ -62,7 +62,13 @@ fn every_command_and_field_of_each_version_can_be_used() {
                     "--host" | "--api"
                         if matches!(
                             path.split(' ').next().unwrap(),
-                            "service" | "folder" | "shell" | "host" | "update" | "doctor"
+                            "service"
+                                | "folder"
+                                | "shell"
+                                | "ssh-key"
+                                | "host"
+                                | "update"
+                                | "doctor"
                         ) =>
                     {
                         continue;
@@ -653,4 +659,20 @@ fn the_command_page_explains_downloads_and_environment_values() {
         f.field("--json").unwrap().help(EN),
         "The values of environment variables are shown too."
     );
+}
+
+#[test]
+fn the_github_form_can_show_a_key_or_run_one_action_at_a_time() {
+    let mut f = form("ssh-key github");
+    f.set("<SANDBOX>", "dev");
+    f.set_choices(Value::Vm, Err(String::new()));
+    assert!(f.check());
+    assert_eq!(f.line().args, ["ssh-key", "github", "dev"]);
+    assert!(f.warning(EN).is_none());
+    f.flag("--remove", true);
+    assert!(f.check());
+    assert!(f.warning(EN).unwrap().contains("dev"));
+    f.flag("--new", true);
+    assert!(!f.check());
+    assert!(f.field("--host").is_none() && f.field("--api").is_none());
 }

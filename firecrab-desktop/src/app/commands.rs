@@ -129,6 +129,11 @@ impl Desktop {
     }
 
     pub(super) fn open_group(&mut self, key: &'static str) {
+        if key == "ssh" {
+            self.session.ssh_act(crate::session::ssh::Act::List);
+            self.nav.manage(key);
+            return;
+        }
         self.session.open_panel(key);
         self.commands.notes = false;
         if self

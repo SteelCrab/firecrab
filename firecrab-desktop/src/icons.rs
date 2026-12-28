@@ -53,6 +53,7 @@ pub enum Icon {
     Bolt,
     Sliders,
     AgentPointer,
+    Key,
     /// The first of `Logo::ALL`, which follow here.
     Logos,
 }
@@ -235,6 +236,10 @@ pub fn install() {
             1.6,
         ),
         solid("M2 1 21 15H13L9 23Z"),
+        line(
+            "M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3",
+            1.7,
+        ),
     ];
     all.extend(Logo::ALL.map(|logo| solid(logo.outline())));
     crate::app::scene::marks::install(&mut all);

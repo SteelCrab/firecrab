@@ -55,9 +55,10 @@
 - **Sama di Mac, Windows, dan Linux.** Aplikasi, perintah, dan Linux yang Anda pakai sama. Versi Windows dan Linux masih dalam tahap pratinjau.
 - **Aplikasi Linux di jendela biasa.** Klik aplikasi di dalam sandbox. Aplikasi itu akan terbuka di jendela tersendiri di layar Anda.
 - **Jalankan kontainer dengan sekali klik.** Gunakan image dari Docker Hub tanpa mengubahnya. Setelah kontainer berjalan, buka alamatnya di localhost.
-- **AI bekerja di dalam sandbox.** Beri tugas kepada Codex atau Claude. Anda menentukan apa yang boleh dilakukan. Untuk tindakan lain, agen akan meminta izin dulu.
+- **AI bekerja di dalam sandbox.** Beri tugas kepada Codex atau Claude. Anda dapat mengizinkan kontrol layar, membatasi akses untuk melihat saja, atau memblokir akses.
 - **File Anda tetap di luar.** Sandbox tidak bisa melihat foto, dokumen, atau kata sandi Anda. Meskipun sandbox dihapus, semuanya tetap di tempatnya.
 - **Jendela, terminal, atau peramban.** Lihat sandbox yang sama di tampilan pilihan Anda. Jika terhubung ke server lewat SSH, gunakan tampilan terminal.
+- Gunakan [kunci SSH](public-docs/guides/ssh-keys.md) untuk terhubung ke sandbox lokal yang sedang berjalan.
 - **Lihat cara kerjanya.** Animasi di aplikasi memperlihatkan bagaimana jaringan dan penyimpanan saling terhubung.
 
 Anda juga bisa mengatur jadwal, jaringan, dan volume. Video singkat untuk tiap perintah menunjukkan cara menggunakannya. Aplikasi ini tersedia dalam 18 bahasa.

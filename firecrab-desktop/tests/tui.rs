@@ -143,8 +143,8 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
   A │   ▄███▄          ▐█▙      CPU       4개
-  … │   █████           ██      메모리    4 GB
-    │    ▀▀▀           ▐█▛      디스크    16 GB
+  K │   █████           ██      메모리    4 GB
+  … │    ▀▀▀           ▐█▛      디스크    16 GB
     │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
     │      ▝▜██▄▄ █████
     │         ▀▀▀▘▝▜█▛▀
@@ -176,8 +176,8 @@ fn the_actions_follow_the_chosen_folder() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
   A │   ▄███▄          ▐█▙      CPU       4개
-  … │   █████           ██      메모리    4 GB
-    │    ▀▀▀           ▐█▛      디스크    16 GB
+  K │   █████           ██      메모리    4 GB
+  … │    ▀▀▀           ▐█▛      디스크    16 GB
     │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
     │      ▝▜██▄▄ █████
     │         ▀▀▀▘▝▜█▛▀
@@ -211,8 +211,8 @@ fn a_failure_stays_under_the_sandbox_that_is_off() {
   L │      ▗█▛▀     ▝▜█▖
   C │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
   A │     █    ▐      ▐▌        CPU       4개
-  … │     █    ▐      ▟▘        메모리    4 GB
-    │     █▖    ▀▄▄▄▞▀          디스크    16 GB
+  K │     █    ▐      ▟▘        메모리    4 GB
+  … │     █▖    ▀▄▄▄▞▀          디스크    16 GB
     │     ▝█▖                   주소      없음
     │      ▝▜▖
     │        ▝▀▄
@@ -244,8 +244,8 @@ fn a_taken_name_is_marked_in_the_form() {
   L │      │   이름      dev                                        │
   C │     ▝│             이미 있는 이름입니다.                      │
   A │   ▄██│   › Ubuntu 26.04  있음                                 │
-  … │   ███│     Debian 13  있음                                    │
-    │    ▀▀│     Fedora  내려받기                                   │
+  K │   ███│     Debian 13  있음                                    │
+  … │    ▀▀│     Fedora  내려받기                                   │
     │     ▜│     Alpine  내려받기                                   │
     │      │     Rocky Linux  내려받기                              │
     │      │     AlmaLinux  내려받기  시험 안 됨                    │
@@ -283,8 +283,8 @@ fn a_folder_can_be_completed_from_the_list() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │   ╭─ 연결할 폴더 ────────────────────────────────────────────────╮
   A │   │                                                              │
-  … │   │   ~/work/                                                    │
-    │   │                                                              │
+  K │   │   ~/work/                                                    │
+  … │   │                                                              │
     │   │   ~/work/api/                                                │
     │   │   ~/work/hello/                                              │
     │   │   ~/work/shop-api/                                           │
@@ -318,8 +318,8 @@ fn the_connection_question_shows_all_three_warnings() {
   L │   │                                                              │
   C │   │   ~/work/new project                                         │
   A │   │                                                              │
-  … │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
-    │   │   계속됩니다.                                                │
+  K │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
+  … │   │   계속됩니다.                                                │
     │   │                                                              │
     │   │   샌드박스의 프로그램이 이 폴더의 파일을 읽고 바꿀 수        │
     │   │   있습니다. 비밀번호나 키 파일은 폴더 밖으로 옮기세요.       │
@@ -351,8 +351,8 @@ fn the_delete_question_highlights_cancel() {
   L │      ▗█▛▀     ▝▜█▖
   C │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
   A │     █    ▐      ▐▌        CPU       4개
-  … │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
-    │     │                                                          │
+  K │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
+  … │     │                                                          │
     │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
     │     │   연결된 폴더의 파일은 이 컴퓨터에 남습니다.             │
     │     │                                                          │
@@ -384,8 +384,8 @@ fn the_conflict_question_says_where_the_other_file_goes() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │   ╭─ 어느 파일을 남길까요? ──────────────────────────────────────╮
   A │   │                                                              │
-  … │   │   config.toml                                                │
-    │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
+  K │   │   config.toml                                                │
+  … │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
     │   │                                                              │
     │   │   › 이 컴퓨터의 파일                                         │
     │   │     샌드박스의 파일                                          │
@@ -417,8 +417,8 @@ fn help_lists_the_keys() {
   L │  │   1–4          섹션 선택                                       │
   C │  │   m            메뉴                                            │
   A │  │   ↑ ↓          폴더 고르기                                     │
-  … │  │   Enter        터미널 열기                                     │
-    │  │   s            켜기, 끄기                                      │
+  K │  │   Enter        터미널 열기                                     │
+  … │  │   s            켜기, 끄기                                      │
     │  │   n            새 샌드박스                                     │
     │  │   f            폴더 연결                                       │
     │  │   r            양쪽에서 고친 파일 해결                         │
@@ -486,8 +486,8 @@ fn a_service_that_is_off_can_be_started() {
   L │
   C │     ▄▄
   A │    ▀▀▀▄▄▀▀
-  … │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
-    │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
+  K │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
+  … │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
     │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
     │      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ 몇 분 걸릴 수 있습니다.
     │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
@@ -1529,4 +1529,36 @@ fn service_details_open_by_click_and_keep_the_original_response_for_copy() {
     click(&mut app, x as u16, 23);
     assert!(screen(&mut app).contains("requestId"));
     assert!(matches!(key(&mut app,Char('c')),Some(Effect::CopyOutput(v)) if v == raw));
+}
+
+#[test]
+fn ssh_keys_work_from_the_sidebar_with_keys_and_clicks() {
+    let (_, mut app) = open(Mock::interactive(), Store::sample(), false);
+    let first = screen(&mut app);
+    let row = first
+        .lines()
+        .position(|line| line.starts_with("  K │"))
+        .unwrap();
+    click(&mut app, 2, row as u16);
+    let body = text(&draw(&mut app, 120, 52));
+    assert!(
+        body.contains("SSH keys") && body.contains("id_ed25519"),
+        "{body}"
+    );
+    key(&mut app, Enter);
+    keys(&mut app, &[Down, Down, Down]);
+    assert_eq!(
+        key(&mut app, Enter),
+        Some(Effect::CopyOutput("ssh dev.firecrab".into()))
+    );
+    keys(&mut app, &[Down, Down, Down, Enter]);
+    assert!(
+        matches!(key(&mut app, Enter), Some(Effect::CopyOutput(k)) if k.starts_with("ssh-ed25519 "))
+    );
+    keys(&mut app, &[Down, Down, Enter]);
+    assert!(text(&draw(&mut app, 120, 52)).contains("octo-dev"));
+    keys(&mut app, &[Down, Enter]);
+    assert!(screen(&mut app).contains("Delete the key from dev?"));
+    keys(&mut app, &[Esc, Enter, Enter]);
+    assert!(text(&draw(&mut app, 120, 52)).contains("Create key"));
 }

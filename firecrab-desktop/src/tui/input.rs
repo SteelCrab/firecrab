@@ -30,6 +30,7 @@ pub(super) enum Hit {
     Guest(usize, KeyCode),
     GuestItem(usize),
     Scene(usize),
+    Ssh(usize),
     Section(Section),
     Key(KeyCode),
     Command(super::commands::Target),
@@ -205,6 +206,7 @@ impl Tui {
         }
         match self.dialog {
             None if self.guest_page().is_some() => return self.guest_key(key),
+            None if self.ssh_page() => return self.ssh_key(key),
             None if self.cmd.active => return self.command_key(key),
             Some(Dialog::Command(_)) => return self.popup_key(key),
             None => self.move_folder(key),
@@ -379,6 +381,7 @@ impl Tui {
             Hit::Link(link) => self.open_link(link),
             Hit::Guest(at, key) => return self.guest_click(at, key),
             Hit::GuestItem(at) => return self.guest_item(at),
+            Hit::Ssh(index) => return self.ssh_click(index),
             Hit::Scene(step) => {
                 if let Some(scene) = &mut self.scene {
                     scene.seek(step);
@@ -550,6 +553,22 @@ impl Tui {
             }
             if self.bar.focus.is_some() {
                 return self.sidebar_key(key);
+            }
+            if self.ssh_page()
+                && let Some(effect) = self.ssh_key(key)
+            {
+                return Some(effect);
+            }
+            if key == Char('z')
+                && self.nav.page() == &Route::Sandbox
+                && self.section() == Section::Overview
+                && !self.cmd.active
+                && let Some(command) = self
+                    .session
+                    .chosen()
+                    .and_then(|vm| self.session.ssh.command(&vm.id))
+            {
+                return Some(Effect::CopyOutput(command));
             }
             if self.nav.page() == &Route::Sandbox
                 && !self.cmd.active

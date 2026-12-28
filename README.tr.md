@@ -55,9 +55,10 @@
 - **Mac, Windows ve Linux’ta her şey aynı.** Aynı uygulamayı, aynı komutları ve aynı Linux’u kullanırsınız. Windows ve Linux uygulamaları henüz önizleme aşamasında.
 - **Linux uygulamaları kendi pencerelerinde açılır.** Korumalı alanda bir uygulamaya tıklayın. Ekranınızda normal bir pencere açılır.
 - **Kapsayıcıları tek tıkla başlatın.** Docker Hub’daki imajları değiştirmeden kullanın. Kapsayıcı başlayınca localhost adresini açın.
-- **Yapay zekâ korumalı alanda çalışır.** Codex veya Claude’a bir görev verin. Aracının neler yapabileceğine siz karar verirsiniz. Diğer işlemler için önce izninizi ister.
+- **Yapay zekâ korumalı alanda çalışır.** Codex veya Claude’a bir görev verin. Ekranı denetlemeye veya yalnızca görüntülemeye izin verebilir ya da erişimi engelleyebilirsiniz.
 - **Dosyalarınız dışarıda kalır.** Korumalı alan fotoğraflarınızı, belgelerinizi ve parolalarınızı göremez. Korumalı alanı silseniz de hepsi yerinde kalır.
 - **Pencere, terminal veya tarayıcı.** Aynı korumalı alanlara istediğiniz arayüzden erişin. Bir sunucuya SSH ile bağlandığınızda terminal arayüzünü kullanın.
+- Çalışan yerel bir korumalı alana [SSH anahtarı](public-docs/guides/ssh-keys.md) ile bağlanın.
 - **Bağlantıları bir bakışta görün.** Uygulamadaki animasyonlar ağlarla depolama alanlarının nasıl bağlandığını gösterir.
 
 Uygulamada görevleri zamanlayabilir, ağları ve birimleri yönetebilirsiniz. Her komutun nasıl kullanıldığını gösteren kısa bir video da var. Uygulama 18 dili destekler.
@@ -128,7 +129,7 @@ Ayrıntıları [mimari kılavuzunda](public-docs/reference/architecture.md) bula
 
 - Linux ve Windows uygulamaları henüz önizleme aşamasında. Bu sürümde Windows uygulamasını ve Linux’taki pencereyi fiziksel bilgisayarlarda test etmedik.
 - Bilgisayarınızla korumalı alan arasında henüz klasör paylaşamazsınız.
-- X11 gerektiren Linux programları açılamaz. Korece, Japonca ve Çince gibi diller için kullanılan giriş yöntemleri Linux uygulamalarının pencerelerinde henüz çalışmıyor.
+- Linux uygulamaları kendi pencerelerinde açılır. X11 gerektiren uygulamalar açılamaz.
 - `firecrab shell` yalnızca macOS’ta çalışır ve yalnızca Ubuntu korumalı alanları oluşturur.
 
 [Tüm sınırlamaları görün](https://firecrab.dev/en/docs/known-limits)

@@ -1740,7 +1740,7 @@ fn the_arrows_move_within_groups_and_results_even_at_the_smallest_width() {
     h.press_key(KeyPress::shortcut('k'));
     h.press_key(KeyPress::named(NamedKey::ArrowUp));
     h.press_key(KeyPress::named(NamedKey::Enter));
-    for name in ["terminal", "folder", "network", "image", "volume"] {
+    for name in ["terminal", "ssh", "folder", "network", "image", "volume"] {
         h.press_key(KeyPress::named(NamedKey::ArrowDown));
         assert_eq!(h.focused(), Some(Id::of(("group", name))));
         assert!(h.hitbox(Id::of(("group", name))).unwrap().w > 0.);

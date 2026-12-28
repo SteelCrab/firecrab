@@ -37,7 +37,18 @@ fn control(app: &mut Tui, code: KeyCode) -> Option<Effect> {
 fn volumes(app: &mut Tui) {
     keys(
         app,
-        &[Char(':'), End, Enter, Down, Down, Down, Down, Down, Right],
+        &[
+            Char(':'),
+            End,
+            Enter,
+            Down,
+            Down,
+            Down,
+            Down,
+            Down,
+            Down,
+            Right,
+        ],
     );
 }
 
@@ -839,7 +850,7 @@ fn the_image_list_includes_the_distribution_name_and_its_alias() {
     keys(
         &mut app,
         &[
-            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
         ],
     );
     keys(&mut app, &[Down, Down]);

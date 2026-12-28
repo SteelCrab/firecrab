@@ -5,6 +5,7 @@ Usage: firecrab [OPTIONS] <COMMAND>
 
 Commands:
   shell         Open a Linux shell in a sandbox of this Mac, or run one command there
+  ssh-key       Choose keys for SSH access to sandboxes and GitHub
   folder        Connect folders of this Mac to a sandbox
   cluster       Manage authenticated cluster hosts and durable VM placement
   sandbox       Select models, converse and run isolated project tasks inside a MicroVM
@@ -317,6 +318,95 @@ Options:
   -y, --yes              Answer yes to every question, including two-way sync of this folder, even for large folders
       --no-folder        Do not offer to connect this folder, and start in the home folder
   -h, --help             Print help
+
+##### firecrab ssh-key
+Choose keys for SSH access to sandboxes and GitHub
+
+Usage: firecrab ssh-key [OPTIONS] <COMMAND>
+
+Commands:
+  list    Show this computer's public keys and the sandboxes' GitHub keys
+  github  Show the public key for GitHub, or make, check or remove it
+  on      Allow a key to open every sandbox. Give its name or a path ending in .pub
+  off     Turn off a key. Open connections stay open
+  new     Make and enable a new Ed25519 key without a passphrase
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Print the result as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab ssh-key list
+Show this computer's public keys and the sandboxes' GitHub keys
+
+Usage: firecrab ssh-key list [OPTIONS]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Print the result as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab ssh-key github
+Show the public key for GitHub, or make, check or remove it
+
+Usage: firecrab ssh-key github [OPTIONS] <SANDBOX>
+
+Arguments:
+  <SANDBOX>  Name or id of the sandbox
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Print the result as JSON
+      --new          Make a new key inside the sandbox
+      --check        Test the key with GitHub
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+      --remove       Delete the key in the sandbox. It stays on GitHub until you delete it there
+  -h, --help         Print help
+
+##### firecrab ssh-key on
+Allow a key to open every sandbox. Give its name or a path ending in .pub
+
+Usage: firecrab ssh-key on [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Print the result as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab ssh-key off
+Turn off a key. Open connections stay open
+
+Usage: firecrab ssh-key off [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Print the result as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab ssh-key new
+Make and enable a new Ed25519 key without a passphrase
+
+Usage: firecrab ssh-key new [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  [default: firecrab]
+
+Options:
+      --api <URL>    Override the API base URL
+      --json         Print the result as JSON
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
 
 ##### firecrab folder
 Connect folders of this Mac to a sandbox

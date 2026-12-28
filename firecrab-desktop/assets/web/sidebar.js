@@ -4,6 +4,7 @@ import { agents, chats, chatRow, pages, touching } from './ai.js'
 import { edge } from './edge.js'
 import { commandPage } from './commands.js'
 import { inside, count } from './inside.js'
+import { sshPage } from './ssh.js'
 import { scene } from './scenes.js'
 import { terminalPage } from './terminal.js'
 
@@ -16,6 +17,7 @@ const signs = {
   toggle: 'M3 5h18v14H3zM9 5v14',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
   containers: 'M3 6h18v12H3zM8 9v6m4-6v6m4-6v6',
+  ssh: 'M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3',
   apps: 'M3 4h18v16H3zM3 9h18M6 6.5h.1M9 6.5h.1',
   image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
   network: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
@@ -436,7 +438,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   })
   let active = previous?.active ?? 'sandbox', section = previous?.section ?? 'overview'
   let commands = previous?.commands, catalog, loading, error, turn = 0
-  const command = () => !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
+  let ssh
+  const command = () => active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
   const badge = sample()
 
   let pointed, shown
@@ -550,6 +553,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       beforeSearch = null
     }
     active = key
+    if (key === 'ssh') navigate('manage', { key }).catch(() => {})
     if (command()) {
       if (key === 'search') navigate(key).catch(() => {})
       else navigate('manage', { key }).catch(() => {})
@@ -572,6 +576,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     pointed = null
     size.update()
     desk.classList.toggle('plain', guide)
+    if ((guide || active !== 'ssh') && ssh) { ssh.dispose(); ssh = null }
     if (guide) {
       head.node.hidden = true
       guest.hide()
@@ -618,7 +623,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       attr(item, 'aria-current', selected)
     }
     text(creating, state.making ?? '')
-    const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] }]
+    const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] },
+      { key: 'ssh', name: t['ssh.title'] }]
     const others = []
     const current = commands?.current ?? active
     visible(toggleGroups, Boolean(catalog))
@@ -642,6 +648,17 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       main.id = active === 'sandbox' ? 'sandbox' : 'ai'
       if (active === 'sandbox') attr(main, 'role', 'tabpanel')
       else main.removeAttribute('role')
+      return
+    }
+    if (active === 'ssh') {
+      guest.hide()
+      look({})
+      main.className = 'ssh-page'
+      main.id = 'ssh'
+      main.removeAttribute('role')
+      ssh ??= sshPage()
+      if (main.firstChild !== ssh.node) main.replaceChildren(ssh.node)
+      ssh.update()
       return
     }
     if (command()) {
@@ -701,6 +718,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       height.disconnect()
       children.disconnect()
       ai.dispose()
+      ssh?.dispose()
       term.dispose()
       size.dispose()
       side.remove()

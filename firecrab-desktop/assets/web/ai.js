@@ -107,7 +107,7 @@ function popup(anchor, choices, title) {
   showPicker(anchor, node)
 }
 
-function illustration(key, node, open) {
+export function illustration(key, node, open) {
   const name = key.split('/')[1]
   const pair = [films.scenes[key], films.scenes['use/' + name]].filter(Boolean)
   if (!pair.length) return

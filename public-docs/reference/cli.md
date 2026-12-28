@@ -265,6 +265,7 @@ On macOS and Windows, the same `update --check` and `update --apply` flags targe
 ## Related
 
 - [API](api.md)
+- [SSH keys](../guides/ssh-keys.md) with `firecrab ssh-key`
 - [Operations](../guides/operations.md)
 - [Build from source](../../CONTRIBUTING.md#run-from-source)
 

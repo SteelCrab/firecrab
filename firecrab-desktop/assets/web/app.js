@@ -1,3 +1,4 @@
+import { sshOverview } from './ssh.js'
 import { mixedLabels } from './scene.js'
 import { sidebar, tabHeaders } from './sidebar.js'
 import { createSandbox } from './sandbox.js'
@@ -493,7 +494,7 @@ function language(byKey) {
 // ----- Tabs and the chosen sandbox -----
 
 let tablist, tabs, appButton, name, making, add, tip, side
-let screen, reasons, folders, current, noticeButton
+let screen, sshLine, reasons, folders, current, noticeButton
 
 function visible(node, show) {
   if (node.hidden === Boolean(show)) node.hidden = !show
@@ -596,6 +597,7 @@ function setup() {
   add = iconButton('plus', words.NEW, byKey => newSandbox(byKey))
   tabs = element('div', 'tabs', tablist, making, add)
   screen = makeScreen()
+  sshLine = sshOverview()
   reasons = element('section', 'notices')
   folders = makeFolders()
   tip = makeTip()
@@ -925,7 +927,7 @@ function render() {
       main.className = ''
       main.id = 'sandbox'
       attr(main, 'role', 'tabpanel')
-      main.replaceChildren(screen, folders)
+      main.replaceChildren(screen, sshLine, folders)
     }
     if (changed) {
       closeMenu()
@@ -933,6 +935,7 @@ function render() {
       if (main.contains(focused)) focusPage()
     } else edges()
     screen.update(vm)
+    sshLine.update(vm)
     showReasons(vm.notices, vm.startupIssue)
     folders.update(vm)
   } else if (side.active === 'sandbox' && !vm) notice(state.notice)

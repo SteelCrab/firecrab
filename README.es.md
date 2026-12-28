@@ -55,9 +55,10 @@
 - **Igual en Mac, Windows y Linux.** Usas la misma aplicación, los mismos comandos y el mismo Linux. Las aplicaciones para Windows y Linux aún son versiones preliminares.
 - **Aplicaciones de Linux en ventanas normales.** Haz clic en una aplicación del sandbox y se abrirá en su propia ventana.
 - **Contenedores con un clic.** Puedes usar las imágenes de Docker Hub tal cual. Cuando arranque el contenedor, abre su dirección de localhost.
-- **La IA trabaja en el sandbox.** Encarga una tarea a Codex o Claude. Tú decides qué puede hacer. Para todo lo demás, te pedirá permiso antes de actuar.
+- **La IA trabaja en el sandbox.** Encarga una tarea a Codex o Claude. Puedes permitir el control de la pantalla, limitar el acceso a la vista o bloquearlo.
 - **Tus archivos se quedan fuera.** El sandbox no tiene acceso a tus fotos, documentos ni contraseñas. Aunque borres el sandbox, todo sigue en su sitio.
 - **Ventana, terminal o navegador.** Accede a los mismos sandboxes desde donde te resulte más cómodo. Si te conectas a un servidor por SSH, usa la interfaz del terminal.
+- Conéctate a un sandbox local en ejecución con una [clave SSH](public-docs/guides/ssh-keys.md).
 - **Conexiones a la vista.** Las animaciones de la aplicación te muestran cómo se conectan las redes y el almacenamiento.
 
 También puedes programar tareas y gestionar redes y volúmenes. Cada comando tiene un vídeo corto que explica cómo usarlo. La aplicación está disponible en 18 idiomas.
@@ -128,7 +129,7 @@ Encontrarás más detalles en la [guía de arquitectura](public-docs/reference/a
 
 - Las aplicaciones para Linux y Windows aún son versiones preliminares. En esta versión no hemos probado la aplicación de Windows ni la ventana de Linux en equipos físicos.
 - Aún no puedes compartir una carpeta entre tu ordenador y un sandbox.
-- Los programas de Linux que necesitan X11 no se pueden abrir. Los métodos de entrada para idiomas como el coreano, el japonés y el chino aún no funcionan en las ventanas de las aplicaciones de Linux.
+- Cada aplicación de Linux se abre en su propia ventana. Las que necesitan X11 no se pueden abrir.
 - `firecrab shell` solo funciona en macOS y solo crea sandboxes de Ubuntu.
 
 [Ver todas las limitaciones conocidas](https://firecrab.dev/en/docs/known-limits)

@@ -22,7 +22,6 @@ mod pipe_ai;
 mod pipe_storage;
 mod pool;
 mod queue;
-#[cfg(any(target_os = "macos", all(test, unix)))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod sandbox_shell;
 mod schedule;
@@ -65,6 +64,10 @@ enum Command {
     /// Open a Linux shell in a sandbox of this Mac, or run one command there.
     #[cfg(target_os = "macos")]
     Shell(sandbox_shell::Args),
+    /// Choose keys for SSH access to sandboxes and GitHub.
+    SshKey(sandbox_shell::keys::Args),
+    #[command(hide = true)]
+    SshProxy { target: String, user: String },
     /// Manage authenticated cluster hosts and durable VM placement.
     Cluster {
         #[command(subcommand)]
@@ -210,6 +213,8 @@ fn run(cli: Cli) -> i32 {
     match command {
         #[cfg(target_os = "macos")]
         Command::Shell(args) => sandbox_shell::run(args, api.as_deref(), host.as_deref()),
+        Command::SshKey(args) => sandbox_shell::keys::run(args, api.as_deref(), host.as_deref()),
+        Command::SshProxy { target, user } => sandbox_shell::keys::proxy::run(&target, &user),
         Command::Cluster { command } => {
             run_with_api_client(api.as_deref(), host.as_deref(), |client| {
                 cluster::run(client, command)

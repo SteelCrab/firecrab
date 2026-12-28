@@ -15,6 +15,7 @@ pub mod scene;
 mod screen;
 mod shell;
 mod sidebar;
+mod ssh;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -66,6 +67,7 @@ pub enum Effect {
     Browser,
     Copy(String),
     CopyOutput(String),
+    Github(Option<String>),
     Command(crate::commands::Line),
     Shell {
         vm: String,
@@ -93,6 +95,7 @@ pub struct Tui {
     chat: chat::State,
     guest: guest::State,
     scene: Option<scene::Card>,
+    ssh: ssh::Page,
     scope_folders: bool,
     covered: bool,
     remote: bool,
@@ -136,6 +139,7 @@ impl Tui {
             hints: Hints::new(store),
             guest: guest::State::default(),
             scene: None,
+            ssh: ssh::Page::default(),
             scope_folders: false,
             covered: false,
             remote: std::env::var_os("SSH_CONNECTION").is_some()

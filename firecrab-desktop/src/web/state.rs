@@ -321,6 +321,7 @@ impl State {
             .and_then(|snap| snap.folder_error.as_deref())
             .map(|raw| crate::cli::explain(raw, w, None));
         let mut view = json!({
+            "ssh": self.ssh_view(),
             "servicePanel": s.panel("service"),
             "updatePanel": s.panel("update"), "hasUpdate": s.has_update(),
             "ai": ai, "inside": inside, "around": self.around,

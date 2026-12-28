@@ -341,6 +341,12 @@ pub trait Host: Send + Sync + 'static {
     fn sample_data(&self) -> bool {
         false
     }
+    fn ssh_available(&self) -> bool {
+        false
+    }
+    fn ssh_key(&self, _args: &[String]) -> Option<serde_json::Value> {
+        None
+    }
     fn details(&self, path: &str, at: &At) -> crate::plans::Around;
     fn guests(&self) -> std::sync::Arc<crate::session::inside::Guests>;
     fn can_save_files(&self) -> bool {

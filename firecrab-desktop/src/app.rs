@@ -28,6 +28,7 @@ mod review;
 pub mod scene;
 mod sections;
 mod sidebar;
+mod ssh;
 mod tabs;
 mod terminal;
 mod work;
@@ -117,6 +118,7 @@ pub enum WindowEvent {
 }
 
 enum Dialog {
+    DeleteSshKey(String),
     RemoveScreen(String, Option<crate::words::Text>),
     StopChats,
     Details(String, ScrollState),
@@ -175,6 +177,7 @@ pub struct Desktop {
     sidebar: sidebar::Bar,
     nav: Nav,
     guest: inside::State,
+    ssh: ssh::Page,
     appearance: Option<bool>,
     words: Words,
     dialog: Option<Dialog>,
@@ -355,6 +358,7 @@ impl Desktop {
             sidebar,
             nav: Nav::default(),
             guest: inside::State::default(),
+            ssh: ssh::Page::default(),
             appearance: None,
             words,
             dialog: None,
@@ -548,6 +552,7 @@ impl Desktop {
                 .vm(vm)
                 .is_none_or(|v| v.state != VmState::Running),
             Some(Dialog::Stop(id)) => !self.can_stop(id),
+            Some(Dialog::DeleteSshKey(vm)) => self.session.ssh.github(vm).is_none(),
             Some(Dialog::Delete(request)) => {
                 self.session.deletion(&request.id).as_ref() != Some(request)
             }
@@ -1093,7 +1098,9 @@ impl Desktop {
         self.paint_screen(ui, column(screen), &vm);
         let mut scroll = std::mem::take(&mut self.main);
         scroll_view(ui, Id::of("main"), area, &mut scroll, |ui, area| {
-            let height = self.paint_folders(ui, column(area), &vm);
+            let mut row = column(area);
+            self.ssh_overview(ui, &mut row, &vm.id);
+            let height = row.y - area.y + self.paint_folders(ui, row, &vm);
             // Avoid scrolling just for the padding below the last row.
             if height > area.h {
                 height + 14.
@@ -1133,6 +1140,7 @@ impl Desktop {
             return;
         };
         let keep = match current {
+            Dialog::DeleteSshKey(vm) => self.delete_ssh_key(ui, vm),
             Dialog::RemoveScreen(vm, problem) => self.remove_screen(ui, vm, problem),
             Dialog::StopChats => self.stop_chats(ui),
             Dialog::Details(raw, scroll) => self.details_dialog(ui, raw, scroll),
@@ -1524,6 +1532,7 @@ impl UiApp for Desktop {
             Msg::ReducedMotion(reduced) => {
                 for card in [
                     &mut self.commands.film,
+                    &mut self.ssh.film,
                     &mut self.guest.containers,
                     &mut self.guest.apps,
                     &mut self.chats.pages.all,

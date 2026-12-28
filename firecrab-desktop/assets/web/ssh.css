@@ -1,0 +1,35 @@
+.ssh-page h1 { font-size: 16px; margin: 0 0 14px; }
+.ssh-page h2 { font-size: 14px; line-height: 1.45; margin: 20px 0 3px; }
+.ssh-note { color: var(--muted); margin: 5px 0 8px; }
+.ssh-box { border: 1px solid var(--line); border-radius: 9px; }
+.ssh-box > .ssh-note { padding: 10px 12px 0; margin: 0; }
+.ssh-row, .ssh-command, .ssh-actions, .ssh-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.ssh-row { min-height: 48px; padding: 9px 12px; gap: 6px 10px; }
+.ssh-row + .ssh-row, .ssh-rows:not(:empty) + .ssh-row { border-top: 1px solid var(--line); }
+.ssh-key { flex: 1 1 170px; min-width: 0; }
+.ssh-key bdi { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.ssh-key small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ssh-off { color: var(--muted); }
+.ssh-key .ssh-connected { color: light-dark(#187744, #66cf91); }
+.ssh-key .ssh-public { font-family: var(--mono); direction: ltr; text-align: match-parent; }
+.ssh-row > p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.ssh-error { color: var(--amber); }
+.ssh-switch { width: 34px; height: 20px; position: relative; border-radius: 10px; background: var(--edge); }
+.ssh-switch::after { content: ""; position: absolute; inset: 2px auto auto 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--page); }
+.ssh-switch[aria-checked=true] { background: var(--ink); }
+.ssh-switch[aria-checked=true]::after { transform: translateX(14px); }
+.ssh-command { background: var(--sunken); padding: 8px 10px; border-radius: 8px; margin-top: 10px; gap: 8px 12px; }
+.ssh-command code { flex: 1 1 145px; font: 12.5px var(--mono); overflow-wrap: anywhere; }
+.ssh-pick { max-width: 100%; background: var(--pressed); gap: 2px; padding: 2px; border-radius: 7px; }
+.ssh-pick button, .ssh-command select { font: inherit; border-radius: 5px; padding: 3px 8px; max-width: 100%; overflow-wrap: anywhere; }
+.ssh-pick button[aria-pressed=true], .ssh-command select { background: var(--page); color: var(--ink); }
+.ssh-page .button[aria-busy=true], .ssh-progress { display: inline-flex; align-items: center; gap: 5px; }
+.ssh-page .button[aria-busy=true]::before, .ssh-progress::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-inline-end-color: transparent;
+}
+.delete-ssh a { color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .ssh-switch::after { transition: transform 150ms var(--out); }
+  .ssh-page .button[aria-busy=true]::before, .ssh-progress::before { animation: ssh-spin .9s linear infinite; }
+}
+@keyframes ssh-spin { to { transform: rotate(1turn); } }

@@ -22,6 +22,7 @@ mod files;
 pub mod inside;
 mod launcher;
 pub mod panel;
+pub mod ssh;
 mod starting;
 mod stopping;
 pub use commands::{CommandNews, CommandState, Reply, Run, Shutdown};
@@ -60,6 +61,7 @@ pub enum MenuChoice {
 }
 
 pub enum Msg {
+    Ssh(Box<ssh::Reply>),
     Setup(crate::first::Event),
     Panel(panel::Reply),
     Around(Box<around::Answer>),
@@ -192,6 +194,7 @@ pub fn key_of(action: &Action) -> String {
 }
 
 pub struct Session {
+    pub ssh: ssh::State,
     pub(crate) setup: crate::first::State,
     host: Arc<dyn Host>,
     pub(crate) sample: bool,
@@ -321,6 +324,7 @@ impl Session {
             Jobs::Inline => Arc::new(|| {}),
         };
         Self {
+            ssh: ssh::State::default(),
             terminals: crate::terminals::Terminals::join(&hub.terminals, source, wake),
             inside: inside::Pages::new(host.guests(), &jobs, words),
             launchers: Vec::new(),
@@ -661,6 +665,10 @@ impl Session {
     #[must_use]
     pub fn apply(&mut self, message: Msg) -> Vec<News> {
         match message {
+            Msg::Ssh(answer) => {
+                self.ssh.finish(*answer);
+                Vec::new()
+            }
             Msg::Around(answer) => {
                 self.remember_around(*answer);
                 Vec::new()
@@ -827,6 +835,7 @@ impl Session {
         self.setup_snapshot(&state);
         self.state = Some(state);
         self.observe_starts();
+        self.sync_ssh();
         self.sync_abilities();
         self.keep_selection();
         let mut news = vec![News::Read];

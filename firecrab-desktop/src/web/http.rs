@@ -205,6 +205,8 @@ impl App {
             file!("terminal.css", "text/css; charset=utf-8"),
             file!("app.js", "text/javascript; charset=utf-8"),
             file!("commands.js", "text/javascript; charset=utf-8"),
+            file!("ssh.js", "text/javascript; charset=utf-8"),
+            file!("ssh.css", "text/css; charset=utf-8"),
             file!("sidebar.js", "text/javascript; charset=utf-8"),
             file!("edge.js", "text/javascript; charset=utf-8"),
             file!("inside.js", "text/javascript; charset=utf-8"),

@@ -64,6 +64,7 @@ fn sign(link: &Link) -> &'static str {
         Link::Containers => "C",
         Link::Apps => "A",
         Link::Menu => "m",
+        Link::Group("ssh") => "K",
         Link::Group("image") => "I",
         Link::Group("network") => "N",
         Link::Group("volume") => "V",
@@ -185,6 +186,7 @@ impl Tui {
             Page::Sandbox => self.session.chosen().map(|vm| Link::Sandbox(vm.id.clone())),
             Page::Containers(_) => Some(Link::Containers),
             Page::Apps(_) => Some(Link::Apps),
+            Page::Manage(key) if key == "ssh" => Some(Link::Group("ssh")),
             Page::Manage(key) => self
                 .session
                 .commands
@@ -210,7 +212,7 @@ impl Tui {
         }
         if self.bar.width > 0 {
             links.extend(super::chat::Page::ALL.map(Link::Ai));
-            links.extend([Link::Containers, Link::Apps]);
+            links.extend([Link::Containers, Link::Apps, Link::Group("ssh")]);
             if let Some(c) = self.session.commands.catalog() {
                 links.push(Link::ManageMore);
                 let open = self.hints.store().get().manage_more;
@@ -248,6 +250,7 @@ impl Tui {
             Link::Sandbox(id) => self.session.vm(id).map_or("", |vm| &vm.name),
             Link::Containers => w.t("sidebar.containers"),
             Link::Apps => w.t("sidebar.apps"),
+            Link::Group("ssh") => w.t("ssh.title"),
             Link::Group("image") => w.t("sidebar.linux_images"),
             Link::Group(key) => self
                 .session
@@ -299,6 +302,7 @@ impl Tui {
                 self.cmd.active = false;
                 self.nav.apps(Default::default());
             }
+            Link::Group("ssh") => self.open_ssh(),
             Link::Group(key) => self.manage(key),
         }
     }

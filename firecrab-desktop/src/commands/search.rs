@@ -34,6 +34,7 @@ const PAGES: &[(&str, &str, &[&str])] = &[
         &["podbag", "docker", "도커", "container"],
     ),
     ("apps", "sidebar.apps", &["gui", "앱", "프로그램", "app"]),
+    ("ssh", "ssh.title", &["ssh", "key", "키", "github", "git"]),
     ("image", "sidebar.linux_images", &["image"]),
     ("network", "group.network.name", &["network"]),
     ("volume", "group.volume.name", &["volume"]),
@@ -108,7 +109,7 @@ impl Catalog {
         let mut rows = Vec::new();
         for &(page, key, aliases) in PAGES {
             if !page.starts_with("ai.")
-                && !matches!(page, "containers" | "apps" | "sandbox.new")
+                && !matches!(page, "containers" | "apps" | "ssh" | "sandbox.new")
                 && self.group(page).is_none()
             {
                 continue;

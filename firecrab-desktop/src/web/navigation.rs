@@ -68,6 +68,12 @@ impl State {
                 }
                 self.session.choose(vm);
             }
+            Destination::Manage { key } if key == "ssh" => {
+                nav.manage(key);
+                self.session.ssh_act(crate::session::ssh::Act::List);
+                self.publish();
+                return Ok(json!({"page":"ssh"}));
+            }
             Destination::Manage { key }
                 if catalog.is_some_and(|c| c.groups.iter().any(|g| g.key == key)) =>
             {

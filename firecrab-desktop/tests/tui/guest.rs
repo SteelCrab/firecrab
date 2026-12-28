@@ -315,7 +315,7 @@ fn the_catalog_and_sidebar_both_say_linux_images() {
     keys(
         &mut app,
         &[
-            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
         ],
     );
     let page = text(&draw(&mut app, 140, 38));
@@ -342,7 +342,7 @@ fn the_image_alias_appears_under_the_name_and_the_state_stays_on_the_first_line(
     keys(
         &mut app,
         &[
-            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
         ],
     );
     let page = text(&draw(&mut app, 140, 48));

@@ -11,7 +11,7 @@ mod controller;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod debug;
 pub(crate) mod dev;
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) mod guest_ssh;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod host_platform;
@@ -26,6 +26,7 @@ mod os_repair;
 mod release;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod resource;
+mod resource_error;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod resource_server;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
@@ -65,10 +66,17 @@ pub use windows::run;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::run_guest_command;
 
-#[cfg(any(target_os = "macos", all(test, unix)))]
-pub(crate) use resource::Error as ResourceError;
 #[cfg(target_os = "macos")]
 pub(crate) use resource::controller_id;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use resource::home as managed_directory;
+pub(crate) use resource_error::Error as ResourceError;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn hold_for_ssh(home: &std::path::Path) -> Result<Option<std::net::TcpStream>, String> {
+    controller::active(home)
+        .then(|| controller::hold(home).map_err(|e| e.to_string()))
+        .transpose()
+}
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use update::run as run_update;
 

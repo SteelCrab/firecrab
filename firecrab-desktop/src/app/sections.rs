@@ -115,6 +115,13 @@ impl Desktop {
         } else {
             self.session.inside.frame(ui.now(), &looks);
         }
+        if matches!(self.nav.page(), Page::Manage(key) if key == "ssh") {
+            self.ssh_page(ui, area);
+            return;
+        }
+        if let Some(card) = &mut self.ssh.film {
+            card.leave(&self.preferences);
+        }
         if let Some(key) = self.agent_page() {
             self.paint_agents(ui, area, key);
             return;

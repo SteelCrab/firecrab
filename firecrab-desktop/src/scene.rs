@@ -344,6 +344,7 @@ mod network;
 mod pool;
 mod schedule;
 mod service;
+mod ssh;
 mod update;
 mod use_acct;
 mod use_all;
@@ -352,7 +353,9 @@ mod use_ctl;
 mod use_work;
 mod volume;
 
-pub const KEYS: [&str; 20] = [
+pub const KEYS: [&str; 22] = [
+    "guide/ssh",
+    "use/ssh",
     "image",
     "network",
     "volume",
@@ -388,6 +391,8 @@ impl Scene {
             "update" => update::scene(),
             "container" => container::scene(),
             "app" => app::scene(),
+            "guide/ssh" => ssh::guide(),
+            "use/ssh" => ssh::usage(),
             "ai/all" => ai_all::scene(),
             "ai/ctl" => ai_ctl::scene(false),
             "ai/acct" => ai_acct::scene(true),
@@ -435,7 +440,7 @@ impl Scene {
     pub fn ready(key: &str) -> Option<Self> {
         match key {
             "container" | "app" | "image" | "network" | "volume" | "pool" | "schedule" | "host"
-            | "update" => Self::new(key),
+            | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
             // Linux runs the service directly. Its sandboxes survive a service stop.
             "service" if cfg!(any(target_os = "macos", windows)) => Self::new(key),
             _ => None,
@@ -450,7 +455,7 @@ impl Scene {
             "use/acct" if accounts != Accounts::None => {
                 Some(use_acct::scene(accounts == Accounts::Several))
             }
-            "ai/all" | "use/all" | "ai/ctl" | "use/ctl" => Self::new(key),
+            "guide/ssh" | "use/ssh" | "ai/all" | "use/all" | "ai/ctl" | "use/ctl" => Self::new(key),
             "ai/work" | "use/work" if screen => Self::new(key),
             _ => None,
         }
@@ -478,6 +483,8 @@ impl Scene {
 
 fn is_text(value: &str) -> bool {
     value.starts_with("scene.")
+        || value.starts_with("ssh.")
+        || value == "word.copy"
         || matches!(
             value,
             "terminal.open"

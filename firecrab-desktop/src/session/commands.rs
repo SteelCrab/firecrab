@@ -591,6 +591,10 @@ impl Session {
         }
         let mut news = self.refresh();
         let root = path.split_whitespace().next().unwrap_or_default();
+        if root == "ssh-key" {
+            self.ssh_act(super::ssh::Act::List);
+            return news;
+        }
         if root == "service" && self.panel.service_opened() {
             self.open_panel("service");
         }

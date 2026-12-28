@@ -83,6 +83,7 @@ pub struct ApiClient {
     base: String,
     /// Shared blocking client with the normal API request timeout.
     client: reqwest::blocking::Client,
+    read_deadline: Option<std::time::Instant>,
 }
 
 impl ApiClient {
@@ -108,7 +109,28 @@ impl ApiClient {
         let client = builder
             .build()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
-        Ok(Self { base, client })
+        Ok(Self {
+            base,
+            client,
+            read_deadline: None,
+        })
+    }
+
+    /// Share one deadline across the inventory and all parts of a guest lookup.
+    pub(crate) fn limit_reads(&mut self, until: std::time::Instant) {
+        self.read_deadline = Some(until);
+    }
+
+    fn read_timeout(&self, normal: Duration) -> Result<Duration, ApiError> {
+        let Some(end) = self.read_deadline else {
+            return Ok(normal);
+        };
+        end.checked_duration_since(std::time::Instant::now())
+            .filter(|left| !left.is_zero())
+            .map(|left| left.min(normal))
+            .ok_or_else(|| {
+                ApiError::Unreachable("The local service did not answer in time.".into())
+            })
     }
 
     #[cfg(test)]
@@ -138,11 +160,11 @@ impl ApiClient {
         let resp = self
             .client
             .get(self.url(path))
-            .timeout(if path.starts_with("/api/ai-sandbox/") {
+            .timeout(self.read_timeout(if path.starts_with("/api/ai-sandbox/") {
                 Duration::from_secs(185)
             } else {
                 DEFAULT_REQUEST_TIMEOUT
-            })
+            })?)
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::decode_json(resp)
@@ -169,7 +191,7 @@ impl ApiClient {
         let response = self
             .client
             .get(self.url(path))
-            .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .timeout(self.read_timeout(DEFAULT_REQUEST_TIMEOUT)?)
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         let response = Self::ensure_success(response)?;

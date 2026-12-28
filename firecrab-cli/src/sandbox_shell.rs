@@ -20,9 +20,11 @@ mod account;
 mod ask;
 mod choose;
 mod create;
+pub(crate) mod keys;
 mod reach;
 mod refusal;
 mod service;
+#[cfg(unix)]
 mod session;
 mod start;
 mod text;
@@ -149,7 +151,7 @@ impl Context {
 
     /// See [`reach::target`].
     fn target(&self, vm: &VmResponse) -> Result<Option<Target>, Failure> {
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         if let Some(program) = &self.ssh {
             let identity = reach::identity(&self.api, vm)?;
             return Ok(identity.map(|identity| {
@@ -253,6 +255,7 @@ fn no_service(error: crate::micromanager::local::Error) -> Failure {
 }
 
 /// Opens the sandbox and runs the command or a login shell in it.
+#[cfg(unix)]
 fn open(context: &Context, args: &Args) -> Result<i32, Failure> {
     let ready = ready(context, args)?;
     session::run(&ready.target, &ready.user, &ready.sandbox, &args.command)
@@ -521,7 +524,7 @@ fn on_this_mac(url: &str, local: &str) -> bool {
     service(url).is_some_and(|wanted| service(local) == Some(wanted))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod flow_tests;
 
 #[cfg(test)]

@@ -41,6 +41,9 @@ pub(super) fn download(reference: &str) -> Option<Source<'static>> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Ask {
+    Ssh {
+        task: crate::session::ssh::Act,
+    },
     Service {},
     SetupStart {},
     SetupStop {},
@@ -330,6 +333,11 @@ impl State {
                     return Err(400);
                 }
                 let _ = self.session.confirmed_stop(&vm);
+            }
+            Ask::Ssh { task } => {
+                if !s.ssh_act(task) {
+                    return Err(409);
+                }
             }
             Ask::Guest { tab, vm, task } => return self.guest(&tab, &vm, task),
             Ask::Language { tag } => {

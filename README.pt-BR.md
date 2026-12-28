@@ -55,9 +55,10 @@
 - **Tudo igual no Mac, no Windows e no Linux.** Você usa o mesmo aplicativo, os mesmos comandos e o mesmo Linux. Os aplicativos para Windows e Linux ainda estão em versão preliminar.
 - **Aplicativos Linux em janelas comuns.** Clique em um aplicativo no sandbox para abri-lo em uma janela na sua tela.
 - **Contêineres com um clique.** Use as imagens do Docker Hub sem precisar alterar nada. Quando o contêiner iniciar, abra o endereço dele em localhost.
-- **A IA trabalha no sandbox.** Passe uma tarefa para o Codex ou o Claude. Você decide o que o agente pode fazer por conta própria. Para as outras ações, ele pede permissão primeiro.
+- **A IA trabalha no sandbox.** Passe uma tarefa para o Codex ou o Claude. Você pode permitir o controle da tela, limitar o acesso à visualização ou bloquear o acesso.
 - **Seus arquivos ficam de fora.** O sandbox não tem acesso às suas fotos, aos documentos nem às senhas. Mesmo se você excluir o sandbox, tudo continua no lugar.
 - **Janela, terminal ou navegador.** Acesse os mesmos sandboxes pela interface que preferir. Se você se conectar a um servidor por SSH, use a interface do terminal.
+- Use uma [chave SSH](public-docs/guides/ssh-keys.md) para se conectar a um sandbox local em execução.
 - **Conexões à vista.** As animações do aplicativo mostram como as redes e o armazenamento se conectam.
 
 Você também pode fazer agendamentos e gerenciar redes e volumes. Cada comando tem um vídeo curto que mostra como usá-lo. O aplicativo está disponível em 18 idiomas.
@@ -128,7 +129,7 @@ Veja os detalhes no [guia de arquitetura](public-docs/reference/architecture.md)
 
 - Os aplicativos para Linux e Windows ainda estão em versão preliminar. Nesta versão, não testamos o aplicativo para Windows nem a janela do Linux em computadores físicos.
 - Ainda não dá para compartilhar uma pasta entre o computador e um sandbox.
-- Programas Linux que precisam do X11 não abrem. Os métodos de entrada para idiomas como coreano, japonês e chinês ainda não funcionam nas janelas dos aplicativos Linux.
+- Cada aplicativo Linux abre em uma janela própria. Os aplicativos que precisam do X11 não abrem.
 - `firecrab shell` só funciona no macOS e só cria sandboxes do Ubuntu.
 
 [Ver todas as limitações conhecidas](https://firecrab.dev/en/docs/known-limits)

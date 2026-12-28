@@ -17,6 +17,14 @@
    "about": "group.terminal.about"
   },
   {
+   "key": "ssh",
+   "commands": [
+    "ssh-key"
+   ],
+   "title": "ssh.title",
+   "about": "ssh.private"
+  },
+  {
    "key": "folder",
    "commands": [
     "folder"
@@ -166,6 +174,36 @@
    "kind": "terminal",
    "title": "command.shell.name",
    "about": "command.shell.about"
+  },
+  {
+   "path": "ssh-key list",
+   "kind": "read",
+   "title": "ssh.list",
+   "about": "ssh.private"
+  },
+  {
+   "path": "ssh-key on",
+   "kind": "change",
+   "title": "ssh.onkey",
+   "about": "ssh.private"
+  },
+  {
+   "path": "ssh-key off",
+   "kind": "change",
+   "title": "ssh.offkey",
+   "about": "ssh.off"
+  },
+  {
+   "path": "ssh-key new",
+   "kind": "change",
+   "title": "ssh.new",
+   "about": "ssh.new_help"
+  },
+  {
+   "path": "ssh-key github",
+   "kind": "change",
+   "title": "ssh.github",
+   "about": "ssh.github_help"
   },
   {
    "path": "folder list",
@@ -763,6 +801,42 @@
    "required": false,
    "title": "option.shell:[COMMAND].label",
    "help": "option.shell:[COMMAND].help"
+  },
+  {
+   "name": "ssh-key:<KEY>",
+   "kind": "text",
+   "required": true,
+   "title": "ssh.file"
+  },
+  {
+   "name": "ssh-key new:[NAME]",
+   "kind": "text",
+   "required": false,
+   "title": "ssh.file_new"
+  },
+  {
+   "name": "ssh-key github:<SANDBOX>",
+   "kind": "vm",
+   "required": true,
+   "title": "option.--sandbox.label"
+  },
+  {
+   "name": "ssh-key github:--new",
+   "kind": "flag",
+   "required": false,
+   "title": "ssh.make"
+  },
+  {
+   "name": "ssh-key github:--check",
+   "kind": "flag",
+   "required": false,
+   "title": "ssh.check"
+  },
+  {
+   "name": "ssh-key github:--remove",
+   "kind": "danger flag",
+   "required": false,
+   "title": "ssh.remove"
   },
   {
    "name": "--distro",
@@ -1486,6 +1560,7 @@
  },
  "alone": [
   "shell",
+  "ssh-key",
   "folder",
   "host",
   "service",

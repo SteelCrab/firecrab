@@ -102,7 +102,9 @@ impl Tui {
             }
             if s.w > 0 {
                 self.header(&mut s);
-                if self.ai_page().is_some() {
+                if self.ssh_page() {
+                    self.draw_ssh(&mut s);
+                } else if self.ai_page().is_some() {
                     self.draw_ai_page(&mut s);
                 } else if self.work_open() {
                     self.section_tabs(&mut s);
@@ -333,6 +335,8 @@ impl Tui {
             actions.retain(|b| b.key != "Esc");
             buttons = action_rows(&actions);
         }
+        let command = self.session.ssh.command(&vm.id);
+        let info = info + usize::from(command.is_some());
         // Prefer the folder rows to the optional Tab reminder on short screens.
         if info + buttons + folder_rows + usize::from(!notices.is_empty()) > s.h {
             actions.retain(|button| button.key != "Tab");
@@ -411,6 +415,11 @@ impl Tui {
             return;
         }
         let mut y = info.max(first + facts.len()) + gap();
+        if let Some(command) = command {
+            let row = y.saturating_sub(1);
+            let end = s.put(2, row, &format!("SSH   {command}"), NORMAL);
+            s.button(end + 2, row, &Button::new("z", self.words.t("word.copy")));
+        }
         s.buttons(2, y, s.w - 1, &actions);
         y += buttons;
         if lines > 0 {

@@ -55,9 +55,10 @@
 - **Dùng như nhau trên Mac, Windows và Linux.** Cùng một ứng dụng, cùng bộ lệnh và cùng một bản Linux. Ứng dụng cho Windows và Linux hiện vẫn là bản xem trước.
 - **Ứng dụng Linux mở trong cửa sổ riêng.** Nhấp vào ứng dụng trong sandbox, ứng dụng sẽ mở ra ngay trên màn hình.
 - **Một lần nhấp để khởi động vùng chứa.** Có thể dùng ngay image từ Docker Hub mà không cần chỉnh sửa. Khi vùng chứa đã chạy, hãy mở địa chỉ localhost của vùng chứa đó.
-- **AI làm việc trong sandbox.** Giao việc cho Codex hoặc Claude. Bạn quyết định tác nhân được phép làm gì. Với những việc khác, tác nhân sẽ hỏi trước.
+- **AI làm việc trong sandbox.** Giao việc cho Codex hoặc Claude. Bạn có thể cho phép điều khiển màn hình, chỉ cho phép xem hoặc chặn quyền truy cập.
 - **Tệp vẫn ở bên ngoài.** Sandbox không thấy ảnh, tài liệu hay mật khẩu của bạn. Xóa sandbox thì mọi thứ vẫn còn nguyên.
 - **Cửa sổ, terminal hoặc trình duyệt.** Dù chọn giao diện nào, bạn cũng thấy cùng một nhóm sandbox. Khi kết nối với máy chủ qua SSH, hãy dùng giao diện trong terminal.
+- Dùng [khóa SSH](public-docs/guides/ssh-keys.md) để kết nối với sandbox cục bộ đang chạy.
 - **Xem các kết nối.** Hình động trong ứng dụng cho thấy mạng và hệ thống lưu trữ kết nối với nhau ra sao.
 
 Ứng dụng còn cho phép đặt lịch, quản lý mạng và ổ đĩa. Mỗi lệnh đều có video ngắn hướng dẫn sử dụng. Ứng dụng hỗ trợ 18 ngôn ngữ.
@@ -128,7 +129,7 @@ Xem chi tiết trong [tài liệu kiến trúc](public-docs/reference/architectu
 
 - Ứng dụng cho Linux và Windows hiện vẫn là bản xem trước. Ở phiên bản này, ứng dụng cho Windows và cửa sổ của bản Linux chưa được thử nghiệm trên máy tính thật.
 - Hiện chưa thể dùng chung thư mục giữa máy tính và sandbox.
-- Không mở được các chương trình Linux cần X11. Các bộ gõ cho những ngôn ngữ như tiếng Hàn, tiếng Nhật và tiếng Trung vẫn chưa hoạt động trong cửa sổ ứng dụng Linux.
+- Mỗi ứng dụng Linux mở trong một cửa sổ riêng. Các ứng dụng cần X11 không mở được.
 - `firecrab shell` chỉ chạy trên macOS và chỉ tạo sandbox Ubuntu.
 
 [Xem tất cả các giới hạn đã biết](https://firecrab.dev/en/docs/known-limits)
