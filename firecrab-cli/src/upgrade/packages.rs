@@ -16,10 +16,10 @@ pub fn msi(tool: &Path, installer: &Path) -> Result<(), Failure> {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const LINUX: &str = include_str!("install-linux.sh");
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn installer(
     process: &mut Command,
     script: &str,

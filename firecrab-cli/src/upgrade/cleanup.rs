@@ -16,14 +16,14 @@ pub(super) fn ours(path: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn ours(path: &Path) -> bool {
+pub(super) fn ours(path: &Path) -> bool {
     use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
     use std::ptr::{from_mut, null_mut};
     use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
     use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
         EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
-        TOKEN_USER, TokenUser,
+        TOKEN_OWNER, TOKEN_USER, TokenOwner, TokenUser,
     };
     // A junction is a reparse point but not necessarily a symlink.
     if !path
@@ -33,28 +33,42 @@ fn ours(path: &Path) -> bool {
         return false;
     }
     #[repr(C)]
-    struct User {
-        info: TOKEN_USER,
+    struct TokenInfo<T> {
+        info: T,
         sid: [u8; SECURITY_MAX_SID_SIZE as usize],
     }
-    let mut user = User {
+    let mut user = TokenInfo {
         info: TOKEN_USER::default(),
+        sid: [0; SECURITY_MAX_SID_SIZE as usize],
+    };
+    let mut default_owner = TokenInfo {
+        info: TOKEN_OWNER::default(),
         sid: [0; SECURITY_MAX_SID_SIZE as usize],
     };
     let mut length = 0;
     let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut owner = null_mut();
     let mut descriptor = null_mut();
-    // SAFETY: -4 is the current process token pseudo-handle. User is aligned for
-    // TOKEN_USER. Both SIDs remain valid until the descriptor is released.
+    // Elevated processes can create files owned by the token's default owner.
+    let token = -4isize as HANDLE;
+    // SAFETY: -4 is the current process token pseudo-handle. Each buffer starts
+    // with the requested structure and has room for its SID. Both buffers and
+    // the security descriptor stay alive through the comparisons.
     unsafe {
         if GetTokenInformation(
-            -4isize as HANDLE,
+            token,
             TokenUser,
             from_mut(&mut user).cast(),
-            size_of::<User>() as u32,
+            size_of_val(&user) as u32,
             &mut length,
         ) == 0
+            || GetTokenInformation(
+                token,
+                TokenOwner,
+                from_mut(&mut default_owner).cast(),
+                size_of_val(&default_owner) as u32,
+                &mut length,
+            ) == 0
             || GetNamedSecurityInfoW(
                 name.as_ptr(),
                 SE_FILE_OBJECT,
@@ -68,7 +82,9 @@ fn ours(path: &Path) -> bool {
         {
             return false;
         }
-        let same = !owner.is_null() && EqualSid(owner, user.info.User.Sid) != 0;
+        let same = !owner.is_null()
+            && (EqualSid(owner, user.info.User.Sid) != 0
+                || EqualSid(owner, default_owner.info.Owner) != 0);
         LocalFree(descriptor);
         same
     }
@@ -126,7 +142,7 @@ fn prune(dir: &Path, keep_complete: bool) {
     if !ours(dir) || !dir.is_dir() {
         return;
     }
-    let Some(_guard) = idle(dir) else { return };
+    let Some(guard) = idle(dir) else { return };
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -145,6 +161,8 @@ fn prune(dir: &Path, keep_complete: bool) {
             let _ = fs::remove_file(path);
         }
     }
+    // Windows keeps a deleted lock file in the folder until its handle closes.
+    drop(guard);
     if !keep_complete {
         let _ = fs::remove_dir(dir);
     }

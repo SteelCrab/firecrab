@@ -474,6 +474,18 @@ fn an_expired_close_does_not_swap_and_a_late_exit_reopens_the_original() {
     panic!("closed app was left closed");
 }
 
+#[cfg(windows)]
+#[test]
+fn cleanup_accepts_a_new_file_but_not_a_system_file() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    assert!(cleanup::ours(file.path()));
+    let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32")
+        .join("kernel32.dll");
+    assert!(system.is_file());
+    assert!(!cleanup::ours(&system));
+}
+
 #[test]
 fn cleanup_keeps_current_newer_unrelated_and_active_files() {
     let dir = tempfile::tempdir().unwrap();
