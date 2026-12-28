@@ -244,12 +244,9 @@ impl Desktop {
                                 .inside
                                 .plan(id, Act::Update(Some(package.name.clone())));
                         }
-                        pair(
-                            ui,
-                            r.with_h(48.).with_w(tools.right - r.x),
-                            &package.name,
-                            &package.version,
-                        );
+                        let (name, versions) = package
+                            .update_label(self.session.inside.apps(id).known().unwrap_or_default());
+                        pair(ui, r.with_h(48.).with_w(tools.right - r.x), name, &versions);
                         r.y += 48.;
                     }
                 }
@@ -440,21 +437,6 @@ impl Desktop {
             "apps.desktop_menu"
         });
         let launch = format!("{} · {launcher}", w.t("apps.launcher"));
-        if row.w > 330. {
-            let switch = row.cut_right(65.).center(44., 26.);
-            let toggle = key.with(("switch", app.in_launcher));
-            let mut put = app.in_launcher;
-            ui.tooltip(toggle, switch, &launch);
-            if podbag_ui::widgets::switch::switch(ui, toggle, switch, &mut put, !busy) {
-                self.session.inside.act(
-                    id,
-                    Act::Launcher {
-                        id: app.id.clone(),
-                        put,
-                    },
-                );
-            }
-        }
         if app.runs.is_some() {
             sidebar::dot(ui, row.cut_left(14.), self.dark(ui));
         }
@@ -464,6 +446,12 @@ impl Desktop {
                 detail.push_str("  ·  ");
             }
             detail.push_str(&size(w, bytes));
+        }
+        if app.in_launcher {
+            if !detail.is_empty() {
+                detail.push_str("  ·  ");
+            }
+            detail.push_str(w.t("apps.in_launcher"));
         }
         if let Some(line) = self.touched(id, Section::Apps, Some(&app.id)) {
             let ink = chat::coral(self.dark(ui));

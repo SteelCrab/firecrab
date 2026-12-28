@@ -10,6 +10,7 @@ pub(super) struct Player {
     last: Option<Instant>,
     playing: bool,
     folded: bool,
+    pub(super) choice: Option<bool>,
     reduced: bool,
     seen: bool,
 }
@@ -28,12 +29,14 @@ impl Player {
         });
         let reduced = crate::settings::reduced_motion();
         let seen = settings.seen_films.contains(&command.path);
-        let folded = seen || !settings.films;
+        let folded = settings.folded(&command.path)
+            || !settings.films && !settings.open_films.contains(&command.path);
         Self {
             film,
             seconds: 0.,
             last: None,
-            playing: !folded && !reduced,
+            playing: !folded && !reduced && !seen && settings.films,
+            choice: None,
             folded,
             reduced,
             seen,
@@ -100,6 +103,7 @@ impl Player {
             ui.label(row, &label, ui.style(), t.ink2);
             if sidebar::hit(ui, id, panel, &label) {
                 self.folded = false;
+                self.choice = Some(false);
                 self.playing = !self.reduced;
                 ui.repaint();
             }
@@ -129,7 +133,21 @@ impl Player {
             caption.y + (caption.h - layout.height) / 2.,
             t.ink2,
         );
-        let started = self.playing;
+        if look::icon_button(
+            ui,
+            Id::of("film-fold"),
+            controls.cut_right(28.),
+            Icon::Close,
+            w.t("scene.card.fold"),
+            false,
+            true,
+        ) {
+            self.folded = true;
+            self.choice = Some(true);
+            self.pause();
+            ui.repaint();
+            return false;
+        }
         if self.reduced {
             let index = frame.step;
             let previous = index.saturating_sub(1);
@@ -193,7 +211,7 @@ impl Player {
         if self.playing {
             ui.repaint_at(ui.now() + Duration::from_micros(16667));
         }
-        if !self.seen && (started || self.playing) {
+        if !self.seen && self.seconds >= length {
             self.seen = true;
             return true;
         }

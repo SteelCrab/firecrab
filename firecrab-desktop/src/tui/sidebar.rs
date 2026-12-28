@@ -28,11 +28,12 @@ pub(super) const SECTIONS: [Section; 4] = [
 pub(super) enum Link {
     Search,
     Chat(String, crate::ai::ChatId),
-    More(String),
+    More(String, String),
     Ai(super::chat::Page),
     Sandbox(String),
     Containers,
     Apps,
+    ManageMore,
     Group(&'static str),
     Menu,
 }
@@ -58,6 +59,7 @@ pub(super) struct Bar {
 fn sign(link: &Link) -> &'static str {
     match link {
         Link::Search => "/",
+        Link::ManageMore => "…",
         Link::Ai(page) => page.sign(),
         Link::Containers => "C",
         Link::Apps => "A",
@@ -210,11 +212,17 @@ impl Tui {
             links.extend(super::chat::Page::ALL.map(Link::Ai));
             links.extend([Link::Containers, Link::Apps]);
             if let Some(c) = self.session.commands.catalog() {
+                links.push(Link::ManageMore);
+                let open = self.hints.store().get().manage_more;
                 for key in [
                     "image", "network", "volume", "pool", "schedule", "host", "service", "check",
                     "update",
                 ] {
-                    if c.group(key).is_some() {
+                    if c.group(key).is_some()
+                        && (open
+                            || self.current_link() == Some(Link::Group(key))
+                            || key == "update" && self.session.has_update())
+                    {
                         links.push(Link::Group(key))
                     }
                 }
@@ -224,12 +232,17 @@ impl Tui {
         links
     }
 
-    fn link_title(&self, link: &Link) -> &str {
+    fn link_title<'a>(&'a self, link: &'a Link) -> &'a str {
         let w = self.words;
         match link {
             Link::Search => w.of(label::FIND_COMMAND),
             Link::Chat(..) => w.t("ai.chat"),
-            Link::More(_) => w.t("ai.more_chats"),
+            Link::More(_, title) => title,
+            Link::ManageMore => w.t(if self.hints.store().get().manage_more {
+                "scene.card.fold"
+            } else {
+                "word.more"
+            }),
             Link::Ai(page) => w.t(page.key()),
             Link::Menu => w.of(label::MENU),
             Link::Sandbox(id) => self.session.vm(id).map_or("", |vm| &vm.name),
@@ -261,7 +274,13 @@ impl Tui {
         match link {
             Link::Search => self.open_commands(),
             Link::Chat(vm, id) => self.open_chat(&vm, Some(id)),
-            Link::More(vm) => self.more_chats(&vm),
+            Link::More(vm, _) => self.more_chats(&vm),
+            Link::ManageMore => {
+                self.hints
+                    .store_mut()
+                    .change(|s| s.manage_more = !s.manage_more);
+                self.bar.focus = Some(Link::ManageMore);
+            }
             Link::Ai(page) => self.open_ai_page(page),
             Link::Menu => self.show(Dialog::Menu(0)),
             Link::Sandbox(id) => {
@@ -496,17 +515,13 @@ impl Tui {
                 let second = i > 0 && rows[i - 1] == Some(link);
                 self.chat_link(s, vm, id, y, style, second);
             } else if matches!(link, Link::Group("update")) && self.session.has_update() {
+                let style = s.colors.distro(Logo::Rocky).patch(style);
                 if narrow {
                     s.put(2, y, sign(link), style);
                 } else {
                     s.fit(3, y, edge - 6, self.link_title(link), style);
                 }
-                s.put(
-                    if narrow { 3 } else { edge - 2 },
-                    y,
-                    "•",
-                    s.colors.attention().patch(style),
-                );
+                s.put(if narrow { 3 } else { edge - 2 }, y, "•", style);
             } else if let Link::Ai(super::chat::Page::All) = link
                 && self.session.ai.as_ref().is_some_and(|d| d.waiting() > 0)
             {
@@ -554,7 +569,12 @@ impl Tui {
                     _ => self.session.state_text(vm),
                 };
                 let right = edge - 1 - state.width().min(edge / 2);
-                s.put(x, y, &middle(&vm.name, right.saturating_sub(x + 1)), style);
+                s.put(
+                    x,
+                    y,
+                    &crate::cells::shorten(&vm.name, right.saturating_sub(x + 1)),
+                    style,
+                );
                 s.fit(
                     right,
                     y,

@@ -35,7 +35,10 @@ fn control(app: &mut Tui, code: KeyCode) -> Option<Effect> {
 }
 
 fn volumes(app: &mut Tui) {
-    keys(app, &[Char(':'), Down, Down, Down, Down, Down, Right]);
+    keys(
+        app,
+        &[Char(':'), End, Enter, Down, Down, Down, Down, Down, Right],
+    );
 }
 
 #[test]
@@ -82,6 +85,7 @@ fn the_service_page_shows_what_is_running_and_opens_an_existing_form() {
         assert!(view.contains(expected), "{expected} missing");
     }
     key(&mut app, Char('r'));
+    key(&mut app, F(7));
     assert!(screen(&mut app).contains("service restart"));
     assert!(host.asked().is_empty());
 }
@@ -91,6 +95,7 @@ fn commands_open_without_sandboxes_or_a_service_but_need_the_program() {
     for state in [Ok(Snapshot::default()), Err(Trouble::ServiceOff)] {
         let (_, mut app) = open(Mock::new(state), Store::sample(), false);
         find(&mut app, "service start");
+        key(&mut app, F(7));
         let page = screen(&mut app);
         assert!(
             !page.contains("› Commands") && page.contains("firecrab service start"),
@@ -109,6 +114,7 @@ fn escape_returns_to_search_and_keeps_the_selected_sandbox() {
     let (_, mut app) = main_screen();
     keys(&mut app, &[Tab, Char('2')]);
     find(&mut app, "pool create");
+    key(&mut app, F(7));
     let page = screen(&mut app);
     assert!(page.contains("firecrab pool create"), "{page}");
     key(&mut app, Esc);
@@ -152,16 +158,16 @@ fn enter_and_escape_cancel_a_deletion_and_only_y_runs_the_line_shown() {
     for cancel in [Enter, Esc] {
         key(&mut app, Enter);
         let question = screen(&mut app);
-        assert!(question.contains("이 명령을 실행할까요?"), "{question}");
-        assert!(question.contains("firecrab volume delete v2"));
+        assert!(question.contains("cache 볼륨을 삭제할까요?"), "{question}");
+        assert!(!question.contains("firecrab volume delete v2"));
         key(&mut app, cancel);
-        assert!(!screen(&mut app).contains("이 명령을 실행할까요?"));
+        assert!(!screen(&mut app).contains("cache 볼륨을 삭제할까요?"));
         assert!(mock.lines().is_empty());
     }
     keys(&mut app, &[Enter, Char('y')]);
     assert_eq!(mock.lines()[0].args, ["volume", "delete", "v2"]);
-    assert!(screen(&mut app).contains("deleted volume v2"));
-    keys(&mut app, &[Esc, Esc]);
+    assert!(screen(&mut app).contains("볼륨 삭제: 끝났습니다."));
+    assert!(!screen(&mut app).contains("다시 실행"));
     assert!(!screen(&mut app).contains("cache"));
 }
 
@@ -169,6 +175,7 @@ fn enter_and_escape_cancel_a_deletion_and_only_y_runs_the_line_shown() {
 fn enter_marks_the_first_problem_and_the_preview_follows_each_value() {
     let (mock, mut app) = main_screen();
     find(&mut app, "pool create");
+    key(&mut app, F(7));
     let defaults = screen(&mut app);
     assert!(
         defaults.contains("--name pool") && defaults.contains("[Ubuntu 26.04]"),
@@ -237,6 +244,7 @@ fn a_long_list_of_sandboxes_can_be_searched_by_name() {
     let page = text(&draw(&mut app, 40, 12));
     assert!(page.contains("› box-199"), "{page}");
     key(&mut app, Enter);
+    key(&mut app, F(7));
     let page = screen(&mut app);
     assert!(page.contains("$ firecrab vm start 199"), "{page}");
 }
@@ -356,6 +364,7 @@ fn a_running_change_locks_the_fields_and_quitting_asks_first() {
         "{running}"
     );
     keys(&mut app, &[Esc, Right]);
+    key(&mut app, F(7));
     let locked = screen(&mut app);
     assert!(locked.contains("firecrab volume delete v2"), "{locked}");
     assert_eq!(control(&mut app, Char('c')), Some(Effect::Redraw));
@@ -439,6 +448,7 @@ fn long_output_follows_the_end_and_scrolls_without_losing_the_command() {
     text.push_str("last");
     *mock.failure.lock().unwrap() = Some(text.clone());
     find(&mut app, "service status");
+    key(&mut app, F(7));
     let page = screen(&mut app);
     assert!(
         page.contains("last") && page.contains("오류 코드 1"),
@@ -461,21 +471,19 @@ fn long_output_follows_the_end_and_scrolls_without_losing_the_command() {
 }
 
 #[test]
-fn flags_change_the_preview_and_search_can_be_reopened_from_output() {
+fn image_inspection_has_no_json_option_and_search_can_be_reopened_from_output() {
     let (mock, mut app) = main_screen();
     find(&mut app, "image inspect");
     paste(&mut app, "debian:13");
-    keys(&mut app, &[Down, Enter, Down, Right]);
+    key(&mut app, F(7));
+    keys(&mut app, &[Down, Enter]);
     let page = screen(&mut app);
     assert!(
-        page.contains("예") && page.contains("firecrab image inspect --json debian:13"),
+        !page.contains("JSON") && page.contains("firecrab image inspect debian:13"),
         "{page}"
     );
-    key(&mut app, Enter);
-    assert_eq!(
-        mock.lines()[0].args,
-        ["image", "inspect", "--json", "debian:13"]
-    );
+    control(&mut app, Enter);
+    assert_eq!(mock.lines()[0].args, ["image", "inspect", "debian:13"]);
     key(&mut app, Char('/'));
     paste(&mut app, "volume delete");
     assert!(screen(&mut app).contains("찾은 것"));
@@ -551,6 +559,7 @@ fn the_full_preview_stays_reachable_with_a_very_long_value() {
     let (_, mut app) = main_screen();
     find(&mut app, "image inspect");
     let value = format!("{}last", "한".repeat(300));
+    key(&mut app, F(7));
     paste(&mut app, &value);
     keys(&mut app, &[Up, End]);
     let page = text(&draw(&mut app, 40, 12));
@@ -568,7 +577,7 @@ fn a_linux_service_command_keeps_the_password_prompt_in_place() {
     let page = screen(&mut app);
     let y = page
         .lines()
-        .position(|l| l.ends_with("  service start"))
+        .position(|l| l.contains("Start the service") && l.ends_with("Service"))
         .unwrap();
     click(&mut app, 10, y as u16);
     let Some(Effect::Command(line)) = key(&mut app, Enter) else {
@@ -583,6 +592,7 @@ fn a_linux_service_command_keeps_the_password_prompt_in_place() {
 fn clicking_the_command_in_the_output_does_not_run_it_again() {
     let (mock, mut app) = main_screen();
     find(&mut app, "service status");
+    key(&mut app, F(7));
     let page = screen(&mut app);
     let y = page.lines().position(|l| l.contains("$ firecrab")).unwrap() as u16;
     app.event(Event::Mouse(MouseEvent {
@@ -653,6 +663,7 @@ fn opening_a_running_command_again_shows_the_same_line_and_values() {
     keys(&mut app, &[Right, Enter, Char('y'), Char('/')]);
     paste(&mut app, "volume delete");
     key(&mut app, Enter);
+    key(&mut app, F(7));
     let page = screen(&mut app);
     assert!(
         page.contains("firecrab volume delete v2") && page.contains("x Stop"),
@@ -743,6 +754,7 @@ fn the_new_sandbox_shows_linux_choices_and_a_search_field() {
 fn suggestions_fill_the_image_reference_without_running_the_command() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     find(&mut app, "image inspect");
+    key(&mut app, F(7));
     paste(&mut app, "deb");
     let page = screen(&mut app);
     assert!(
@@ -763,7 +775,7 @@ fn suggestions_fill_the_image_reference_without_running_the_command() {
 fn the_smallest_screen_reaches_the_guest_groups_from_search() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     draw(&mut app, 40, 12);
-    keys(&mut app, &[Char('/'), Down, End, Up, Up, Up]);
+    keys(&mut app, &[Char('/'), End, Enter, End, Up, Up, Up]);
     let page = text(&draw(&mut app, 40, 12));
     assert!(
         page.contains("Linux apps") && page.contains("Containers"),
@@ -778,6 +790,7 @@ fn the_smallest_screen_reaches_the_guest_groups_from_search() {
 fn clicking_a_linux_card_selects_the_displayed_template() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     find(&mut app, "pool create");
+    key(&mut app, F(7));
     let page = screen(&mut app);
     let (y, line) = page
         .lines()
@@ -794,6 +807,7 @@ fn clicking_a_linux_card_selects_the_displayed_template() {
 fn the_first_available_template_is_ready_and_a_missing_name_keeps_run_off() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     find(&mut app, "pool create");
+    key(&mut app, F(7));
     let page = text(&draw(&mut app, 130, 32));
     assert!(page.contains("--template ubuntu-26.04"), "{page}");
     assert!(
@@ -808,7 +822,7 @@ fn the_first_available_template_is_ready_and_a_missing_name_keeps_run_off() {
     );
     let missing = screen(&mut app);
     assert!(
-        missing.contains("Enter a value.") && !missing.contains("Enter Run"),
+        missing.contains("Enter a value.") && !missing.contains("Enter Create a pool"),
         "{missing}"
     );
     keys(&mut app, &[Up, Enter]);
@@ -824,7 +838,9 @@ fn the_image_list_includes_the_distribution_name_and_its_alias() {
     draw(&mut app, 120, 32);
     keys(
         &mut app,
-        &[Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter],
+        &[
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+        ],
     );
     keys(&mut app, &[Down, Down]);
     let page = text(&draw(&mut app, 120, 32));
@@ -850,14 +866,14 @@ fn when_a_reference_is_missing_the_command_shows_what_to_enter() {
     find(&mut app, "image inspect");
     let page = screen(&mut app);
     assert!(
-        !page.contains("Enter a value.") && !page.contains("Enter Run"),
+        !page.contains("Enter a value.") && !page.contains("Enter Look up an image"),
         "{page}"
     );
     key(&mut app, Enter);
     assert!(mock.lines().is_empty());
     assert!(screen(&mut app).contains("Enter a value."));
     paste(&mut app, "debian:13");
-    assert!(screen(&mut app).contains("Enter Run"));
+    assert!(screen(&mut app).contains("Enter Look up an image"));
 }
 
 #[test]
@@ -913,6 +929,7 @@ fn running_from_the_suggestions_uses_the_reference_in_the_preview() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     find(&mut app, "image inspect");
     paste(&mut app, "de");
+    key(&mut app, F(7));
     let page = screen(&mut app);
     assert!(page.contains("firecrab image inspect debian:13"), "{page}");
     control(&mut app, Enter);
@@ -923,13 +940,14 @@ fn running_from_the_suggestions_uses_the_reference_in_the_preview() {
 fn attaching_a_volume_preselects_an_available_volume_and_deleting_keeps_the_choice_open() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     find(&mut app, "volume attach");
+    key(&mut app, F(7));
     let page = text(&draw(&mut app, 124, 32));
     assert!(page.contains("cache") && page.contains("v2"), "{page}");
     keys(&mut app, &[Esc, Esc, Esc]);
     find(&mut app, "volume delete");
     let page = screen(&mut app);
     assert!(
-        !page.contains("Enter Run") && !page.contains("Enter a value."),
+        !page.contains("Enter Delete a volume") && !page.contains("Enter a value."),
         "{page}"
     );
     control(&mut app, Enter);
@@ -959,6 +977,38 @@ fn the_update_page_keeps_release_notes_closed_until_requested() {
     assert!(screen(&mut app).contains("Changed"));
     key(&mut app, Char('d'));
     key(&mut app, Char('u'));
+    key(&mut app, F(7));
     assert!(screen(&mut app).contains("--apply"));
     assert!(host.asked().is_empty());
+}
+
+#[test]
+fn command_previews_can_be_opened_and_closed() {
+    let (_, mut app) = main_screen();
+    find(&mut app, "service start");
+    assert!(!screen(&mut app).contains("firecrab service start"));
+    key(&mut app, F(7));
+    assert!(screen(&mut app).contains("firecrab service start"));
+    key(&mut app, F(7));
+    assert!(!screen(&mut app).contains("firecrab service start"));
+}
+
+#[test]
+fn returning_from_the_boot_log_reopens_the_sandbox() {
+    let (_, mut app) = open(
+        sample(|s| s.vms[0].state = VmState::Error),
+        Store::sample(),
+        false,
+    );
+    keys(&mut app, &[Tab, Char('1')]);
+    assert!(screen(&mut app).contains("View boot log"));
+    key(&mut app, Char('o'));
+    key(&mut app, F(7));
+    let view = screen(&mut app);
+    assert!(
+        view.contains("firecrab vm logs") && view.contains('1'),
+        "{view}"
+    );
+    keys(&mut app, &[Esc, Esc]);
+    assert!(screen(&mut app).contains("View boot log"));
 }

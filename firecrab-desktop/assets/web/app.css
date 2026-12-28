@@ -154,9 +154,10 @@ main { flex: 1; width: min(100% - 40px, 960px); margin: 0 auto; padding: 18px 0 
   display: flex; align-items: center; gap: 8px; min-height: 53px;
   padding: 12px 12px 12px 32px; border-top: 1px solid var(--screen-line);
 }
-.prompt p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--screen-muted); }
-.prompt p.shell { font: 13px/20px var(--mono); color: var(--screen-ink); }
-.prompt p.shell::after { content: ""; display: inline-block; width: 8px; height: 16px; margin-inline-start: 7px; vertical-align: -3px; background: var(--screen-ink2); }
+.prompt p, .prompt .shell { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--screen-muted); }
+.prompt .shell { text-align: start; padding: 4px 0; cursor: pointer; font: 13px/20px var(--mono); color: var(--screen-ink); }
+.prompt .shell:hover { text-decoration: underline; }
+.prompt .shell::after { content: ""; display: inline-block; width: 8px; height: 16px; margin-inline-start: 7px; vertical-align: -3px; background: var(--screen-ink2); }
 .prompt p.attention { color: #e6ab55; }
 
 .notices { margin-top: 14px; color: var(--amber); font-size: 13px; overflow-wrap: anywhere; }
@@ -342,7 +343,7 @@ input.path { font: 13px/20px var(--mono); }
   .about .logo { width: 72px; height: 72px; align-self: flex-start; margin-top: 4px; }
   .facts { gap: 3px 14px; }
   .prompt { flex-wrap: wrap; padding: 12px 16px; }
-  .prompt p { flex-basis: 100%; }
+  .prompt p, .prompt .shell { flex-basis: 100%; }
   .prompt .button { flex: 1; height: 36px; }
   .folder { flex-wrap: wrap; padding: 8px 0; }
   .folder .path { flex-basis: calc(100% - 74px); }
@@ -489,3 +490,11 @@ dialog.language { width: min(440px, 100% - 32px); }
 }
 .status-panel b[data-on=true]::before { background: light-dark(#2f9e5b,#4cc27c); }
 .status-panel .button { min-height: 27px; padding: 3px 9px; font-size: 12px; }
+
+.message-body { flex: 1; min-width: 0; }
+.remedies { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.remedies summary { cursor: pointer; padding-block: 6px; }
+.remedies details { min-width: 0; }
+.remedies details[open] { width: 100%; }
+.remedies pre { max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.screen .remedies { padding-inline: 16px; }

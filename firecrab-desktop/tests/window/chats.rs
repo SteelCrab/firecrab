@@ -982,3 +982,33 @@ fn opening_a_second_step_keeps_its_row_in_place_when_scrolled() {
     h.repaint();
     assert_eq!(h.hitbox(row(n + 1)).unwrap().y, y);
 }
+
+#[test]
+fn the_sidebar_shows_busy_chats_before_the_newest_and_opens_the_rest() {
+    let (_, mut h) = open(Mock::sample());
+    let mut index = Index::default();
+    let key =
+        |i| ChatId::try_from(format!("SampleSideChats{}", char::from(b'a' + i as u8))).unwrap();
+    for i in 1..=5 {
+        let mut head = Head::new(
+            "1",
+            key(i),
+            &NewChat::new(Provider::Claude, format!("Conversation {i}")),
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(i),
+        );
+        let mut shown = Shown::default();
+        if i == 1 {
+            shown.phase = ai::Phase::Working;
+        }
+        head.phase = shown.phase.clone();
+        index.add(History { head, shown });
+    }
+    h.message(Msg::Ai(ai::Msg::Catalog(index)));
+    let row = |i| Id::of(("conversation", key(i)));
+    assert!(h.hitbox(row(1)).unwrap().y < h.hitbox(row(5)).unwrap().y);
+    assert!(h.hitbox(row(4)).is_some());
+    assert!(h.hitbox(row(3)).is_none());
+    assert!(h.shows("대화 2개"));
+    h.click_id(Id::of(("more-chats", "1")));
+    assert!(h.shows("Conversation 3"));
+}

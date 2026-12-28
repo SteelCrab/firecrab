@@ -43,6 +43,7 @@ pub(super) struct Page {
     notes: Option<usize>,
     search: Edit,
     found: usize,
+    before_search: Option<Form>,
     fields: Fields,
     film: Option<film::Player>,
     touched: std::collections::BTreeSet<String>,
@@ -109,6 +110,17 @@ impl Page {
         session.commands.tables.get(self.group(session)?.list()?)
     }
 
+    fn list_issue(&self, session: &Session) -> Option<crate::cli::Issue> {
+        let error = if let Some(Err(error)) = &session.commands.catalog {
+            error
+        } else if self.view == View::List && self.row == 0 {
+            self.table(session)?.as_ref().err()?
+        } else {
+            return None;
+        };
+        Some(crate::cli::explain(error, session.words, None))
+    }
+
     fn rows(&self, session: &Session) -> usize {
         match self.table(session) {
             Some(Ok(table)) => table.items.len(),
@@ -122,7 +134,14 @@ impl Page {
         session
             .commands
             .catalog()
-            .map(|c| c.results(session.words, &self.search.text, vms))
+            .map(|c| {
+                c.search(
+                    session.words,
+                    &self.search.text,
+                    vms,
+                    &session.commands.recent,
+                )
+            })
             .unwrap_or_default()
     }
 
@@ -190,7 +209,34 @@ impl Tui {
     }
 
     pub(super) fn close_commands(&mut self) {
-        self.nav.back();
+        if self.nav.close_search() {
+            if let crate::nav::Page::Manage(key) = self.nav.page().clone()
+                && self
+                    .session
+                    .commands
+                    .catalog()
+                    .is_some_and(|c| c.group(&key).is_some())
+            {
+                self.manage(&key);
+                return;
+            }
+            if matches!(self.nav.page(), crate::nav::Page::Command { .. })
+                && let Some(form) = self.cmd.before_search.take()
+            {
+                self.prepare_form(&form);
+                self.cmd.auto = false;
+                self.cmd.view = View::Form;
+                self.session.open_form(form);
+                self.fill_form();
+                return;
+            }
+        } else {
+            self.nav.back();
+        }
+        self.clear_commands();
+    }
+
+    fn clear_commands(&mut self) {
         self.cmd = Page {
             running: std::mem::take(&mut self.cmd.running),
             ..Page::default()
@@ -239,8 +285,21 @@ impl Tui {
                     .cmd
                     .run(&self.session)
                     .is_some_and(|run| run.line.path == path);
-            if !visible {
-                self.say(text, failed);
+            let changed = self.session.commands.run(&path).is_some_and(Run::changed);
+            if visible && changed {
+                self.back_from_form();
+            }
+            if !visible || changed {
+                if let Some(issue) = self
+                    .session
+                    .commands
+                    .run(&path)
+                    .and_then(|r| self.session.command_issue(r))
+                {
+                    self.issue(issue, true);
+                } else {
+                    self.say(text, failed);
+                }
             }
         }
     }
@@ -262,6 +321,11 @@ impl Tui {
 
     pub(super) fn find(&mut self) {
         self.pause_film();
+        if matches!(self.nav.page(), crate::nav::Page::Command { .. })
+            && self.nav.origin() != Some(&crate::nav::Page::Search)
+        {
+            self.cmd.before_search = self.session.commands.form.clone();
+        }
         self.nav.search();
         self.cmd.view = View::Find;
         self.cmd.auto = false;
@@ -270,6 +334,20 @@ impl Tui {
     }
 
     pub(super) fn command_key(&mut self, key: KeyCode) -> Option<Effect> {
+        if matches!(key, Char('d' | 'u'))
+            && let Some(issue) = self.cmd.list_issue(&self.session)
+            && (key == Char('d') && issue.details.is_some()
+                || key == Char('u') && issue.repair.is_some())
+        {
+            self.issue(issue, true);
+            return self.error_key(key);
+        }
+        if key == F(7) && matches!(self.cmd.view, View::Form | View::Output) {
+            self.hints
+                .store_mut()
+                .change(|s| s.command_line = !s.command_line);
+            return Some(Effect::Redraw);
+        }
         if self.film_focus() && !matches!(key, Tab | BackTab) {
             self.cmd.film.as_mut()?.key(key);
             return Some(Effect::Redraw);
@@ -411,19 +489,15 @@ impl Tui {
     }
 
     fn find_key(&mut self, key: KeyCode) {
-        if self.cmd.search.text.is_empty()
-            && matches!(
-                key,
-                Esc | Up | Down | Enter | Left | Right | PageUp | PageDown
-            )
-        {
-            self.cmd.view = View::Groups;
-            self.groups_key(key);
-            return;
-        }
         if key == Esc {
-            self.cmd.search = Edit::default();
-            self.cmd.view = View::Groups;
+            if self.cmd.search.text.is_empty() {
+                self.close_commands();
+            } else {
+                self.cmd.search = Edit::default();
+                self.cmd.found = 0;
+            }
+        } else if key == End && self.cmd.search.text.is_empty() {
+            self.cmd.found = self.cmd.found(&self.session).len().saturating_sub(1);
         } else if self.cmd.search.key(key) {
             self.cmd.found = 0;
         } else {
@@ -449,6 +523,10 @@ impl Tui {
                 use super::sidebar::Link;
                 use crate::commands::search::Target as To;
                 match &hit.target {
+                    To::Page("commands") => {
+                        self.cmd.view = View::Groups;
+                        self.load_group();
+                    }
                     To::Page("sandbox.new") => self.new_form(Default::default()),
                     To::Page("ai.new_chat") => {
                         if let Some(vm) = self.session.chosen() {
@@ -482,8 +560,15 @@ impl Tui {
         }
     }
 
-    fn open_command(&mut self, form: Form) {
-        self.nav.command(form.command.path.clone());
+    pub(super) fn open_boot_log(&mut self, id: &str) {
+        if let Some(form) = self.session.boot_log(id) {
+            self.cmd.active = true;
+            self.cmd.open = true;
+            self.open_command(form);
+        }
+    }
+
+    fn prepare_form(&mut self, form: &Form) {
         self.cmd.touched = form
             .fields()
             .iter()
@@ -495,12 +580,24 @@ impl Tui {
             && !self.reduced
             && store.get().films
             && !store.get().seen_films.contains(&form.command.path);
-        self.cmd.film = Some(film::Player::new(&form, self.words, auto, self.reduced));
+        let mut player = film::Player::new(form, self.words, auto, self.reduced);
+        if store.get().folded(&form.command.path) {
+            player.open = false;
+            player.pause();
+        } else if store.get().open_films.contains(&form.command.path) {
+            player.open = true;
+        }
+        self.cmd.film = Some(player);
         self.cmd.fields = Fields::default();
         if form.first().is_empty() && !form.more().is_empty() {
             self.cmd.fields.at = 1;
         }
         self.cmd.output = Scroll::default();
+    }
+
+    fn open_command(&mut self, form: Form) {
+        self.nav.command(form.command.path.clone());
+        self.prepare_form(&form);
         if let Some(running) = self
             .cmd
             .running
@@ -567,6 +664,17 @@ impl Tui {
         }
         if form.warning(self.words).is_none() && form.clone().check() {
             self.start_command(form.line());
+        }
+    }
+
+    fn back_from_form(&mut self) {
+        self.pause_film();
+        self.cmd.auto = false;
+        self.nav.back();
+        match self.nav.page() {
+            crate::nav::Page::Search => self.cmd.view = View::Find,
+            crate::nav::Page::Manage(_) => self.cmd.view = View::List,
+            _ => self.clear_commands(),
         }
     }
 

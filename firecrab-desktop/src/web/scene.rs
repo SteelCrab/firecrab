@@ -6,14 +6,9 @@ pub(super) fn known(key: &str) -> bool {
     let Some(name) = key.strip_prefix("scene.") else {
         return false;
     };
-    KEYS.iter().any(|k| k.strip_prefix("ai/") == Some(name))
-}
-
-pub(super) fn can_fold(key: &str) -> bool {
-    known(key)
-        || key
-            .strip_prefix("scene.")
-            .is_some_and(|name| KEYS.contains(&name) && !name.contains('/'))
+    KEYS.iter()
+        .any(|k| *k == name || k.strip_prefix("ai/") == Some(name))
+        && !name.contains('/')
 }
 
 impl Films {
@@ -52,4 +47,18 @@ pub(super) fn data(words: Words, films: Option<Films>) -> Value {
         answer["films_rev"] = films.revision().into();
     }
     answer
+}
+
+#[cfg(test)]
+#[test]
+fn the_account_guide_supplies_a_translated_week() {
+    let films = Films {
+        accounts: crate::scene::Accounts::One,
+        folder: true,
+    };
+    let result = data(Words::EN, Some(films));
+    assert_eq!(
+        result["labels"]["ai.gauge.week"],
+        Words::EN.t("ai.gauge.week")
+    );
 }

@@ -58,6 +58,12 @@ pub(super) enum Ask {
         width: u16,
         narrow: bool,
     },
+    ManageMore {
+        open: bool,
+    },
+    CommandLine {
+        open: bool,
+    },
     Films {
         on: bool,
     },
@@ -79,6 +85,10 @@ pub(super) enum Ask {
     },
     Delete {
         vm: String,
+    },
+    StopAndDelete {
+        vm: String,
+        name: String,
     },
     Terminal {
         vm: String,
@@ -188,9 +198,15 @@ impl Ask {
                 }
                 return settings(state, until, |now| now.chat_width = width);
             }
+            Self::ManageMore { open } => {
+                return settings(state, until, |now| now.manage_more = open);
+            }
+            Self::CommandLine { open } => {
+                return settings(state, until, |now| now.command_line = open);
+            }
             Self::Films { on } => return settings(state, until, |now| now.films = on),
             Self::Fold { key, folded } => {
-                if !super::scene::can_fold(&key) {
+                if !super::scene::known(&key) {
                     return Err(400);
                 }
                 return settings(state, until, |s| s.fold(key, folded));
@@ -260,6 +276,13 @@ impl State {
     }
 
     fn ask(&mut self, ask: Ask) -> Result<Value, u16> {
+        match &ask {
+            Ask::Start { vm } if self.session.power_requested(vm, true) => return Ok(Value::Null),
+            Ask::Stop { vm, .. } if self.session.power_requested(vm, false) => {
+                return Ok(Value::Null);
+            }
+            _ => {}
+        }
         if let Ask::Stop {
             vm,
             confirmed: false,
@@ -282,6 +305,13 @@ impl State {
         }
         let s = &mut self.session;
         match ask {
+            Ask::StopAndDelete { vm, name } => {
+                let request = s
+                    .deletion(&vm)
+                    .filter(|r| r.stop && r.name == name)
+                    .ok_or(400_u16)?;
+                let _ = s.confirm_delete(&request);
+            }
             Ask::AnswerStop { number, yes } => {
                 if s.stop_prompt().is_none_or(|(n, ..)| n != number) {
                     return Err(409);
@@ -385,7 +415,15 @@ impl State {
         let s = &self.session;
         let can = |id: &str| s.vm(id).map(|vm| self.controls(vm));
         match ask {
-            Ask::Service {} if matches!(s.state(), Some(Err(Trouble::ServiceOff))) => {
+            Ask::Service {}
+                if matches!(s.state(), Some(Err(Trouble::ServiceOff)))
+                    || self
+                        .messages
+                        .iter()
+                        .any(|m| matches!(m.issue.repair, Some(crate::cli::Repair::Service)))
+                    || self.commands.needs_service
+                    || self.session.service_needed() =>
+            {
                 Some(Action::StartService)
             }
             Ask::Start { vm } if can(&vm)?.start => Some(Action::Start(vm)),

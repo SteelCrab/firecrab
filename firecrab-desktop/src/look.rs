@@ -185,30 +185,18 @@ pub fn paragraph(
     ui.paragraph(x, y, width, &isolate(&lines), style, color)
 }
 
-/// `text`, or its start and its end if it does not fit: names that a program made often
-/// differ only at the end.
-pub fn middle_cut(text: &str, mut fits: impl FnMut(&str) -> bool) -> String {
-    let letters: Vec<char> = text.chars().collect();
-    let (mut fit, mut over) = (2, letters.len());
-    if over <= fit || fits(text) {
+/// Keep the longest prefix that leaves room for an ellipsis.
+pub fn cut_end(text: &str, mut fits: impl FnMut(&str) -> bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if fits(text) {
         return text.to_owned();
     }
-    let keep = |count: usize| {
-        let (start, end) = (count.div_ceil(2), letters.len() - count / 2);
-        let mut kept: String = letters[..start].iter().collect();
-        kept.push('…');
-        kept.extend(&letters[end..]);
-        kept
-    };
-    while over - fit > 1 {
-        let count = (fit + over) / 2;
-        if fits(&keep(count)) {
-            fit = count;
-        } else {
-            over = count;
-        }
+    let ends: Vec<_> = text.grapheme_indices(true).map(|(i, _)| i).collect();
+    let n = ends.partition_point(|&i| fits(&format!("{}…", &text[..i])));
+    if n == 0 {
+        return String::new();
     }
-    keep(fit)
+    format!("{}…", &text[..ends[n - 1]])
 }
 
 /// As much of the end of `path` as fits: its last folders say which one it is.
@@ -540,16 +528,13 @@ mod tests {
     }
 
     #[test]
-    fn a_long_name_loses_its_middle() {
-        let cut = |name: &str, room| middle_cut(name, |text| text.chars().count() <= room);
+    fn names_lose_only_the_end_when_they_do_not_fit() {
+        let cut = |name: &str, room| cut_end(name, |text| text.chars().count() <= room);
         assert_eq!(cut("web-test", 8), "web-test");
-        assert_eq!(cut("web-test", 7), "web…est");
-        assert_eq!(cut("ms-f03b5449-58b4cd11-0", 10), "ms-f0…11-0");
-        assert_eq!(cut("ms-f03b5449-58b4cd11-1", 10), "ms-f0…11-1");
-        // Never less than a letter of each end.
-        assert_eq!(cut("web-test", 1), "w…t");
-        assert_eq!(cut("db", 1), "db");
-        assert_eq!(cut("", 0), "");
+        assert_eq!(cut("web-test", 7), "web-te…");
+        assert_eq!(cut("abc", 1), "…");
+        assert_eq!(cut("a", 0), "");
+        assert_eq!(cut("e\u{301}bc", 2), "…");
     }
 
     #[test]

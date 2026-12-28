@@ -50,9 +50,16 @@ impl Tui {
                             keys.push(Button::enter(w.of(label::START_SERVICE)));
                         }
                     }
-                    Some(Trouble::Other(_)) => {
+                    Some(Trouble::Other(raw)) => {
                         error = true;
+                        let issue = crate::cli::explain(raw, w, None);
                         keys.push(Button::enter(w.of(label::TRY_AGAIN)));
+                        if let Some(repair) = issue.repair {
+                            keys.push(Button::new("u", repair.label(w)));
+                        }
+                        if issue.details.is_some() {
+                            keys.push(Button::new("d", w.t("word.details")));
+                        }
                     }
                     _ => {}
                 }

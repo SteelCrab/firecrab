@@ -96,6 +96,10 @@ function sandboxGroup(id, context) {
       }
       return line
     })
+    if (!context.manage && vm.progress) {
+      body.replaceChildren(element('p', 'guest-progress', [vm.progress, vm.step].filter(Boolean).join(' · ')))
+      return
+    }
     if (apps && note && view?.state === 'reading') {
       body.replaceChildren()
       return
@@ -185,12 +189,12 @@ function management(page, config, context, draw) {
   const intro = element('p', 'guest-platform', apps ? where() : '')
   const columns = element('div', 'guest-columns')
   if (apps) {
-    for (const key of ['apps.program', 'column.vm list.STATE', 'column.volume list.SIZE_GIB', 'apps.launcher']) {
+    for (const key of ['apps.program', 'column.vm list.STATE', 'column.volume list.SIZE_GIB']) {
       columns.append(element('span', '', t(key)))
     }
   }
-  const node = element('div', 'guest-management', head, context.scene(apps ? 'app' : 'container'),
-    choices, intro, columns)
+  const node = element('div', 'guest-management', head, choices,
+    context.scene(apps ? 'app' : 'container'), intro, columns)
   node.update = (vms, selected) => {
     filter.update(vms)
     filter.value = config.vm || ''
@@ -210,7 +214,7 @@ function management(page, config, context, draw) {
   return node
 }
 
-export function inside({ scene, look, section, manage }) {
+export function inside({ scene, look, section, manage, signal }) {
   const filters = {
     containers: { tab: 'containers', vm: null },
     apps: { tab: 'installed', vm: null },
@@ -221,7 +225,11 @@ export function inside({ scene, look, section, manage }) {
   list.id = 'guest-list'
   const off = offGroup()
   const node = element('div', 'inside', head, empty, list, off)
-  let page, sandbox, tab, selection, detail
+  let page, sandbox, tab, selection, detail, place
+  const places = new Map()
+  window.addEventListener('scroll', () => {
+    if (place) place.scroll = window.scrollY
+  }, { signal })
   const context = {
     scene,
     get manage() { return page !== 'sandbox' },
@@ -267,9 +275,26 @@ export function inside({ scene, look, section, manage }) {
 
   function watch(selected, force) {
     const visit = { page, vm: context.manage ? filters[page].vm : sandbox, tab: context.tab }
-    if (context.tab === 'containers') {
+    if (context.tab !== 'containers') place = null
+    else {
+      const key = visit.vm ?? null
+      if (!places.has(key)) places.set(key, { scroll: 0 })
+      const saved = places.get(key)
+      if (saved !== place) {
+        place = saved
+        selection = saved.selection
+        detail = saved.detail
+        const scroll = saved.scroll
+        requestAnimationFrame(() => {
+          if (place !== saved || signal?.aborted) return
+          window.scrollTo(0, scroll)
+          saved.scroll = scroll
+        })
+      }
       const items = vm => state.inside?.vms[vm.id]?.containers.rows ?? []
-      if (!selected.some(vm => items(vm).some(item => context.chosen(vm.id, item)))) {
+      const reading = selection && selected.some(vm => vm.id === selection.vm &&
+        state.inside?.vms[vm.id]?.containers.state !== 'known')
+      if (!reading && !selected.some(vm => items(vm).some(item => context.chosen(vm.id, item)))) {
         selection = null
         detail = 'log'
         for (const vm of selected) {
@@ -279,6 +304,7 @@ export function inside({ scene, look, section, manage }) {
           break
         }
       }
+      Object.assign(saved, { selection, detail })
       if (selection?.name && detail === 'log') {
         visit.logVm = selection.vm
         visit.container = selection.name
@@ -291,6 +317,7 @@ export function inside({ scene, look, section, manage }) {
     if (!page) return
     const vms = state.vms ?? []
     if (context.manage && !vms.some(vm => vm.id === filters[page].vm)) filters[page].vm = null
+    for (const id of places.keys()) if (id && !vms.some(vm => vm.id === id)) places.delete(id)
     const selected = shown()
     watch(selected, force === true)
     node.classList.toggle('managing', context.manage)
@@ -317,7 +344,7 @@ export function inside({ scene, look, section, manage }) {
   function show(next, id, section) {
     clearPasswords()
     if (page !== next || sandbox !== id) {
-      selection = null
+      place = null
       list.replaceChildren()
     }
     page = next
@@ -330,7 +357,7 @@ export function inside({ scene, look, section, manage }) {
   function hide() {
     clearPasswords()
     if (page) {
-      page = null
+      page = place = null
       head.replaceChildren()
       list.replaceChildren()
       look({})

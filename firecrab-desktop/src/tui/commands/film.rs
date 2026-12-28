@@ -23,7 +23,8 @@ pub(super) struct Player {
     time: f32,
     last: Option<Instant>,
     pub playing: bool,
-    open: bool,
+    pub open: bool,
+    pub choice: Option<bool>,
     reduced: bool,
     pub focus: bool,
     pub dragging: bool,
@@ -44,6 +45,7 @@ impl Player {
             last: None,
             playing: auto && !reduced,
             open: auto || reduced,
+            choice: None,
             reduced,
             focus: false,
             dragging: false,
@@ -70,8 +72,9 @@ impl Player {
         }
     }
 
-    pub fn started(&self) -> bool {
-        self.last.is_some()
+    pub fn watched(&self) -> bool {
+        self.time >= self.film.length()
+            || self.reduced && self.film.at(self.time).step + 1 == self.film.steps().len()
     }
 
     pub fn pause(&mut self) {
@@ -82,6 +85,9 @@ impl Player {
     pub fn activate(&mut self, control: Control) {
         self.focus = true;
         let was_open = self.open;
+        if !was_open {
+            self.choice = Some(false);
+        }
         self.open = true;
         match control {
             Control::Focus => {}
@@ -128,6 +134,7 @@ impl Player {
             Esc => {
                 self.pause();
                 self.open = false;
+                self.choice = Some(true);
                 self.focus = false
             }
             _ => {}

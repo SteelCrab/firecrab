@@ -46,6 +46,14 @@ pub struct Linux<'a> {
 }
 
 impl Linux<'_> {
+    pub fn hint(&self, words: Words) -> Option<&'static str> {
+        if self.tried == Unknown {
+            Some(words.t("sandbox.untested_help"))
+        } else {
+            self.source.hint(words)
+        }
+    }
+
     pub fn title(&self) -> String {
         if !self.installed {
             return self.name.to_owned();

@@ -62,7 +62,7 @@ impl Inside {
                     .iter()
                     .map(|row| {
                         let image = row.icon.as_ref().and_then(|hash| programs.icons.get(hash));
-                        app(row, image.and_then(|icon| self.icons.path(icon)))
+                        app(row, image.and_then(|icon| self.icons.path(icon)), words)
                     })
                     .collect(),
             )
@@ -110,7 +110,13 @@ impl Inside {
                 "limit":e.limit,"startsWithSandbox":e.starts_with_sandbox,
             })),
             "pending":pending, "apps":apps, "shelf":shelf,
-            "updates":rows(pages.updates(vm), words, package)
+            "updates":rows(pages.updates(vm), words, |update|{
+                let (title,versions)=update.update_label(pages.apps(vm).known().unwrap_or_default());
+                let mut row=package(update);
+                row["title"]=json!(title);
+                row["versions"]=json!(versions);
+                row
+            })
         })
     }
 }
@@ -125,6 +131,9 @@ pub(super) fn lack(lack: &Lack, words: Words) -> Value {
         _ => Some("retry"),
     };
     let mut value = json!({"state":"lack","action":action,"text":lack.message(words)});
+    if matches!(lack, Lack::Podbag { .. } | Lack::Windows) {
+        value["button"] = json!(words.t(lack.prepare_label()));
+    }
     if let Some(detail) = lack.kernel_parts() {
         value["detail"] = json!(detail);
     }
@@ -231,7 +240,7 @@ fn choices(programs: &Programs, words: Words) -> Vec<Value> {
         .collect()
 }
 
-fn app(row: &apps::App, icon: Option<&str>) -> Value {
+fn app(row: &apps::App, icon: Option<&str>, words: Words) -> Value {
     let runs = row.runs.as_ref().map(|r| {
         json!({
             "since":r.since,"memory":r.memory,"windows":r.windows
@@ -241,7 +250,7 @@ fn app(row: &apps::App, icon: Option<&str>) -> Value {
         "id":row.id,"name":row.name,"about":row.about,"icon":icon,
         "categories":row.categories,"package":row.package,"version":row.version,
         "bytes":row.bytes,"since":row.since,"ours":row.ours,
-        "inLauncher":row.in_launcher,"runs":runs,"update":row.update
+        "inLauncher":row.in_launcher,"launcherNote":row.in_launcher.then(||words.t("apps.in_launcher")),"runs":runs,"update":row.update
     })
 }
 

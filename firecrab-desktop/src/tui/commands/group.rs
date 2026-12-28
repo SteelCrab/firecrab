@@ -68,11 +68,8 @@ impl Tui {
             }
             let y = self.destination(s, 4, key, &At::default(), s.top() + 1);
             let card = self.session.panel(key);
-            let reserve = if card.is_some() { 12 } else { 8 };
-            top = self.scene_card(s, key, y, s.h.saturating_sub(y + reserve));
-            if let Some(card) = card {
-                top = super::panel::draw(s, top, &card);
-            }
+            let y = card.map_or(y, |card| super::panel::draw(s, y, &card));
+            top = self.scene_card(s, key, y, s.h.saturating_sub(y + 8));
         }
         let Some(catalog) = self.session.commands.catalog() else {
             return;
@@ -126,6 +123,7 @@ impl Tui {
             return;
         };
         let mut help = w.of(group.about);
+        let issue = self.cmd.list_issue(&self.session);
         if list {
             let x = 4;
             if !wide {
@@ -156,7 +154,7 @@ impl Tui {
                     help = cmd.about(w);
                 } else if let Some(table) = self.cmd.table(&self.session) {
                     help = match table {
-                        Err(error) => error,
+                        Err(_) => issue.as_ref().map_or(help, |i| &i.text),
                         Ok(table) => table.items.get(at).map_or(help, |item| {
                             let version = table.get(item, "VERSION");
                             if version.starts_with("sha256:") {
@@ -179,6 +177,14 @@ impl Tui {
             w.t("command.enter_group")
         };
         let mut keys = vec![Button::enter(enter)];
+        if retry && let Some(issue) = &issue {
+            if let Some(repair) = &issue.repair {
+                keys.push(Button::new("u", repair.label(w)));
+            }
+            if issue.details.is_some() {
+                keys.push(Button::new("d", w.t("word.details")));
+            }
+        }
         if list
             && let Some(card) = &self.scene
             && card.can_pause()
@@ -330,7 +336,7 @@ impl Tui {
                         x,
                         y,
                         right - x - 2,
-                        error,
+                        &crate::cli::explain(error, w, None).text,
                         if on { style } else { s.colors.error() },
                     );
                     s.put(right, y, retry, BOLD.patch(style));

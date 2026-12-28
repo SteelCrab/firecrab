@@ -1,4 +1,4 @@
-import { copyButton, mark, attr, button, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
+import { announce, remedies, copyButton, mark, attr, button, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, request, state, text, visible, words } from './app.js'
 import { providerMark } from './ai.js'
 import { scene } from './scenes.js'
@@ -74,7 +74,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
     catalog = answer
     commands.clear()
     for (const item of catalog.groups) {
-      for (const command of item.commands) commands.set(command.path, { ...command, group: item.key })
+      for (const command of item.commands) commands.set(command.path, { ...command, group: item.key, groupName: item.name })
     }
     if (group) group = catalog.groups.find(item => item.key === group.key)
   }
@@ -97,7 +97,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
       }
       name.append(cmd.name)
       if (cmd.page || cmd.vm) {
-        const row = button(name, () => visit(cmd))
+        const row = button(name, () => cmd.page === 'commands' ? find(true) : visit(cmd))
         row.append(element('span'), element('code', '', cmd.kind))
         list.append(row)
         continue
@@ -105,7 +105,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
       const row = button(name, () => open(cmd.path))
       row.title = cmd.about
       const suffix = root && cmd.display.startsWith(root + ' ') ? cmd.display.slice(root.length + 1) : cmd.display
-      row.append(element('span', '', cmd.about), element('code', '', suffix))
+      row.append(element('span', '', cmd.about), element('code', '', group ? suffix : cmd.groupName ?? commands.get(cmd.path)?.groupName))
       list.append(row)
     }
     return list
@@ -187,12 +187,12 @@ export function commandPage(catalog, onPage, openChat, visit) {
     const where = element('p', 'elsewhere')
     destination(where, item.elsewhere)
     detail.replaceChildren(heading)
-    const card = scene(item.key)
-    if (card) detail.append(card)
     if (item.key === 'service' || item.key === 'update') {
       detail.append(element('section', 'status-panel'))
       panel()
     }
+    const card = scene(item.key)
+    if (card) detail.append(card)
     detail.append(where)
     const summary = element('summary', '', item.count)
     const more = element('details', 'command-list', summary, actions(item.commands, item.root))
@@ -213,7 +213,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
       if (disposed || !detail.contains(list)) return
       if (answer.error) {
         more.open = true
-        return list.replaceChildren(retry(answer.error, again))
+        return list.replaceChildren(retry(answer.error, again), remedies(answer.issue ?? {}))
       }
       list.replaceChildren()
       if (answer.warning) list.append(element('p', 'elsewhere', icon('warning'), answer.warning))
@@ -236,14 +236,17 @@ export function commandPage(catalog, onPage, openChat, visit) {
     if (reveal && results.isConnected) options[chosen].scrollIntoView({ block: 'nearest' })
   }
 
-  async function find() {
+  let all = false
+  async function find(groups = false) {
+    all = groups === true
     const query = search.value.trim()
     attr(search, 'aria-expanded', false)
     search.removeAttribute('aria-controls')
     search.removeAttribute('aria-activedescendant')
     pending = results = null
     options = []
-    const heading = header(query ? words.FOUND : words.ALL_COMMANDS)
+    const heading = header(query ? words.FOUND : all ? words.ALL_COMMANDS : words.FIND_COMMAND, null,
+      () => { if (!back()) visit({ page: 'back' }) })
     if (detail.firstChild !== search) detail.replaceChildren(search, heading)
     else {
       while (detail.lastChild !== search) detail.lastChild.remove()
@@ -251,9 +254,9 @@ export function commandPage(catalog, onPage, openChat, visit) {
     }
     try {
       let items = Array.from(commands.values()), hits = [], issue
-      if (query) {
+      if (!all) {
         const loading = pending = request('find', { query })
-        const chats = openChat && state.ai
+        const chats = query && openChat && state.ai
           ? request('chat', { op: 'find', query }).catch(error => ({ error: problem(error) })) : null
         const [paths, found] = await Promise.all([loading, chats])
         if (loading !== pending || disposed) return
@@ -265,6 +268,10 @@ export function commandPage(catalog, onPage, openChat, visit) {
         return detail.append(issue ? retry(issue, find) : element('p', '', words.NOT_FOUND))
       }
       results = actions(items)
+      if (all) {
+        results.replaceChildren(...catalog.groups.map(item =>
+          element('section', '', element('h2', '', item.name), actions(item.commands))))
+      }
       if (hits.length) results.append(chatMatches(hits, (vm, chat) => openChat(vm, chat)))
       options = Array.from(results.querySelectorAll('button'))
       results.id = 'found'
@@ -296,17 +303,24 @@ export function commandPage(catalog, onPage, openChat, visit) {
     if (!translate) {
       origin = { nodes: Array.from(detail.childNodes), opener: document.activeElement, scroll: window.scrollY }
     }
-    const heading = header(cmd.name, cmd.display, back)
+    const heading = header(cmd.name, null, back)
     detail.replaceChildren(heading, element('p', '', cmd.about))
     if (!translate) window.scrollTo(0, 0)
     heading.querySelector('h1').focus({ preventScroll: true })
-    form = commandForm(detail, cmd, values, () => !disposed && form?.heading === heading, translate)
+    form = commandForm(detail, cmd, values, () => !disposed && form?.heading === heading, translate, changed)
     if (!translate) onPage('command', path)
+  }
+
+  function changed(message) {
+    back()
+    const list = detail.querySelector('.listing')
+    if (list && group?.list) load(list, group.list, detail.querySelector('.command-list'))
+    announce(message)
   }
 
   function back() {
     if (!form) {
-      if (group || !search.value) return false
+      if (group || !search.value && !all) return false
       show('search')
       return true
     }
@@ -334,7 +348,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
     if (event.isComposing || form || group) return
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
     if (!options.length) {
-      if (event.target !== search || !search.value.trim()) return
+      if (event.target !== search) return
       if (step) chosen += step
       else if (event.key === 'Enter') enter = search.value.trim()
       else return
@@ -353,7 +367,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
 
   read(catalog)
   return {
-    detail, search, back, show,
+    detail, search, back, show, open,
     get current() { return form ? commands.get(form.path)?.group : undefined },
     dispose() {
       disposed = true
@@ -451,7 +465,7 @@ function table(data, commands, open) {
   return node
 }
 
-function commandForm(detail, cmd, preset, current, translate) {
+function commandForm(detail, cmd, preset, current, translate, changed) {
   const { path } = cmd
   const heading = detail.firstChild
   const where = element('p', 'elsewhere')
@@ -462,17 +476,21 @@ function commandForm(detail, cmd, preset, current, translate) {
   const film = demonstration(path)
   const typed = element('p')
   const copy = copyButton(words.COPY, () => preview.line)
+  const toggle = button('', (_, node) => act('commandLine', {open: !state.commandLine}, node), 'button')
   const status = element('p')
   attr(status, 'aria-live', 'polite')
-  const go = button(words.RUN, (_, node, count) => { if (count < 2) run() }, 'button strong')
+  const go = button(cmd.name, (_, node, count) => { if (count < 2) run() }, 'button strong')
   const output = transcript(path)
+  const problems = element('div')
+  let problemId
   typed.dir = 'ltr'
-  const card = element('section', 'screen line', element('div', 'typed', typed, copy, go),
-    element('div', 'prompt', status, output.copy), output.removed, output.node)
+  const card = element('section', 'screen line', element('div', 'typed', toggle, copy, go),
+    element('div', 'typed preview', typed),
+    element('div', 'prompt', status, output.copy), output.removed, output.node, problems)
   const loading = element('p', '', words.LOADING)
   detail.append(film.node, loading)
   let preview, pending = false, editing = false
-  let checking, started, lastRun, timer, opened, reloading
+  let checking, started, lastRun, timer, opened, reloading, submitted
   let revision = state.around, automatic = !translate, running = false
 
   async function start() {
@@ -554,7 +572,15 @@ function commandForm(detail, cmd, preset, current, translate) {
 
   function update() {
     if (!preview || !current()) return
+    visible(typed.parentNode, state.commandLine)
+    attr(toggle, 'aria-expanded', state.commandLine)
+    text(toggle, words.text[state.commandLine ? 'command.hide_line' : 'command.show_line'])
     const run = state.runs[path]
+    if (run?.changed && run.id === submitted && detail.isConnected) {
+      submitted = null
+      changed(run.message)
+      return
+    }
     const finished = running && !run?.running
     running = Boolean(run?.running)
     if (!pending && (revision !== state.around || finished || run && lastRun !== run.id)) {
@@ -581,9 +607,15 @@ function commandForm(detail, cmd, preset, current, translate) {
     visible(status.parentNode, Boolean(status.textContent || same && run.lines))
     const danger = !same && preview.warning && preview.danger
     go.className = danger ? 'button danger' : 'button strong'
-    text(go, busy ? words.STOP : same ? words.RUN_AGAIN : preview.terminal ? words.RUN_IN_TERMINAL
-      : danger ? words.DELETE : words.RUN)
-    output.update(same && !waiting ? run : null)
+    text(go, busy ? words.STOP : same && preview.read ? words.RUN_AGAIN : preview.terminal ? words.RUN_IN_TERMINAL
+      : cmd.name)
+    const issue = same && run.issue
+    const id = issue && run.id
+    if (problemId !== id) {
+      problemId = id
+      problems.replaceChildren(...(issue ? [remedies(issue)] : []))
+    }
+    output.update(same && !waiting && !issue ? run : null)
   }
 
   async function run() {
@@ -613,9 +645,9 @@ function commandForm(detail, cmd, preset, current, translate) {
     const line = preview.line
     const cls = preview.danger ? 'delete warning' : 'warning'
     go.focus({ preventScroll: true })
-    dialog(true, cls, words.RUN_QUESTION, [
-      element('p', 'path', line), element('p', '', preview.warning),
-    ], preview.confirm, node => {
+    const body = [element('p', '', preview.warning)]
+    if (!preview.danger) body.unshift(element('p', 'path', line))
+    dialog(true, cls, preview.question, body, preview.confirm, node => {
       node.close()
       submit(line)
     }, () => current())
@@ -629,7 +661,7 @@ function commandForm(detail, cmd, preset, current, translate) {
       const filled = Object.fromEntries(preview.fields.filter(f => f.value).map(f => [f.name, f.value]))
       const result = await request('run', { path, values: filled, confirm })
       if (result.error) failure(result.error)
-      if (result.id) preview.match = result.id
+      if (result.id) preview.match = submitted = result.id
       opened = result.opened
     } catch (err) {
       const reason = err.status === 409 ? await err.text().catch(() => '') : ''

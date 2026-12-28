@@ -2,6 +2,7 @@ use super::*;
 use crate::ai::{History, Index, Item, NewChat, Shown};
 use crate::mock::Mock;
 use podbag_ui::{KeyPress, testing::Harness, ui::UiView};
+use std::time::{Duration, SystemTime};
 
 type Window = Harness<UiView<Desktop>>;
 

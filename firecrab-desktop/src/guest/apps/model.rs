@@ -46,6 +46,24 @@ pub struct Package {
     pub bytes: Option<u64>,
 }
 
+impl Package {
+    pub fn update_label<'a>(&'a self, installed: &'a [App]) -> (&'a str, String) {
+        let app = installed
+            .iter()
+            .find(|a| a.package.as_deref() == Some(self.name.as_str()));
+        let name = app.map_or(self.name.as_str(), |a| a.name.as_str());
+        let versions = match app
+            .and_then(|a| a.version.as_deref())
+            .filter(|v| !v.is_empty())
+        {
+            Some(current) if !self.version.is_empty() => format!("{current} → {}", self.version),
+            Some(current) => current.into(),
+            None => self.version.clone(),
+        };
+        (name, versions)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Found {
     pub shelf: Option<(String, String)>,

@@ -31,7 +31,7 @@ impl Desktop {
             ) {
                 self.open_add(ui, Some(id), "");
             }
-            let intro = w.fill("containers.intro", &[("name", &vm.short_name())]);
+            let intro = w.fill("containers.intro", &[("name", &vm.name)]);
             ui.label(
                 r.with_w(tools.right - r.x).with_h(28.),
                 &intro,
@@ -123,6 +123,7 @@ impl Desktop {
             .is_some_and(|(owner, name)| owner == id && !rows.iter().any(|c| key(c) == name))
         {
             self.guest.selected = None;
+            self.guest.detail = 0;
         }
         if self.guest.selected.is_none()
             && let Some(c) = rows.iter().find(|c| c.state == State::Running)
@@ -158,7 +159,7 @@ impl Desktop {
                 .map(|_| key(c).to_owned());
             if inside::visible(ui, row) {
                 let c = c.clone();
-                self.container_row(ui, row, id, &c, selected, manage);
+                self.container_row(ui, row, id, &c, selected);
             }
             if let Some(name) = error {
                 self.row_error(ui, r, id, &name);
@@ -169,7 +170,7 @@ impl Desktop {
                 self.session.inside.choose(id, Some(key(&c)));
             }
             r.y += 16.;
-            self.details(ui, r, id, &c, manage);
+            self.details(ui, r, id, &c);
         }
     }
 
@@ -191,6 +192,7 @@ impl Desktop {
             };
             if tools.button(ui, id.with("copy"), w.of(label::COPY), Kind::Soft, true) {
                 ui.p.clipboard().write(value.expose().to_owned());
+                self.messages.push(self.words.copied(None), false);
             }
             let mut left = card.with_w(tools.right - card.x);
             ui.label(
@@ -216,7 +218,6 @@ impl Desktop {
         vm: &str,
         c: &Container,
         selected: bool,
-        manage: bool,
     ) {
         let w = self.words;
         let t = ui.theme;
@@ -259,7 +260,7 @@ impl Desktop {
         let button = row.cut_right(width).center_v(28.);
         row.cut_right(8.);
         let compact = row.w < 340.;
-        let usage = manage && row.w >= 500.;
+        let usage = row.w >= 500.;
         let title = row.cut_left(
             row.w
                 * if compact {
@@ -382,10 +383,10 @@ impl Desktop {
         }
     }
 
-    fn details(&mut self, ui: &mut Ui, r: &mut Rect, vm: &str, c: &Container, manage: bool) {
+    fn details(&mut self, ui: &mut Ui, r: &mut Rect, vm: &str, c: &Container) {
         let w = self.words;
         let name = key(c);
-        if manage {
+        {
             let mut line = r.with_h(36.);
             for (i, text) in ["containers.log", "containers.info", "containers.processes"]
                 .into_iter()
@@ -407,7 +408,7 @@ impl Desktop {
         let mut card = r.with_h(174.);
         ui.p.rounded(card, 10., t.page);
         let mut top = card.cut_top(42.).pad(16., 0.);
-        let actions = !manage && c.state == State::Running && top.w > 478.;
+        let actions = c.state == State::Running && top.w > 478.;
         if actions {
             let ready = self.session.inside.busy(vm, name).is_none();
             let mut tools = Tools {

@@ -155,12 +155,26 @@ impl Desktop {
             return;
         };
         let management = matches!(self.nav.page(), crate::nav::Page::Manage(_));
-        if !management && !page.find.content().trim().is_empty() {
+        if !management && !page.all {
             let vms = self
                 .session
                 .snapshot()
                 .map_or(&[][..], |s| s.vms.as_slice());
-            let hits = catalog.results(words, page.find.content(), vms);
+            let hits = catalog.search(
+                words,
+                page.find.content(),
+                vms,
+                &self.session.commands.recent,
+            );
+            if hits.is_empty()
+                && self
+                    .session
+                    .ai
+                    .as_ref()
+                    .is_some_and(|d| !d.find(page.find.content(), 1).is_empty())
+            {
+                return;
+            }
             if let Some(target) = page.results(ui, area, &hits, words, dark) {
                 self.visit(ui, target);
             }
@@ -184,6 +198,7 @@ impl Desktop {
         let target = catalog.elsewhere(group.key, &At::default());
         let mut chosen = None;
         let mut retry = false;
+        let mut response = None;
         let vms = self
             .session
             .snapshot()
@@ -208,6 +223,11 @@ impl Desktop {
                 let mut at = r.with_w(area.w);
                 at.y += elsewhere(ui, at, words, target);
                 if management {
+                    if let Some(card) = &card {
+                        let (height, button) = panel::draw(ui, at, card, self.commands.notes);
+                        at.y += height;
+                        press = button;
+                    }
                     at.y += crate::app::scene::card(
                         ui,
                         at,
@@ -217,11 +237,6 @@ impl Desktop {
                         &mut self.commands.film,
                         visible,
                     );
-                    if let Some(card) = &card {
-                        let (height, button) = panel::draw(ui, at, card, self.commands.notes);
-                        at.y += height;
-                        press = button;
-                    }
                 }
                 if let Some(path) = group.list() {
                     at.y += 10.;
@@ -232,7 +247,7 @@ impl Desktop {
                             chosen = picked;
                         }
                         Some(Err(error)) => {
-                            let (h, clicked) = problem(ui, at, words, error);
+                            let (h, clicked) = problem(ui, at, words, error, &mut response);
                             at.y += h;
                             retry = clicked;
                         }
@@ -325,6 +340,14 @@ impl Desktop {
             }
             chosen = button.form(catalog);
         }
+        if let Some(key) = self
+            .commands
+            .film
+            .as_mut()
+            .and_then(|card| card.take_seen())
+        {
+            self.save(crate::app::menu::Preference::Watched(key));
+        }
         if let Some((key, folded)) = self
             .commands
             .film
@@ -332,6 +355,9 @@ impl Desktop {
             .and_then(|card| card.take_fold())
         {
             self.save(crate::app::menu::Preference::Fold(key, folded));
+        }
+        if let Some(action) = response {
+            self.respond(ui, action);
         }
         if retry {
             self.commands.listed = None;

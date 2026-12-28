@@ -5,7 +5,7 @@
 .chat-ground, #desk.plain :is(.chat-column,.ai-banner) { display: none; }
 .has-chat.chat-over:not(.plain) .chat-ground { display: block; position: fixed; inset: 0; z-index: 7; background: rgb(0 0 0 / .28); }
 .chat-over .chat-column { position: fixed; inset-inline-start: 0; z-index: 8; width: min(304px, calc(100vw - 26px)); }
-#desk .show-chat { margin-inline-start: auto; display: flex; gap: 6px; align-items: center; }
+#desk .show-chat { margin-inline-start: auto; border: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
 .show-chat[aria-pressed=true] { background: var(--hover); }
 #desk .side-chat { height: auto; min-height: 28px; padding-block: 4px; padding-inline-start: 23px; gap: 6px; font-size: 12px; }
 .side-chat span { min-width: 0; }

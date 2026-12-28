@@ -42,7 +42,7 @@ impl Tui {
             return;
         }
         if let Some(vm) = self.session.chosen().filter(|_| page == Page::Scope) {
-            let name = middle(&vm.name, s.w.saturating_sub(x + 7).min(28));
+            let name = crate::cells::shorten(&vm.name, s.w.saturating_sub(x + 7));
             button(s, x, y, &format!("f ‹ {name} ›"), DIM, Act::Sandboxes);
         }
         let top = y + if s.h < 16 { 1 } else { 2 };
@@ -88,7 +88,7 @@ impl Tui {
         *top += if s.h >= 22 { 2 } else { 1 };
         let name_width = heads
             .iter()
-            .map(|(vm, h)| vm.name.width().min(28) + 3 + view::provider(h.provider).width())
+            .map(|(vm, h)| vm.name.width() + 3 + view::provider(h.provider).width())
             .max()
             .unwrap_or(0)
             .min(s.w / 3);
@@ -109,7 +109,7 @@ impl Tui {
                 false,
             );
             let name = format!("{} · {}", vm.short_name(), view::provider(h.provider));
-            line.put(2, middle(&name, name_width), NORMAL);
+            line.put(2, crate::cells::shorten(&name, name_width), NORMAL);
             let title = name_width + 4;
             let right = if s.left + s.w >= 60 {
                 (s.w - 6).saturating_sub(w.t("word.open").width())
@@ -125,7 +125,7 @@ impl Tui {
             };
             line.put(
                 title,
-                middle(&info.title, end.saturating_sub(title)),
+                crate::cells::shorten(&info.title, end.saturating_sub(title)),
                 NORMAL,
             );
             let Some(shown) = shown else { continue };

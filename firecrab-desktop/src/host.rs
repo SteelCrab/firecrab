@@ -33,11 +33,13 @@ pub struct Vm {
         deserialize_with = "startup_error"
     )]
     pub startup_error: Option<String>,
+    #[serde(default)]
+    pub startup_step: Option<String>,
 }
 
 impl Vm {
     pub(crate) fn short_name(&self) -> String {
-        crate::cells::middle(&self.name, 28)
+        self.name.clone()
     }
 }
 
@@ -86,6 +88,18 @@ pub enum VmState {
 impl VmState {
     pub fn can_start(self) -> bool {
         matches!(self, Self::Created | Self::Stopped | Self::Error)
+    }
+
+    pub(crate) fn turning_on(self) -> bool {
+        matches!(self, Self::Starting | Self::Resuming)
+    }
+
+    pub(crate) fn heading_to(self, on: bool) -> bool {
+        if on {
+            self.turning_on() || self == Self::Running
+        } else {
+            matches!(self, Self::Created | Self::Stopping | Self::Stopped)
+        }
     }
 
     pub fn moving(self) -> bool {

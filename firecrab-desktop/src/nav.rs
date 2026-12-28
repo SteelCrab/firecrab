@@ -60,7 +60,7 @@ pub enum Page {
 impl Page {
     pub(crate) fn exists(&self, catalog: &crate::commands::Catalog) -> bool {
         match self {
-            Self::Manage(key) => catalog.group(key).is_some(),
+            Self::Manage(key) => key.starts_with("ai.") || catalog.group(key).is_some(),
             Self::Command { path } => catalog.command(path).is_some(),
             _ => true,
         }
@@ -71,6 +71,7 @@ impl Page {
 pub struct Nav {
     page: Page,
     origin: Option<Page>,
+    before_search: Option<(Page, Option<Page>)>,
     sections: HashMap<String, Section>,
     filter: Option<String>,
 }
@@ -127,14 +128,34 @@ impl Nav {
     }
 
     pub fn search(&mut self) {
-        self.open(Page::Search);
+        if self.page != Page::Search && self.origin != Some(Page::Search) {
+            let previous = std::mem::replace(&mut self.page, Page::Search);
+            self.before_search = Some((previous, self.origin.take()));
+        } else {
+            self.page = Page::Search;
+            self.origin = None;
+        }
+    }
+
+    pub fn close_search(&mut self) -> bool {
+        let Some((page, origin)) = self.before_search.take() else {
+            return false;
+        };
+        self.page = page;
+        self.origin = origin;
+        true
     }
 
     pub fn back(&mut self) {
+        if self.page == Page::Search && self.close_search() {
+            return;
+        }
         self.page = self.origin.take().unwrap_or_default();
     }
 
     pub fn keep(&mut self, exists: impl Fn(&Page) -> bool) {
+        self.before_search
+            .take_if(|(p, origin)| !exists(p) || origin.as_ref().is_some_and(|p| !exists(p)));
         if !exists(&self.page) {
             self.open(Page::Sandbox);
         } else if self.origin.as_ref().is_some_and(|page| !exists(page)) {
@@ -152,6 +173,7 @@ impl Nav {
     fn open(&mut self, page: Page) {
         self.page = page;
         self.origin = None;
+        self.before_search = None;
     }
 }
 
@@ -252,7 +274,7 @@ mod tests {
         nav.back();
         assert_eq!(nav.page(), &Page::Search);
         nav.back();
-        assert_eq!(nav.page(), &Page::Sandbox);
+        assert_eq!(nav.page(), &Page::Manage("image".into()));
         nav.containers(Tab::Networks);
         nav.narrow_to(Some("b"));
         nav.command("network list");

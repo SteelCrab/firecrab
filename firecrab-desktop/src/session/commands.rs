@@ -45,6 +45,11 @@ pub struct Run {
 }
 
 impl Run {
+    pub fn changed(&self) -> bool {
+        matches!(self.line.kind, Kind::Change | Kind::Danger)
+            && self.end.as_ref().is_some_and(|end| end.exit.success())
+    }
+
     pub fn running(&self) -> bool {
         self.end.is_none()
     }
@@ -126,6 +131,7 @@ pub struct CommandState {
     pub form: Option<Form>,
     pub tables: HashMap<String, Result<Table, String>>,
     pub runs: HashMap<String, Run>,
+    pub(crate) recent: Vec<String>,
     pub(crate) foreground: Option<std::collections::VecDeque<Line>>,
     pub(super) opening: Vec<String>,
     failed_saves: BTreeSet<String>,
@@ -141,6 +147,12 @@ pub struct CommandState {
 }
 
 impl CommandState {
+    pub(crate) fn opened(&mut self, path: &str) {
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.to_owned());
+        self.recent.truncate(5);
+    }
+
     pub fn catalog(&self) -> Option<&Catalog> {
         self.catalog.as_ref()?.as_ref().ok()
     }
@@ -225,7 +237,19 @@ impl Session {
         })
     }
 
-    pub fn open_form(&mut self, form: Form) -> Vec<News> {
+    pub(crate) fn boot_log(&self, id: &str) -> Option<Form> {
+        self.vm(id)
+            .filter(|vm| vm.state == crate::host::VmState::Error)?;
+        let command = self.commands.catalog()?.command("vm logs")?;
+        let mut form = Form::new(command);
+        form.field("<VM>")?;
+        form.set("<VM>", id);
+        Some(form)
+    }
+
+    pub fn open_form(&mut self, mut form: Form) -> Vec<News> {
+        form.hide_json();
+        self.commands.opened(&form.command.path);
         self.commands.form = Some(form);
         self.load_values(None)
     }
@@ -510,15 +534,17 @@ impl Session {
                 if let Some(form) = &mut state.form {
                     form.set_choices(
                         kind,
-                        choices.map(|(choices, table)| {
-                            if let (Some(path), Some(table)) = (kind.list(), table)
-                                && !matches!(path, "pool leases" | "folder list")
-                                && (path != "vm list" || self.around.vms.is_empty())
-                            {
-                                self.around.tables.insert(path.into(), table);
-                            }
-                            choices
-                        }),
+                        choices
+                            .map(|(choices, table)| {
+                                if let (Some(path), Some(table)) = (kind.list(), table)
+                                    && !matches!(path, "pool leases" | "folder list")
+                                    && (path != "vm list" || self.around.vms.is_empty())
+                                {
+                                    self.around.tables.insert(path.into(), table);
+                                }
+                                choices
+                            })
+                            .map_err(|e| crate::cli::explain(&e, self.words, None).text),
                     );
                 }
             }

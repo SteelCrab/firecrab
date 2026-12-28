@@ -211,7 +211,7 @@ impl Tui {
                 match lack {
                     Lack::Off => r.action(label::TURN_ON, Do::TurnOn),
                     Lack::Starting => {}
-                    Lack::Podbag { .. } => r.action("guest.prepare", Do::Prepare),
+                    Lack::Podbag { .. } => r.action(lack.prepare_label(), Do::Prepare),
                     Lack::Kernel(_) => {
                         r.detail = lack.kernel_parts().unwrap_or_default();
                         r.action(label::NEW, Do::NewSandbox);
@@ -503,8 +503,9 @@ impl Tui {
                 rows.push(r);
             }
             for update in updates {
-                let mut r = Row::new(vm, &update.name, &update.name);
-                r.detail = update.version.clone();
+                let (title, versions) = update.update_label(&data.rows);
+                let mut r = Row::new(vm, &update.name, title);
+                r.detail = versions;
                 r.value = update.name.clone();
                 r.action("command.update.name", Do::Upgrade);
                 rows.push(r);
@@ -521,6 +522,9 @@ impl Tui {
                 }
                 if let Some(bytes) = a.bytes {
                     detail.push(size(w, bytes));
+                }
+                if a.in_launcher {
+                    detail.push(w.t("apps.in_launcher").into());
                 }
                 if a.update.is_some() {
                     detail.push(w.t("apps.update_available").into());

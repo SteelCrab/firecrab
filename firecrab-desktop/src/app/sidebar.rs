@@ -5,9 +5,8 @@ use crate::nav::{self, Shelf, Sidebar, Tab};
 use std::time::{Duration, Instant};
 
 const STRIP: f32 = 52.;
-const MANAGE: [(&str, Icon); 11] = [
-    ("container", Icon::Box),
-    ("app", Icon::Win),
+const PINNED: &[(&str, Icon)] = &[("container", Icon::Box), ("app", Icon::Win)];
+const MANAGE: &[(&str, Icon)] = &[
     ("image", Icon::Image),
     ("network", Icon::Net),
     ("volume", Icon::Disk),
@@ -235,7 +234,23 @@ impl Desktop {
                     list.y += 8.;
                     caption(ui, &mut list, self.words.t("sidebar.manage"));
                 }
-                for (key, icon) in MANAGE {
+                let open = self.preferences.manage_more;
+                let current = self.nav.origin().unwrap_or_else(|| self.nav.page());
+                let extra = MANAGE
+                    .iter()
+                    .filter(|(key, _)| open || matches!(current,Page::Manage(group) if group==key))
+                    .copied()
+                    .collect::<Vec<_>>();
+                let mut items = PINNED.to_vec();
+                if self.session.commands.catalog().is_some() {
+                    items.push(("more", if open { Icon::Down } else { Icon::Right }));
+                    items.extend(extra);
+                }
+                for (key, icon) in items {
+                    if key == "more" {
+                        self.manage_more(ui, &mut list, narrow, icon);
+                        continue;
+                    }
                     let label = match key {
                         "container" => "sidebar.containers",
                         "app" => "sidebar.apps",
@@ -330,6 +345,54 @@ impl Desktop {
         }
     }
 
+    fn manage_more(&mut self, ui: &mut Ui, list: &mut Rect, narrow: bool, icon: Icon) {
+        let open = self.preferences.manage_more;
+        let label = self
+            .words
+            .t(if open { "scene.card.fold" } else { "word.more" });
+        let id = Id::of("manage-more");
+        let mut row = if narrow {
+            list.with_h(34.).center(36., 34.)
+        } else {
+            list.with_h(30.).pad(10., 0.)
+        };
+        list.y += if narrow { 37. } else { 31. };
+        if self.session.has_update() && !open {
+            let text = self.words.t("group.update.name");
+            let update = Id::of("manage-update");
+            let style = ui.style().with_size(12.).weight(500);
+            let area = if narrow {
+                let area = list.with_h(34.).center(36., 34.);
+                list.y += 37.;
+                ui.p.icon(Icon::Up.id(), area.center(17., 17.), ui.theme.green);
+                area
+            } else {
+                let width = (ui.text(text, style).width.ceil() + 14.).min(row.w * 0.6);
+                let area = row.cut_right(width);
+                let short = cut(ui, text, width - 10., style);
+                ui.label(area.pad(5., 0.), &short, style, ui.theme.green);
+                area
+            };
+            if hit(ui, update, area, text) {
+                self.open_group("update");
+            }
+        }
+        let ink = highlight(ui, id, row, false, self.dark(ui));
+        if narrow {
+            ui.p.icon(icon.id(), row.center(18., 18.), ink);
+        } else {
+            let mut line = row.pad(10., 0.);
+            ui.p.icon(icon.id(), line.cut_left(15.).center_v(15.), ink);
+            line.cut_left(9.);
+            let name = cut(ui, label, line.w, ui.style());
+            ui.label(line, &name, ui.style(), ink);
+        }
+        if hit(ui, id, row, label) {
+            self.save(menu::Preference::ManageMore(!open));
+            ui.repaint();
+        }
+    }
+
     fn sandbox_list(&mut self, ui: &mut Ui, list: &mut Rect) {
         let t = ui.theme;
         let mut cap = caption(ui, list, self.words.t("group.sandbox.name"));
@@ -388,12 +451,12 @@ impl Desktop {
                     );
                 }
                 line.cut_right(6.);
-                let name = cut(ui, &vm.short_name(), line.w, name_style);
+                let name = cut(ui, &vm.name, line.w, name_style);
                 ui.label(line, &name, name_style, ink);
                 if hit(ui, id, row, &vm.name) {
                     choice = Some(vm.id.clone());
                 }
-                if let Some(next) = self.recent_chats(ui, list, vm) {
+                if let Some(next) = self.sidebar_chats(ui, list, vm) {
                     conversation = Some((vm.id.clone(), next));
                 }
             }

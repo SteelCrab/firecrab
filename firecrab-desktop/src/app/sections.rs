@@ -14,7 +14,7 @@ impl Desktop {
         if !matches!(self.nav.page(), Page::Manage(_))
             && let Some(card) = self.commands.film.as_mut()
         {
-            card.pause();
+            card.leave(&self.preferences);
         }
         if (!matches!(self.nav.page(), Page::Command { .. })
             || self.hidden
@@ -27,12 +27,26 @@ impl Desktop {
         if !matches!(self.nav.page(), Page::Containers(_))
             && let Some(card) = &mut self.guest.containers
         {
-            card.pause();
+            card.leave(&self.preferences);
         }
         if !matches!(self.nav.page(), Page::Apps(_))
             && let Some(card) = &mut self.guest.apps
         {
-            card.pause();
+            card.leave(&self.preferences);
+        }
+        let page = self.agent_page();
+        let pages = &mut self.chats.pages;
+        for (key, slot) in [
+            ("ai.all", &mut pages.all),
+            ("ai.accounts", &mut pages.accounts),
+            ("ai.scope", &mut pages.scope),
+            ("ai.new_chat", &mut pages.new),
+        ] {
+            if page != Some(key)
+                && let Some(card) = slot
+            {
+                card.leave(&self.preferences);
+            }
         }
         let working = self.work_open();
         let section = self
@@ -154,11 +168,7 @@ impl Desktop {
             Id::of("chat-toggle"),
             head.cut_right(width).center_v(27.),
             text,
-            if self.chat_open() {
-                Kind::Soft
-            } else {
-                Kind::Quiet
-            },
+            Kind::Soft,
             true,
         ) {
             self.toggle_chat(ui);
@@ -205,7 +215,18 @@ impl Desktop {
         sidebar::logo(ui, head.cut_left(17.).center_v(17.), vm, dark);
         head.cut_left(9.);
         let style = ui.style().with_size(14.).weight(600);
-        let name = cut(ui, &vm.short_name(), head.w - 132., style);
+        let progress = self.session.progress(vm);
+        if progress.is_some() {
+            ui.repaint_at(ui.now() + std::time::Duration::from_secs(1));
+        }
+        let state = progress.as_deref().unwrap_or_else(|| self.short_state(vm));
+        let small = ui.style().with_size(12.5);
+        let dot = vm.state == VmState::Running && !self.session.is_busy(&vm.id);
+        let power = look::button_width(ui, self.power_label(vm));
+        let reserve = power + 19. + if dot { 12. } else { 0. };
+        let state_width =
+            (ui.text(state, small).width.ceil() + 1.).min((head.w - reserve - 24.).max(0.));
+        let name = cut(ui, &vm.name, head.w - reserve - state_width, style);
         let width = ui.text(&name, style).width.ceil() + 1.;
         let at = head.cut_left(width);
         ui.label(at, &name, style, t.ink);
@@ -213,15 +234,17 @@ impl Desktop {
             ui.tooltip(Id::of(("section-name", &vm.id)), at, &vm.name);
         }
         head.cut_left(9.);
-        if vm.state == VmState::Running && !self.session.is_busy(&vm.id) {
+        if dot {
             sidebar::dot(ui, head.cut_left(6.), dark);
             head.cut_left(6.);
         }
-        ui.label(
-            head,
-            self.short_state(vm),
-            ui.style().with_size(12.5),
-            t.muted,
+        ui.label(head.cut_left(state_width), state, small, t.muted);
+        head.cut_left(9.);
+        self.power_button(
+            ui,
+            vm,
+            Id::of("title-power"),
+            head.cut_left(power).center_v(27.),
         );
     }
 
@@ -309,13 +332,11 @@ impl Desktop {
                 ui.repaint();
             }
         }
-        if current != Section::Overview && !working {
-            // On the terminal tab only the button that turns the sandbox on or off.
-            let terminal = current != Section::Terminal;
-            if row.w < if terminal { 224. } else { 112. } {
+        if !matches!(current, Section::Overview | Section::Terminal) && !working {
+            if row.w < 140. {
                 row = area.cut_top(36.).pad(INSET, 0.);
             }
-            self.sandbox_actions(ui, row, vm, terminal);
+            self.sandbox_actions(ui, row, vm, false);
         }
     }
 }

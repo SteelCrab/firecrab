@@ -687,3 +687,81 @@ fn the_service_resource_command_displays_the_right_spelling_and_runs_the_install
             .any(|p| p == "service resorce")
     );
 }
+
+#[test]
+fn the_page_offers_boot_logs_only_for_an_error() {
+    let mock = Mock::sample();
+    mock.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Error;
+    let page = Page::new(mock);
+    page.ready();
+    page.catalog();
+    let state = page.wait(|s| s["vms"][0]["bootLog"].is_string());
+    assert_eq!(state["state"]["vms"][0]["bootLog"], "View boot log");
+    assert!(state["state"]["vms"][1]["bootLog"].is_null());
+}
+
+#[test]
+fn the_search_starts_with_sandboxes_and_pages_and_ends_with_all_commands() {
+    let page = Page::new(Mock::sample());
+    page.catalog();
+    let quick = || page.command("find", json!({"query":""})).json();
+    let rows = quick();
+    assert_eq!(rows[0]["vm"], "1");
+    assert_eq!(rows[3]["page"], "ai.all");
+    assert_eq!(rows.as_array().unwrap().last().unwrap()["page"], "commands");
+    page.command("form", json!({"path":"service status"}));
+    assert_eq!(quick()[0], "service status");
+}
+
+#[test]
+fn confirmation_uses_the_volume_name_and_an_action() {
+    let page = Page::new(Mock::sample());
+    page.catalog();
+    page.command(
+        "choices",
+        json!({"path":"volume delete","kind":"volume list"}),
+    )
+    .json();
+    let form = page
+        .command(
+            "form",
+            json!({"path":"volume delete","values":{"<TARGET>":"v2"}}),
+        )
+        .json();
+    assert_eq!(form["question"], "Delete the cache volume?");
+    assert_eq!(form["confirm"], "Delete");
+}
+
+#[test]
+fn only_successful_changes_return_to_the_list_with_a_notice() {
+    let page = Page::new(Mock::sample());
+    page.catalog();
+    let path = "volume delete";
+    page.command("choices", json!({"path":path,"kind":"volume list"}))
+        .json();
+    let mut body = json!({"path":path,"values":{"<TARGET>":"v2"}});
+    body["confirm"] = page.command("form", body.clone()).json()["line"].clone();
+    let id = page.command("run", body).json()["id"].clone();
+    let view = page.wait(|s| s["runs"][path]["running"] == false);
+    let run = &view["state"]["runs"][path];
+    assert_eq!(run["id"], id);
+    assert_eq!(run["message"], "Delete a volume: done.");
+    assert_eq!(run["changed"], true);
+}
+
+#[test]
+fn the_form_has_no_json_option_and_the_command_line_opens_on_request() {
+    let page = Page::new(Mock::sample());
+    page.catalog();
+    let form = page.command("form", json!({"path":"vm list"})).json();
+    assert!(
+        !form["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "--json")
+    );
+    assert_eq!(page.ready()["state"]["commandLine"], false);
+    page.act(json!({"action":"commandLine","open":true}));
+    page.wait(|s| s["commandLine"] == true);
+}

@@ -450,8 +450,6 @@ fn turning_off_hides_the_address_and_allows_deleting() {
     );
     for ask in [
         json!({"action":"delete","vm":"1"}),
-        json!({"action":"start","vm":"1"}),
-        json!({"action":"stop","vm":"2"}),
         json!({"action":"service"}),
         json!({"action":"stop","vm":"unknown"}),
         json!({"action":"stop","vm":"1","args":["--help"]}),
@@ -520,12 +518,12 @@ fn old_versions_require_a_stop_confirmation_and_explain_it_to_an_old_tab() {
         let busy = page.wait(|s| s["vms"][0]["busy"] == true);
         assert_eq!(busy["state"]["vms"][0]["notices"], vms[0]["notices"]);
         assert_eq!(busy["state"]["vms"][0]["can"]["stop"], false);
-        assert_eq!(page.post(confirm.clone()).status, 400);
+        assert_eq!(page.post(confirm.clone()).status, 200);
         drop(hold);
         let off = page.wait(|s| s["vms"][0]["can"]["delete"] == true);
         let dev = &off["state"]["vms"][0];
         assert!(dev["stopQuestion"].is_null());
-        assert_eq!(page.post(confirm.clone()).status, 400);
+        assert_eq!(page.post(confirm.clone()).status, 200);
         let (title, text) = words.delete("dev");
         let loss = words.of(label::FOLDER_LOSS);
         assert_eq!(dev["delete"], json!([title, format!("{text} {loss}")]));
@@ -601,7 +599,7 @@ fn a_startup_reason_and_the_previous_stop_stay_visible_in_order() {
         };
         let notices = &vms[0]["notices"];
         assert_eq!(notices.as_array().unwrap().len(), 2);
-        assert_eq!(notices[0], reason);
+        assert_eq!(notices[0], format!("dev · {reason}"));
         assert!(
             notices[1]
                 .as_str()
@@ -719,7 +717,8 @@ fn moving_sandboxes_wait_and_failures_keep_the_commands_own_words() {
     mock.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Stopping;
     let page = Page::new(mock);
     page.ready();
-    for action in ["start", "stop", "delete", "terminal"] {
+    page.act(json!({"action":"stop","vm":"1"}));
+    for action in ["start", "delete", "terminal"] {
         assert_eq!(page.post(json!({"action":action,"vm":"1"})).status, 400);
     }
     *page.mock.failure.lock().unwrap() = Some("disk full <script>".into());
@@ -976,7 +975,7 @@ fn the_command_can_take_its_time_without_holding_up_other_requests() {
     page.act(json!({"action":"stop","vm":"1"}));
     let busy = page.wait(|s| s["vms"][0]["busy"] == true);
     assert_eq!(busy["state"]["vms"][0]["state"], "Stopping");
-    assert_eq!(page.post(json!({"action":"stop","vm":"1"})).status, 400);
+    page.act(json!({"action":"stop","vm":"1"}));
     page.act(json!({"action":"tips","on":false}));
     assert_eq!(page.ready()["state"]["tips"], false);
     drop(hold);
@@ -1137,12 +1136,12 @@ fn marking_a_film_as_seen_keeps_the_language_of_the_running_page() {
 }
 
 #[test]
-fn seen_guides_are_shared_and_only_ai_guide_keys_are_accepted() {
+fn seen_guides_are_shared_and_only_known_guide_keys_are_accepted() {
     let page = Page::new(Mock::sample());
     let initial = page.ready();
     assert_eq!(initial["state"]["seen_films"], json!([]));
     assert!(initial["state"]["films_rev"].is_number());
-    for unknown in ["all", "scene.unknown", "scene.network", "scene.ctl.step1"] {
+    for unknown in ["all", "scene.unknown", "scene.ai/ctl", "scene.ctl.step1"] {
         assert_eq!(
             page.post(json!({"action":"seen","key":unknown})).status,
             400
@@ -1245,4 +1244,168 @@ fn first_setup_is_only_available_while_something_is_missing() {
     page.ready();
     assert_eq!(page.post(json!({"action":"setupStart"})).status, 400);
     assert!(page.mock.asked().is_empty());
+}
+
+#[test]
+fn power_races_on_the_page_are_harmless() {
+    for state in [VmState::Starting, VmState::Resuming, VmState::Running] {
+        let mock = Mock::sample();
+        mock.state.lock().unwrap().as_mut().unwrap().vms[0].state = state;
+        let page = Page::start(mock, Store::sample(), false);
+        page.ready();
+        page.act(json!({"action":"start","vm":"1"}));
+        page.act(json!({"action":"stop","vm":"2"}));
+        assert!(page.mock.asked().is_empty());
+    }
+}
+
+#[test]
+fn the_page_keeps_the_service_answer_in_details() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    let raw = r#"HTTP 400: {"error":{"message":"Try a different name.\nSecond line","requestId":"hidden"}}"#;
+    *page.mock.failure.lock().unwrap() = Some(raw.into());
+    page.act(json!({"action":"start","vm":"2"}));
+    let state = page.wait(|s| s["messages"][0]["failed"] == true);
+    let msg = &state["state"]["messages"][0];
+    assert_eq!(msg["text"], "Try a different name.");
+    assert_eq!(msg["details"], raw);
+}
+
+#[test]
+fn the_page_removes_only_a_resolved_failure() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    *page.mock.failure.lock().unwrap() = Some("disk full".into());
+    page.act(json!({"action":"start","vm":"2"}));
+    let state = page.wait(|s| s["messages"][0]["failed"] == true);
+    assert_eq!(
+        state["state"]["messages"][0]["title"],
+        "legacy · Turn on failed"
+    );
+    *page.mock.failure.lock().unwrap() = None;
+    page.act(json!({"action":"start","vm":"2"}));
+    page.wait(|s| {
+        s["vms"][1]["prompt"] == true
+            && s["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["text"] != "disk full")
+    });
+}
+
+#[test]
+fn a_start_on_the_page_has_time_and_no_invented_step() {
+    let mock = Mock::sample();
+    mock.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Starting;
+    let page = Page::new(mock);
+    let s = page.ready();
+    assert!(
+        s["state"]["vms"][0]["progress"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Starting · ") && text.ends_with(" s"))
+    );
+    assert!(s["state"]["vms"][0]["step"].is_null());
+}
+
+#[test]
+fn the_page_receives_the_whole_name_to_fit() {
+    let name = "workspace-with-a-long-but-readable-name";
+    let mock = Mock::sample();
+    mock.state.lock().unwrap().as_mut().unwrap().vms[0].name = name.into();
+    let page = Page::new(mock);
+    assert_eq!(page.ready()["state"]["vms"][0]["shortName"], name);
+}
+
+#[test]
+fn the_title_offers_the_right_power_action() {
+    let page = Page::new(Mock::sample());
+    let s = page.ready();
+    assert_eq!(s["state"]["vms"][0]["power"], "Turn off");
+    assert_eq!(s["state"]["vms"][1]["power"], "Turn on");
+}
+
+#[test]
+fn a_seen_guide_stays_open_after_an_explicit_choice() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    page.act(json!({"action":"seen","key":"scene.service"}));
+    page.act(json!({"action":"fold","key":"scene.service","folded":false}));
+    let state = page.ready();
+    assert_eq!(state["state"]["seen_films"], json!(["scene.service"]));
+    assert_eq!(state["state"]["open_films"], json!(["scene.service"]));
+}
+
+#[test]
+fn the_browser_has_a_generic_copy_confirmation() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    assert_eq!(page.get("/api/words").json()["text"]["copy.done"], "Copied");
+}
+
+#[test]
+fn stopping_and_deleting_needs_a_matching_name_and_never_deletes_after_a_failed_stop() {
+    for fail in [false, true] {
+        let page = Page::new(Mock::sample());
+        let view = page.ready();
+        assert_eq!(view["state"]["vms"][0]["can"]["stopAndDelete"], true);
+        assert_eq!(page.post(json!({"action":"delete","vm":"1"})).status, 400);
+        assert_eq!(
+            page.post(json!({"action":"stopAndDelete","vm":"1","name":"old"}))
+                .status,
+            400
+        );
+        if fail {
+            *page.mock.failure.lock().unwrap() = Some("Stop failed".into());
+        }
+        page.act(json!({"action":"stopAndDelete","vm":"1","name":"dev"}));
+        if fail {
+            page.wait(|s| s["messages"][0]["failed"] == true);
+            assert_eq!(page.mock.asked(), [Action::Stop("1".into())]);
+        } else {
+            page.wait(|s| s["vms"].as_array().is_some_and(|rows| rows.len() == 2));
+            assert_eq!(
+                page.mock.asked(),
+                [Action::Stop("1".into()), Action::Delete("1".into())]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_untested_linux_image_explains_what_has_not_been_tried() {
+    let page = Page::new(Mock::without_images());
+    page.ready();
+    page.act(json!({"action":"choices"}));
+    let view = page.wait(|s| s["choices"]["images"].is_array());
+    let images = view["state"]["choices"]["images"].as_array().unwrap();
+    let row = images
+        .iter()
+        .find(|i| i["reference"] == "almalinux:9")
+        .unwrap();
+    assert_eq!(
+        row["hint"],
+        "Starting this Linux in a sandbox has not been tested yet."
+    );
+}
+
+#[test]
+fn service_details_are_separate_from_the_first_read_and_folder_notices() {
+    let raw = "unreachable: offline";
+    let page = Page::new(Mock::new(Err(Trouble::Other(raw.into()))));
+    let state = page.wait(|s| s["notice"]["action"].is_string());
+    assert_eq!(state["state"]["notice"]["issue"]["details"], raw);
+    assert_eq!(
+        state["state"]["notice"]["issue"]["repair"]["action"],
+        "service"
+    );
+    let mock = Mock::sample();
+    mock.state.lock().unwrap().as_mut().unwrap().folder_error = Some(raw.into());
+    let state = Page::new(mock).ready();
+    assert_eq!(
+        state["state"]["folderError"],
+        "The Firecrab service is not responding."
+    );
+    assert_eq!(state["state"]["folderIssue"]["details"], raw);
 }

@@ -51,7 +51,10 @@ impl Error {
                 Lack::Invalid => "guest.invalid",
                 Lack::Asleep => "guest.podbag_asleep",
                 Lack::Stopped => "command.stopped",
-                Lack::Podbag { .. } => "guest.podbag",
+                Lack::Podbag { found: Some(found) } => {
+                    return fill("guest.engine_old", &[("found", found)]);
+                }
+                Lack::Podbag { found: None } => "guest.podbag",
                 Lack::Cgroup => "guest.podbag_cgroup",
                 Lack::Newer(version) => return fill("guest.podbag_newer", &[("version", version)]),
                 Lack::Kernel(_) => "guest.kernel",
@@ -62,4 +65,18 @@ impl Error {
         };
         fill(key, &[])
     }
+}
+
+#[test]
+fn an_old_engine_reports_its_version_and_waiting_uses_no_protocol_name() {
+    let words = crate::words::Words::EN;
+    let message = |lack| Error::Lack(lack).message(|key, values| words.fill(key, values));
+    assert!(
+        message(Lack::Podbag {
+            found: Some("0.5.2".into())
+        })
+        .contains("0.5.2")
+    );
+    assert!(!message(Lack::Starting).contains("SSH"));
+    assert!(!message(Lack::Timeout).contains("SSH"));
 }

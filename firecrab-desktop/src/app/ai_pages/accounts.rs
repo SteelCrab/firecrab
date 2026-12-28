@@ -120,7 +120,7 @@ impl Desktop {
         row.cut_left(9.);
         let name = row.cut_left((r.w * 0.21).min(122.));
         let style = ui.style().weight(500);
-        let name_text = cut(ui, &vm.short_name(), name.w - 6., style);
+        let name_text = cut(ui, &vm.name, name.w - 6., style);
         ui.label(name, &name_text, style, t.ink);
         if name_text != vm.name {
             ui.tooltip(Id::of(("account-name", &vm.id, p)), name, &vm.name);
@@ -215,7 +215,7 @@ impl Desktop {
                 if choice == actions[0].id {
                     self.offer_install(ui, vm, p, true);
                 } else {
-                    self.tell(|d| d.logout(&vm.id, p));
+                    self.account_action(&vm.id, p, AccountAction::Logout);
                 }
             }
             row.cut_right(5.);

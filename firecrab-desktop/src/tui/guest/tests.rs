@@ -315,7 +315,7 @@ fn a_long_failure_is_one_sentence_in_the_row_and_its_lines_open_in_the_pager() {
     assert!(screen.contains("What the program reported") && screen.contains("Gtk-WARNING 1\u{20}"));
     assert_eq!(
         app.event(Event::Key(Char('c').into())),
-        Some(Effect::Copy(
+        Some(Effect::CopyOutput(
             (1..=20)
                 .map(|n| format!("Gtk-WARNING {n}"))
                 .collect::<Vec<_>>()

@@ -141,11 +141,11 @@ fn reopening_a_chat_keeps_its_unsent_lines_and_shift_enter_adds_one() {
 fn a_small_terminal_can_reach_every_agent_page_from_the_command_list() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     draw(&mut app, 40, 12);
-    keys(&mut app, &[Char('/'), Down, End, Enter]);
+    keys(&mut app, &[Char('/'), End, Enter, End, Enter]);
     let accounts = text(&draw(&mut app, 40, 12));
     assert!(accounts.contains("AI accounts"), "{accounts}");
     key(&mut app, Esc);
-    keys(&mut app, &[Char('/'), Down, End, Up, Enter]);
+    keys(&mut app, &[Char('/'), End, Enter, End, Up, Enter]);
     let rights = text(&draw(&mut app, 40, 12));
     assert!(rights.contains("Permissions"), "{rights}");
 }
@@ -207,6 +207,11 @@ fn a_query_in_the_normal_search_finds_a_chat_and_opens_it() {
     }
     key(&mut app, Char('/'));
     app.event(Event::Paste("checkout button".into()));
+    let narrow = text(&draw(&mut app, 40, 16));
+    assert!(
+        narrow.contains("The ch") && !narrow.contains("�"),
+        "{narrow}"
+    );
     let page = text(&draw(&mut app, 110, 33));
     assert!(
         page.contains("Chat content") && page.contains("checkout button") && !page.contains("�"),

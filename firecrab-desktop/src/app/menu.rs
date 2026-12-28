@@ -24,6 +24,8 @@ pub(super) enum Opener {
 pub(super) enum Preference {
     Sidebar(crate::nav::Sidebar),
     ChatWidth(u16),
+    ManageMore(bool),
+    CommandLine(bool),
     Films(bool),
     Watched(String),
     Fold(String, bool),
@@ -34,6 +36,8 @@ impl Preference {
         match self {
             Self::ChatWidth(width) => s.chat_width = *width,
             Self::Sidebar(side) => s.sidebar = *side,
+            Self::ManageMore(open) => s.manage_more = *open,
+            Self::CommandLine(open) => s.command_line = *open,
             Self::Films(on) => s.films = *on,
             Self::Fold(key, folded) => s.fold(key.clone(), *folded),
             Self::Watched(path) => {
@@ -216,6 +220,7 @@ impl Desktop {
         };
         if choice == Id::of("all-commands") {
             self.open_commands(ui);
+            self.commands.all = true;
         } else if choice == Id::of("language") {
             self.dialog = Some(Dialog::Language);
         } else if choice == Id::of("show-guide") {

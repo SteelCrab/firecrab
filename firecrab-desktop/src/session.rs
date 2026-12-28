@@ -12,12 +12,17 @@ use std::time::Duration;
 use crate::host::{Action, Choices, Host, SandboxImage, Snapshot, Trouble, Vm, VmState};
 use crate::words::{Words, label};
 
+mod account;
+pub(crate) use account::AccountAction;
 mod around;
 mod commands;
+mod deletion;
+pub(crate) use deletion::Deletion;
 mod files;
 pub mod inside;
 mod launcher;
 pub mod panel;
+mod starting;
 mod stopping;
 pub use commands::{CommandNews, CommandState, Reply, Run, Shutdown};
 
@@ -164,6 +169,7 @@ pub enum News {
     },
     /// Something to say, and whether it is a failure.
     Said(String, bool),
+    Failed(crate::cli::Issue),
     Ai(crate::ai::News),
 }
 
@@ -195,11 +201,13 @@ pub struct Session {
     pub inside: inside::Pages,
     pub terminals: crate::terminals::Terminals,
     launchers: Vec<launcher::Pending>,
+    accounts: HashMap<(String, crate::ai::Provider), (String, AccountAction)>,
     around: crate::plans::Around,
     around_id: u64,
     state: Option<Result<Snapshot, Trouble>>,
     selected: Option<String>,
     settings: Option<crate::settings::Store>,
+    starts: starting::Starts,
     stop_check: stopping::Check,
     tray_stop: Option<String>,
     saving: HashSet<String>,
@@ -222,6 +230,7 @@ impl Session {
         face: &str,
         access: Option<Arc<crate::guest::access::Access>>,
     ) -> Result<(), crate::guest::Lack> {
+        self.accounts.clear();
         if let Some(mut previous) = self.ai.take() {
             for id in previous.quit() {
                 previous.stop(&id);
@@ -313,6 +322,7 @@ impl Session {
             terminals: crate::terminals::Terminals::join(&hub.terminals, source, wake),
             inside: inside::Pages::new(host.guests(), &jobs, words),
             launchers: Vec::new(),
+            accounts: HashMap::new(),
             around: crate::plans::Around {
                 words: Some(words),
                 ..Default::default()
@@ -329,6 +339,7 @@ impl Session {
             state: None,
             selected: None,
             settings: None,
+            starts: Default::default(),
             stop_check: stopping::Check::default(),
             tray_stop: None,
             saving: HashSet::new(),
@@ -472,23 +483,6 @@ impl Session {
         self.words.state(vm, self.doing(&vm.id))
     }
 
-    pub(crate) fn can_delete(&self, id: &str) -> bool {
-        !self.is_busy(id) && !self.opening(id) && self.vm(id).is_some_and(|vm| vm.state.can_start())
-    }
-
-    pub fn delete_question(&self, id: &str, name: &str) -> (String, String) {
-        let (title, text) = self.words.delete(name);
-        let Some(snapshot) = self.snapshot().filter(|s| s.abilities.folder) else {
-            return (title, self.words.t("command.vm delete.warning").to_owned());
-        };
-        let mut text = text.to_owned();
-        if snapshot.folders.iter().any(|f| f.vm_id == id) {
-            text.push(' ');
-            text.push_str(self.words.of(label::FOLDER_LOSS));
-        }
-        (title, text)
-    }
-
     pub fn stop_question(&self, id: &str) -> Option<(String, String)> {
         let vm = self.vm(id)?;
         let warning = self.save_warning(vm);
@@ -538,12 +532,28 @@ impl Session {
         }
     }
 
+    pub(crate) fn power_requested(&self, id: &str, on: bool) -> bool {
+        self.vm(id).is_some_and(|vm| vm.state.heading_to(on))
+            || matches!(
+                (self.doing(id), on),
+                (Some(Action::Start(_)), true) | (Some(Action::Stop(_)), false)
+            )
+    }
+
     /// Starts an action, unless the same thing is already being worked on.
     #[must_use]
     pub fn act(&mut self, action: Action) -> Vec<News> {
+        if let Action::Delete(id) = &action
+            && !self.vm(id).is_some_and(|vm| vm.state.can_start())
+        {
+            return Vec::new();
+        }
         if let Action::Stop(id) = &action
             && let Some(vm) = self.vm(id)
         {
+            if self.power_requested(id, false) {
+                return Vec::new();
+            }
             return self
                 .check_stop(vec![vm.clone()], None)
                 .unwrap_or_else(|text| vec![News::Said(text.into(), true)]);
@@ -553,7 +563,13 @@ impl Session {
 
     fn begin_action(&mut self, action: Action, saved: bool) -> Vec<News> {
         let key = key_of(&action);
-        if self.is_busy(&key) {
+        if self.is_busy(&key)
+            || match &action {
+                Action::Start(id) => self.power_requested(id, true),
+                Action::Stop(id) => self.power_requested(id, false),
+                _ => false,
+            }
+        {
             return Vec::new();
         }
         let mut start = None;
@@ -597,6 +613,14 @@ impl Session {
             Action::Delete(id) => self.vm(id).cloned(),
             _ => None,
         };
+        if let Action::Start(id) = &action {
+            self.starting(id);
+        }
+        if let Action::Terminal { vm, .. } = &action
+            && self.vm(vm).is_some_and(|v| v.state.can_start())
+        {
+            self.starting(vm);
+        }
         self.busy.insert(key.clone(), action.clone());
         self.job(move |host| Msg::Done {
             result: try_job(|| {
@@ -710,9 +734,10 @@ impl Session {
                     Err(error) => {
                         if let Action::Start(vm) = &action {
                             self.launchers.retain(|app| app.vm.as_ref() != Some(vm));
+                            self.accounts.retain(|(id, _), _| id != vm);
                         }
                         self.busy.remove(&key);
-                        news.push(News::Said(error, true));
+                        news.push(News::Failed(self.action_issue(&action, &error)));
                     }
                 }
                 news.extend(self.refresh());
@@ -793,12 +818,14 @@ impl Session {
         self.remember_snapshot(state.as_ref().ok());
         self.setup_snapshot(&state);
         self.state = Some(state);
+        self.observe_starts();
         self.sync_abilities();
         self.keep_selection();
         let mut news = vec![News::Read];
         if let (Some(desk), Some(Ok(snapshot))) = (&mut self.ai, &self.state) {
             news.extend(desk.read(snapshot).into_iter().map(News::Ai));
         }
+        news.extend(self.resume_accounts());
         news.extend(self.resume_launchers());
         news
     }
@@ -824,6 +851,21 @@ impl Session {
             self.choose(vm.id.clone());
         }
     }
+}
+
+// Desk keeps each sandbox's chats newest first.
+pub(crate) fn sidebar_chats<'a>(
+    heads: &'a [crate::ai::Head],
+    open: Option<&crate::ai::ChatId>,
+) -> Vec<&'a crate::ai::Head> {
+    let busy = |h: &crate::ai::Head| h.asks > 0 || h.phase.running();
+    heads
+        .iter()
+        .filter(|h| busy(h))
+        .chain(heads.iter().filter(|h| !busy(h) && Some(&h.chat) == open))
+        .chain(heads.iter().filter(|h| !busy(h) && Some(&h.chat) != open))
+        .take(3)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1054,15 +1096,11 @@ mod tests {
             *failure.lock().unwrap() = Some("no space".into());
             let mut session = Session::new(host.clone(), Jobs::Inline, Words::EN);
             let news = session.act(download());
-            let [
-                News::Said(text, true),
-                News::Read,
-                News::Choices(Ok(choices)),
-            ] = news.as_slice()
+            let [News::Failed(issue), News::Read, News::Choices(Ok(choices))] = news.as_slice()
             else {
                 panic!("{news:?}");
             };
-            assert_eq!(text, "no space");
+            assert_eq!(issue.text, "no space");
             assert_eq!(choices.images.len(), usize::from(downloaded));
             assert_eq!(session.making(), None);
             assert!(host.snapshot().unwrap().vms.is_empty());

@@ -1,5 +1,4 @@
 use crate::tui::screen::Width;
-use crate::tui::sidebar::middle;
 use ratatui::style::{Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -45,8 +44,13 @@ impl Screen<'_> {
                     ink
                 };
                 let mut piece = crate::ai::view::detail(part);
-                if !found && start == 0 && !range.is_empty() {
-                    let room = width.saturating_sub(text[range.clone()].width()) / 2;
+                if !found
+                    && start == 0
+                    && !range.is_empty()
+                    && text.width() > width
+                    && let Some(hit) = text.get(range.clone())
+                {
+                    let room = width.saturating_sub(hit.width()) / 2;
                     piece = tail(&piece, room).to_owned();
                 }
                 x = self.fit(x, y, end - x, &piece, style);
@@ -170,6 +174,28 @@ impl Screen<'_> {
         }
     }
 
+    fn line_toggle(&mut self, y: usize, w: Words, open: bool, selected: bool) -> usize {
+        let label = w.t(if open {
+            "command.hide_line"
+        } else {
+            "command.show_line"
+        });
+        self.fit(
+            2,
+            y,
+            self.w - 4,
+            &format!("F7 {label}"),
+            if selected { REVERSE } else { DIM },
+        );
+        self.hit(
+            2,
+            y,
+            self.w,
+            Hit::Key(ratatui::crossterm::event::KeyCode::F(7)),
+        );
+        y + 1
+    }
+
     fn line_preview(
         &mut self,
         lines: &[String],
@@ -206,7 +232,7 @@ impl Tui {
         let w = self.words;
         if self.cmd.view == View::Find {
             let empty = self.cmd.search.text.is_empty();
-            let y = if empty { 2 } else { s.top() };
+            let y = s.top();
             let title = if empty {
                 w.of(label::FIND_COMMAND)
             } else {
@@ -223,6 +249,14 @@ impl Tui {
                 let output = self.cmd.view == View::Output;
                 let run = self.cmd.run(&self.session);
                 let command = &form.command;
+                if command.deletes()
+                    && matches!(
+                        self.dialog,
+                        Some(crate::tui::Dialog::Command(super::Popup::Confirm(..)))
+                    )
+                {
+                    return;
+                }
                 s.put(1, s.top(), "‹", BOLD);
                 s.hit(
                     0,
@@ -230,9 +264,8 @@ impl Tui {
                     4,
                     Hit::Key(ratatui::crossterm::event::KeyCode::Esc),
                 );
-                let path = (command.name(w).width() + command.display_path().width() + 17 <= s.w)
-                    .then_some(command.display_path());
-                s.heading(4, command.name(w), path);
+                let show_line = self.hints.store().get().command_line;
+                s.heading(4, command.name(w), None);
                 let mut y = s.top() + 1;
                 if !output {
                     let about = command.about(w);
@@ -248,17 +281,26 @@ impl Tui {
                     y += 1;
                 }
                 if output && let Some(run) = run {
-                    let lines = wrap(&run.line.shown(), s.w - 6);
-                    let limit = (s.h - 4 - y).max(1) / 2;
-                    y = s.line_preview(&lines, y, limit.max(1), false);
+                    y = s.line_toggle(y, w, show_line, false);
+                    if show_line {
+                        let lines = wrap(&run.line.shown(), s.w - 6);
+                        let limit = (s.h - 4).saturating_sub(y) / 2;
+                        y = s.line_preview(&lines, y, limit.max(1), false);
+                    }
                     if s.h >= 18 {
                         y += 1;
                     }
+                    self.cmd.output.issue = self.session.command_issue(run);
                     self.cmd.output.draw(s, y, run, w);
                 } else {
                     if let Some(player) = &mut self.cmd.film {
                         y = player.draw(s, y, w, self.now);
-                        if player.started() && !player.seen {
+                        if let Some(folded) = player.choice.take() {
+                            self.hints
+                                .store_mut()
+                                .change(|s| s.fold(command.path.clone(), folded));
+                        }
+                        if player.watched() && !player.seen {
                             player.seen = true;
                             self.hints.store_mut().change(|settings| {
                                 settings.seen_films.insert(command.path.clone());
@@ -284,20 +326,15 @@ impl Tui {
                         s.buttons(2, s.h - 1, s.w, &[Button::new("Esc", w.of(label::BACK))]);
                         return;
                     }
-                    self.cmd.fields.draw(s, form, y, run, w);
+                    self.cmd.fields.draw(s, form, y, run, w, show_line);
                     if self.film_focus() {
                         s.cursor = None;
                     }
                 }
             }
             _ if self.session.commands.catalog().is_none() => {
-                let error = self
-                    .session
-                    .commands
-                    .catalog
-                    .as_ref()
-                    .and_then(|r| r.as_ref().err());
-                let text = error.map_or(w.of(label::LOADING), String::as_str);
+                let error = self.cmd.list_issue(&self.session);
+                let text = error.as_ref().map_or(w.of(label::LOADING), |i| &i.text);
                 let ink = if error.is_some() {
                     s.colors.error()
                 } else {
@@ -307,13 +344,19 @@ impl Tui {
                     s.put(2, 4 + i, line, ink);
                 }
                 let mut buttons = Vec::new();
-                if error.is_some() {
+                if let Some(issue) = &error {
                     buttons.push(Button::enter(w.of(label::TRY_AGAIN)));
+                    if let Some(repair) = &issue.repair {
+                        buttons.push(Button::new("u", repair.label(w)));
+                    }
+                    if issue.details.is_some() {
+                        buttons.push(Button::new("d", w.t("word.details")));
+                    }
                 }
                 buttons.push(Button::new("Esc", w.of(label::CLOSE)));
                 s.foot(w.of(label::ALL_COMMANDS), NORMAL, buttons);
             }
-            View::Find if !self.cmd.search.text.is_empty() => self.draw_results(s),
+            View::Find => self.draw_results(s),
             _ => self.draw_group(s),
         }
     }
@@ -352,7 +395,9 @@ impl Tui {
         let room = s.h - top - 3;
         let start = (self.cmd.found + 1).saturating_sub(room);
         let title = w.of(label::FOUND);
-        if self.cmd.search.text.width() + title.width() + 22 < s.w {
+        if !self.cmd.search.text.is_empty()
+            && self.cmd.search.text.width() + title.width() + 22 < s.w
+        {
             s.put(s.w - 2 - title.width(), s.top(), title, DIM);
         }
         for (i, command) in results.iter().enumerate().skip(start).take(room) {
@@ -388,7 +433,7 @@ impl Tui {
                 .session
                 .vm(&hit.head.vm)
                 .map_or(hit.head.vm.as_str(), |v| v.name.as_str());
-            let date = crate::ai::view::hit_time(hit, std::time::SystemTime::now(), w);
+            let date = crate::commands::search::hit_time(hit, std::time::SystemTime::now(), w);
             let chosen = i == self.cmd.found;
             if chosen {
                 s.highlight(4, y);
@@ -400,13 +445,20 @@ impl Tui {
                 w.t("ai.chat_search"),
                 crate::ai::view::detail(name)
             );
-            let prefix = middle(&prefix, (right.saturating_sub(6)) / 2);
+            let prefix = crate::cells::shorten(&prefix, (right.saturating_sub(6)) / 2);
             let x = s.put(4, y, &prefix, style) + 2;
+            let title = crate::cells::shorten(&hit.head.title, right.saturating_sub(x + 1));
+            let kept = if title == hit.head.title {
+                title.len()
+            } else {
+                title.trim_end_matches('…').len()
+            };
+            let count = hit.title_ranges.partition_point(|r| r.end <= kept);
             s.matches(
                 (x, y),
                 right.saturating_sub(x + 1),
-                &hit.head.title,
-                &hit.title_ranges,
+                &title,
+                &hit.title_ranges[..count],
                 style,
             );
             s.put(right, y, &date, if chosen { REVERSE } else { DIM });
@@ -529,6 +581,7 @@ impl Fields {
         mut top: usize,
         run: Option<&Run>,
         w: Words,
+        show_line: bool,
     ) {
         let rows = self.rows(form);
         let more = if self.expanded {
@@ -554,7 +607,11 @@ impl Fields {
         };
         let line = form.line();
         let run = run.filter(|r| r.line == line);
-        let preview = wrap(&line.shown(), s.w - 6);
+        let preview = if show_line {
+            wrap(&line.shown(), s.w - 6)
+        } else {
+            Vec::new()
+        };
         let locked = run.is_some_and(Run::running);
         let mut help = form.command.about(w);
         let mut ink = NORMAL;
@@ -565,7 +622,7 @@ impl Fields {
             ink = s.colors.error();
         }
         let selected = rows.get(self.at);
-        let room = (s.h - 3).saturating_sub(top).max(2);
+        let room = (s.h - 4).saturating_sub(top).max(2);
         let limit = (room / 2).max(1).min(preview.len());
         let gap = if room >= rows.len() + limit + 2 { 2 } else { 0 };
         let count = room - gap - limit;
@@ -637,7 +694,11 @@ impl Fields {
                         proposed.set(&field.name, &image.value);
                     }
                     s.foot(
-                        &format!("$ {}", proposed.line().shown()),
+                        &if show_line {
+                            format!("$ {}", proposed.line().shown())
+                        } else {
+                            proposed.command.name(w).into()
+                        },
                         NORMAL,
                         vec![
                             Button::enter(w.t("word.choose")),
@@ -657,7 +718,10 @@ impl Fields {
         let at_line = selected == Some(&Row::Line);
         self.preview = self.preview.min(preview.len().saturating_sub(limit));
         let offset = self.preview;
-        y = s.line_preview(&preview[offset..], y + gap, limit, at_line);
+        y = s.line_toggle(y + gap, w, show_line, at_line);
+        if show_line {
+            y = s.line_preview(&preview[offset..], y, limit, at_line);
+        }
         if self.ready {
             for row in y - limit..y {
                 s.hit(2, row, s.w, Hit::Command(Target::Run));
@@ -707,13 +771,13 @@ impl Fields {
         }
     }
 
-    fn buttons(
+    fn buttons<'a>(
         &self,
         w: Words,
-        form: &Form,
+        form: &'a Form,
         selected: Option<&Row>,
         run: Option<&Run>,
-    ) -> Vec<Button<'static>> {
+    ) -> Vec<Button<'a>> {
         let field = self.field(form);
         let action = if run.is_some_and(Run::running) {
             Button::new("x", w.of(label::STOP)).strong()
@@ -724,13 +788,13 @@ impl Fields {
         } else if field.is_some_and(|f| f.choices.len() > 8) {
             Button::enter(w.t("word.choose"))
         } else if self.ready {
-            Button::enter(w.of(run_label(form.needs_terminal(), run)))
+            Button::enter(form.run_label(w, run.is_some()))
         } else {
-            Button::new("", w.of(run_label(form.needs_terminal(), run)))
+            Button::new("", form.run_label(w, run.is_some()))
         };
         let change =
             if self.ready && field.is_some_and(|f| f.kind == Value::List || f.choices.len() > 8) {
-                Button::new("Ctrl+Enter", w.of(run_label(form.needs_terminal(), run)))
+                Button::new("Ctrl+Enter", form.run_label(w, run.is_some()))
             } else if field.is_some_and(|f| f.kind == Value::Folder) {
                 Button::new("Tab", w.t("word.complete"))
             } else {
@@ -768,15 +832,5 @@ impl Screen<'_> {
             self.hit(2, y, self.w, Hit::Command(Target::Output));
             y += 1;
         }
-    }
-}
-
-fn run_label(terminal: bool, run: Option<&Run>) -> crate::words::Text {
-    if terminal {
-        label::RUN_IN_TERMINAL
-    } else if run.is_some() {
-        label::RUN_AGAIN
-    } else {
-        label::RUN
     }
 }

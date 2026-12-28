@@ -50,6 +50,8 @@ impl Desktop {
         let running = state.run(&cmd.path).is_some_and(Run::running);
         let blocked = self.dialog.is_some() || self.quitting;
         let mut run = false;
+        let mut response = None;
+        let mut show_line = self.preferences.command_line;
         let mut row = body.cut_top(32.).inset(-8., 0., 0., 0.);
         let back = look::icon_button(
             ui,
@@ -61,7 +63,7 @@ impl Desktop {
             true,
         );
         row.cut_left(6.);
-        heading(ui, row, cmd.name(words), Some(cmd.display_path()));
+        heading(ui, row, cmd.name(words), None);
         body.cut_top(12.);
         let none = plans::none(form);
         let mut seen = false;
@@ -128,9 +130,27 @@ impl Desktop {
             }
             at.y += 18.;
             at.h = body.h - (at.y - r.y) - 14.;
-            let (height, clicked) = self.commands.output.card(ui, at, &self.session, form, dark);
+            let (height, clicked, copied) =
+                self.commands
+                    .output
+                    .card(ui, at, &self.session, form, dark, &mut show_line);
+            if copied {
+                self.messages.push(words.copied(None), false);
+            }
             run |= clicked;
-            at.y + height + 14. - r.y
+            at.y += height + 8.;
+            if let Some(mut issue) = state
+                .run(&cmd.path)
+                .filter(|r| r.line == form.line())
+                .and_then(|r| self.session.command_issue(r))
+            {
+                if issue.details.is_none() {
+                    issue.details = Some(issue.text.clone());
+                }
+                response = crate::app::messages::controls(ui, at, words, &issue);
+                at.y += 34.;
+            }
+            at.y + 6. - r.y
         });
         let follow = at_end
             && editor.focused.is_none()
@@ -150,8 +170,20 @@ impl Desktop {
             ui.repaint();
         }
         editor.scroll = scroll;
-        if seen {
-            self.save(crate::app::menu::Preference::Watched(cmd.path.clone()));
+        if let Some(action) = response {
+            self.respond(ui, action);
+            return;
+        }
+        let watched = seen.then(|| cmd.path.clone());
+        if let Some(folded) = self.commands.player.as_mut().and_then(|p| p.choice.take()) {
+            self.save(crate::app::menu::Preference::Fold(cmd.path.clone(), folded));
+        }
+        if show_line != self.preferences.command_line {
+            self.save(crate::app::menu::Preference::CommandLine(show_line));
+            ui.repaint();
+        }
+        if let Some(path) = watched {
+            self.save(crate::app::menu::Preference::Watched(path));
         }
         let editor = &mut self.commands.editor;
         if edit.is_some()

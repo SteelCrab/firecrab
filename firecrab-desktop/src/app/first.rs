@@ -115,7 +115,11 @@ impl Desktop {
                     &v.details
                 };
                 if !text.is_empty() {
-                    y += preview(ui, x, y, w, text, v.copy);
+                    let (height, copied) = preview(ui, x, y, w, text, v.copy);
+                    if copied {
+                        self.messages.push(self.words.copied(None), false);
+                    }
+                    y += height;
                 }
             }
             y - r.y + 22.
@@ -124,13 +128,13 @@ impl Desktop {
     }
 }
 
-fn preview(ui: &mut Ui, x: f32, y: f32, w: f32, text: &str, copy: &str) -> f32 {
+fn preview(ui: &mut Ui, x: f32, y: f32, w: f32, text: &str, copy: &str) -> (f32, bool) {
     let style = ui.style().with_size(12.).line_height(18.);
     let lines = ui.p.layout_wrapped(text, style, w - 54.);
     let at = Rect::new(x, y, w, lines.height + 24.);
     ui.p.rounded(at, 10., ui.theme.page);
     ui.p.draw_text(&lines, x + 12., y + 12., ui.theme.ink);
-    if look::icon_button(
+    let copied = look::icon_button(
         ui,
         Id::of("setup-copy"),
         Rect::new(at.right() - 36., y + 7., 28., 28.),
@@ -138,10 +142,11 @@ fn preview(ui: &mut Ui, x: f32, y: f32, w: f32, text: &str, copy: &str) -> f32 {
         copy,
         false,
         true,
-    ) {
+    );
+    if copied {
         ui.p.clipboard().write(text.to_owned());
     }
-    at.h
+    (at.h, copied)
 }
 
 fn button(ui: &mut Ui, x: f32, y: f32, id: &str, label: &str, kind: Kind) -> bool {

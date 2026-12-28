@@ -15,6 +15,7 @@ pub struct Card {
     pub reduced: bool,
     pub remote: bool,
     seen: bool,
+    pub folded: bool,
     next: Option<Instant>,
     picture: Buffer,
     step_row: Option<u16>,
@@ -27,13 +28,14 @@ impl Card {
             remote,
             reduced,
             seen: false,
+            folded: false,
             next: None,
             step_row: None,
             picture: Buffer::empty(Rect::new(0, 0, WIDTH, HEIGHT)),
         }
     }
     pub fn take_seen(&mut self) -> Option<String> {
-        if !self.seen && self.player.watched() && self.player.scene.key.contains('/') {
+        if !self.seen && self.player.watched() {
             self.seen = true;
             return Some(self.player.scene.seen_key());
         }

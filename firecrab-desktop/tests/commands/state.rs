@@ -104,7 +104,7 @@ fn the_first_notice_explains_the_last_failed_startup_step_only_in_error() {
         };
         let notices = words.notices(&vm);
         assert_eq!(notices.len(), 2);
-        assert_eq!(notices[0], format!("{prefix}: {}", "실".repeat(300)));
+        assert_eq!(notices[0], format!("dev · {prefix}: {}", "실".repeat(300)));
     }
     vm.state = firecrab_desktop::host::VmState::Running;
     assert_eq!(EN.notices(&vm).len(), 1);

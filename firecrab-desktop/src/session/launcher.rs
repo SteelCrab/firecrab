@@ -50,10 +50,7 @@ impl Session {
             return Vec::new();
         }
         let start = row.state.can_start() && !self.is_busy(&vm) && !self.opening(&vm);
-        if !start
-            && row.state != VmState::Starting
-            && !matches!(self.doing(&vm), Some(Action::Start(_)))
-        {
+        if !start && !row.state.turning_on() && !matches!(self.doing(&vm), Some(Action::Start(_))) {
             return vec![News::Said(self.state_text(row).into(), true)];
         }
         self.wait_for_app(Pending {
@@ -79,7 +76,7 @@ impl Session {
                     news.extend(self.launch_app(app.name, row.id.clone(), app.id));
                 }
                 Some(row)
-                    if row.state == VmState::Starting
+                    if row.state.turning_on()
                         || matches!(self.doing(vm), Some(Action::Start(_))) =>
                 {
                     self.wait_for_app(app)

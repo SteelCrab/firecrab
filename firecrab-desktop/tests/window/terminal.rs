@@ -190,11 +190,11 @@ fn the_header_of_the_terminal_tab_only_turns_the_sandbox_on_or_off() {
     assert!(h.hitbox(Id::of("terminal")).is_some());
     h.click_id(tab());
     assert!(h.hitbox(Id::of("terminal")).is_none());
-    assert!(h.hitbox(Id::of("stop")).is_some());
+    assert!(h.hitbox(Id::of("title-power")).is_some());
     h.click_id(Id::of(("vm", "2")));
     h.click_id(tab());
     assert!(h.hitbox(Id::of("terminal")).is_none());
-    assert!(h.hitbox(Id::of("start")).is_some());
+    assert!(h.hitbox(Id::of("title-power")).is_some());
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn a_sandbox_that_turns_on_for_its_terminal_says_so_once() {
     h.repaint();
     let turning = Words::KO.t("power.turning_on");
     // In the list of sandboxes, in the header and once on the page.
-    let shown = h.texts().iter().filter(|t| t.as_str() == turning).count();
+    let shown = h.texts().iter().filter(|t| t.starts_with(turning)).count();
     assert_eq!(shown, 3, "{:?}", h.texts());
 }
 

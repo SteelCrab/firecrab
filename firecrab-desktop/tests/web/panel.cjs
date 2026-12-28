@@ -64,10 +64,10 @@ test('a new version is announced and the search icons are silent', () => {
   row.update({ name: 'Update' })
   assert.equal(row['aria-label'], 'Update')
   const actions = load('commands', 'actions', 'panel', { group: null })
-  for (const hit of [{ page: 'apps' }, { vm: '1' }, { path: 'service resorce', display: 'service resource' }]) {
+  for (const hit of [{ page: 'apps' }, { vm: '1' }, { path: 'service resorce', display: 'service resource', groupName: 'Service' }]) {
     const list = actions([{ ...hit, name: 'Item' }])
     assert.equal(list.querySelector('b').querySelector('span')['aria-hidden'], true)
-    if (hit.path) assert.equal(list.querySelector('code').children[0], hit.display)
+    if (hit.path) assert.equal(list.querySelector('code').children[0], hit.groupName)
   }
 })
 
@@ -105,4 +105,11 @@ test('the browser only requests the screen check once per running sandbox in sco
   sandbox.running = true
   page.update()
   assert.deepEqual(calls, ['dev', 'dev'])
+})
+
+test('all commands show a group name even for a raw catalog row', () => {
+  const commands = new Map([['vm list', { groupName: 'Sandboxes' }]])
+  const actions = load('commands', 'actions', 'panel', { group: null, commands })
+  const row = { name: 'List sandboxes', path: 'vm list', display: 'vm list' }
+  assert.equal(actions([row]).querySelector('code').children[0], 'Sandboxes')
 })

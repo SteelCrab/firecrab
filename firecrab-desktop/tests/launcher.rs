@@ -92,7 +92,7 @@ fn a_failed_boot_does_not_open_the_program_on_a_later_unrelated_start() {
     assert!(
         result
             .iter()
-            .any(|n| matches!(n, News::Said(s,true) if s=="disk full"))
+            .any(|n| matches!(n, News::Failed(issue) if issue.text=="disk full"))
     );
     *mock.failure.lock().unwrap() = None;
     let _ = session.act(Action::Start("1".into()));

@@ -35,3 +35,43 @@ test('a short failure has no Details', () => {
   const node = issue()('1', { id: 8, text: 'cannot open display' })
   assert.deepEqual(node.children.map(child => child.tag), ['p', 'button'])
 })
+
+test('copy notices name the address and keep other values private', async () => {
+  const src = fs.readFileSync('assets/web/guest-actions.js', 'utf8')
+  const code = src.slice(src.indexOf('export function copy('), src.indexOf('const waiting =')).replace('export ', '')
+  const notes = []
+  const copy = vm.runInNewContext(code + '\ncopy', {
+    navigator: { clipboard: { writeText: async () => {} } },
+    t: () => 'Copied', words: {}, announce: line => notes.push(line), failure: assert.fail,
+  })
+  await copy('127.0.0.1:8000', null, true)
+  await copy('private sample')
+  assert.deepEqual(notes, ['Copied · 127.0.0.1:8000', 'Copied'])
+})
+
+test('the sandbox restores the chosen container, detail tab and scroll position', () => {
+  const src = fs.readFileSync('assets/web/inside.js', 'utf8')
+  const items = ['web', 'db'].map(name => ({ id: name, name, state: 'running' }))
+  let context, scroll, frame
+  const area = { scrollY: 0, scrollTo(x, y) { this.scrollY = y }, addEventListener(key, fn) { scroll = fn } }
+  const inside = vm.runInNewContext(src.slice(src.indexOf('export function inside(')).replace('export ', '') + '\ninside', {
+    element: () => ({ replaceChildren() {}, classList: { toggle() {} } }),
+    offGroup: () => ({update() {}}), clearPasswords() {}, hear() {}, visible() {}, attr() {},
+    state: { vms: [{id:'a'}, {id:'b'}], inside: { vms: { a: {containers: {state:'known', rows: items}}, b: { containers: {state:'known', rows: items}} } } },
+    rows: (node, vms, key, row) => row(vms[0].id), sandboxGroup: (id, ctx) => { context = ctx },
+    window: area, requestAnimationFrame: fn => { frame = fn },
+  })({ look() {} })
+  inside.show('sandbox', 'a', 'containers')
+  frame()
+  context.select('a', items[1], 'info')
+  area.scrollY = 160
+  scroll?.()
+  inside.show('sandbox', 'b', 'containers')
+  area.scrollY = 0
+  inside.show('sandbox', 'a', 'containers')
+  scroll()
+  frame()
+  assert.ok(context.chosen('a', items[1]))
+  assert.equal(context.detail(), 'info')
+  assert.equal(area.scrollY, 160)
+})

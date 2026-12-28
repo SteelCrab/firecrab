@@ -1,5 +1,5 @@
 import { act, attr, button, element, input, menuButton, rows, state, svg, text, visible, words } from './app.js'
-import { busy, events, info, issue, meter, size, t, task, toggle, twoLines, unavailable } from './guest-actions.js'
+import { busy, events, info, issue, meter, size, t, task, twoLines, unavailable } from './guest-actions.js'
 import { touching } from './ai.js'
 
 function launcher() {
@@ -215,7 +215,6 @@ function appRow(vm, tab) {
   const bytes = element('span', 'guest-size')
   const action = kind => task(vm, { kind, name: item.id })
   const pin = () => task(vm, { kind: 'launcher', name: item.id, put: !item.inLauncher })
-  const check = toggle(launcher(), false, pin)
   const close = button(words.TURN_OFF, () => action('close'), 'button')
   const menu = menuButton(false, () => [
     { id: 'launcher', label: launcher(), checked: item.inLauncher, run: pin },
@@ -225,7 +224,7 @@ function appRow(vm, tab) {
     { id: 'uninstall', label: t('guest.uninstall'), disabled: !item.package, separate: true,
       run: () => task(vm, { kind: 'uninstall', name: item.package }) },
   ])
-  const row = element('div', 'guest-row guest-app', image, label, status, bytes, check, launch, close, menu)
+  const row = element('div', 'guest-row guest-app', image, label, status, bytes, launch, close, menu)
   const errors = element('div')
   const node = element('div', '', tile ? launch : row, errors)
   node.update = value => {
@@ -247,16 +246,14 @@ function appRow(vm, tab) {
         .toLocaleTimeString(words.lang, { hour: '2-digit', minute: '2-digit' }) : ''
       const progress = item.package && busy(vm, 'app:' + item.package)?.install
       bar.update(progress)
-      label.update(item.name, progress?.text || since || version || item.about)
+      const detail = progress?.text || since || version || item.about
+      label.update(item.name, [detail, item.launcherNote].filter(Boolean).join(' · '))
       status.classList.toggle('running', Boolean(item.runs))
       info(status, taskLabel || (item.runs ? t('state.running') : item.update ? t('apps.update_available') : ''))
       info(bytes, size(running ? item.runs.memory : item.bytes))
-      attr(check, 'aria-checked', item.inLauncher)
-      attr(check, 'aria-label', item.name + ' · ' + launcher())
       attr(menu.firstChild, 'aria-label', t('word.more_for', { item: item.name }))
-      visible(check, !running)
       visible(close, running)
-      close.disabled = check.disabled = Boolean(busy(vm, 'app:' + item.id))
+      close.disabled = Boolean(busy(vm, 'app:' + item.id))
     }
     if (!tile) problems(vm, errors, [item])
   }
@@ -278,7 +275,7 @@ function upgrade(vm) {
     image.update(app ?? item)
     const progress = busy(vm, 'app:' + name)?.install
     bar.update(progress)
-    label.update(app?.name || name, progress?.text || [app?.version, item.version].filter(Boolean).join(' → '))
+    label.update(item.title, progress?.text || item.versions)
     info(bytes, item.bytes != null ? t('containers.download', { size: size(item.bytes) }) : '')
     update.disabled = Boolean(busy(vm, 'app:' + name) || busy(vm, 'app:@packages'))
   }

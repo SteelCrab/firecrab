@@ -4,7 +4,7 @@ use super::*;
 use crate::ai::{self, ChatId, Desk, Head, Provider, Shown, view};
 use podbag_ui::Color;
 use std::collections::HashMap;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Instant;
 
 pub(super) mod choices;
 mod compose;
@@ -371,47 +371,48 @@ impl Desktop {
         ui.repaint();
     }
 
-    pub(super) fn recent_chats(
+    pub(super) fn sidebar_chats(
         &self,
         ui: &mut Ui,
         list: &mut Rect,
         vm: &Vm,
     ) -> Option<Option<ChatId>> {
-        let d = self.session.ai.as_ref()?;
-        let heads = d.chats(&vm.id);
-        let now = SystemTime::now();
-        let mut count = 0;
-        for h in heads
-            .iter()
-            .filter(|h| {
-                d.shown(&h.chat).is_some()
-                    || now.duration_since(h.changed).unwrap_or_default()
-                        <= Duration::from_secs(7 * 86400)
-            })
-            .take(5)
-        {
-            let lit = self.chat_open()
-                && self.is_chosen(vm)
-                && self
-                    .chats
-                    .rooms
-                    .get(&vm.id)
-                    .is_some_and(|r| !r.new && r.selected.as_ref() == Some(&h.chat));
+        let desk = self.session.ai.as_ref()?;
+        let heads = desk.chats(&vm.id);
+        let open = if self.is_chosen(vm) && (self.chat_open() || self.work_open()) {
+            self.selected_chat(&vm.id).map(|h| &h.chat)
+        } else {
+            None
+        };
+        let shown = crate::session::sidebar_chats(heads, open);
+        let dark = self.dark(ui);
+        for head in &shown {
             let at = list.with_h(42.).inset(29., 0., 10., 0.);
-            if entry(ui, at, h, d.shown(&h.chat), self.words, self.dark(ui), lit) {
-                return Some(Some(h.chat.clone()));
-            }
             list.y += 43.;
-            count += 1;
+            if entry(
+                ui,
+                at,
+                head,
+                desk.shown(&head.chat),
+                self.words,
+                dark,
+                Some(&head.chat) == open,
+            ) {
+                return Some(Some(head.chat.clone()));
+            }
         }
-        if heads.len() > count {
+        let other = heads.len() - shown.len();
+        if other > 0 {
             let at = list.with_h(26.).inset(30., 0., 10., 0.);
             list.y += 27.;
+            let text = self
+                .words
+                .fill("sidebar.chats", &[("count", &other.to_string())]);
             if look::button(
                 ui,
                 Id::of(("more-chats", &vm.id)),
                 at,
-                self.words.t("ai.more_chats"),
+                &text,
                 Kind::Quiet,
                 true,
             ) {

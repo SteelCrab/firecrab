@@ -38,6 +38,19 @@ impl Form {
         form
     }
 
+    pub(crate) fn hide_json(&mut self) {
+        if let Some(i) = self
+            .fields()
+            .iter()
+            .position(|f| f.name == "--json" && f.value.is_empty())
+        {
+            self.command.fields.remove(i);
+            if i < self.command.first {
+                self.command.first -= 1;
+            }
+        }
+    }
+
     pub fn fields(&self) -> &[Field] {
         &self.command.fields
     }
@@ -136,6 +149,42 @@ impl Form {
                     .any(|field| field.takes(Value::Vm) && !field.value.is_empty()))
     }
 
+    pub fn question(&self, words: Words) -> String {
+        let key = match self.command.path.as_str() {
+            "vm delete" => "sandbox.delete_title",
+            "volume delete" => "guest.delete_volume",
+            "image delete" => "guest.delete_image",
+            "network delete" => "guest.delete_network",
+            "schedule delete" => "command.delete_schedule",
+            "pool delete" => "command.delete_pool",
+            _ => return words.of(label::RUN_QUESTION).into(),
+        };
+        let Some(choice) = self
+            .fields()
+            .iter()
+            .filter(|field| !field.name.starts_with('-') && !field.value.is_empty())
+            .find_map(|field| {
+                field
+                    .choices
+                    .iter()
+                    .find(|c| c.value == field.value && !c.name.is_empty())
+            })
+        else {
+            return self.command.name(words).into();
+        };
+        words.fill(key, &[("name", &choice.name)])
+    }
+
+    pub fn run_label(&self, words: Words, again: bool) -> &str {
+        if self.needs_terminal() {
+            words.of(label::RUN_IN_TERMINAL)
+        } else if again && self.command.kind == Kind::Read {
+            words.of(label::RUN_AGAIN)
+        } else {
+            self.command.name(words)
+        }
+    }
+
     pub fn warning(&self, words: Words) -> Option<String> {
         let mut warnings = Vec::new();
         if let Some(text) = self.command.warning {
@@ -221,7 +270,16 @@ impl Form {
             args.push("--".into());
         }
         args.extend(words);
+        let mut targets = self
+            .fields()
+            .iter()
+            .filter(|f| f.takes(Value::Vm) && !f.value.is_empty());
+        let vm = targets
+            .next()
+            .filter(|_| targets.next().is_none())
+            .map(|f| f.value.clone());
         Line {
+            vm,
             path: self.command.path.clone(),
             kind: self.command.kind,
             args,
@@ -283,6 +341,7 @@ fn option(args: &mut Vec<String>, name: &str, value: &str) {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    pub(crate) vm: Option<String>,
     pub(crate) save_files: bool,
     pub path: String,
     pub kind: Kind,

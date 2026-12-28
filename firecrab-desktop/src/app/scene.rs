@@ -46,8 +46,9 @@ pub struct Card {
 
 impl Card {
     pub fn new(scene: Scene, other: Option<Scene>, settings: &Settings) -> Self {
-        let seen = scene.key.contains('/') && settings.seen_films.contains(&scene.seen_key());
-        let folded = seen || settings.folded_films.contains(&scene.seen_key());
+        let key = scene.seen_key();
+        let seen = settings.seen_films.contains(&key);
+        let folded = settings.folded(&key);
         Self {
             player: Player::new(scene),
             other,
@@ -59,11 +60,17 @@ impl Card {
         }
     }
     pub fn take_seen(&mut self) -> Option<String> {
-        if !self.seen && self.player.watched() && self.player.scene.key.contains('/') {
+        if !self.seen && self.player.watched() {
             self.seen = true;
             return Some(self.player.scene.seen_key());
         }
         None
+    }
+    pub fn leave(&mut self, settings: &Settings) {
+        self.pause();
+        if self.seen {
+            self.folded = settings.folded(&self.player.scene.seen_key());
+        }
     }
     pub fn pause(&mut self) {
         self.player.pause()

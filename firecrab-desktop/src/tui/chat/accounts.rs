@@ -389,19 +389,27 @@ impl Tui {
         let Some(d) = &mut self.session.ai else {
             return;
         };
+        use crate::session::AccountAction;
         let news = match a {
             Account::Retry => d.refresh_agents(vm),
-            Account::Login => d.login(vm, p),
-            Account::ConfirmLogout => d.logout(vm, p),
-            Account::Prepare => d.prepare(vm, p),
+            Account::Login => self.session.account_action(vm, p, AccountAction::Login),
+            Account::ConfirmLogout => self.session.account_action(vm, p, AccountAction::Logout),
+            Account::Prepare => self.session.account_action(vm, p, AccountAction::Install),
             Account::Cancel => {
-                d.cancel_setup(vm, p);
+                self.session.account_action(vm, p, AccountAction::Cancel);
                 self.cancel_wait(vm, p);
                 self.clear_login(vm, p);
                 vec![]
             }
             Account::Install | Account::Ready | Account::Logout | Account::CopyCode => return,
         };
+        if news
+            .iter()
+            .any(|event| matches!(event, crate::ai::News::AiNeedsOn { .. }))
+            && self.session.vm(vm).is_some_and(|v| v.state.can_start())
+        {
+            self.act(crate::host::Action::Start(vm.to_owned()));
+        }
         self.ai_news(news);
     }
 }

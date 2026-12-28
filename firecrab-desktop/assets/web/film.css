@@ -10,6 +10,7 @@
 .command-list summary::marker { color: var(--muted); font-size: 11px; }
 .command .line { margin-top: 16px; }
 .command .line .typed { align-items: center; padding: 12px; padding-inline-start: 18px; font-size: 12.5px; }
+.command .line .typed .button:last-child { margin-inline-start: auto; }
 .command .line .typed .button { font-family: system-ui, sans-serif; max-width: 45%; white-space: normal; min-height: 28px; height: auto; }
 .command .line .prompt { padding-block: 5px; }
 .command .line .prompt .icon { margin-inline-start: auto; }

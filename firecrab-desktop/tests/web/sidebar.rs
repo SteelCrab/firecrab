@@ -156,3 +156,13 @@ fn chat_width_is_a_bounded_preference_shared_between_pages() {
     page.wait(|s| s["chatWidth"] == 640);
     assert_eq!(current(), 640);
 }
+
+#[test]
+fn more_pages_use_a_saved_choice_that_starts_closed() {
+    let page = Page::new(Mock::sample());
+    assert_eq!(page.ready()["state"]["manageMore"], false);
+    page.act(json!({"action":"manageMore","open":true}));
+    page.wait(|s| s["manageMore"] == true);
+    page.act(json!({"action":"films","on":false}));
+    assert_eq!(page.get("/api/state").json()["state"]["manageMore"], true);
+}

@@ -54,8 +54,11 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
                 width,
                 narrow: field(sidebar, "narrow").unwrap_or(false),
             },
+            manage_more: field(&data, "manageMore").unwrap_or_default(),
+            command_line: field(&data, "commandLine").unwrap_or_default(),
             films: field(&data, "films").unwrap_or(true),
             seen_films: field(&data, "seenFilms").unwrap_or_default(),
+            open_films: field(&data, "openFilms").unwrap_or_default(),
             folded_films: field(&data, "foldedFilms").unwrap_or_default(),
         },
         pictures: field(&data, "pictures").unwrap_or_default(),
@@ -90,6 +93,12 @@ fn preferences(data: &mut Object, before: Settings, after: Settings) {
     if before.next_tip != after.next_tip {
         data.insert("nextTip".into(), after.next_tip.into());
     }
+    if before.manage_more != after.manage_more {
+        data.insert("manageMore".into(), after.manage_more.into());
+    }
+    if before.command_line != after.command_line {
+        data.insert("commandLine".into(), after.command_line.into());
+    }
     if before.films != after.films {
         data.insert("films".into(), after.films.into());
     }
@@ -106,6 +115,7 @@ fn preferences(data: &mut Object, before: Settings, after: Settings) {
         }
         data.insert("sidebar".into(), Value::Object(sidebar));
     }
+    guides(data, "openFilms", &before.open_films, &after.open_films);
     guides(data, "seenFilms", &BTreeSet::new(), &after.seen_films);
     guides(
         data,

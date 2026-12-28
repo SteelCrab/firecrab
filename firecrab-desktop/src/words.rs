@@ -31,7 +31,8 @@ pub mod label {
     pub const TERMINAL_OPENED: Text = "terminal.opened";
     pub const ON_AND_TERMINAL: Text = "terminal.on_and_open";
     pub const DELETE_SANDBOX: Text = "sandbox.delete_menu";
-    pub const OFF_TO_DELETE: Text = "sandbox.off_to_delete";
+    pub const STOP_DELETE_MENU: Text = "sandbox.stop_delete_menu";
+    pub const STOP_DELETE: Text = "sandbox.stop_delete";
     pub const DELETE: Text = "word.delete";
     pub const MORE: Text = "word.more";
 
@@ -127,6 +128,11 @@ fn counted<'a>(key: &str, form: &str, get: impl Fn(&str) -> Option<&'a str>) -> 
 }
 
 impl Words {
+    pub(crate) fn copied(self, address: Option<&str>) -> String {
+        let text = self.t("copy.done");
+        address.map_or_else(|| text.to_owned(), |address| format!("{text} · {address}"))
+    }
+
     pub const EN: Self = Self { lang: Lang::En };
     pub const KO: Self = Self { lang: Lang::Ko };
 
@@ -208,7 +214,7 @@ impl Words {
             Some(Trouble::ServiceOff) => (self.t("service.off_title"), self.t("service.off_text")),
             Some(Trouble::Other(error)) => {
                 let title = self.t("notice.unread");
-                return (title, error.clone());
+                return (title, crate::cli::explain(error, self, None).text);
             }
         };
         (title, text.to_owned())
@@ -230,13 +236,15 @@ impl Words {
         self.vm_state(vm.state)
     }
 
-    pub(crate) fn startup_failure(self, created: bool, detail: Option<&str>) -> String {
-        match (created, detail) {
+    pub(crate) fn startup_failure(self, name: &str, created: bool, detail: Option<&str>) -> String {
+        let detail = detail.map(|raw| crate::cli::explain(raw, self, None).text);
+        let message = match (created, detail.as_deref()) {
             (true, Some(reason)) => self.fill("power.made_not_on_why", &[("reason", reason)]),
             (false, Some(reason)) => self.fill("power.start_problem_why", &[("reason", reason)]),
             (true, None) => self.t("power.made_not_on").into(),
             (false, None) => self.t("power.start_problem").into(),
-        }
+        };
+        format!("{name} · {message}")
     }
 
     pub fn notices(self, vm: &Vm) -> Vec<String> {
@@ -244,7 +252,7 @@ impl Words {
         if vm.state == VmState::Error
             && let Some(detail) = vm.startup_error.as_deref()
         {
-            notices.push(self.startup_failure(false, Some(detail)));
+            notices.push(self.startup_failure(&vm.name, false, Some(detail)));
         }
         if vm.last_stop.as_deref() == Some("forced") {
             notices.push(self.t("power.forced").into());

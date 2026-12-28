@@ -55,6 +55,13 @@ const PAGES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
+pub(crate) fn hit_time(hit: &crate::ai::Hit, now: std::time::SystemTime, w: Words) -> String {
+    if hit.when <= std::time::SystemTime::UNIX_EPOCH {
+        return String::new();
+    }
+    crate::ai::view::hit_time(hit, now, w)
+}
+
 fn score(query: &str, text: &str) -> Option<u8> {
     let name = text.to_lowercase();
     if name == query {
@@ -69,11 +76,35 @@ fn score(query: &str, text: &str) -> Option<u8> {
 }
 
 impl Catalog {
+    fn command_hit(&self, w: Words, command: &super::Command) -> Hit {
+        Hit {
+            target: Target::Command(command.path.clone()),
+            name: command.name(w).into(),
+            kind: self
+                .group(command.group)
+                .map_or("", |g| w.of(g.name))
+                .into(),
+            about: command.about(w).into(),
+        }
+    }
+
+    pub(crate) fn search(&self, w: Words, text: &str, vms: &[Vm], recent: &[String]) -> Vec<Hit> {
+        let mut hits = self.results(w, text, vms);
+        if text.trim().is_empty() {
+            hits.splice(
+                ..0,
+                recent
+                    .iter()
+                    .filter_map(|path| self.command(path))
+                    .map(|cmd| self.command_hit(w, cmd)),
+            );
+        }
+        hits
+    }
+
     pub fn results(&self, w: Words, text: &str, vms: &[Vm]) -> Vec<Hit> {
         let query = text.trim().to_lowercase();
-        if query.is_empty() {
-            return Vec::new();
-        }
+
         let mut rows = Vec::new();
         for &(page, key, aliases) in PAGES {
             if !page.starts_with("ai.")
@@ -101,7 +132,11 @@ impl Catalog {
             }
         }
         for vm in vms {
-            if let Some(rank) = score(&query, &vm.name) {
+            if let Some(rank) = if query.is_empty() {
+                Some(0)
+            } else {
+                score(&query, &vm.name)
+            } {
                 rows.push((
                     rank,
                     Hit {
@@ -112,6 +147,19 @@ impl Catalog {
                     },
                 ));
             }
+        }
+        if query.is_empty() {
+            rows.push((
+                2,
+                Hit {
+                    target: Target::Page("commands"),
+                    name: w.of(crate::words::label::ALL_COMMANDS).into(),
+                    kind: String::new(),
+                    about: String::new(),
+                },
+            ));
+            rows.sort_by_key(|r| r.0);
+            return rows.into_iter().map(|(_, hit)| hit).collect();
         }
         for command in self.find(w, &query) {
             let rank = [
@@ -124,15 +172,7 @@ impl Catalog {
             .filter_map(|s| score(&query, s))
             .min()
             .unwrap_or(3);
-            rows.push((
-                rank,
-                Hit {
-                    target: Target::Command(command.path.clone()),
-                    name: command.name(w).into(),
-                    kind: command.display_path().into(),
-                    about: command.about(w).into(),
-                },
-            ));
+            rows.push((rank, self.command_hit(w, command)));
         }
         rows.sort_by_key(|(rank, _)| *rank);
         rows.into_iter().map(|(_, hit)| hit).collect()

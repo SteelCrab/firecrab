@@ -556,7 +556,7 @@ export function emptyTerminal() {
   empty.update = next => {
     vm = next
     const turning = vm.terminals?.waiting || vm.opening
-    const line = vm.running ? '' : vm.off && !turning ? label('ai.sandbox_off', { vm: vm.shortName }) : vm.state
+    const line = vm.running ? '' : vm.off && !turning ? label('ai.sandbox_off', { vm: vm.shortName }) : [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · ')
     text(emptyLine, line)
     visible(emptyLine, line)
     const shown = emptyButton(vm)

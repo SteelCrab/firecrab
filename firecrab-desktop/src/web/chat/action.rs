@@ -300,7 +300,7 @@ fn find(desk: &Desk, query: &str, words: crate::words::Words) -> Value {
                 "vm":hit.head.vm, "chat":hit.head.chat,
                 "title":spans(&hit.head.title, &hit.title_ranges),
                 "piece":spans(&hit.piece, &hit.ranges),
-                "when":crate::ai::view::hit_time(&hit,now,words),
+                "when":crate::commands::search::hit_time(&hit,now,words),
             })
         })
         .collect::<Vec<_>>();
@@ -308,6 +308,7 @@ fn find(desk: &Desk, query: &str, words: crate::words::Words) -> Value {
 }
 
 pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>), u16> {
+    use crate::session::AccountAction;
     use Task::*;
     let desk = session.ai.as_mut().ok_or(503_u16)?;
     let mut result = json!({});
@@ -406,14 +407,13 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
             };
             desk.set_rights(&vm, table)
         }
-        Prepare { vm, provider } | Update { vm, provider } => desk.prepare(&vm, provider),
-        Login { vm, provider } => desk.login(&vm, provider),
-        Logout { vm, provider } => desk.logout(&vm, provider),
-        Refresh { vm, .. } => desk.refresh_agents(&vm),
-        Cancel { vm, provider } => {
-            desk.cancel_setup(&vm, provider);
-            Vec::new()
+        Prepare { vm, provider } | Update { vm, provider } => {
+            session.account_action(&vm, provider, AccountAction::Install)
         }
+        Login { vm, provider } => session.account_action(&vm, provider, AccountAction::Login),
+        Logout { vm, provider } => session.account_action(&vm, provider, AccountAction::Logout),
+        Refresh { vm, .. } => desk.refresh_agents(&vm),
+        Cancel { vm, provider } => session.account_action(&vm, provider, AccountAction::Cancel),
         Find { query } => return Ok((find(desk, &query, session.words), Vec::new())),
     };
     for notice in &news {

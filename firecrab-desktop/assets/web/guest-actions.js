@@ -84,9 +84,10 @@ export function busy(vm, name) {
   return events(vm).find(e => e.busyName === name && e.type === 'busy')
 }
 
-export function copy(value, control) {
+export function copy(value, control, address = false) {
   if (!navigator.clipboard) return failure(words.copyError)
-  navigator.clipboard.writeText(value).then(() => {
+  return navigator.clipboard.writeText(value).then(() => {
+    announce(address ? t('copy.done') + ' · ' + value : t('copy.done'))
     if (!control) return
     const checked = icon('check', 14)
     control.prepend(checked)
@@ -140,7 +141,7 @@ export function hear() {
     if (entry.type === 'address') {
       if (entry.browser && /^http:\/\/127\.0\.0\.1:\d+$/.test(entry.address)) {
         window.open(entry.address, '_blank', 'noopener')
-      } else if (!entry.browser) copy(entry.address)
+      } else if (!entry.browser) copy(entry.address, null, true)
     }
     job.done?.(entry)
   }
@@ -267,7 +268,7 @@ export function unavailable(vm, change) {
     if (change.detail) line.append(element('small', 'muted', change.detail))
     line.append(button(words.NEW, byKey => newSandbox(byKey), 'button'))
   } else if (action === 'prepare' || action === 'prepareWindows') {
-    line.append(button(t('guest.prepare'), () => task(vm.id, { kind: action }), 'button'))
+    line.append(button(change.button ?? t('guest.prepare'), () => task(vm.id, { kind: action }), 'button'))
   } else if (change.text === t('apps.repair_needed')) {
     line.append(button(t('guest.repair'), () => task(vm.id, { kind: 'repair' }), 'button'))
   } else if (action === 'retry' || change.state === 'failed') {

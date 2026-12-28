@@ -11,6 +11,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
+struct Place {
+    scroll: ScrollState,
+    selected: Option<(String, String)>,
+    detail: usize,
+}
+
+#[derive(Default)]
 pub(super) struct State {
     pub scroll: ScrollState,
     pub log: LogView,
@@ -35,6 +42,7 @@ pub(super) struct State {
     pub containers: Option<scene::Card>,
     pub apps: Option<scene::Card>,
     here: Option<(What, Option<String>)>,
+    places: HashMap<Option<String>, Place>,
     /// The failed rows painted on the screen in this frame: they need no notice.
     pub shown: HashSet<Key>,
     report: Option<(Id, ScrollState)>,
@@ -106,6 +114,7 @@ impl Desktop {
                             let _ = open.send(menu::Open::Page(address, self.words));
                         }
                     } else {
+                        self.messages.push(self.words.copied(Some(&address)), false);
                         ui.p.clipboard().write(address);
                     }
                 }
@@ -204,14 +213,37 @@ impl Desktop {
             },
         );
         if self.guest.here.as_ref() != Some(&here) {
-            self.guest.scroll.to_top();
+            if let Some((What::Podbag(Tab::Containers), filter)) = self.guest.here.take() {
+                self.guest.places.insert(
+                    filter,
+                    Place {
+                        scroll: std::mem::take(&mut self.guest.scroll),
+                        selected: self.guest.selected.take(),
+                        detail: self.guest.detail,
+                    },
+                );
+            }
+            let current = |id: &str| {
+                self.session
+                    .snapshot()
+                    .is_some_and(|s| s.vms.iter().any(|v| v.id == id))
+            };
+            self.guest
+                .places
+                .retain(|filter, _| filter.as_deref().is_none_or(current));
+            let place = if what == What::Podbag(Tab::Containers) {
+                self.guest.places.remove(&here.1).unwrap_or_default()
+            } else {
+                Place::default()
+            };
+            self.guest.scroll = place.scroll;
+            self.guest.selected = place.selected.filter(|(vm, _)| current(vm));
+            self.guest.detail = place.detail;
             self.guest.here = Some(here);
             self.guest.off = None;
             self.guest.log_id = None;
             self.guest.loading.clear();
             self.guest.positions.clear();
-            self.guest.selected = None;
-            self.guest.detail = 0;
         }
         if manage {
             self.guest_head(ui, area.cut_top(TABS), what);
@@ -225,15 +257,19 @@ impl Desktop {
         scroll_view(ui, Id::of("guest-scroll"), area, &mut scroll, |ui, r| {
             let mut body = column(r);
             if manage {
+                self.guest_tabs(ui, &mut body, what, vms);
                 let (key, state) = match what {
                     What::Podbag(_) => ("container", &mut self.guest.containers),
                     What::Apps(_) => ("app", &mut self.guest.apps),
                 };
                 body.y += scene::card(ui, body, key, w, &self.preferences, state, visible);
-                if let Some((key, folded)) = state.as_mut().and_then(|card| card.take_fold()) {
+                let fold = state.as_mut().and_then(|card| card.take_fold());
+                if let Some(key) = state.as_mut().and_then(|card| card.take_seen()) {
+                    self.save(super::menu::Preference::Watched(key));
+                }
+                if let Some((key, folded)) = fold {
                     self.save(super::menu::Preference::Fold(key, folded));
                 }
-                self.guest_tabs(ui, &mut body, what, vms);
             }
             if vms.is_empty() {
                 let text = w.t("containers.none");
@@ -243,6 +279,13 @@ impl Desktop {
             let all = manage && self.nav.filter().is_none();
             let mut inactive = Vec::new();
             for vm in vms {
+                if !manage && let Some(text) = self.session.wait_text(vm) {
+                    let width = ui.text(&text, ui.style()).width.ceil() + 2.;
+                    let at = body.with_h(area.h * 0.75).center(width.min(body.w), 26.);
+                    ui.label(at, &text, ui.style(), ui.theme.muted);
+                    body.y += area.h * 0.75;
+                    continue;
+                }
                 if all && vm.state.can_start() {
                     inactive.push(vm);
                     continue;
@@ -265,7 +308,7 @@ impl Desktop {
                         w.memory(vm.ram)
                     );
                     let style = ui.style().weight(600);
-                    let name = cut(ui, &vm.short_name(), group.w * 0.45, style);
+                    let name = cut(ui, &vm.name, group.w * 0.45, style);
                     let width = ui.text(&name, style).width.ceil() + 12.;
                     let at = group.cut_left(width);
                     ui.label(at, &name, style, ui.theme.ink);
@@ -337,7 +380,7 @@ impl Desktop {
             ) {
                 self.act(Action::Start(vm.id.clone()));
             }
-            let name = cut(ui, &vm.short_name(), row.w * 0.55, ui.style());
+            let name = cut(ui, &vm.name, row.w * 0.55, ui.style());
             let width = ui.text(&name, ui.style()).width.ceil() + 10.;
             let at = row.cut_left(width);
             ui.label(at, &name, ui.style(), t.ink);
@@ -602,7 +645,7 @@ impl Desktop {
         let label = match &lack {
             Lack::Off => Some(label::TURN_ON),
             Lack::Starting | Lack::Computer(_) => None,
-            Lack::Podbag { .. } | Lack::Windows => Some("guest.prepare"),
+            Lack::Podbag { .. } | Lack::Windows => Some(lack.prepare_label()),
             Lack::Kernel(_) => Some(label::NEW),
             _ => Some(label::TRY_AGAIN),
         };
@@ -663,6 +706,7 @@ impl Desktop {
                         true,
                     ) {
                         ui.p.clipboard().write(command.clone());
+                        self.messages.push(self.words.copied(None), false);
                     }
                     ui.label(
                         row,
@@ -789,6 +833,7 @@ impl Desktop {
         let button = head.cut_right(look::button_width(ui, copy));
         if look::button(ui, id.with("copy"), button, copy, Kind::Quiet, true) {
             ui.p.clipboard().write(text.clone());
+            self.messages.push(self.words.copied(None), false);
         }
         let title = self.words.t("guest.details_title");
         ui.label(head, title, ui.style().with_size(12.).weight(600), t.muted);

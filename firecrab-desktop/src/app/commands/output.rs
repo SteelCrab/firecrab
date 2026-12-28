@@ -40,7 +40,9 @@ impl Output {
         session: &Session,
         form: &Form,
         dark: bool,
-    ) -> (f32, bool) {
+        show: &mut bool,
+    ) -> (f32, bool, bool) {
+        let mut copied = false;
         let words = session.words;
         let t = look::screen(dark);
         let window = std::mem::replace(&mut ui.theme, t);
@@ -52,22 +54,28 @@ impl Output {
         let running = run.is_some_and(Run::running);
         let end = run.and_then(|run| run.end.as_ref());
         let failed = end.is_some_and(|end| !end.exit.success());
-        let text = run.map_or("", |run| run.output.text.as_str());
+        let issue = run.and_then(|run| session.command_issue(run));
+        let text = issue.as_ref().map_or_else(
+            || run.map_or("", |run| run.output.text.as_str()),
+            |issue| issue.text.as_str(),
+        );
         let shown = line.shown();
         let mono = ui.style().mono().line_height(20.);
-        let compact = run.is_none();
-        let command = if line.needs_terminal() {
-            label::RUN_IN_TERMINAL
+        let toggle = words.t(if *show {
+            "command.hide_line"
         } else {
-            label::RUN
-        };
+            "command.show_line"
+        });
+        let toggle_width = look::button_width(ui, toggle);
+        let compact = run.is_none()
+            && area.w > toggle_width + look::button_width(ui, form.run_label(words, false)) + 80.;
         let space = if compact {
-            look::button_width(ui, words.of(command)) + 8.
+            look::button_width(ui, form.run_label(words, false)) + 8.
         } else {
             0.
         };
-        let preview = preview(ui, &shown, area.w - 66. - space, mono);
-        let typed = area.with_h(preview.height + 30.);
+        let preview = show.then(|| preview(ui, &shown, area.w - 40., mono));
+        let typed = area.with_h(50. + preview.as_ref().map_or(0., |p| p.height + 12.));
         let mut y = typed.bottom();
         let removed = run.is_some_and(|run| run.output.removed);
         if removed {
@@ -86,6 +94,7 @@ impl Output {
             y = output.bottom() + 16.;
         }
         let status = match run {
+            _ if issue.is_some() => String::new(),
             Some(run) => match &run.end {
                 Some(end) => words.ended(end),
                 None => {
@@ -95,33 +104,35 @@ impl Output {
             },
             None => String::new(),
         };
-        let button = words.of(if running {
-            label::STOP
-        } else if line.needs_terminal() {
-            label::RUN_IN_TERMINAL
-        } else if end.is_some() {
-            label::RUN_AGAIN
+        let button = if running {
+            words.of(label::STOP)
         } else {
-            label::RUN
-        });
+            form.run_label(words, end.is_some())
+        };
         let width = look::button_width(ui, button);
         let room = area.w - width - if text.is_empty() { 44. } else { 80. };
         let note =
             ui.p.layout_wrapped(&status, ui.style().line_height(19.), room);
         let footer = if compact {
-            typed
+            typed.with_h(50.)
         } else {
             Rect::new(area.x, y, area.w, 53_f32.max(note.height + 24.))
         };
-        let height = footer.bottom() - area.y;
+        let height = footer.bottom().max(typed.bottom()) - area.y;
         ui.p.rounded(area.with_h(height), 10., t.page);
-        ui.p.draw_text(&preview, typed.x + 20., typed.y + 15., t.ink);
-        ui.label(
-            Rect::new(typed.x + 20., typed.y + 15., 14., 20.),
-            "$",
-            mono,
-            t.muted,
-        );
+        let at = Rect::new(typed.x + 12., typed.y + 11., toggle_width, 28.);
+        if look::button(ui, Id::of("command-line"), at, toggle, Kind::Soft, true) {
+            *show = !*show;
+        }
+        if let Some(preview) = preview {
+            ui.p.draw_text(&preview, typed.x + 20., typed.y + 50., t.ink);
+            ui.label(
+                Rect::new(typed.x + 20., typed.y + 50., 14., 20.),
+                "$",
+                mono,
+                t.muted,
+            );
+        }
         let copy = Rect::new(typed.right() - 38. - space, typed.y + 11., 28., 28.);
         if look::icon_button(
             ui,
@@ -133,6 +144,7 @@ impl Output {
             true,
         ) {
             ui.p.clipboard().write(shown);
+            copied = true;
         }
         if removed {
             let at = Rect::new(typed.x + 20., typed.bottom(), typed.w - 40., 24.);
@@ -159,6 +171,7 @@ impl Output {
                 true,
             ) {
                 ui.p.clipboard().write(text.to_owned());
+                copied = true;
             }
         }
         ui.p.draw_text(
@@ -183,7 +196,7 @@ impl Output {
                     .all(|f| !f.loading && f.problem.is_none()));
         let clicked = look::button(ui, Id::of("run"), at, button, kind, enabled);
         ui.theme = window;
-        (height, clicked)
+        (height, clicked, copied)
     }
 
     fn layout(&mut self, ui: &mut Ui, r: Rect, text: &str) -> f32 {

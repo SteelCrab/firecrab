@@ -67,7 +67,7 @@ export function chatRow(open, list) {
     row.head = item.head
     const head = item.head
     if (!head) {
-      text(title, label('ai.more_chats'))
+      text(title, label('sidebar.chats', { count: item.count.toLocaleString(words.lang) }))
       return
     }
     if (!row.querySelector('svg')) row.prepend(providerMark(head.provider, 13))
@@ -112,7 +112,7 @@ function illustration(key, node, open) {
   const pair = [films.scenes[key], films.scenes['use/' + name]].filter(Boolean)
   if (!pair.length) return
   return Film.card(node, pair, films.labels, {
-    open: open ?? (!state.seen_films.includes('scene.' + name) && !state.folded_films.includes('scene.' + name)),
+    open: state.open_films.includes('scene.' + name) || (open ?? (!state.seen_films.includes('scene.' + name) && !state.folded_films.includes('scene.' + name))),
     fold: foldFilm,
     seen: seenFilm,
   })
@@ -170,7 +170,7 @@ function aiPage(context, page, vm) {
   if (!fresh) {
     const title = element('header', 'ai-head', element('h1', '', label(pages[page])))
     if (page === 'ai/all') title.append(button(label('ai.new_chat'), () => context.newChat(vm?.id), 'button strong'))
-    node.append(title, scene)
+    node.append(title)
   }
   if (!state.ai) node.append(element('p', '', label('guest.elsewhere')))
   else if (fresh && !vm) node.append(button(words.NEW, byKey => newSandbox(byKey), 'button strong'))
@@ -179,7 +179,7 @@ function aiPage(context, page, vm) {
     else if (page === 'ai/acct') body = accounts(context)
     else body = management(context)
     node.append(body.node)
-    if (fresh) node.append(scene)
+    node.append(scene)
   }
   function update(vm, setup) {
     if (!body) return

@@ -35,12 +35,32 @@ impl Tui {
             };
             self.scene = scene.map(|mut scene| {
                 super::frames::layers(&mut scene.parts);
-                crate::tui::scene::Card::new(scene, self.remote, self.reduced)
+                let folded = self.hints.store_mut().get().folded(&scene.seen_key());
+                let mut card = crate::tui::scene::Card::new(scene, self.remote, self.reduced);
+                card.folded = folded;
+                card
             });
         }
         let Some(card) = &mut self.scene else {
             return y;
         };
+        if room == 0 {
+            card.pause();
+            return y;
+        }
+        let action = self.words.t(if card.folded {
+            "scene.card.structure"
+        } else {
+            "scene.card.fold"
+        });
+        let end = s.fit(2, y, s.w - 4, &format!("F6 {action}"), DIM);
+        s.hit(2, y, end, Hit::Key(KeyCode::F(6)));
+        let y = y + 1;
+        if card.folded {
+            card.pause();
+            return y;
+        }
+        let room = room - 1;
         let area = Rect::new((s.left + 2) as u16, y as u16, (s.w - 4) as u16, room as u16);
         let height = card.draw(
             s.buf,
@@ -64,6 +84,10 @@ impl Tui {
         }
         if self.covered || self.dialog.is_some() {
             card.pause();
+        } else if let Some(key) = card.take_seen() {
+            self.hints.store_mut().change(|s| {
+                s.seen_films.insert(key);
+            });
         }
         y + height as usize
     }
@@ -121,8 +145,6 @@ impl Tui {
             if self.bar.width <= 5 {
                 y += 1;
             }
-            let spare = s.h.saturating_sub(y + 10);
-            y = self.scene_card(s, scene, y, spare);
             let names: &[Text] = match what {
                 What::Podbag(_) => &[
                     "sidebar.containers",
@@ -179,12 +201,13 @@ impl Tui {
                 x = end + gap;
             }
             y += 1;
+            y = self.scene_card(s, scene, y, s.h.saturating_sub(y + 9));
         } else if let Some(vm) = self.session.chosen() {
             let mut x = s.fit(
                 2,
                 y - 1,
                 s.w.saturating_sub(22),
-                &middle(&vm.name, s.w.saturating_sub(22).min(28)),
+                &crate::cells::shorten(&vm.name, s.w.saturating_sub(22)),
                 BOLD,
             ) + 2;
             for button in self.actions(vm) {
@@ -445,7 +468,13 @@ impl Tui {
         } else {
             (right - x) / 2
         };
-        let end = s.put(x, y, &middle(&r.title, max), ink);
+        let name = if r.name == "@vm" || off {
+            let room = right.saturating_sub(x + r.detail.width() + 2);
+            crate::cells::shorten(&r.title, max.max(room))
+        } else {
+            middle(&r.title, max)
+        };
+        let end = s.put(x, y, &name, ink);
         let next = if program {
             x + max + 2
         } else if s.w >= 64 {

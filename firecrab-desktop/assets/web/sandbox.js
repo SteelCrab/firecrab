@@ -28,6 +28,7 @@ export function createSandbox(byKey, preset, created) {
   const problem = element('span', 'problem')
   const small = element('span', 'problem')
   const error = element('p', 'problem')
+  const hint = element('p', 'muted')
   const loading = element('p', '', words.LOADING)
   const network = element('select')
   const networkRow = field(words.NETWORK, network)
@@ -117,6 +118,8 @@ export function createSandbox(byKey, preset, created) {
     words.sizes.forEach((option, i) => attr(sizes.children[i], 'aria-pressed', option === size))
     text(facts, size.facts)
     const picked = choices?.images?.find(row => row.key === key)
+    text(hint, picked?.hint ?? '')
+    visible(hint, picked?.hint)
     text(small, picked && size.disk < picked.min ? picked.problem : '')
     visible(small, small.textContent)
     enabled(ok, problem.hidden && small.hidden && choices?.images && (picked || key?.startsWith('catalog:')) && !state.creating)
@@ -132,7 +135,7 @@ export function createSandbox(byKey, preset, created) {
       created(creation)
     })
   }
-  const contents = [loading, error, cards, search, field(words.NAME, name, problem),
+  const contents = [loading, error, cards, search, hint, field(words.NAME, name, problem),
     field(words.text['sandbox.size'], sizes, small), networkRow]
   const refresh = dialog(byKey, 'new', words.NEW, contents, words.text['sandbox.create_start'], create, update)
   name.addEventListener('input', refresh)

@@ -351,10 +351,10 @@ fn deleting_asks_first_and_escape_keeps_the_sandbox() {
 }
 
 #[test]
-fn a_running_sandbox_cannot_be_deleted() {
-    let (_, mut h) = open(Mock::sample());
+fn a_sandbox_being_started_cannot_be_deleted() {
+    let (_, mut h) = open(sample(|s| s.vms[0].state = VmState::Starting));
+    h.click_id(Id::of(("vm", "1")));
     h.click_id(Id::of("more"));
-    assert!(h.shows("삭제하려면 먼저 끄세요"));
     assert!(h.hitbox(Id::of("delete")).is_none());
 }
 
@@ -818,22 +818,12 @@ fn an_answered_tray_question_does_not_return_when_the_sandbox_restarts() {
 }
 
 #[test]
-fn a_busy_sandbox_cannot_be_stopped_from_an_open_question_or_the_tray() {
-    let (mock, mut h, replies) = with_replies(old_version(), false);
+fn a_redundant_start_leaves_a_stop_question_for_the_person_to_decide() {
+    let (mock, mut h, _) = with_replies(old_version(), false);
     h.click_id(Id::of("stop"));
-    assert!(h.shows("Turn off the sandbox dev?"));
     h.message(Msg::Menu(MenuChoice::Start("1".into())));
-    assert!(
-        h.hitbox(Id::of("stop-dialog").with(1_u64).with("cancel"))
-            .is_none()
-    );
-    h.message(Msg::Menu(MenuChoice::Stop("1".into())));
-    assert!(
-        h.hitbox(Id::of("stop-dialog").with(1_u64).with("cancel"))
-            .is_none()
-    );
-    answer(&mut h, &replies);
-    assert_eq!(mock.asked(), [Action::Start("1".into())]);
+    h.click_id(Id::of("stop-dialog").with(1_u64).with("cancel"));
+    assert!(mock.asked().is_empty());
 }
 
 #[test]
@@ -1599,7 +1589,7 @@ fn search_results_and_the_form_survive_visits_to_sandboxes() {
     h.press_key(KeyPress::named(NamedKey::Escape));
     assert!(h.shows("찾은 것"));
     h.press_key(KeyPress::named(NamedKey::Escape));
-    assert!(h.shows("firecrab vm"));
+    assert!(h.hitbox(Id::of("search-all")).is_some());
     h.press_key(KeyPress::named(NamedKey::Escape));
     assert!(h.shows("Fedora 42"));
 }
@@ -1611,12 +1601,13 @@ fn a_missing_command_stays_out_of_reach_but_a_stopped_service_can_be_started() {
     assert!(h.hitbox(Id::of("commands")).is_none());
     h.message(Msg::Snapshot(Err(Trouble::ServiceOff)));
     find_command(&mut h, "service start");
+    h.click_id(Id::of("command-line"));
     assert!(h.shows("firecrab service start"));
     h.message(Msg::Snapshot(Err(Trouble::NoCommand)));
     assert!(h.hitbox(Id::of("commands")).is_none());
     let (_, mut h) = open(no_sandboxes());
     h.press_key(KeyPress::shortcut('k'));
-    assert!(h.shows("아직 없습니다."));
+    assert!(h.shows("화면"));
     h.press_key(KeyPress::shortcut('w'));
     assert!(h.shows("첫 샌드박스"));
 }
@@ -1656,6 +1647,8 @@ fn a_missing_value_disables_run_and_gets_the_focus_on_the_shortcut() {
 fn a_row_supplies_the_id_and_a_read_runs_at_once() {
     let (mock, mut h) = open(Mock::sample());
     h.press_key(KeyPress::shortcut('k'));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
+    h.press_key(KeyPress::named(NamedKey::Enter));
     h.click_id(Id::of(("group", "volume")));
     let row = Id::of(("item", "volume", "v2"));
     let menu = row.with("more");
@@ -1671,11 +1664,11 @@ fn a_row_supplies_the_id_and_a_read_runs_at_once() {
     h.click_id(Id::of("command-back"));
     choose(&mut h, menu, menu.with("volume delete"));
     run_command(&mut h);
-    assert!(h.shows("이 명령을 실행할까요?"));
+    assert!(h.shows("cache 볼륨을 삭제할까요?"));
     assert_eq!(h.focused(), Some(Id::of("cancel")));
     h.press_key(KeyPress::named(NamedKey::Enter));
     assert_eq!(mock.lines().len(), 1);
-    assert!(!h.shows("이 명령을 실행할까요?"));
+    assert!(!h.shows("cache 볼륨을 삭제할까요?"));
     run_command(&mut h);
     h.click_id(Id::of("confirm"));
     assert_eq!(mock.lines()[1].shown(), "firecrab volume delete v2");
@@ -1745,6 +1738,8 @@ fn the_arrows_move_within_groups_and_results_even_at_the_smallest_width() {
     let (_, mut h) = open(Mock::sample());
     h.resize(500., 460.);
     h.press_key(KeyPress::shortcut('k'));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
+    h.press_key(KeyPress::named(NamedKey::Enter));
     for name in ["terminal", "folder", "network", "image", "volume"] {
         h.press_key(KeyPress::named(NamedKey::ArrowDown));
         assert_eq!(h.focused(), Some(Id::of(("group", name))));
@@ -1757,20 +1752,17 @@ fn the_arrows_move_within_groups_and_results_even_at_the_smallest_width() {
     h.press_key(KeyPress::shortcut('k'));
     h.press_key(KeyPress::char("volume"));
     assert!(h.shows("찾은 것"));
-    let results = h
-        .texts()
-        .into_iter()
-        .filter(|s| s.starts_with("volume "))
-        .collect::<Vec<_>>();
+    assert!(h.shows("볼륨"));
+    assert!(!h.shows("volume create"));
     assert!(h.shows("화면"));
     h.press_key(KeyPress::named(NamedKey::ArrowDown));
     h.press_key(KeyPress::named(NamedKey::ArrowDown));
     h.press_key(KeyPress::named(NamedKey::Enter));
-    assert!(h.shows(&format!("firecrab {}", results[1])));
+    assert!(h.hitbox(Id::of("command-back")).is_some());
     h.press_key(KeyPress::named(NamedKey::Escape));
     h.press_key(KeyPress::named(NamedKey::ArrowUp));
     h.press_key(KeyPress::named(NamedKey::Enter));
-    assert!(h.shows(&format!("firecrab {}", results[0])));
+    assert!(h.hitbox(Id::of("command-back")).is_some());
 }
 
 #[test]
@@ -1779,6 +1771,8 @@ fn a_list_can_be_retried_and_its_commands_stay_available() {
     let list = mock.tables.lock().unwrap().remove("network list").unwrap();
     let (mock, mut h) = open(mock);
     h.press_key(KeyPress::shortcut('k'));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
+    h.press_key(KeyPress::named(NamedKey::Enter));
     h.click_id(Id::of(("group", "network")));
     assert!(h.shows("다시 시도"));
     assert!(h.hitbox(Id::of(("command", "network create"))).is_some());
@@ -1801,6 +1795,8 @@ fn the_last_of_two_hundred_sandboxes_is_reachable_in_the_list_and_in_a_field() {
         }
     }));
     h.press_key(KeyPress::shortcut('k'));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
+    h.press_key(KeyPress::named(NamedKey::Enter));
     let head = h.hitbox(Id::of("primary-command"));
     assert!(!h.shows("box-200 (ubuntu)"));
     h.input(Synthetic::Scroll(
@@ -1812,9 +1808,10 @@ fn the_last_of_two_hundred_sandboxes_is_reachable_in_the_list_and_in_a_field() {
     assert!(h.hitbox(menu).is_some());
     find_command(&mut h, "volume attach");
     h.click_id(field("--vm"));
-    h.press_key(KeyPress::named(NamedKey::End));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
     h.press_key(KeyPress::named(NamedKey::Enter));
     assert!(h.shows("box-200 (ubuntu)"));
+    h.click_id(Id::of("command-line"));
     assert!(h.shows("--vm 200"));
 }
 
@@ -1850,10 +1847,15 @@ fn long_output_wraps_in_the_card_and_can_be_copied_in_full() {
 }
 
 fn running_change() -> (Arc<Mock>, Window, std::sync::mpsc::Receiver<Msg>) {
-    let mock = Mock::sample();
+    hold_change(Mock::sample())
+}
+
+fn hold_change(mock: Mock) -> (Arc<Mock>, Window, std::sync::mpsc::Receiver<Msg>) {
     mock.hold.store(true, std::sync::atomic::Ordering::Release);
     let (mock, mut h, read) = with_replies(mock, false);
     h.press_key(KeyPress::shortcut('k'));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
+    h.press_key(KeyPress::named(NamedKey::Enter));
     answer(&mut h, &read);
     h.click_id(Id::of(("group", "service")));
     h.click_id(Id::of(("command", "service start")));
@@ -1895,7 +1897,8 @@ fn stopping_a_change_leaves_its_output_and_allows_a_new_run() {
         read.recv_timeout(std::time::Duration::from_secs(10))
             .unwrap(),
     );
-    assert!(h.shows("Stopped.") && h.shows("Run again"));
+    assert!(h.shows("Stopped.") && !h.shows("Run again"));
+    assert!(h.hitbox(Id::of("run")).is_some());
     h.close_window();
     assert!(h.quit_requested());
 }
@@ -1920,7 +1923,7 @@ fn a_change_that_finishes_in_a_sandbox_tab_says_so_once() {
         1
     );
     find_command(&mut h, "service start");
-    assert!(h.shows("Run again"));
+    assert!(!h.shows("Run again") && h.shows("Start the service"));
     assert_eq!(mock.lines().len(), 1);
 }
 
@@ -1953,9 +1956,10 @@ fn shrinking_the_window_keeps_the_bad_field_in_view() {
 
 #[test]
 fn the_end_of_a_run_stays_visible_as_the_first_output_arrives() {
-    let (mock, mut h, read) = running_change();
-    h.resize(500., 460.);
+    let mock = Mock::sample();
     *mock.failure.lock().unwrap() = Some("output\n".repeat(100));
+    let (mock, mut h, read) = hold_change(mock);
+    h.resize(500., 460.);
     mock.hold.store(false, std::sync::atomic::Ordering::Release);
     for _ in 0..2 {
         h.message(
@@ -1989,8 +1993,10 @@ fn returning_from_a_host_change_reloads_the_list_for_the_new_host() {
     }
     run_command(&mut h);
     assert_eq!(mock.lines()[0].shown(), "firecrab host use office");
+    assert!(h.shows("찾은 것"));
     h.press_key(KeyPress::named(NamedKey::Escape));
-    h.press_key(KeyPress::named(NamedKey::Escape));
+    h.press_key(KeyPress::named(NamedKey::ArrowUp));
+    h.press_key(KeyPress::named(NamedKey::Enter));
     assert!(h.shows("office.example.com"));
     assert!(h.hitbox(Id::of(("item", "sandbox", "1"))).is_some());
 }
@@ -2012,7 +2018,7 @@ fn a_long_result_leaves_room_for_the_back_and_run_buttons() {
 fn a_double_click_on_a_row_opens_its_menu_at_the_smallest_size() {
     let (_, mut h) = open(Mock::sample());
     h.resize(500., 460.);
-    h.press_key(KeyPress::shortcut('k'));
+    choose(&mut h, Id::of("menu"), Id::of("all-commands"));
     let row = Id::of(("item", "sandbox", "1"));
     h.click_id(row);
     h.click_id(row);
@@ -2027,6 +2033,7 @@ fn a_double_click_on_a_row_opens_its_menu_at_the_smallest_size() {
 fn showing_a_new_window_keeps_the_command_form_and_its_values() {
     let (_, mut h) = open(Mock::sample());
     find_command(&mut h, "image inspect");
+    h.click_id(Id::of("command-line"));
     value(&mut h, "<REFERENCE>", "debian:13");
     let (send, events) = channel();
     h.view_mut()
@@ -2387,6 +2394,10 @@ fn a_seen_film_folds_when_the_command_is_opened_again() {
     h.click_id(Id::of("film-play"));
     h.press_key(KeyPress::named(NamedKey::Escape));
     find_command(&mut h, "volume create");
+    h.click_id(Id::of("film-seek"));
+    h.press_key(KeyPress::named(NamedKey::End));
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    find_command(&mut h, "volume create");
     assert!(h.hitbox(Id::of("film-seek")).is_none());
     h.click_id(Id::of("film-open"));
     assert!(h.hitbox(Id::of("film-seek")).is_some());
@@ -2573,6 +2584,7 @@ fn typing_a_category_previews_the_highlighted_recipe_instead_of_a_name_error() {
 fn the_linux_image_list_pairs_each_name_with_its_alias() {
     let (_, mut h) = open(Mock::sample());
     h.resize(1000., 1100.);
+    h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "image")));
     assert!(h.shows("Ubuntu 26.04"));
     assert!(h.shows("ubuntu-26.04"));
@@ -2585,6 +2597,7 @@ fn the_image_command_follows_the_highlight_until_a_suggestion_is_chosen() {
     let (mock, mut h) = in_language(Mock::sample(), false);
     h.resize(1000., 1040.);
     find_command(&mut h, "image import");
+    h.click_id(Id::of("command-line"));
     value(&mut h, "<REFERENCE>", "de");
     assert!(h.shows("debian:13"));
     h.press_key(KeyPress::named(NamedKey::Enter));
@@ -2781,7 +2794,379 @@ fn searching_for_a_page_opens_the_status_and_the_existing_form() {
         find_command(&mut h, query);
         assert!(h.shows(label));
         h.click_id(Id::of(("panel", key)));
+        h.click_id(Id::of("command-line"));
         assert!(h.shows(line), "{line}");
         assert!(host.asked().is_empty() && host.lines().is_empty());
     }
+}
+
+#[test]
+fn power_races_from_the_tray_do_not_send_a_second_request() {
+    for state in [VmState::Starting, VmState::Resuming, VmState::Running] {
+        let (mock, mut w) = open(sample(|s| s.vms[0].state = state));
+        w.message(Msg::Menu(MenuChoice::Start("1".into())));
+        assert!(mock.asked().is_empty());
+    }
+}
+
+#[test]
+fn service_errors_show_only_the_reason_until_details_are_opened() {
+    let (host, mut w) = in_language(Mock::sample(), false);
+    let raw = r#"HTTP 409: {"error":{"code":"invalid_state","fields":{"state":"starting"},"requestId":"hidden"}}"#;
+    *host.failure.lock().unwrap() = Some(raw.into());
+    w.click_id(Id::of(("vm", "2")));
+    w.click_id(Id::of("start"));
+    assert!(w.shows("legacy is starting"));
+    assert!(!w.shows("requestId"));
+    w.click_id(Id::of(("error-details", 0usize)));
+    assert!(w.shows("hidden"));
+    w.click_id(Id::of("copy-details"));
+    assert_eq!(w.clipboard().read().as_deref(), Some(raw));
+}
+
+#[test]
+fn a_notice_identifies_the_sandbox_and_leaves_when_it_is_on() {
+    let (host, mut w) = open(Mock::sample());
+    *host.failure.lock().unwrap() = Some("sample failure".into());
+    w.click_id(Id::of(("vm", "2")));
+    w.click_id(Id::of("start"));
+    assert!(w.shows("legacy · 켜기 실패"));
+    w.message(Msg::Snapshot(host.snapshot()));
+    assert!(w.shows("sample failure"));
+    host.state.lock().unwrap().as_mut().unwrap().vms[1].state = VmState::Running;
+    w.message(Msg::Snapshot(host.snapshot()));
+    assert!(!w.shows("sample failure"));
+}
+
+#[test]
+fn an_error_offers_the_log_of_that_sandbox() {
+    let (host, mut w) = open(sample(|s| s.vms[0].state = VmState::Error));
+    w.click_id(Id::of(("vm", "1")));
+    assert!(w.shows("부팅 기록 보기"));
+    w.click_id(Id::of("boot-log"));
+    assert!(w.shows("dev"));
+    assert!(
+        host.lines()
+            .iter()
+            .any(|l| l.path == "vm logs" && l.args.iter().any(|a| a == "1"))
+    );
+}
+
+#[test]
+fn a_start_shows_elapsed_time_and_the_reported_step() {
+    let (_, mut h) = open(sample(|s| {
+        s.vms[0]=serde_json::from_value(serde_json::json!({"id":"1","name":"dev","state":"starting","startupStep":"preparingDisk","template":"x","cpu":1,"ram":512,"diskGb":8})).unwrap();
+    }));
+    h.click_id(Id::of(("vm", "1")));
+    assert!(h.shows("켜는 중 · "));
+    assert!(h.shows("디스크 준비"));
+}
+
+#[test]
+fn a_missing_engine_offers_installation() {
+    let (_, mut w) = open(Mock::sample());
+    w.click_id(Id::of(("vm", "3")));
+    w.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Containers,
+    )));
+    assert!(w.shows("컨테이너 엔진이 아직 없습니다"));
+    assert!(w.shows("엔진 설치"));
+}
+
+#[test]
+fn a_name_that_fits_is_not_shortened() {
+    let name = "workspace-with-a-long-but-readable-name";
+    let (_, mut w) = open(sample(|s| s.vms[0].name = name.into()));
+    w.resize(1130., 800.);
+    w.click_id(Id::of(("vm", "1")));
+    assert!(w.shows(name));
+}
+
+#[test]
+fn the_title_keeps_power_in_place_on_every_tab() {
+    use firecrab_desktop::nav::Section;
+    let (mock, mut w) = open(Mock::sample());
+    #[cfg(unix)]
+    w.view_mut()
+        .app
+        .set_terminals(firecrab_desktop::mock::terminals("true"));
+    w.repaint();
+    let power = Id::of("title-power");
+    let title = w.hitbox(power).unwrap();
+    for tab in [
+        #[cfg(unix)]
+        Section::Terminal,
+        Section::Containers,
+        Section::Images,
+        Section::Apps,
+    ] {
+        w.click_id(Id::of(("section", tab)));
+        assert_eq!(title.y, w.hitbox(power).unwrap().y);
+        assert!(w.hitbox(Id::of("stop")).is_none());
+    }
+    w.click_id(power);
+    assert_eq!(mock.asked(), [Action::Stop("1".into())]);
+}
+
+#[test]
+fn more_pages_start_folded_and_keep_the_selected_page_when_folded() {
+    let (_, mut h) = open(Mock::sample());
+    h.resize(1100., 1100.);
+    let item = |key| Id::of(("manage", key));
+    let more = Id::of("manage-more");
+    assert!(h.hitbox(item("container")).is_some() && h.hitbox(item("app")).is_some());
+    assert!(h.hitbox(item("image")).is_none());
+    h.click_id(more);
+    h.click_id(item("image"));
+    h.click_id(more);
+    assert!(h.hitbox(item("image")).is_some());
+    assert!(h.hitbox(item("network")).is_none());
+    h.click_id(item("container"));
+    assert!(h.hitbox(item("image")).is_none());
+}
+
+#[test]
+fn a_seen_service_guide_opens_folded_below_the_service_controls() {
+    let mut settings = Settings {
+        guided: true,
+        ..Settings::default()
+    };
+    settings.seen_films.insert("scene.service".into());
+    let app = Desktop::with_store(
+        Arc::new(Mock::sample()),
+        Jobs::Inline,
+        Words::EN,
+        Store::memory(settings),
+        true,
+    );
+    let mut h = Harness::new(UiView::new(app), 1100., 1150.);
+    h.click_id(Id::of("manage-more"));
+    h.click_id(Id::of(("manage", "service")));
+    let open = Id::of(("film-open", "service"));
+    assert!(h.hitbox(open).unwrap().y > h.hitbox(Id::of(("panel", 'r'))).unwrap().y);
+    h.click_id(open);
+    h.click_id(Id::of(("manage", "app")));
+    h.click_id(Id::of(("manage", "service")));
+    assert!(h.hitbox(open).is_none());
+}
+
+#[test]
+fn empty_search_lists_destinations_and_returns_to_the_same_page() {
+    let (_, mut h) = open(Mock::sample());
+    h.resize(1110., 1200.);
+    h.click_id(Id::of(("manage", "app")));
+    h.press_key(KeyPress::shortcut('k'));
+    let all = Id::of("search-all");
+    assert!(h.hitbox(all).is_some());
+    assert!(h.hitbox(Id::of(("group", "sandbox"))).is_none());
+    assert!(h.shows("legacy") && h.shows("화면"));
+    h.click_id(all);
+    assert!(h.hitbox(Id::of(("group", "sandbox"))).is_some());
+    h.press_key(KeyPress::shortcut('w'));
+    assert!(h.hitbox(Id::of("filter")).is_some());
+}
+
+#[test]
+fn pinned_programs_have_a_note_and_a_menu_instead_of_a_switch() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(1190., 1100.);
+    h.click_id(Id::of(("manage", "app")));
+    let key = Id::of(("program", "1", "gimp"));
+    assert!(h.hitbox(key.with(("switch", true))).is_none());
+    assert!(h.shows("In this computer’s launcher"));
+    h.click_id(key);
+    assert!(h.hitbox(key.with(("launcher", true))).is_some());
+}
+
+#[test]
+fn copying_an_address_confirms_which_address_was_copied() {
+    let (_, mut h) = open(Mock::sample());
+    h.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Containers,
+    )));
+    let db = Id::of(("container", "1", "mock-db", "db"));
+    h.click_id(db);
+    h.click_id(db.with(("sandbox.copy_address", "127.0.0.1:5432")));
+    let address = h.clipboard().read().unwrap();
+    assert_eq!(address, "127.0.0.1:5432");
+    assert!(h.shows("복사했습니다 · 127.0.0.1:5432"));
+}
+
+#[test]
+fn both_container_pages_offer_tabs_and_return_to_the_selected_details() {
+    use firecrab_desktop::nav::Section;
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(1200., 1300.);
+    let section = |s| Id::of(("section", s));
+    let db = Id::of(("container", "1", "mock-db", "db"));
+    let info = Id::of(("detail", "1", "db", 1usize));
+    let stop = Id::of(("log-stop", "1", "mock-db"));
+    h.click_id(section(Section::Containers));
+    h.click_id(db);
+    assert!(h.hitbox(info).is_some());
+    h.click_id(info);
+    assert!(h.shows("mock-db"));
+    h.click_id(section(Section::Images));
+    h.click_id(section(Section::Containers));
+    assert!(h.shows("mock-db") && h.hitbox(stop).is_some());
+    h.click_id(Id::of(("manage", "container")));
+    h.click_id(db);
+    assert!(h.hitbox(info).is_some() && h.hitbox(stop).is_some());
+}
+
+#[test]
+fn an_update_shows_the_app_and_both_versions() {
+    use firecrab_desktop::{nav::Shelf, session::inside::What};
+    let (_, mut h) = open(Mock::sample());
+    h.click_id(Id::of(("manage", "app")));
+    h.click_id(Id::of(("guest-tab", What::Apps(Shelf::Updates))));
+    assert!(h.shows("LibreOffice Writer") && h.shows("26.2.1 → 26.2.3"));
+}
+
+#[test]
+fn the_delete_question_names_the_selected_volume_without_its_id() {
+    let (_, mut h) = open(Mock::sample());
+    h.click_id(Id::of("manage-more"));
+    h.click_id(Id::of(("manage", "volume")));
+    let menu = Id::of(("item", "volume", "v2")).with("more");
+    choose(&mut h, menu, menu.with("volume delete"));
+    assert!(h.shows("볼륨 삭제"));
+    run_command(&mut h);
+    assert!(h.shows("cache 볼륨을 삭제할까요?"));
+    assert!(h.shows("삭제"));
+    assert_eq!(h.focused(), Some(Id::of("cancel")));
+}
+
+#[test]
+fn a_successful_deletion_returns_to_the_updated_volume_list_with_a_notice() {
+    let (_, mut h) = open(Mock::sample());
+    h.click_id(Id::of("manage-more"));
+    h.click_id(Id::of(("manage", "volume")));
+    let menu = Id::of(("item", "volume", "v2")).with("more");
+    choose(&mut h, menu, menu.with("volume delete"));
+    run_command(&mut h);
+    h.click_id(Id::of("confirm"));
+    assert!(h.shows("볼륨 삭제: 끝났습니다."));
+    assert!(h.hitbox(Id::of("command-back")).is_none());
+    assert!(h.hitbox(menu).is_none() && !h.shows("다시 실행"));
+}
+
+#[test]
+fn the_command_line_is_folded_until_asked_for_and_the_choice_sticks() {
+    let (_, mut h) = open(Mock::sample());
+    h.resize(1050., 1260.);
+    find_command(&mut h, "service start");
+    let toggle = Id::of("command-line");
+    assert!(!h.shows("firecrab service start"));
+    assert!(h.shows("명령줄 보기"));
+    h.click_id(toggle);
+    assert!(h.shows("firecrab service start"));
+    find_command(&mut h, "service restart");
+    assert!(h.shows("firecrab service restart"));
+    h.click_id(toggle);
+    assert!(!h.shows("firecrab service restart"));
+}
+
+#[test]
+fn a_single_confirmation_stops_then_deletes_and_a_failed_stop_keeps_the_sandbox() {
+    for fail in [false, true] {
+        let (mock, mut h) = open(Mock::sample());
+        let more = Id::of("more");
+        let delete = Id::of("delete");
+        h.click_id(more);
+        assert!(h.shows("끄고 삭제…"));
+        h.click_id(delete);
+        assert!(h.shows("dev 샌드박스를 끄고 삭제할까요?"));
+        assert!(h.shows("끄고 삭제"));
+        h.click_id(Id::of("cancel"));
+        assert!(mock.asked().is_empty());
+        if fail {
+            *mock.failure.lock().unwrap() = Some("Stop failed".into());
+        }
+        choose(&mut h, more, delete);
+        h.click_id(Id::of("confirm"));
+        let mut actions = vec![Action::Stop("1".into())];
+        if !fail {
+            actions.push(Action::Delete("1".into()));
+        }
+        assert_eq!(mock.asked(), actions);
+        assert_eq!(
+            mock.snapshot().unwrap().vms.iter().any(|v| v.id == "1"),
+            fail
+        );
+    }
+}
+
+#[test]
+fn a_failed_file_save_on_an_older_service_aborts_before_stopping() {
+    let mut mock = old_version();
+    mock.save_result = Some(Err(firecrab_desktop::guest::Lack::NoAnswer(
+        "no response".into(),
+    )));
+    let (mock, mut h) = open(mock);
+    choose(&mut h, Id::of("more"), Id::of("delete"));
+    h.click_id(Id::of("confirm"));
+    assert_eq!(mock.saves.lock().unwrap().len(), 1);
+    assert!(mock.asked().is_empty());
+}
+
+#[test]
+fn the_prompt_opens_a_terminal_and_an_untested_image_explains_the_label() {
+    let (mock, mut h) = open(Mock::sample());
+    h.click_id(Id::of("shell-prompt"));
+    assert_eq!(mock.asked(), [terminal("1", None)]);
+    let (_, mut h) = open(Mock::without_images());
+    h.resize(1090., 1140.);
+    h.click_id(Id::of("first"));
+    assert!(h.shows("시험 안 됨"));
+    h.click_id(Id::of(("linux", "almalinux:9")));
+    assert!(h.shows("이 리눅스가 샌드박스에서 시작되는지 아직 시험하지 않았습니다."));
+}
+
+#[test]
+fn service_details_stay_out_of_folder_and_startup_notices() {
+    let raw = r#"HTTP 500: {"error":{"message":"Disk unavailable","requestId":"trace-example"}}"#;
+    let (_, mut h) = in_language(
+        sample(|s| {
+            s.vms[0].state = VmState::Error;
+            s.vms[0].startup_error = Some(raw.into());
+            s.folder_error = Some(raw.into());
+        }),
+        false,
+    );
+    h.click_id(Id::of(("vm", "1")));
+    assert!(!h.shows("trace-example"));
+    assert!(h.shows("Disk unavailable"));
+    h.click_id(Id::of("show-details"));
+    assert!(h.shows("trace-example"));
+}
+
+#[test]
+fn service_details_and_recovery_are_available_after_a_failed_first_read() {
+    let (_, mut h) = in_language(
+        Mock::new(Err(Trouble::Other("unreachable: offline".into()))),
+        false,
+    );
+    assert!(h.shows(Words::EN.t("service.start")));
+    h.click_id(Id::of("show-details"));
+    assert!(h.shows("unreachable: offline"));
+}
+
+#[test]
+fn closing_a_nested_search_restores_the_original_command_and_its_inputs() {
+    let (_, mut h) = open(Mock::sample());
+    h.resize(1100., 1250.);
+    h.click_id(Id::of("manage-more"));
+    h.click_id(Id::of(("manage", "volume")));
+    let menu = Id::of(("item", "volume", "v2")).with("more");
+    choose(&mut h, menu, menu.with("volume delete"));
+    assert!(h.shows("cache (8 GB)"));
+    find_command(&mut h, "service status");
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    h.click_id(Id::of("close-search"));
+    assert!(h.shows("볼륨 삭제") && h.shows("cache (8 GB)"));
+    h.click_id(Id::of("command-back"));
+    assert!(h.hitbox(menu).is_some());
 }

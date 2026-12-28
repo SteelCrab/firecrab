@@ -15,6 +15,7 @@ pub(super) struct Watch {
     pub path: String,
     #[serde(default)]
     pub played: bool,
+    pub folded: Option<bool>,
 }
 
 pub(super) fn translated(w: Words, key: &str) -> &'static str {

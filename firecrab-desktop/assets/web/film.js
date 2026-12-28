@@ -1,5 +1,5 @@
 // Every picture, including a seek backwards, uses the same clock.
-import { attr, button, element, icon, iconButton, mark, request, svg, text, visible, words } from './app.js'
+import { attr, button, element, failure, icon, iconButton, mark, request, svg, text, visible, words } from './app.js'
 
 const signs = {
   play: 'M7 4L20 12 7 20Z',
@@ -231,6 +231,10 @@ export function demonstration(path) {
     text(time, clock(Math.round(elapsed)) + ' / ' + clock(Math.round(data.length)))
     back.disabled = position === 0
     next.disabled = position === data.steps.length - 1
+    if (!seen && (elapsed >= data.length || reduced.matches && next.disabled)) {
+      seen = true
+      request('film', { path, played: true }).catch(() => { seen = false })
+    }
   }
 
   function tick(now) {
@@ -250,10 +254,6 @@ export function demonstration(path) {
     previous = null
     updateButton()
     frame = requestAnimationFrame(tick)
-    if (!seen) {
-      seen = true
-      request('film', { path, played: true }).catch(() => { seen = false })
-    }
   }
 
   function still(index) {
@@ -286,7 +286,9 @@ export function demonstration(path) {
       attr(node, 'aria-label', label)
       picture = pictures(data.steps)
       const steps = element('ol', 'demo-steps', ...data.steps.map(step => element('li', '', step.caption)))
+      const save = folded => request('film', { path, folded }).catch(() => failure(words.TRY_AGAIN))
       curtain = button(sign('play', 15), () => {
+        save(false)
         display(true)
         play()
         ;(reduced.matches ? next : toggle).focus({ preventScroll: true })
@@ -310,6 +312,7 @@ export function demonstration(path) {
       back = iconButton('left', words.BACK, () => still(position - 1))
       next = iconButton('right', words.NEXT, () => still(position + 1))
       const fold = iconButton('close', words.text['scene.card.fold'], () => {
+        save(true)
         display(false)
         curtain.focus({ preventScroll: true })
       })
@@ -317,9 +320,9 @@ export function demonstration(path) {
         element('div', 'demo-track', progress, timeline), time, fold)
       node.replaceChildren(curtain, picture.node, caption, bar, steps)
       const start = data.autoplay && !touched && !document.hidden
-      display(start || reduced.matches)
+      display(data.open)
       if (start) play()
-      reduced.addEventListener('change', () => display(true), { signal })
+      reduced.addEventListener('change', () => display(curtain.hidden), { signal })
     } catch (error) {
       if (!signal.aborted) node.replaceChildren(button(words.TRY_AGAIN, load, 'button'))
     }

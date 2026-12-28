@@ -485,22 +485,24 @@ impl Tui {
             return;
         };
         let heads = desk.chats(vm);
-        let now = SystemTime::now();
-        let mut count = 0;
-        for h in heads
-            .iter()
-            .filter(|h| {
-                h.phase.running()
-                    || self.chat.current(vm) == Some(&h.chat)
-                    || now.duration_since(h.changed).unwrap_or_default().as_secs() <= 7 * 86400
-            })
-            .take(5)
-        {
-            links.push(Link::Chat(vm.into(), h.chat.clone()));
-            count += 1;
-        }
-        if count < heads.len() {
-            links.push(Link::More(vm.into()));
+        let open = if (self.chat_open() || self.work_open()) && self.chat_vm() == Some(vm) {
+            self.chat.current(vm)
+        } else {
+            None
+        };
+        let shown = crate::session::sidebar_chats(heads, open);
+        let other = heads.len() - shown.len();
+        links.extend(
+            shown
+                .into_iter()
+                .map(|h| Link::Chat(vm.into(), h.chat.clone())),
+        );
+        if other > 0 {
+            links.push(Link::More(
+                vm.into(),
+                self.words
+                    .fill("sidebar.chats", &[("count", &other.to_string())]),
+            ));
         }
     }
 
@@ -537,7 +539,7 @@ impl Tui {
                 };
                 s.put(3, y, sign, style);
             }
-            s.put(5, y, &middle(&row.title, room), style);
+            s.put(5, y, &crate::cells::shorten(&row.title, room), style);
         }
     }
 

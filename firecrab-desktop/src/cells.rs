@@ -50,3 +50,13 @@ pub(crate) fn middle(text: &str, room: usize) -> String {
     let left = prefix(text, room / 2);
     format!("{left}{}", tail(&text[left.len()..], room - left.width()))
 }
+
+pub(crate) fn shorten(text: &str, room: usize) -> String {
+    if room == 0 {
+        return String::new();
+    }
+    if text.width() <= room {
+        return text.to_owned();
+    }
+    format!("{}…", prefix(text, room - 1))
+}

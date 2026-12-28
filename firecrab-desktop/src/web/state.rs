@@ -48,7 +48,8 @@ pub(super) struct State {
 #[derive(Serialize)]
 pub(super) struct Message {
     pub id: u64,
-    text: String,
+    #[serde(flatten)]
+    pub issue: crate::cli::Issue,
     failed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     update: Option<&'static str>,
@@ -62,6 +63,8 @@ pub(super) struct Controls {
     pub stop: bool,
     pub terminal: bool,
     pub delete: bool,
+    #[serde(rename = "stopAndDelete")]
+    pub stop_and_delete: bool,
 }
 
 impl State {
@@ -177,6 +180,10 @@ impl State {
                     self.terminals_read();
                     if let Some(snapshot) = self.session.snapshot() {
                         self.hints.read(snapshot);
+                        self.messages.retain_mut(|m| {
+                            m.issue.refresh(&self.session);
+                            !m.issue.resolved(snapshot)
+                        });
                         if let Some(previous) = self.view["vms"].as_array() {
                             for id in previous.iter().filter_map(|row| row["id"].as_str()) {
                                 if self.session.vm(id).is_none() {
@@ -191,6 +198,7 @@ impl State {
                     self.choices = Some(choices);
                 }
                 News::Said(text, failed) => self.say(text, failed),
+                News::Failed(issue) => self.issue(issue, true),
                 News::Picked { .. } => {}
                 News::Ai(news) => self.chat_news(news),
             }
@@ -213,24 +221,36 @@ impl State {
         self.messages
             .retain(|message| message.expires.is_none_or(|end| now < end));
         let terminals = self.terminals_tick(now);
-        if self.inside.tick(&mut self.session, now) || self.messages.len() != before || terminals {
+        if self.inside.tick(&mut self.session, now)
+            || self.session.start_tick(now)
+            || self.messages.len() != before
+            || terminals
+        {
             self.publish();
         }
     }
 
     pub(super) fn say(&mut self, text: String, failed: bool) {
+        let issue = if failed {
+            crate::cli::explain(&text, self.session.words, None)
+        } else {
+            crate::cli::Issue {
+                text,
+                ..Default::default()
+            }
+        };
+        self.issue(issue, failed);
+    }
+
+    fn issue(&mut self, issue: crate::cli::Issue, failed: bool) {
         self.serial += 1;
         if self.messages.len() == 32 {
             self.messages.pop_front();
         }
-        let older = failed && crate::host::older_service(&text);
+        let older = matches!(issue.repair, Some(crate::cli::Repair::Update));
         self.messages.push_back(Message {
             id: self.serial,
-            text: if older {
-                self.session.words.t("guest.needs_update").into()
-            } else {
-                text
-            },
+            issue,
             failed,
             update: older.then(|| self.session.words.t("group.update.name")),
             expires: (!failed).then(|| Instant::now() + Duration::from_secs(60)),
@@ -275,7 +295,7 @@ impl State {
                     let source = row.source;
                     let min = source.min_disk_gb();
                     json!({
-                        "key": source.key(), "name": source.label(w), "hint": source.hint(w),
+                        "key": source.key(), "name": source.label(w), "hint": row.hint(w),
                         "title": row.title(), "reference":row.reference, "size":row.size,
                         "untested":row.tried == crate::create::Tried::Unknown,
                         "warning":row.needs_update.then(||w.t("guest.needs_update")),
@@ -286,7 +306,7 @@ impl State {
                 "showNetwork": choices.show_network(),
                 "networks": choices.networks.iter().map(|row| (&row.id, &row.name, row.note(w))).collect::<Vec<_>>(),
             }),
-            Some(Err(error)) => json!({"error": error}),
+            Some(Err(error)) => json!({"error":crate::cli::explain(error, w, None).text}),
             None => Value::Null,
         };
         let unfinished = self.quitting.and_then(|_| self.session.unfinished());
@@ -296,15 +316,14 @@ impl State {
         let making = s.making();
         let store = self.hints.store();
         let settings = store.get();
-        let sidebar = settings.sidebar;
-        let films = settings.films;
-        let view = json!({
+        let folder_issue = snapshot
+            .filter(|s| s.abilities.folder)
+            .and_then(|snap| snap.folder_error.as_deref())
+            .map(|raw| crate::cli::explain(raw, w, None));
+        let mut view = json!({
             "servicePanel": s.panel("service"),
             "updatePanel": s.panel("update"), "hasUpdate": s.has_update(),
             "ai": ai, "inside": inside, "around": self.around,
-            "sidebar": sidebar, "chatWidth": settings.chat_width, "films": films,
-            "folded_films":settings.folded_films,
-            "seen_films": settings.seen_films, "films_rev": self.films().revision(),
             "notice": self.notice(),
             "commands": self.has_commands(),
             "runs": self.runs(),
@@ -317,7 +336,7 @@ impl State {
             "terminalsHere": s.terminals.ready(),
             "lang": w.lang.tag(), "language": self.hints.store().language().tag(),
             "folders": snapshot.is_some_and(|snap| snap.abilities.folder),
-            "folderError": snapshot.filter(|s| s.abilities.folder).and_then(|snap| snap.folder_error.as_ref()),
+            "folderError": folder_issue.as_ref().map(|i| &i.text), "folderIssue": folder_issue,
             "name": free_name(|name| s.is_taken(name)),
             "creating": s.is_busy(CREATE),
             "creation": self.creations, "created": self.created,
@@ -330,6 +349,15 @@ impl State {
             "tips": self.hints.tips_at_start(),
             "tip": tip.map(|text| w.tip(text,false)),
         });
+        view["sidebar"] = json!(settings.sidebar);
+        view["chatWidth"] = settings.chat_width.into();
+        view["manageMore"] = settings.manage_more.into();
+        view["commandLine"] = settings.command_line.into();
+        view["films"] = settings.films.into();
+        view["folded_films"] = json!(settings.folded_films);
+        view["open_films"] = json!(settings.open_films);
+        view["seen_films"] = json!(settings.seen_films);
+        view["films_rev"] = json!(self.films().revision());
         if self.view != view {
             self.version += 1;
             self.view = view;
@@ -371,7 +399,8 @@ impl State {
                     })
                     .into();
             }
-            Some(Trouble::Other(_)) => {
+            Some(Trouble::Other(raw)) => {
+                notice["issue"] = json!(crate::cli::explain(raw, w, None));
                 notice["action"] = "retry".into();
                 notice["button"] = w.of(label::TRY_AGAIN).into();
             }
@@ -389,6 +418,7 @@ impl State {
             stop: free && matches!(vm.state, VmState::Running | VmState::Paused),
             terminal: free && (vm.state == VmState::Running || start),
             delete: start,
+            stop_and_delete: free && matches!(vm.state, VmState::Running | VmState::Paused),
         }
     }
 
@@ -412,10 +442,13 @@ impl State {
         }
         json!({
             "id": vm.id, "name": vm.name, "shortName":vm.short_name(), "logo": distro.logo.key(),
+            "power":w.of(if vm.state.can_start(){label::TURN_ON}else{label::TURN_OFF}),
+            "bootLog":s.boot_log(&vm.id).map(|_|w.t("power.boot_log")),
             "more": w.fill("word.more_for", &[("item", &vm.name)]),
             "opening": (vm.state.can_start() && s.opening(&vm.id)) || vm.state == VmState::Starting || matches!(s.doing(&vm.id), Some(Action::Start(_))),
             "on": on, "off": vm.state.can_start(), "error": vm.state == VmState::Error,
             "running": vm.state == Running && !working, "prompt": vm.state == Running && !working, "busy": working,
+            "progress":s.progress(vm), "step":s.step(vm),
             "state": s.state_text(vm), "facts": w.facts(vm),
             "can": self.controls(vm), "folders": folders, "connecting": connecting.is_some(),
             "delete": s.delete_question(&vm.id, &vm.name), "connect": w.connect(&vm.name),

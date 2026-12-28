@@ -780,3 +780,50 @@ fn opening_a_container_in_chat_keeps_the_apps_for_the_new_tab() {
     assert!(!dev["apps"]["rows"].as_array().unwrap().is_empty());
     visit(&page, "work", json!({}));
 }
+
+#[test]
+fn a_missing_engine_names_the_install_button_on_the_page() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    visit(&page, "a", json!({"page":"containers","tab":"containers"}));
+    let state = page.wait(|s| s["inside"]["vms"]["3"]["containers"]["action"] == "prepare");
+    let row = &state["state"]["inside"]["vms"]["3"]["containers"];
+    assert_eq!(row["button"], "Install engine");
+    assert!(!row["text"].as_str().unwrap().contains("podbag"));
+}
+
+#[test]
+fn the_page_labels_installed_launcher_entries() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    visit(
+        &page,
+        "first",
+        json!({"page":"apps","tab":"installed","vm":"1"}),
+    );
+    let view = page.wait(|s| s["inside"]["vms"]["1"]["apps"]["state"] == "known");
+    let rows = view["state"]["inside"]["vms"]["1"]["apps"]["rows"]
+        .as_array()
+        .unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["id"] == "gimp" && r["launcherNote"] == "In this computer’s launcher")
+    );
+    assert!(
+        rows.iter()
+            .filter(|r| r["inLauncher"] == false)
+            .all(|r| r["launcherNote"].is_null())
+    );
+}
+
+#[test]
+fn the_update_keeps_the_package_for_the_action_and_names_the_app_for_display() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    visit(&page, "a", json!({"page":"apps","tab":"updates","vm":"1"}));
+    let view = page.wait(|state| state["inside"]["vms"]["1"]["updates"]["state"] == "known");
+    let row = &view["state"]["inside"]["vms"]["1"]["updates"]["rows"][0];
+    assert_eq!(row["name"], "libreoffice-writer");
+    assert_eq!(row["title"], "LibreOffice Writer");
+    assert_eq!(row["versions"], "26.2.1 → 26.2.3");
+}

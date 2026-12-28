@@ -143,14 +143,14 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
   A │   ▄███▄          ▐█▙      CPU       4개
-  I │   █████           ██      메모리    4 GB
-  N │    ▀▀▀           ▐█▛      디스크    16 GB
-  V │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
-  P │      ▝▜██▄▄ █████
-  S │         ▀▀▀▘▝▜█▛▀
-  H │
-  F │   Enter 터미널    s 끄기   f 폴더 연결   C 주소 복사   Tab 다른 샌드박스
-  U │
+  … │   █████           ██      메모리    4 GB
+    │    ▀▀▀           ▐█▛      디스크    16 GB
+    │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
+    │      ▝▜██▄▄ █████
+    │         ▀▀▀▘▝▜█▛▀
+    │
+    │   Enter 터미널    s 끄기   f 폴더 연결   d 끄고 삭제…   C 주소 복사
+    │  Tab 다른 샌드박스
     │  연결된 폴더
     │    ~/work/hello                                                최신 상태
     │    ~/work/shop-api                              ! 양쪽에서 고친 파일 2개
@@ -176,14 +176,14 @@ fn the_actions_follow_the_chosen_folder() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
   A │   ▄███▄          ▐█▙      CPU       4개
-  I │   █████           ██      메모리    4 GB
-  N │    ▀▀▀           ▐█▛      디스크    16 GB
-  V │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
-  P │      ▝▜██▄▄ █████
-  S │         ▀▀▀▘▝▜█▛▀
-  H │
-  F │   Enter 여기서 터미널    r 해결하기   d 연결 해제   Esc 뒤로
-  U │  Tab 다른 샌드박스
+  … │   █████           ██      메모리    4 GB
+    │    ▀▀▀           ▐█▛      디스크    16 GB
+    │     ▜█▙▖    ▗▄▟▄▖▀▛       주소      172.31.240.10
+    │      ▝▜██▄▄ █████
+    │         ▀▀▀▘▝▜█▛▀
+    │
+    │   Enter 여기서 터미널    r 해결하기   d 연결 해제   Esc 뒤로
+    │  Tab 다른 샌드박스
     │  연결된 폴더
     │    ~/work/hello                                                최신 상태
     │  › ~/work/shop-api                              ! 양쪽에서 고친 파일 2개
@@ -211,22 +211,22 @@ fn a_failure_stays_under_the_sandbox_that_is_off() {
   L │      ▗█▛▀     ▝▜█▖
   C │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
   A │     █    ▐      ▐▌        CPU       4개
-  I │     █    ▐      ▟▘        메모리    4 GB
-  N │     █▖    ▀▄▄▄▞▀          디스크    16 GB
-  V │     ▝█▖                   주소      없음
-  P │      ▝▜▖
-  S │        ▝▀▄
-  H │
-  F │   Enter 켜고 터미널    s 켜기   f 폴더 연결   d 삭제   Tab 다른 샌드박스
-  U │
+  … │     █    ▐      ▟▘        메모리    4 GB
+    │     █▖    ▀▄▄▄▞▀          디스크    16 GB
+    │     ▝█▖                   주소      없음
+    │      ▝▜▖
+    │        ▝▀▄
+    │
+    │   Enter 켜고 터미널    s 켜기   f 폴더 연결   d 삭제   Tab 다른 샌드박스
+    │
     │  연결된 폴더
     │    이 컴퓨터의 폴더를 연결하면 샌드박스에서 같은 파일로 작업할 수
     │    있습니다.
     │
     │
-    │
 ────────────────────────────────────────────────────────────────────────────────
-  ! error: the sandbox did not start within 60 seconds
+  ! legacy · 켜기 실패
+  error: the sandbox did not start within 60 seconds
     아무 키나 누르면 닫힙니다.",
     );
 }
@@ -244,14 +244,14 @@ fn a_taken_name_is_marked_in_the_form() {
   L │      │   이름      dev                                        │
   C │     ▝│             이미 있는 이름입니다.                      │
   A │   ▄██│   › Ubuntu 26.04  있음                                 │
-  I │   ███│     Debian 13  있음                                    │
-  N │    ▀▀│     Fedora  내려받기                                   │
-  V │     ▜│     Alpine  내려받기                                   │
-  P │      │     Rocky Linux  내려받기                              │
-  S │      │     AlmaLinux  내려받기  시작 미확인                   │
-  H │      │     openSUSE Leap  내려받기                            │
-  F │      │     더 찾기 ›                                          │
-  U │      │   크기      [작게] [보통] [크게]                       │
+  … │   ███│     Debian 13  있음                                    │
+    │    ▀▀│     Fedora  내려받기                                   │
+    │     ▜│     Alpine  내려받기                                   │
+    │      │     Rocky Linux  내려받기                              │
+    │      │     AlmaLinux  내려받기  시험 안 됨                    │
+    │      │     openSUSE Leap  내려받기                            │
+    │      │     더 찾기 ›                                          │
+    │      │   크기      [작게] [보통] [크게]                       │
     │  연결│   CPU       ‹ 2 ›                                      │
     │    ~/│   메모리    ‹ 4 GB ›                                   │최신 상태
     │    ~/│   디스크    ‹ 16 GB ›                                  │ 파일 2개
@@ -283,14 +283,14 @@ fn a_folder_can_be_completed_from_the_list() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │   ╭─ 연결할 폴더 ────────────────────────────────────────────────╮
   A │   │                                                              │
-  I │   │   ~/work/                                                    │
-  N │   │                                                              │
-  V │   │   ~/work/api/                                                │
-  P │   │   ~/work/hello/                                              │
-  S │   │   ~/work/shop-api/                                           │
-  H │   │   ~/work/site/                                               │
-  F │   │   ~/work/tools/                                              │
-  U │   │   2개 더 있습니다                                            │
+  … │   │   ~/work/                                                    │
+    │   │                                                              │
+    │   │   ~/work/api/                                                │
+    │   │   ~/work/hello/                                              │
+    │   │   ~/work/shop-api/                                           │
+    │   │   ~/work/site/                                               │
+    │   │   ~/work/tools/                                              │
+    │   │   2개 더 있습니다                                            │
     │   │                                                              │
     │   │                                                              │  상태
     │   │    Enter 다음    Tab 이어 쓰기   ↑↓ 고르기   Esc 취소        │일 2개
@@ -318,14 +318,14 @@ fn the_connection_question_shows_all_three_warnings() {
   L │   │                                                              │
   C │   │   ~/work/new project                                         │
   A │   │                                                              │
-  I │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
-  N │   │   계속됩니다.                                                │
-  V │   │                                                              │
-  P │   │   샌드박스의 프로그램이 이 폴더의 파일을 읽고 바꿀 수        │
-  S │   │   있습니다. 비밀번호나 키 파일은 폴더 밖으로 옮기세요.       │
-  H │   │                                                              │
-  F │   │   폴더를 통째로 바꾸거나 백업에서 복원하기 전에는 연결을     │
-  U │   │   해제하세요. 반대쪽 파일이 삭제될 수 있습니다.              │
+  … │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
+    │   │   계속됩니다.                                                │
+    │   │                                                              │
+    │   │   샌드박스의 프로그램이 이 폴더의 파일을 읽고 바꿀 수        │
+    │   │   있습니다. 비밀번호나 키 파일은 폴더 밖으로 옮기세요.       │
+    │   │                                                              │
+    │   │   폴더를 통째로 바꾸거나 백업에서 복원하기 전에는 연결을     │
+    │   │   해제하세요. 반대쪽 파일이 삭제될 수 있습니다.              │
     │   │                                                              │
     │   │                                                              │  상태
     │   │    Enter 연결    Esc 취소                                    │일 2개
@@ -351,14 +351,14 @@ fn the_delete_question_highlights_cancel() {
   L │      ▗█▛▀     ▝▜█▖
   C │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
   A │     █    ▐      ▐▌        CPU       4개
-  I │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
-  N │     │                                                          │
-  V │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
-  P │     │   연결된 폴더의 파일은 이 컴퓨터에 남습니다.             │
-  S │     │                                                          │
-  H │     │                                                          │
-  F │     │   y 삭제    Esc 취소                                     │
-  U │     │                                                          │
+  … │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
+    │     │                                                          │
+    │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
+    │     │   연결된 폴더의 파일은 이 컴퓨터에 남습니다.             │
+    │     │                                                          │
+    │     │                                                          │
+    │     │   y 삭제    Esc 취소                                     │
+    │     │                                                          │
     │     ╰──────────────────────────────────────────────────────────╯
     │
     │
@@ -384,14 +384,14 @@ fn the_conflict_question_says_where_the_other_file_goes() {
   L │      ▗▟█▛▀▀▘▐████▌
   C │   ╭─ 어느 파일을 남길까요? ──────────────────────────────────────╮
   A │   │                                                              │
-  I │   │   config.toml                                                │
-  N │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
-  V │   │                                                              │
-  P │   │   › 이 컴퓨터의 파일                                         │
-  S │   │     샌드박스의 파일                                          │
-  H │   │                                                              │
-  F │   │   샌드박스의 파일은 샌드박스 안 보관 폴더                    │
-  U │   │   (~/.local/share/firecrab/replaced)로 옮깁니다.             │
+  … │   │   config.toml                                                │
+    │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
+    │   │                                                              │
+    │   │   › 이 컴퓨터의 파일                                         │
+    │   │     샌드박스의 파일                                          │
+    │   │                                                              │
+    │   │   샌드박스의 파일은 샌드박스 안 보관 폴더                    │
+    │   │   (~/.local/share/firecrab/replaced)로 옮깁니다.             │
     │   │                                                              │
     │   │                                                              │  상태
     │   │    Enter 이 파일 남기기    ↑↓ 고르기   Esc 취소              │일 2개
@@ -417,14 +417,14 @@ fn help_lists_the_keys() {
   L │  │   1–4          섹션 선택                                       │
   C │  │   m            메뉴                                            │
   A │  │   ↑ ↓          폴더 고르기                                     │
-  I │  │   Enter        터미널 열기                                     │
-  N │  │   s            켜기, 끄기                                      │
-  V │  │   n            새 샌드박스                                     │
-  P │  │   f            폴더 연결                                       │
-  S │  │   r            양쪽에서 고친 파일 해결                         │
-  H │  │   d            샌드박스 삭제, 폴더 연결 해제                   │
-  F │  │   c            대화                                            │
-  U │  │   C            주소 복사                                       │
+  … │  │   Enter        터미널 열기                                     │
+    │  │   s            켜기, 끄기                                      │
+    │  │   n            새 샌드박스                                     │
+    │  │   f            폴더 연결                                       │
+    │  │   r            양쪽에서 고친 파일 해결                         │
+    │  │   d            샌드박스 삭제, 폴더 연결 해제                   │
+    │  │   c            대화                                            │
+    │  │   C            주소 복사                                       │
     │  │   0            작업                                            │
     │  │   @            한눈에 보기                                     │ 상태
     │  │   R            컨트롤 범위                                     │  2개
@@ -486,14 +486,14 @@ fn a_service_that_is_off_can_be_started() {
   L │
   C │     ▄▄
   A │    ▀▀▀▄▄▀▀
-  I │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
-  N │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
-  V │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
-  P │      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ 몇 분 걸릴 수 있습니다.
-  S │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  H │     ▄▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
-  F │       ▄▀▀   ▀▀▀▀  ▀▀  ▀▀      Enter 서비스 시작    q 끝내기
-  U │
+  … │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
+    │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
+    │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
+    │      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ 몇 분 걸릴 수 있습니다.
+    │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+    │     ▄▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
+    │       ▄▀▀   ▀▀▀▀  ▀▀  ▀▀      Enter 서비스 시작    q 끝내기
+    │
     │
     │
     │
@@ -523,7 +523,7 @@ fn a_narrow_screen_leaves_out_the_logo() {
   주소      172.31.240.10
 
    Enter 터미널    s 끄기   f 폴더 연결
-  C 주소 복사   Tab 다른 샌드박스
+  d 끄고 삭제…   C 주소 복사   Tab 다른 샌드박스
   연결된 폴더
     ~/work/hello                       최신 상태
     ~/work/shop-api     ! 양쪽에서 고친 파일 2개
@@ -578,7 +578,7 @@ fn the_first_step_explains_the_tabs() {
 ────────────────────────────────────────────────────────────────────────────────
 
 
-    샌드박스 하나가 탭 하나입니다
+    샌드박스 선택
 
     샌드박스는 이 컴퓨터와 분리된 작은 리눅스입니다.
     탭에서 켜고 끄고, 터미널을 열고, 폴더를 연결합니다.
@@ -851,7 +851,7 @@ fn the_first_key_after_a_failure_only_closes_the_message() {
     let (mock, mut app) = main_screen();
     *mock.failure.lock().unwrap() = Some("not enough space".into());
     key(&mut app, Char('s'));
-    assert!(screen(&mut app).contains("! not enough space"));
+    assert!(screen(&mut app).contains("! dev · 끄기 실패\n  not enough space"));
     assert_eq!(key(&mut app, Char('q')), Some(Effect::Redraw));
     assert!(!screen(&mut app).contains("not enough space"));
     assert_eq!(key(&mut app, Char('ㅂ')), Some(Effect::Quit));
@@ -1503,4 +1503,30 @@ fn first_setup_shows_the_exact_commands_and_returns_to_the_steps() {
     assert!(screen(&mut app).contains("Show commands"));
     app.apply(Msg::Snapshot(Ok(Snapshot::default())));
     assert!(!screen(&mut app).contains("Start setup"));
+}
+
+#[test]
+fn delete_on_a_running_sandbox_confirms_the_whole_sequence() {
+    let (mock, mut app) = main_screen();
+    key(&mut app, Char('d'));
+    assert!(screen(&mut app).contains("dev 샌드박스를 끄고 삭제할까요?"));
+    key(&mut app, Char('y'));
+    assert_eq!(
+        mock.asked(),
+        [Action::Stop("1".into()), Action::Delete("1".into())]
+    );
+}
+
+#[test]
+fn service_details_open_by_click_and_keep_the_original_response_for_copy() {
+    let (mock, mut app) = open(Mock::basic(), Store::sample(), false);
+    let raw = r#"HTTP 500: {"error":{"message":"Disk unavailable","requestId":"example"}}"#;
+    *mock.failure.lock().unwrap() = Some(raw.into());
+    keys(&mut app, &[Tab, Char('2'), Char('s')]);
+    let page = screen(&mut app);
+    assert!(!page.contains("requestId"));
+    let x = page.lines().last().unwrap().find("d Details").unwrap();
+    click(&mut app, x as u16, 23);
+    assert!(screen(&mut app).contains("requestId"));
+    assert!(matches!(key(&mut app,Char('c')),Some(Effect::CopyOutput(v)) if v == raw));
 }

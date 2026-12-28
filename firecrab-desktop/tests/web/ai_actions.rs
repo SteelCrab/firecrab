@@ -432,3 +432,27 @@ fn a_message_in_one_chat_does_not_reload_another_chats_transcript() {
     let items = chat(&page, json!({"op":"items","vm":"1","chat":other["id"]})).json();
     assert_eq!(items["revision"], kept["revision"]);
 }
+
+#[test]
+fn the_page_can_rank_unloaded_chats_waiting_for_an_answer() {
+    let page = sample();
+    let (id, _) = asking(&page);
+    let s = page.ready();
+    let heads = s["state"]["ai"]["vms"]["1"]["heads"].as_array().unwrap();
+    assert!(heads.iter().any(|h| h["id"] == id && h["priority"] == true));
+}
+
+#[test]
+fn browser_account_setup_resumes_after_an_external_start() {
+    let mock = Mock::interactive();
+    mock.state.lock().unwrap().as_mut().unwrap().vms[2].state = VmState::Starting;
+    let page = Page::new(mock);
+    page.ready();
+    let task = json!({"op":"prepare","vm":"3","provider":"Claude"});
+    assert_eq!(chat(&page, task).json()["needsOn"], true);
+    assert!(page.mock.asked().is_empty());
+    page.mock.state.lock().unwrap().as_mut().unwrap().vms[2].state = VmState::Running;
+    page.act(json!({"action":"retry"}));
+    page.wait(|s| !s["ai"]["vms"]["3"]["agents"][1]["progress"][0].is_null());
+    assert!(page.mock.asked().is_empty());
+}

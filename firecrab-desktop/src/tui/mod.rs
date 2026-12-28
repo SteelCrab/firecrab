@@ -50,7 +50,7 @@ enum Dialog {
     },
     StopJob(u64),
     Stop(String),
-    Delete(String),
+    Delete(crate::session::Deletion),
     Conflict {
         vm: String,
         folder: PathBuf,
@@ -83,7 +83,8 @@ enum Opening {
 
 struct Message {
     guest: Option<String>,
-    text: String,
+    issue: crate::cli::Issue,
+    expanded: bool,
     until: Option<Instant>,
 }
 
@@ -268,7 +269,9 @@ impl Tui {
                     self.close_dialog();
                 }
             }
-            Some(Dialog::Delete(id)) if !self.session.can_delete(id) => self.close_dialog(),
+            Some(Dialog::Delete(r)) if self.session.deletion(&r.id).as_ref() != Some(r) => {
+                self.close_dialog()
+            }
             _ => {}
         }
         if !same || changed {
@@ -289,6 +292,7 @@ impl Tui {
                 }
                 News::Ai(item) => self.chat_news(item),
                 News::Said(text, failed) => self.say(text, failed),
+                News::Failed(issue) => self.issue(issue, true),
                 News::Picked { vm, folder, .. } => {
                     self.show(Dialog::Connect { vm, folder });
                 }
@@ -297,6 +301,17 @@ impl Tui {
     }
 
     fn read(&mut self) {
+        if let Some(message) = &mut self.message {
+            message.issue.refresh(&self.session);
+        }
+        if let Some(snapshot) = self.session.snapshot()
+            && self
+                .message
+                .as_ref()
+                .is_some_and(|m| m.issue.resolved(snapshot))
+        {
+            self.message = None;
+        }
         if self.session.setup().is_none() {
             self.setup = first::Setup::default();
         }
@@ -352,9 +367,21 @@ impl Tui {
         if !failed && self.failed() {
             return;
         }
+        let issue = if failed {
+            crate::cli::explain(&text, self.words, None)
+        } else {
+            crate::cli::Issue {
+                text,
+                ..Default::default()
+            }
+        };
+        self.issue(issue, failed);
+    }
+    fn issue(&mut self, issue: crate::cli::Issue, failed: bool) {
         self.message = Some(Message {
             guest: None,
-            text,
+            issue,
+            expanded: false,
             until: (!failed).then(|| Instant::now() + Duration::from_secs(5)),
         });
     }
@@ -364,7 +391,8 @@ impl Tui {
     }
 
     fn expire(&mut self, now: Instant) -> bool {
-        if self.chat_tick(now)
+        if self.session.start_tick(now)
+            || self.chat_tick(now)
             || self.film_tick(now)
             || self.guest_tick(now)
             || self

@@ -56,7 +56,7 @@ enum Answer {
     Shell(Foreground, Result<Command, String>),
     Browser(Result<(), String>),
     Failed(String),
-    Copied(Option<String>),
+    Copied(String, bool),
     OutputCopied(Option<String>),
     Inside(String, Vec<String>),
     Checked(String, Option<PathBuf>),
@@ -245,7 +245,7 @@ fn events(
                 }
                 Out::Address(address, false) => {
                     thread::spawn(move || {
-                        let _ = response.send(Answer::Copied((!copy(&address)).then_some(address)));
+                        let _ = response.send(Answer::Copied(address.clone(), copy(&address)));
                     });
                 }
                 Out::CopySecret => {
@@ -308,11 +308,11 @@ fn events(
             Effect::Copy(text) | Effect::CopyOutput(text) => {
                 thread::spawn(move || {
                     let result = try_job(|| {
-                        let fallback = (!copy(&text)).then_some(text);
+                        let ok = copy(&text);
                         if output {
-                            Answer::OutputCopied(fallback)
+                            Answer::OutputCopied((!ok).then_some(text))
                         } else {
-                            Answer::Copied(fallback)
+                            Answer::Copied(text, ok)
                         }
                     });
                     let _ = answer.send(result.unwrap_or_else(Answer::Failed));
@@ -411,9 +411,9 @@ fn receive(
         Answer::Checked(text, folder) => app.checked(&text, folder),
         Answer::Browser(Ok(())) => app.say(words.t("web.opened").into(), false),
         Answer::Browser(Err(error)) | Answer::Failed(error) => app.say(error, true),
-        Answer::Copied(fallback) => {
+        Answer::Copied(address, ok) => {
             let _screen = lock_screen();
-            copied(app, fallback.as_deref(), io::stdout());
+            copied(app, &address, ok, io::stdout());
         }
         Answer::OutputCopied(fallback) => {
             let _screen = lock_screen();
@@ -425,7 +425,7 @@ fn receive(
 
 fn copied_result(app: &mut Tui, fallback: Option<&str>, mut output: impl Write) {
     let (key, failed) = match fallback {
-        None => ("copy.result", false),
+        None => ("copy.done", false),
         Some(text) if execute!(output, CopyToClipboard::to_clipboard_from(text)).is_ok() => {
             ("copy.asked", false)
         }
@@ -434,12 +434,12 @@ fn copied_result(app: &mut Tui, fallback: Option<&str>, mut output: impl Write) 
     app.say(app.words.t(key).into(), failed);
 }
 
-fn copied(app: &mut Tui, fallback: Option<&str>, mut output: impl Write) {
+fn copied(app: &mut Tui, address: &str, ok: bool, mut output: impl Write) {
     let words = app.words;
-    let Some(address) = fallback else {
-        app.say(words.t("copy.address").into(), false);
+    if ok {
+        app.say(words.copied(Some(address)), false);
         return;
-    };
+    }
     let failed = execute!(output, CopyToClipboard::to_clipboard_from(address)).is_err();
     let key = if failed {
         "copy.address_failed"
@@ -744,7 +744,14 @@ mod tests {
             Words::EN,
         );
         copied_result(&mut app, Some("sample-text"), Limited);
-        assert!(!app.message.take().unwrap().text.contains("sample-text"));
+        assert!(
+            !app.message
+                .take()
+                .unwrap()
+                .issue
+                .text
+                .contains("sample-text")
+        );
     }
 
     #[test]
@@ -758,14 +765,17 @@ mod tests {
                 words,
             );
             let address = "172.31.240.10";
-            copied(&mut app, None, Limited);
-            assert_eq!(app.message.take().unwrap().text, words.t("copy.address"));
-            copied(&mut app, Some(address), Limited);
-            assert!(app.failed());
-            assert!(app.message.take().unwrap().text.contains(address));
-            copied(&mut app, Some(address), io::sink());
+            copied(&mut app, address, true, Limited);
             assert_eq!(
-                app.message.take().unwrap().text,
+                app.message.take().unwrap().issue.text,
+                words.copied(Some(address))
+            );
+            copied(&mut app, address, false, Limited);
+            assert!(app.failed());
+            assert!(app.message.take().unwrap().issue.text.contains(address));
+            copied(&mut app, address, false, io::sink());
+            assert_eq!(
+                app.message.take().unwrap().issue.text,
                 words.fill("copy.asked_address", &[("address", address)])
             );
         }

@@ -3,7 +3,7 @@ import { sidebar, tabHeaders } from './sidebar.js'
 import { createSandbox } from './sandbox.js'
 import { openTerminal } from './terminal.js'
 
-export { attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
+export { remedies, attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, enabled, mark, move, newSandbox, request, rows, state, stopSandbox, svg, text, visible, words, films, seenFilm, foldFilm }
 
 const key = location.hash.slice(1)
@@ -434,7 +434,7 @@ document.addEventListener('keydown', event => {
   } else if (event.key === 'Escape') {
     if (popup) closeMenu(true)
     else if (guide) endGuide(false)
-    else if (!side.close() && side.commands && !side.commands.back() && current) side.choose(current.id)
+    else if (!side.close() && side.commands && !side.back() && current) side.choose(current.id)
   }
 })
 window.addEventListener('scroll', positionMenu)
@@ -553,11 +553,15 @@ function tabFor(id) {
   tab.update = vm => {
     mark(tab, vm, 14)
     const chats = state.ai?.vms[id]?.heads ?? []
-    tab.classList.toggle('agent-asks', chats.some(h => h.questions.length))
-    tab.classList.toggle('agent-active', chats.some(h => h.running))
+    const asks = chats.some(h => h.asks || h.questions.length)
+    const active = chats.some(h => h.running)
+    tab.classList.toggle('agent-asks', asks)
+    tab.classList.toggle('agent-active', active)
     text(label, vm.shortName)
-    label.title = vm.name
-    attr(tab, 'title', vm.name + ': ' + vm.state)
+    const tip = [vm.name + ': ' + vm.state, active && words.text['sandbox.ring'],
+      asks && words.text['sandbox.dot']].filter(Boolean).join(' · ')
+    attr(tab, 'title', tip)
+    attr(tab, 'aria-label', tip)
     attr(tab, 'aria-selected', side.active === 'sandbox' && selected === vm.id)
     attr(tab, 'tabindex', selected === vm.id ? 0 : -1)
   }
@@ -607,8 +611,8 @@ function makeScreen() {
       items.push({ id: 'terminal', label: words.ON_AND_TERMINAL, disabled: !vm.can.terminal,
         run: () => act('terminal', { vm: vm.id }) })
     }
-    items.push({ id: 'delete', label: vm.off ? words.DELETE_SANDBOX : words.OFF_TO_DELETE,
-      disabled: !vm.can.delete, run: byKey => deleteSandbox(vm, byKey) })
+    items.push({ id: 'delete', label: vm.off ? words.DELETE_SANDBOX : words.STOP_DELETE_MENU,
+      disabled: !vm.can.delete && !vm.can.stopAndDelete, run: byKey => deleteSandbox(vm, byKey) })
     return items
   })
   const heading = element('h1')
@@ -624,7 +628,11 @@ function makeScreen() {
   const start = command('start', words.TURN_ON, 'button')
   const stop = command('stop', words.TURN_OFF, 'button')
   const terminal = command('terminal', words.TERMINAL, 'button strong')
-  const prompt = element('div', 'prompt', line, start, stop, terminal)
+  const log = button('', () => bootLog(current.id), 'button')
+  const shell = command('terminal', '', 'shell')
+  shell.dir = 'ltr'
+  shell.title = words.TERMINAL
+  const prompt = element('div', 'prompt', line, shell, log, start, stop, terminal)
   const section = element('section', 'screen', more, about, prompt)
   section.update = vm => {
     attr(section, 'aria-label', vm.name)
@@ -635,10 +643,16 @@ function makeScreen() {
       if (!facts.children[i + 1]) facts.append(element(i % 2 ? 'dd' : 'dt'))
       text(facts.children[i + 1], value)
     })
-    text(line, vm.prompt ? vm.name + ':~$' : vm.state)
-    line.classList.toggle('shell', vm.prompt)
+    text(line, [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · '))
+    visible(line, !vm.prompt)
+    visible(shell, vm.prompt)
+    enabled(shell, vm.can.terminal)
+    text(shell, vm.name + ':~$')
+    attr(shell, 'aria-label', vm.name + ' · ' + words.TERMINAL)
     line.classList.toggle('attention', vm.error && !vm.busy)
     const focused = restore ?? document.activeElement
+    visible(log, vm.bootLog)
+    text(log, vm.bootLog ?? '')
     visible(start, vm.off)
     visible(stop, !vm.off)
     text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
@@ -700,14 +714,16 @@ function makeFolders() {
   const list = element('ul')
   const about = element('p', 'about-folders')
   const issue = element('p', 'attention')
+  const tools = element('div')
   const connect = button(icon('plus'), byKey => chooseFolder(current, byKey), 'connect')
   connect.append(document.createTextNode(words.CONNECT_FOLDER))
-  const section = element('section', 'folders', element('h2', '', words.FOLDERS), issue, list, connect, about)
+  const section = element('section', 'folders', element('h2', '', words.FOLDERS), issue, tools, list, connect, about)
   section.update = vm => {
     visible(section, state.folders)
     if (!state.folders) return
     visible(issue, state.folderError)
     text(issue, state.folderError ?? '')
+    updateRemedies(tools, state.folderIssue)
     rows(list, vm.folders, row => row.folder ?? row.path, folderRow)
     enabled(connect, !vm.connecting)
     text(about, words.ABOUT_FOLDERS)
@@ -751,6 +767,7 @@ function copyButton(label, content) {
   return iconButton('copy', label, async (_, node) => {
     try {
       await navigator.clipboard.writeText(content())
+      announce(words.text['copy.done'])
       node.replaceChildren(icon('check'))
       setTimeout(() => node.replaceChildren(icon('copy')), 1200)
     } catch {
@@ -835,13 +852,14 @@ function notice(value) {
     }, 'button strong')
     const status = element('p')
     attr(status, 'role', 'status')
-    main.replaceChildren(crab, element('h1'), status, noticeButton)
+    main.replaceChildren(crab, element('h1'), status, noticeButton, element('div'))
   }
   text(main.children[1], value.title)
   text(main.children[2], value.text)
   visible(noticeButton, value.action)
   enabled(noticeButton, !value.busy)
   text(noticeButton, value.button ?? '')
+  updateRemedies(main.lastChild, value.issue)
 }
 
 let offered = false
@@ -950,6 +968,7 @@ let localNotice = Number.MIN_SAFE_INTEGER
 export function announce(text) {
   const id = localNotice++
   notices.set(id, { id, text })
+  queueMicrotask(render)
   if (notices.size > 32) notices.delete(notices.keys().next().value)
 }
 function commandMessages(previous, next) {
@@ -959,9 +978,48 @@ function commandMessages(previous, next) {
     if (run.running || !run.message || (old?.id === run.id && !old.running)) continue
     if (/^(host |update$)/.test(path)) side?.read()
     if (!guide && side?.commands?.showing(path, run.id)) continue
-    notices.set(-run.id, { id: -run.id, text: run.message, failed: run.failed })
+    notices.set(-run.id, { id: -run.id, text: run.message, failed: run.failed, ...run.issue })
     if (notices.size > 32) notices.delete(notices.keys().next().value)
   }
+}
+
+function bootLog(id) {
+  if (!state.vms?.some(vm => vm.id === id && vm.bootLog)) return
+  side.manage('search')
+  side.commands?.open('vm logs', { '<VM>': id })
+}
+
+function remedies(issue) {
+  const tools = element('div', 'remedies')
+  const fix = issue.repair
+  if (fix?.action === 'boot') {
+    const vm = state.vms?.find(vm => vm.id === fix.vm)
+    if (vm?.bootLog) tools.append(button(vm.bootLog, () => bootLog(vm.id), 'button'))
+  }
+  if (fix?.action === 'service') tools.append(button(words.START_SERVICE, (_, control) => act('service', {}, control), 'button'))
+  if (fix?.action === 'stop') {
+    const vm = state.vms?.find(v => v.id === fix.vm)
+    if (vm?.can.stop) tools.append(button(words.TURN_OFF + ' · ' + vm.name, (key, control) => {
+      const target = state.vms?.find(v => v.id === vm.id && v.name === vm.name)
+      if (target?.can.stop) {
+        if (target.stopQuestion) stopSandbox(target, key)
+        else act('stop', { vm: vm.id }, control)
+      }
+    }, 'button'))
+  }
+  if (issue.details) {
+    const details = element('details', '', element('summary', '', words.text['word.details']),
+      copyButton(words.COPY, () => issue.details), element('pre', '', issue.details))
+    tools.append(details)
+  }
+  return tools
+}
+
+function updateRemedies(node, issue) {
+  const key = issue && (issue.details || issue.repair) ? JSON.stringify(issue) : undefined
+  if (node.issue === key) return
+  node.issue = key
+  node.replaceChildren(...(key ? [remedies(issue)] : []))
 }
 
 function message(id) {
@@ -972,12 +1030,16 @@ function message(id) {
     else localFailure = null
     render()
   }
-  const node = element('div', 'message', line, iconButton('close', words.CLOSE, dismiss))
+  const tools = element('div')
+  const body = element('div', 'message-body', line, tools)
+  const node = element('div', 'message', body, iconButton('close', words.CLOSE, dismiss))
   node.update = item => {
     enabled(node.lastChild, true)
+    updateRemedies(tools, item)
     if (line.textContent) return text(line, item.text)
     if (item.failed) {
       node.classList.add('failed')
+      if (item.title) body.prepend(element('strong', '', item.title))
       attr(node, 'role', 'alert')
       if (item.update) {
         const update = button(item.update, () => {
@@ -1075,7 +1137,7 @@ function confirmStop([number, title, explanation]) {
 
 function stopSandbox(vm, byKey) {
   const [title, explanation] = vm.stopQuestion
-  const canStop = () => current?.id === vm.id && current.can.stop && current.stopQuestion?.[0] === title
+  const canStop = () => state.vms?.some(v => v.id === vm.id && v.name === vm.name && v.can.stop && v.stopQuestion?.[0] === title)
   dialog(byKey, 'stop', title, [element('p', '', explanation)], words.TURN_OFF, node => {
     node.close()
     if (canStop()) act('stop', { vm: vm.id, confirmed: true })
@@ -1084,10 +1146,15 @@ function stopSandbox(vm, byKey) {
 
 function deleteSandbox(vm, byKey) {
   const [title, explanation] = vm.delete
-  const canDelete = () => current?.id === vm.id && current.can.delete
-  dialog(byKey, 'delete', title, [element('p', '', explanation)], words.DELETE, node => {
+  const stop = vm.can.stopAndDelete
+  const canDelete = () => current?.id === vm.id && current.name === vm.name &&
+    (stop ? current.can.stopAndDelete : current.can.delete)
+  const label = stop ? words.STOP_DELETE : words.DELETE
+  dialog(byKey, 'delete', title, [element('p', '', explanation)], label, node => {
     node.close()
-    if (canDelete()) act('delete', { vm: vm.id })
+    if (!canDelete()) return
+    if (stop) act('stopAndDelete', { vm: vm.id, name: vm.name })
+    else act('delete', { vm: vm.id })
   }, canDelete)
 }
 

@@ -334,6 +334,7 @@ fn the_account_guide_shows_the_program_and_its_weekly_usage() {
         .collect::<Vec<_>>();
     assert!(labels.contains(&"Codex"));
     assert!(labels.contains(&"ai.gauge.week"));
+    assert!(scene.labels().contains(&"ai.gauge.week"));
     assert!(!labels.contains(&"scene.acct.personal"));
 }
 

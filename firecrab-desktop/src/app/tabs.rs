@@ -192,9 +192,16 @@ impl Desktop {
                 );
             }
         }
-        let name = cut(ui, &vm.short_name(), inner.w, style);
+        let name = cut(ui, &vm.name, inner.w, style);
         ui.p.label(inner, &name, style, ink);
-        let tip = format!("{}: {}", vm.name, self.session.state_text(vm));
+        let mut tip = format!("{}: {}", vm.name, self.session.state_text(vm));
+        if let Some(asks) = asking {
+            tip.push_str(" · ");
+            tip.push_str(
+                self.words
+                    .t(if asks { "sandbox.dot" } else { "sandbox.ring" }),
+            );
+        }
         ui.tooltip(id, r, &tip);
     }
 

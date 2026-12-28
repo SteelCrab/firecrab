@@ -29,7 +29,7 @@ main.commands { display: block; }
   background: var(--page); box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
 }
 .side-find kbd { margin-inline-start: auto; font: inherit; font-size: 11px; }
-.side-find span, .side-label span, .side-groups span, .side-state, .sandbox-name bdi, .linux-card bdi {
+.side-find span, .side-label, .side-groups span, .side-state, .sandbox-name bdi, .linux-card bdi {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .side-scroll { display: flex; flex-direction: column; flex: 1; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; overscroll-behavior: contain; }
@@ -48,7 +48,7 @@ main.commands { display: block; }
   display: flex; align-items: center; height: 30px; gap: 9px; margin: 0 10px 1px;
   padding: 0 10px; border-radius: 7px; width: calc(100% - 20px); font-size: 13px; color: var(--ink2);
 }
-.side-label { display: flex; min-width: 0; white-space: nowrap; }
+.side-label { display: block; min-width: 0; white-space: nowrap; }
 .side-state { margin-inline-start: auto; max-width: 50%; flex: none; font-size: 11.5px; color: var(--muted); }
 .side-state.running { width: 6px; height: 6px; border-radius: 100%; background: light-dark(#2f9e5b, #4cc27c); }
 #desk :is(.side-state,.sandbox-name span).attention { color: var(--amber); }
@@ -134,3 +134,12 @@ dialog.new { --wide: 500px; padding: 20px 22px; }
   .linux-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .linux-card { height: 76px; }
 }
+
+.side-more { display: flex; margin-inline: 10px; }
+.side-more .side-row { flex: auto; width: auto; min-width: 0; margin-inline: 0; }
+.side-more span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.side-more [aria-expanded=true] svg { transform: rotate(180deg); }
+.side-more button + button { flex: none; max-width: 60%; color: light-dark(#237c48, #70dc94); font-size: 12px; }
+#desk:not(.strip) .side-more button + button svg { display: none; }
+.strip .side-more { display: block; margin-inline: 0; }
+.strip .side-more button + button { max-width: none; }

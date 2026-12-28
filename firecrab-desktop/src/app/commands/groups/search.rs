@@ -3,6 +3,7 @@ use crate::commands::search::{Hit, Target};
 
 fn hit_id(hit: &Hit) -> Id {
     match &hit.target {
+        Target::Page("commands") => Id::of("search-all"),
         Target::Command(path) => Id::of(("command", path)),
         target => Id::of(("destination", target)),
     }
@@ -54,6 +55,11 @@ impl Desktop {
                     self.open_form(ui, Form::new(command));
                 }
             }
+            Target::Page("commands") => {
+                self.commands.all = true;
+                self.commands.list.to_top();
+                ui.focus(Some(self.commands.find.id));
+            }
             Target::Page("apps") => self.nav.apps(Default::default()),
             Target::Page("containers") => self.nav.containers(Default::default()),
             Target::Page("sandbox.new") => self.open_new(Default::default()),
@@ -80,7 +86,9 @@ impl Page {
         words: Words,
         dark: bool,
     ) -> Option<Target> {
-        heading(ui, area.cut_top(STEP), words.of(label::FOUND), None);
+        if !self.find.content().trim().is_empty() {
+            heading(ui, area.cut_top(STEP), words.of(label::FOUND), None);
+        }
         let mut chosen = None;
         self.cursor = self.cursor.min(found.len().saturating_sub(1));
         if let Some(i) = found.iter().position(|c| ui.has_focus(hit_id(c))) {
@@ -95,7 +103,8 @@ impl Page {
                     ui.focus(Some(hit_id(&found[i])));
                 }
                 let start = i as f32 * ROW;
-                self.list.offset = self.list.offset.min(start).max(start + ROW - area.h);
+                self.search_list.offset =
+                    self.search_list.offset.min(start).max(start + ROW - area.h);
             }
             if id == self.find.id && ui.key_for(id, NamedKey::Enter) {
                 chosen = found.get(self.cursor).map(|hit| hit.target.clone());
@@ -105,7 +114,7 @@ impl Page {
             ui,
             Id::of("commands-list"),
             area.inset(0., 0., -14., 0.),
-            &mut self.list,
+            &mut self.search_list,
             |ui, r| {
                 if found.is_empty() {
                     ui.label(

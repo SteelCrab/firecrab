@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use podbag_ui::ui::Ui;
 use podbag_ui::{CursorIcon, FocusKind, Id, Rect, TextLayout, TextStyle, layer, rgb};
 
+use crate::cli::{Issue, Repair};
 use crate::icons::Icon;
 use crate::session::inside::Key;
 use crate::words::{Words, label};
@@ -15,6 +16,7 @@ struct Message {
     /// The failed row that also shows this error.
     key: Option<Key>,
     text: String,
+    issue: Option<Issue>,
     until: Option<Instant>,
 }
 
@@ -36,12 +38,12 @@ pub(super) struct Messages {
 
 impl Messages {
     pub fn push(&mut self, text: String, failed: bool) {
-        self.add(None, None, text, failed);
+        self.add(None, None, text, failed, None);
     }
 
     /// An error of `key` shows only while its row is not on the screen.
     pub fn guest_error(&mut self, vm: String, key: Option<Key>, text: String) {
-        self.add(Some(vm), key, text, true);
+        self.add(Some(vm), key, text, true, None);
     }
 
     pub fn clear_guest(&mut self, vm: &str) {
@@ -53,13 +55,27 @@ impl Messages {
         self.items.retain(|m| m.key.as_ref().is_none_or(&current));
     }
 
-    fn add(&mut self, vm: Option<String>, key: Option<Key>, text: String, failed: bool) {
+    pub fn issue(&mut self, issue: Issue) {
+        self.add(None, None, issue.text.clone(), true, Some(issue));
+    }
+
+    fn add(
+        &mut self,
+        vm: Option<String>,
+        key: Option<Key>,
+        text: String,
+        failed: bool,
+        issue: Option<Issue>,
+    ) {
         if failed {
             let errors = self.items.iter().filter(|m| m.until.is_none());
-            if errors
-                .clone()
-                .any(|m| m.text == text && m.vm == vm && m.key == key)
-            {
+            if errors.clone().any(|m| {
+                m.text == text
+                    && m.vm == vm
+                    && m.key == key
+                    && m.issue.as_ref().and_then(|i| i.title.as_ref())
+                        == issue.as_ref().and_then(|i| i.title.as_ref())
+            }) {
                 return;
             }
             if errors.count() >= 4
@@ -72,10 +88,28 @@ impl Messages {
             vm,
             key,
             text,
+            issue,
             until: (!failed).then(|| Instant::now() + Duration::from_secs(4)),
         });
     }
 
+    pub fn resolved(
+        &mut self,
+        session: &crate::session::Session,
+        snapshot: &crate::host::Snapshot,
+    ) {
+        for item in &mut self.items {
+            if let Some(issue) = &mut item.issue {
+                issue.refresh(session);
+            }
+        }
+        self.items.retain(|item| {
+            !item
+                .issue
+                .as_ref()
+                .is_some_and(|issue| issue.resolved(snapshot))
+        });
+    }
     pub fn expire(&mut self, now: Instant) -> bool {
         let before = self.items.len();
         self.items.retain(|m| m.until.is_none_or(|end| now < end));
@@ -94,14 +128,20 @@ impl Messages {
         self.focused(ui) || self.previous.is_some_and(|id| ui.has_focus(id))
     }
 
-    pub fn paint(&mut self, ui: &mut Ui, words: Words, dialog: bool, shown: &HashSet<Key>) -> bool {
+    pub fn paint(
+        &mut self,
+        ui: &mut Ui,
+        words: Words,
+        dialog: bool,
+        shown: &HashSet<Key>,
+    ) -> Option<Response> {
         self.expire(ui.now());
         let hidden = |m: &Message| m.key.as_ref().is_some_and(|key| shown.contains(key));
         if self.items.iter().all(hidden) {
             if self.previous != ui.p.focused() {
                 self.previous = None;
             }
-            return false;
+            return None;
         }
         if !self.focused(ui) {
             self.previous = ui.p.focused();
@@ -115,7 +155,7 @@ impl Messages {
         let style = ui.style().with_size(13.5);
         let mut bottom = bounds.bottom() - 18.;
         let mut closed = None;
-        let mut update = false;
+        let mut response = None;
         ui.on_layer(layer::TOP, |ui| {
             for (index, item) in self.items.iter().enumerate().rev() {
                 if hidden(item) {
@@ -123,21 +163,42 @@ impl Messages {
                 }
                 let error = item.until.is_none();
                 let padding = if error { 14. + 8. + 24. + 6. } else { 28. };
-                let older = error && crate::host::older_service(&item.text);
-                let text = if older {
-                    words.t("guest.needs_update")
+                let fallback;
+                let issue = if let Some(known) = &item.issue {
+                    Some(known)
+                } else if error {
+                    fallback = crate::cli::explain(&item.text, words, None);
+                    Some(&fallback)
                 } else {
-                    &item.text
+                    None
                 };
+                let text = issue.map_or(item.text.as_str(), |i| i.text.as_str());
                 let layout = three_lines(ui, text, style, max - padding);
-                let action = words.t("group.update.name");
-                let width = if older {
-                    (ui.text(action, style).width.ceil() + 24.).min(max - 28.)
-                } else {
-                    0.
-                };
-                let w = (layout.width + padding).max(width + 28.);
-                let h = layout.height + if older { 56. } else { 20. };
+                let mut actions = Vec::new();
+                if let Some(repair) = issue.and_then(|i| i.repair.as_ref()) {
+                    let id = if matches!(repair, Repair::Update) {
+                        Id::of("service-update")
+                    } else {
+                        Id::of(("error-repair", index))
+                    };
+                    actions.push((id, repair.label(words)));
+                }
+                let details = Id::of(("error-details", index));
+                if issue.is_some_and(|i| i.details.is_some()) {
+                    actions.push((details, words.t("word.details")));
+                }
+                let width = actions
+                    .iter()
+                    .map(|(_, label)| ui.text(label, style).width.ceil() + 30.)
+                    .sum::<f32>()
+                    .min(max - 28.);
+                let heading = issue
+                    .and_then(|i| i.title.as_deref())
+                    .map(|title| three_lines(ui, title, style.weight(650), max - padding));
+                let extra = heading.as_ref().map_or(0., |h| h.height + 3.);
+                let w = (layout.width.max(heading.as_ref().map_or(0., |h| h.width)) + padding)
+                    .max(width + 28.);
+                let h = extra + layout.height + if actions.is_empty() { 20. } else { 56. };
                 let r = Rect::new(bounds.right() - 18. - w, bottom - h, w, h);
                 let (bg, fg) = if error {
                     (t.danger_bg, rgb(0xffffff))
@@ -146,31 +207,41 @@ impl Messages {
                 };
                 ui.p.shadow(r, 9., 14., t.shadow);
                 ui.p.rounded(r, 9., bg);
-                ui.p.draw_text(&layout, r.x + 14., r.y + 10., fg);
-                if older {
-                    let id = Id::of("service-update");
-                    let at = Rect::new(r.x + 14., r.bottom() - 38., width, 28.);
+                if let Some(heading) = heading {
+                    ui.p.draw_text(&heading, r.x + 14., r.y + 10., fg);
+                }
+                ui.p.draw_text(&layout, r.x + 14., r.y + 10. + extra, fg);
+                let mut x = r.x + 14.;
+                for (id, label) in actions {
+                    let width = (ui.text(label, style).width.ceil() + 24.).min(r.right() - x - 8.);
+                    let at = Rect::new(x, r.bottom() - 38., width, 28.);
                     ui.p.rounded(
                         at,
                         6.,
-                        fg.with_alpha(
-                            if ui.hovered(id) || ui.focus_visible() && ui.has_focus(id) {
-                                0.25
-                            } else {
-                                0.15
-                            },
-                        ),
+                        fg.with_alpha(if ui.hovered(id) || ui.has_focus(id) {
+                            0.25
+                        } else {
+                            0.15
+                        }),
                     );
                     ui.label(
                         at.inset(12., 0., 0., 0.),
-                        &crate::look::isolate(action),
+                        &crate::look::isolate(label),
                         style,
                         fg,
                     );
-                    if activate(ui, id, at, dialog) {
-                        closed = Some(index);
-                        update = true;
+                    if activate(ui, id, at, dialog)
+                        && !dialog
+                        && let Some(problem) = issue
+                    {
+                        if id == details {
+                            response = problem.details.clone().map(Response::Details);
+                        } else {
+                            closed = Some(index);
+                            response = problem.repair.clone().map(Response::Repair);
+                        }
                     }
+                    x += width + 6.;
                 }
                 if error && close_button(ui, item.close(), r, words, dialog) {
                     closed = Some(index);
@@ -183,7 +254,7 @@ impl Messages {
             ui.focus(self.previous);
             ui.repaint();
         }
-        update
+        response
     }
 }
 
@@ -245,4 +316,109 @@ fn routine_messages_last_four_seconds_and_errors_have_no_deadline() {
     assert!(!messages.expire(end + Duration::from_secs(3600)));
     assert_eq!(messages.items.len(), 1);
     assert_eq!(messages.items[0].text, "disk full");
+}
+
+pub(super) enum Response {
+    Details(String),
+    Repair(Repair),
+}
+
+impl super::Desktop {
+    pub(super) fn respond(&mut self, ui: &mut Ui, action: Response) {
+        match action {
+            Response::Details(raw) => {
+                self.dialog = Some(super::Dialog::Details(raw, Default::default()))
+            }
+            Response::Repair(Repair::Boot(id)) => self.open_boot_log(ui, &id),
+            Response::Repair(Repair::Service) => self.act(crate::host::Action::StartService),
+            Response::Repair(Repair::Update) => self.open_group("update"),
+            Response::Repair(Repair::Stop(vm)) if self.can_stop(&vm) => {
+                if self.session.stop_question(&vm).is_some() {
+                    self.ask_to_stop(vm)
+                } else {
+                    self.act(crate::host::Action::Stop(vm))
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn details_dialog(
+        &mut self,
+        ui: &mut Ui,
+        raw: String,
+        mut scroll: super::ScrollState,
+    ) -> Option<super::Dialog> {
+        let mut close = false;
+        let width = (ui.bounds().w - 36.).min(580.);
+        let escape = super::dialog(ui, Id::of("error-dialog"), width, |ui, r| {
+            let mut y = r.y + super::title(ui, r, self.words.t("word.details"));
+            let at = Rect::new(r.x, y, r.w, (ui.bounds().h * 0.45).min(310.));
+            super::scroll_view(ui, Id::of("error-scroll"), at, &mut scroll, |ui, area| {
+                super::selectable_text(
+                    ui,
+                    Id::of("error-text"),
+                    super::Point::new(area.x, area.y),
+                    area.w,
+                    &raw,
+                    ui.style().mono().with_size(12.),
+                    ui.theme.ink,
+                )
+            });
+            y = at.bottom() + 14.;
+            let mut tools = super::Tools {
+                right: r.right(),
+                middle: y + 14.,
+            };
+            close = tools.button(
+                ui,
+                Id::of("close-details"),
+                self.words.t(label::CLOSE),
+                super::Kind::Soft,
+                true,
+            );
+            if tools.button(
+                ui,
+                Id::of("copy-details"),
+                self.words.t(label::COPY),
+                super::Kind::Strong,
+                true,
+            ) {
+                ui.p.clipboard().write(raw.clone());
+                self.messages.push(self.words.copied(None), false);
+            }
+            y - r.y + 28.
+        });
+        (!close && !escape).then_some(super::Dialog::Details(raw, scroll))
+    }
+}
+
+pub(super) fn controls(ui: &mut Ui, at: Rect, words: Words, issue: &Issue) -> Option<Response> {
+    let mut tools = super::Tools {
+        right: at.right(),
+        middle: at.y + 14.,
+    };
+    if let Some(raw) = &issue.details
+        && tools.button(
+            ui,
+            Id::of("show-details"),
+            words.t("word.details"),
+            super::Kind::Soft,
+            true,
+        )
+    {
+        return Some(Response::Details(raw.clone()));
+    }
+    if let Some(repair) = &issue.repair
+        && tools.button(
+            ui,
+            Id::of("repair"),
+            repair.label(words),
+            super::Kind::Soft,
+            true,
+        )
+    {
+        return Some(Response::Repair(repair.clone()));
+    }
+    None
 }

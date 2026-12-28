@@ -286,16 +286,23 @@ impl Tui {
                 let keys = [Button::new("y", w.of(label::TURN_OFF)).strong(), cancel];
                 p.draw(s, &title, &keys, self.scroll, 1, 1)
             }
-            Dialog::Delete(id) => {
-                let Some(vm) = self.session.vm(id) else {
-                    return 0;
-                };
-                let (title, text) = self.session.delete_question(id, &vm.name);
+            Dialog::Delete(r) => {
+                let (title, text) = self.session.delete_question(&r.id, &r.name);
                 let mut p = Panel::new(s, 60);
                 for line in wrap(&text, p.width - p.pad - 2) {
                     p.row(line, None);
                 }
-                let keys = [Button::new("y", w.of(label::DELETE)), cancel.strong()];
+                let keys = [
+                    Button::new(
+                        "y",
+                        w.of(if r.stop {
+                            label::STOP_DELETE
+                        } else {
+                            label::DELETE
+                        }),
+                    ),
+                    cancel.strong(),
+                ];
                 p.draw(s, &title, &keys, self.scroll, 2, 1)
             }
             Dialog::Connect { vm, folder } => {
@@ -624,6 +631,13 @@ impl Tui {
                         ),
                         Some(Hit::Linux(usize::MAX)),
                     );
+                }
+                if !form.more
+                    && rows
+                        .get(form.image)
+                        .is_some_and(|r| r.tried == crate::create::Tried::Unknown)
+                {
+                    p.field_note(indent, w.t("sandbox.untested_help"), DIM);
                 }
                 if let Some(problem) = form.disk_problem(&self.session) {
                     p.field_note(indent, &problem, s.colors.error());

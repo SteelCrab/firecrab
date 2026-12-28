@@ -158,12 +158,11 @@ function details(vm, item, context) {
   const actions = [
     ['containers.terminal', 'terminal'], ['containers.restart', 'restart'], ['power.off', 'stop'],
   ].map(([label, kind]) => button(t(label), () => task(vm, { kind, name: item.name }), 'button'))
-  if (context.manage) tab.append(...options, following)
-  else tab.append(element('span', 'guest-log-title', t(keys[0])), ...actions)
+  tab.append(...options, following, ...actions)
 
   node.update = current => {
     item = current
-    const view = context.manage && item.name ? context.detail() : item.name ? 'log' : 'info'
+    const view = item.name ? context.detail() : 'info'
     actions.forEach((b, i) => {
       const key = i === 0 ? 'terminal:' + item.name : item.name
       b.disabled = item.state !== 'running' || Boolean(busy(vm, key))

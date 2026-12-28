@@ -65,6 +65,7 @@ pub fn vm(id: &str, name: &str, template: &str, state: VmState) -> Vm {
         previous_shutdown: None,
         network_warning: None,
         startup_error: None,
+        startup_step: None,
     }
 }
 

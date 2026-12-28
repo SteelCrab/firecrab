@@ -21,6 +21,12 @@ use crate::look::{self, Kind};
 use crate::nav::Page as Route;
 use crate::words::{Words, label};
 
+struct Origin {
+    group: &'static str,
+    list: ScrollState,
+    form: Option<Form>,
+}
+
 pub(super) struct Page {
     pub(super) player: Option<super::film::Player>,
     pub film: Option<super::scene::Card>,
@@ -28,6 +34,9 @@ pub(super) struct Page {
     unfolded: bool,
     notes: bool,
     find: TextInput,
+    pub(super) all: bool,
+    search_list: ScrollState,
+    from_page: Option<Origin>,
     group: &'static str,
     cursor: usize,
     groups: ScrollState,
@@ -45,6 +54,8 @@ pub(super) struct Page {
 
 pub(super) struct Question {
     line: Line,
+    title: String,
+    deleting: bool,
     warning: String,
     confirm: &'static str,
 }
@@ -68,6 +79,9 @@ impl Page {
             unfolded: false,
             notes: false,
             find,
+            all: false,
+            search_list: ScrollState::default(),
+            from_page: None,
             group: "",
             cursor: 0,
             groups: ScrollState::default(),
@@ -95,7 +109,21 @@ impl Desktop {
         }
         ui.open_popup(None);
         ui.focus(Some(self.commands.find.id));
-        self.commands.find.select_all();
+        if self.nav.page() != &Route::Search && self.nav.origin() != Some(&Route::Search) {
+            self.commands.from_page = Some(Origin {
+                group: self.commands.group,
+                list: std::mem::take(&mut self.commands.list),
+                form: if matches!(self.nav.page(), Route::Command { .. }) {
+                    self.session.commands.form.clone()
+                } else {
+                    None
+                },
+            });
+        }
+        self.commands.find.set_content("");
+        self.commands.search_list.to_top();
+        self.commands.cursor = 0;
+        self.commands.all = false;
         self.nav.search();
         ui.repaint();
     }
@@ -110,7 +138,7 @@ impl Desktop {
             .is_some_and(|card| card.player.scene.key != key)
             && let Some(mut old) = self.commands.film.take()
         {
-            old.pause();
+            old.leave(&self.preferences);
             self.commands.paused.insert(old.player.scene.key, old);
         }
         if self.commands.film.is_none()
@@ -129,7 +157,18 @@ impl Desktop {
     }
 
     pub(super) fn close_commands(&mut self) {
-        if let Some(vm) = self.session.chosen() {
+        if self.nav.close_search() {
+            if let Some(origin) = self.commands.from_page.take() {
+                self.commands.group = origin.group;
+                self.commands.list = origin.list;
+                self.commands.listed = None;
+                if let Some(form) = origin.form {
+                    self.leave_form();
+                    self.start_film(&form);
+                    self.load_form(form);
+                }
+            }
+        } else if let Some(vm) = self.session.chosen() {
             self.nav.open_sandbox(&vm.id);
         } else {
             self.nav.back();
@@ -154,7 +193,8 @@ impl Desktop {
             }
         } else if self.nav.page() == &Route::Search && !self.commands.find.content().is_empty() {
             self.commands.find.set_content("");
-            self.commands.list.to_top();
+            self.commands.search_list.to_top();
+            self.commands.cursor = 0;
             ui.focus(Some(self.commands.find.id));
         } else {
             self.close_commands();
@@ -163,13 +203,34 @@ impl Desktop {
         ui.repaint();
     }
 
-    fn open_form(&mut self, ui: &mut Ui, mut form: Form) {
-        self.nav.command(form.command.path.clone());
+    pub(super) fn open_boot_log(&mut self, ui: &mut Ui, id: &str) {
+        if let Some(form) = self.session.boot_log(id) {
+            self.open_form(ui, form);
+        }
+    }
+
+    fn start_film(&mut self, form: &Form) {
         self.commands.player = Some(super::film::Player::new(
             &form.command,
             self.words,
             &self.preferences,
         ));
+    }
+
+    fn load_form(&mut self, form: Form) {
+        self.commands.editor.touched = form
+            .fields()
+            .iter()
+            .filter(|f| !f.value.is_empty())
+            .map(|f| f.name.clone())
+            .collect();
+        let news = self.session.open_form(form);
+        self.hear(news);
+    }
+
+    fn open_form(&mut self, ui: &mut Ui, mut form: Form) {
+        self.nav.command(form.command.path.clone());
+        self.start_film(&form);
         let path = &form.command.path;
         if let Some(old) = &self.session.commands.form
             && old.command.path == *path
@@ -196,14 +257,7 @@ impl Desktop {
                 .fields()
                 .iter()
                 .all(|f| !f.required || !f.value.is_empty());
-        self.commands.editor.touched = form
-            .fields()
-            .iter()
-            .filter(|f| !f.value.is_empty())
-            .map(|f| f.name.clone())
-            .collect();
-        let news = self.session.open_form(form);
-        self.hear(news);
+        self.load_form(form);
         ui.open_popup(None);
         ui.focus(None);
         ui.clear_selection();
@@ -231,7 +285,26 @@ impl Desktop {
             self.paint_form(ui, body);
             return;
         }
-        let mut side = if search_page && area.w >= 640. {
+        let mut side = if search_page && !self.commands.all {
+            area.cut_top(14.);
+            body = column(area);
+            let mut search = body.cut_top(42.);
+            if look::icon_button(
+                ui,
+                Id::of("close-search"),
+                search.cut_left(30.).with_h(30.),
+                Icon::Left,
+                self.words.of(label::BACK),
+                false,
+                true,
+            ) {
+                self.close_commands();
+                ui.repaint();
+                return;
+            }
+            search.cut_left(8.);
+            search
+        } else if search_page && area.w >= 640. {
             area.cut_top(14.);
             body = column(area);
             let side = body.cut_left(164.);
@@ -254,7 +327,8 @@ impl Desktop {
             let changed = text_field(ui, &mut self.commands.find, search, None, true);
             ui.theme.line = line;
             if changed {
-                self.commands.list.to_top();
+                self.commands.all = false;
+                self.commands.search_list.to_top();
                 self.commands.cursor = 0;
             }
         }
@@ -286,17 +360,21 @@ impl Desktop {
             }
             Err(error) => {
                 let mut retry = false;
+                let mut response = None;
                 scroll_view(
                     ui,
                     Id::of("commands-list"),
                     body,
                     &mut self.commands.list,
                     |ui, r| {
-                        let (height, clicked) = problem(ui, r, self.words, error);
+                        let (height, clicked) = problem(ui, r, self.words, error, &mut response);
                         retry = clicked;
                         height
                     },
                 );
+                if let Some(action) = response {
+                    self.respond(ui, action);
+                }
                 if retry {
                     self.session.commands.catalog = None;
                     let news = self.session.load_catalog();
@@ -309,6 +387,7 @@ impl Desktop {
             self.commands.group = catalog.groups[0].key;
         }
         if search_page
+            && self.commands.all
             && let Some(group) = self
                 .commands
                 .navigation(ui, side, catalog, self.words, blocked)
@@ -366,6 +445,8 @@ impl Desktop {
             self.commands.warning.to_top();
             self.dialog = Some(Dialog::Run(Box::new(Question {
                 line,
+                title: form.question(self.words),
+                deleting: form.command.deletes(),
                 warning,
                 confirm: form.command.confirm(self.words),
             })));
@@ -423,8 +504,25 @@ impl Desktop {
                     .form
                     .as_ref()
                     .is_some_and(|form| form.command.path == path);
-            if !here {
-                self.messages.push(text, failed);
+            let changed = self.session.commands.run(&path).is_some_and(Run::changed);
+            if changed {
+                self.commands.started.remove(&path);
+                if here {
+                    self.nav.back();
+                    self.leave_form();
+                }
+            }
+            if !here || changed {
+                if let Some(issue) = self
+                    .session
+                    .commands
+                    .run(&path)
+                    .and_then(|run| self.session.command_issue(run))
+                {
+                    self.messages.issue(issue);
+                } else {
+                    self.messages.push(text, failed);
+                }
             }
         }
     }
@@ -465,14 +563,17 @@ impl Desktop {
         let mut answer = (false, false);
         let t = ui.theme;
         let width = 440_f32.min(ui.bounds().w - 48.);
-        let line = question.line.shown();
+        let line = (!question.deleting).then(|| question.line.shown());
         let escape = dialog(ui, Id::of("run-dialog"), width, |ui, r| {
-            let y = r.y + title(ui, r, self.words.of(label::RUN_QUESTION));
+            let y = r.y + title(ui, r, &question.title);
             let mono = ui.style().mono().line_height(20.);
             let text = ui.style().line_height(20.);
-            let preview = ui.p.layout_wrapped(&line, mono, r.w - 10.);
+            let preview = line
+                .as_deref()
+                .map(|line| ui.p.layout_wrapped(line, mono, r.w - 10.));
             let warning = ui.p.layout_wrapped(&question.warning, text, r.w - 10.);
-            let height = preview.height + 12. + warning.height;
+            let top = preview.as_ref().map_or(0., |p| p.height + 12.);
+            let height = top + warning.height;
             let area = Rect::new(r.x, y, r.w, height.min(ui.bounds().h - 180.));
             scroll_view(
                 ui,
@@ -480,8 +581,10 @@ impl Desktop {
                 area,
                 &mut self.commands.warning,
                 |ui, body| {
-                    ui.p.draw_text(&preview, body.x, body.y, t.ink);
-                    ui.p.draw_text(&warning, body.x, body.y + preview.height + 12., t.ink2);
+                    if let Some(p) = &preview {
+                        ui.p.draw_text(p, body.x, body.y, t.ink);
+                    }
+                    ui.p.draw_text(&warning, body.x, body.y + top, t.ink2);
                     height
                 },
             );
@@ -548,7 +651,15 @@ impl Desktop {
     }
 }
 
-fn problem(ui: &mut Ui, r: Rect, words: Words, error: &str) -> (f32, bool) {
+fn problem(
+    ui: &mut Ui,
+    r: Rect,
+    words: Words,
+    error: &str,
+    response: &mut Option<super::messages::Response>,
+) -> (f32, bool) {
+    let issue = crate::cli::explain(error, words, None);
+    let error = &issue.text;
     let mut y = r.y
         + ui.paragraph(
             r.x,
@@ -562,6 +673,7 @@ fn problem(ui: &mut Ui, r: Rect, words: Words, error: &str) -> (f32, bool) {
     let retry = words.of(label::TRY_AGAIN);
     let width = look::button_width(ui, retry);
     let at = Rect::new(r.x, y, width, 28.);
+    *response = super::messages::controls(ui, r.inset(0., y - r.y, 0., 0.), words, &issue);
     (
         at.bottom() - r.y,
         look::button(ui, Id::of("retry-list"), at, retry, Kind::Soft, true),

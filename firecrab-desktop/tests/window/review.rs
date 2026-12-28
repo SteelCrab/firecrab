@@ -52,6 +52,7 @@ fn the_page_heading_matches_the_linux_images_entry_in_both_languages() {
     for korean in [true, false] {
         let (_, mut h) = in_language(Mock::sample(), korean);
         h.resize(735., 950.);
+        h.click_id(Id::of("manage-more"));
         h.click_id(Id::of(("manage", "image")));
         let w = if korean { Words::KO } else { Words::EN };
         assert!(h.shows(w.t("sidebar.linux_images")));
@@ -128,6 +129,7 @@ fn an_empty_linux_image_table_has_no_column_titles() {
     };
     let (_, mut h) = in_language(mock, false);
     h.resize(1050., 1060.);
+    h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "image")));
     assert!(h.texts().iter().all(|t| t != &label));
 }
@@ -156,6 +158,7 @@ fn an_image_named_like_its_alias_uses_a_single_label() {
         .insert("image list".into(), images);
     let (_, mut h) = in_language(mock, false);
     h.resize(1050., 1060.);
+    h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "image")));
     assert_eq!(h.texts().iter().filter(|s| s.as_str() == "demo").count(), 1);
     assert!(h.shows("41496c33df82"));

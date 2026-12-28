@@ -518,7 +518,7 @@ esac"#,
     };
     assert_eq!(
         fake.cli().act(&Action::Start("a".into())),
-        Err(reason.into())
+        Err(format!("dev · {reason}"))
     );
     assert_eq!(fake.calls().len(), 3);
 }
@@ -554,7 +554,7 @@ esac"#,
     };
     assert_eq!(
         fake.cli().act(&Action::Start("a".into())),
-        Err(reason.into())
+        Err(format!("dev · {reason}"))
     );
 }
 
@@ -774,7 +774,7 @@ esac"#
         };
         assert_eq!(
             fake.cli().act(&download("Ubuntu", "ubuntu:latest")),
-            Err(reason.into())
+            Err(format!("dev · {reason}"))
         );
         assert_eq!(
             fake.calls()[0],
@@ -937,4 +937,53 @@ exit 1"#,
 fn an_update_check_without_a_report_keeps_the_program_error() {
     let fake = Fake::new("echo 'unknown option' >&2\nexit 1");
     assert_eq!(fake.cli().update_check().err().unwrap(), "unknown option");
+}
+
+#[test]
+fn power_races_only_wait_for_a_409_already_heading_to_the_goal() {
+    for state in [
+        "created", "starting", "running", "pausing", "paused", "resuming", "stopping", "stopped",
+        "error", "unknown",
+    ] {
+        for start in [true, false] {
+            let (action, target, accept) = if start {
+                (
+                    Action::Start("a".into()),
+                    "running",
+                    matches!(state, "starting" | "running" | "resuming"),
+                )
+            } else {
+                (
+                    Action::Stop("a".into()),
+                    "stopped",
+                    matches!(state, "stopping" | "stopped" | "created"),
+                )
+            };
+            let fake = Fake::new(&format!(
+                r#"case "$2" in
+  list) echo '[{{"id":"a","name":"dev","state":"{target}","template":"x","cpu":1,"ram":512,"diskGb":8}}]' ;;
+  *) echo 'HTTP 409: {{"error":{{"code":"invalid_state","fields":{{"state":"{state}"}}}}}}' >&2; exit 1 ;;
+esac"#
+            ));
+            assert_eq!(
+                fake.cli().act(&action).is_ok(),
+                accept,
+                "{action:?} {state}"
+            );
+            assert_eq!(fake.calls().iter().filter(|a| a[1] != "list").count(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_stopped_start_is_identified_by_name() {
+    let fake = Fake::new(
+        r#"if [ "$2" = list ]; then echo '[{"id":"a","name":"dev","state":"error","template":"x","cpu":1,"ram":512,"diskGb":8}]'; fi"#,
+    );
+    assert!(
+        fake.cli()
+            .act(&Action::Start("a".into()))
+            .unwrap_err()
+            .contains("dev")
+    );
 }

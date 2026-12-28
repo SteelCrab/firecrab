@@ -5,6 +5,7 @@ mod accounts;
 use super::*;
 use crate::ai::{self, Availability, Head, Provider, View, view};
 use crate::scene::Films;
+use crate::session::AccountAction;
 use chat::{Setup, choices, mark, right, tone};
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
@@ -194,6 +195,7 @@ impl Desktop {
                 &self.preferences,
             ));
             if key == "ai.new_chat"
+                && !self.preferences.open_films.contains("scene.all")
                 && let Some(card) = slot
             {
                 card.folded = true;
@@ -317,12 +319,12 @@ impl Desktop {
             if let Some(lack) = &self.chats.lack {
                 text(ui, &mut at, &lack.message(w));
             } else {
-                self.ai_guide(ui, &mut at, key);
                 match key {
                     "ai.scope" => self.scope(ui, &mut at),
                     "ai.accounts" => self.accounts(ui, &mut at),
                     _ => self.all_chats(ui, &mut at),
                 }
+                self.ai_guide(ui, &mut at, key);
             }
             at.y - r.y + 18.
         });
@@ -377,8 +379,10 @@ impl Desktop {
                     Kind::Quiet,
                     true,
                 );
-                ui.label(head, &vm.short_name(), ui.style().weight(600), ui.theme.ink);
-                if vm.short_name() != vm.name {
+                let style = ui.style().weight(600);
+                let label = cut(ui, &vm.name, head.w, style);
+                ui.label(head, &label, style, ui.theme.ink);
+                if label != vm.name {
                     ui.tooltip(Id::of(("ai-name", &vm.id)), head, &vm.name);
                 }
                 body.y += 36.;
@@ -465,11 +469,7 @@ impl Desktop {
         let t = ui.theme;
         let old = d.rights(&vm.id);
         let mut rights = old;
-        quiet(
-            ui,
-            r,
-            &w.fill("ai.change_scope", &[("vm", &vm.short_name())]),
-        );
+        quiet(ui, r, &w.fill("ai.change_scope", &[("vm", &vm.name)]));
         let presets = choices::PRESETS;
         let parts = std::array::from_fn::<_, 4, _>(|i| {
             (
@@ -585,10 +585,17 @@ impl Desktop {
         }
     }
 
+    pub(super) fn account_action(&mut self, vm: &str, p: Provider, action: AccountAction) {
+        for event in self.session.account_action(vm, p, action) {
+            self.chat_news(event);
+        }
+        self.show_tray();
+    }
+
     fn setup_action(&mut self, ui: &mut Ui, vm: &Vm, p: Provider, state: &Availability) {
         match state {
             Availability::Unchecked => self.tell(|d| d.refresh_agents(&vm.id)),
-            Availability::NoLogin => self.tell(|d| d.login(&vm.id, p)),
+            Availability::NoLogin => self.account_action(&vm.id, p, AccountAction::Login),
             Availability::Missing | Availability::Old => {
                 self.offer_install(ui, vm, p, *state == Availability::Old);
             }
@@ -666,7 +673,7 @@ impl Desktop {
             self.chats
                 .setup
                 .insert((vm.clone(), provider), Setup::Installing(vec![]));
-            self.tell(|d| d.prepare(&vm, provider));
+            self.account_action(&vm, provider, AccountAction::Install);
             return None;
         }
         (!escape && !answer.1).then_some(Dialog::InstallAgent {
@@ -768,6 +775,7 @@ impl Desktop {
                         true,
                     ) {
                         ui.p.clipboard().write(value.clone());
+                        self.messages.push(self.words.copied(None), false);
                     }
                     r.y += selectable_text(
                         ui,
@@ -826,9 +834,7 @@ impl Desktop {
         }
         if pending {
             if flat_action(ui, id.with("cancel"), *r, w.t("word.cancel")) {
-                if let Some(d) = &mut self.session.ai {
-                    d.cancel_setup(&vm.id, p);
-                }
+                self.account_action(&vm.id, p, AccountAction::Cancel);
                 self.chats.setup.remove(&(vm.id.clone(), p));
                 ui.repaint();
             }
@@ -888,7 +894,7 @@ impl Desktop {
                         .session
                         .vm(&h.vm)
                         .map_or(h.vm.as_str(), |v| v.name.as_str());
-                    let time = view::hit_time(hit, now, w);
+                    let time = crate::commands::search::hit_time(hit, now, w);
                     let detail = if time.is_empty() {
                         vm.into()
                     } else {
@@ -936,6 +942,11 @@ fn search_line(
             } else {
                 400
             });
+            let piece = if title {
+                cut(ui, &piece, area.w, style)
+            } else {
+                piece
+            };
             let width = ui.text(&piece, style).width.ceil() + 0.5;
             let segment = area.cut_left(width.min(area.w));
             if matched {

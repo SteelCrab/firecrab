@@ -398,7 +398,7 @@ mod window {
         let dir = std::env::temp_dir().join(format!("firecrab-window-fold-{}", std::process::id()));
         let file = dir.join("settings.json");
         Store::at(file.clone()).change(|s| s.guided = true);
-        for collapsed in [false, true, false] {
+        for (index, collapsed) in [false, true, false].into_iter().enumerate() {
             let app = Desktop::with_store(
                 std::sync::Arc::new(Mock::sample()),
                 Jobs::Inline,
@@ -407,6 +407,9 @@ mod window {
                 true,
             );
             let mut h = Harness::new(UiView::new(app), 1000., 720.);
+            if index == 0 {
+                h.click_id(Id::of("manage-more"));
+            }
             h.click_id(Id::of(("manage", "network")));
             let open = Id::of(("film-open", "network"));
             let close = Id::of(("film-control", Words::EN.t("scene.card.fold")));

@@ -18,6 +18,8 @@ pub(super) struct Scroll {
     last: usize,
     height: usize,
     seconds: u64,
+    expanded: bool,
+    pub(super) issue: Option<crate::cli::Issue>,
 }
 
 impl Scroll {
@@ -76,6 +78,17 @@ impl Scroll {
             s.put(2, y, w.of(label::OUTPUT_REMOVED), DIM);
             y += 1;
         }
+        let issue = self.issue.as_ref().filter(|_| !self.expanded);
+        if let Some(reason) = issue {
+            s.fit(2, y, s.w - 4, &reason.text, s.colors.error());
+            let mut buttons = vec![Button::new("d", w.t("word.details"))];
+            if let Some(repair) = &reason.repair {
+                buttons.push(Button::new("u", repair.label(w)));
+            }
+            buttons.push(Button::new("Esc", w.t(label::BACK)));
+            s.foot("", DIM, buttons);
+            return;
+        }
         self.index(&run.output.text, s.w - 4);
         self.height = (s.h - 3).saturating_sub(y);
         self.last = self.rows.len().saturating_sub(self.height);
@@ -107,21 +120,18 @@ impl Scroll {
         if failed {
             status.insert_str(0, "! ");
         }
-        let main = if run.running() {
-            Button::new("x", w.of(label::STOP))
-        } else {
-            Button::new("r", w.of(label::RUN_AGAIN))
-        };
-        s.foot(
-            &status,
-            ink,
-            vec![
-                main.strong(),
-                Button::new("c", w.of(label::COPY_RESULT)),
-                Button::new("↑↓", w.t("word.scroll")),
-                Button::new("Esc", w.of(label::BACK)),
-            ],
-        );
+        let mut buttons = vec![];
+        if run.running() {
+            buttons.push(Button::new("x", w.of(label::STOP)).strong());
+        } else if run.line.kind == crate::commands::Kind::Read {
+            buttons.push(Button::new("r", w.of(label::RUN_AGAIN)).strong());
+        }
+        buttons.extend([
+            Button::new("c", w.of(label::COPY_RESULT)),
+            Button::new("↑↓", w.t("word.scroll")),
+            Button::new("Esc", w.of(label::BACK)),
+        ]);
+        s.foot(&status, ink, buttons);
     }
 }
 
@@ -137,8 +147,16 @@ impl Tui {
     pub(super) fn output_key(&mut self, key: KeyCode) -> Option<Effect> {
         let run = self.cmd.run(&self.session)?;
         match key {
+            Char('d') if self.cmd.output.issue.is_some() => {
+                self.cmd.output.expanded = !self.cmd.output.expanded
+            }
+            Char('u') if self.cmd.output.issue.is_some() => {
+                return self.repair(self.cmd.output.issue.as_ref()?.repair.clone()?);
+            }
             Esc => self.cmd.view = View::Form,
-            Char('r') if !run.running() => return self.submit(),
+            Char('r') if !run.running() && run.line.kind == crate::commands::Kind::Read => {
+                return self.submit();
+            }
             Char('x') if run.running() => self.session.stop(&run.line.path),
             Char('c') => return Some(Effect::CopyOutput(run.output.text.clone())),
             _ => {

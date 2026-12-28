@@ -460,7 +460,7 @@ fn a_short_screen_keeps_both_folders_below_the_warning() {
 }
 
 #[test]
-fn a_busy_sandbox_is_not_stopped_by_an_earlier_question() {
+fn a_redundant_start_does_not_prevent_a_confirmed_stop() {
     use firecrab_desktop::session::MenuChoice;
     let mock = Arc::new(old());
     let (mut app, rx) = threaded(mock.clone(), false);
@@ -470,7 +470,7 @@ fn a_busy_sandbox_is_not_stopped_by_an_earlier_question() {
     key(&mut app, Char('y'));
     assert!(!screen(&mut app).contains("sync"));
     receive(&mut app, &rx);
-    assert_eq!(mock.asked(), [Action::Start("1".into())]);
+    assert_eq!(mock.asked(), [Action::Stop("1".into())]);
 }
 
 #[test]

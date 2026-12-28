@@ -19,12 +19,16 @@ pub struct Settings {
     pub next_tip: usize,
     pub sidebar: Sidebar,
     pub chat_width: u16,
+    pub manage_more: bool,
+    pub command_line: bool,
     pub films: bool,
     /// AI guides already played, shared between the three views.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub seen_films: std::collections::BTreeSet<String>,
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub folded_films: std::collections::BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub open_films: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,11 +57,18 @@ fn width(value: f64) -> u16 {
 }
 
 impl Settings {
+    pub fn folded(&self, key: &str) -> bool {
+        self.folded_films.contains(key)
+            || self.seen_films.contains(key) && !self.open_films.contains(key)
+    }
+
     pub fn fold(&mut self, key: String, folded: bool) {
         if folded {
+            self.open_films.remove(&key);
             self.folded_films.insert(key);
         } else {
             self.folded_films.remove(&key);
+            self.open_films.insert(key);
         }
     }
 
@@ -74,9 +85,12 @@ impl Default for Settings {
             next_tip: 0,
             sidebar: Sidebar::default(),
             chat_width: crate::nav::CHAT_MIN,
+            manage_more: false,
+            command_line: false,
             films: true,
             seen_films: Default::default(),
             folded_films: Default::default(),
+            open_films: Default::default(),
         }
     }
 }
@@ -417,6 +431,8 @@ mod tests {
         assert_eq!(store.get().sidebar, Sidebar::default());
         store.change(|s| {
             s.seen_films.insert("vm start".into());
+            s.manage_more = true;
+            s.command_line = true;
             s.sidebar = Sidebar {
                 width: 12,
                 narrow: true,
@@ -431,6 +447,8 @@ mod tests {
                 narrow: true
             }
         );
+        assert!(next.get().manage_more);
+        assert!(next.get().command_line);
         next.change(|s| s.films = false);
         assert!(!next.get().autoplay("vm stop"));
         for (value, width) in [(-1, 180), (299, 299), (90000, 320)] {

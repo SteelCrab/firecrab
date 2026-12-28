@@ -15,6 +15,9 @@ use serde::de::DeserializeOwned;
 mod around;
 mod catalog;
 mod distro;
+mod issue;
+pub use issue::Issue;
+pub(crate) use issue::{Repair, explain};
 
 use crate::commands::{self, At, Catalog, End, Line, Output as Transcript, Stop, Table};
 use crate::host::{
@@ -28,7 +31,6 @@ use crate::words::Words;
 /// its own, and ending it halfway would leave the result unknown.
 const READ_LIMIT: Duration = Duration::from_secs(20);
 const IMPORT_POLL: Duration = Duration::from_secs(2);
-const START_LIMIT: Duration = Duration::from_secs(180);
 /// The network for new sandboxes.
 const NETWORK: (&str, &str) = ("sandbox", "172.31.240.0/24");
 
@@ -60,6 +62,17 @@ struct Output {
     code: Option<i32>,
     out: String,
     err: String,
+}
+
+fn service_error(raw: &str) -> Option<(u16, serde_json::Value)> {
+    let (status, body) = raw
+        .trim()
+        .strip_prefix("error: ")
+        .unwrap_or(raw.trim())
+        .strip_prefix("HTTP ")?
+        .split_once(':')?;
+    let mut answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    Some((status.parse().ok()?, answer.get_mut("error")?.take()))
 }
 
 impl Output {
@@ -318,31 +331,72 @@ impl Cli {
         self.start(&vm.id, true)
     }
 
-    fn start(&self, id: &str, created: bool) -> Result<(), String> {
-        self.change(&["vm", "start", id, "--json"])?;
-        let deadline = Instant::now() + START_LIMIT;
-        loop {
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(self.words().t("power.start_timeout").into());
+    fn power(&self, id: &str, on: bool) -> Result<(), String> {
+        let verb = if on { "start" } else { "stop" };
+        let Err(raw) = self.change(&["vm", verb, id, "--json"]) else {
+            return Ok(());
+        };
+        let Some((409, error)) = service_error(&raw) else {
+            return Err(raw);
+        };
+        if error["code"] != "invalid_state" {
+            return Err(raw);
+        }
+        let state = serde_json::from_value::<VmState>(error["fields"]["state"].clone()).ok();
+        let state = match state {
+            Some(state) => state,
+            None => {
+                self.read::<Vec<Vm>>(&["vm", "list", "--json"])?
+                    .into_iter()
+                    .find(|vm| vm.id == id)
+                    .ok_or_else(|| raw.clone())?
+                    .state
             }
-            let limit = READ_LIMIT.min(deadline - now);
-            // The start was accepted. A list that fails says nothing about it.
-            let vms: Vec<Vm> = self
-                .read_for(&["vm", "list", "--json"], limit)
-                .unwrap_or_default();
-            if let Some(vm) = vms.into_iter().find(|vm| vm.id == id) {
-                match vm.state {
-                    VmState::Running => return Ok(()),
-                    VmState::Error => {
-                        return Err(self
-                            .words()
-                            .startup_failure(created, vm.startup_error.as_deref()));
-                    }
-                    _ => {}
+        };
+        if !state.heading_to(on) {
+            return Err(raw);
+        }
+        // A stop accepted by another client can still be in progress.
+        if state == VmState::Stopping {
+            loop {
+                let vms: Vec<Vm> = self.read(&["vm", "list", "--json"])?;
+                match vms.into_iter().find(|vm| vm.id == id).map(|vm| vm.state) {
+                    Some(VmState::Stopping) => thread::sleep(Duration::from_secs(1)),
+                    Some(VmState::Stopped | VmState::Created) => break,
+                    _ => return Err(raw),
                 }
             }
-            let next = deadline.min(now + Duration::from_secs(1));
+        }
+        Ok(())
+    }
+
+    fn start(&self, id: &str, created: bool) -> Result<(), String> {
+        self.power(id, true)?;
+        let mut failed = false;
+        loop {
+            let next = Instant::now() + Duration::from_secs(1);
+            // A missed snapshot says nothing about a start accepted by the service.
+            match self.read::<Vec<Vm>>(&["vm", "list", "--json"]) {
+                Ok(vms) => {
+                    failed = false;
+                    let Some(vm) = vms.into_iter().find(|vm| vm.id == id) else {
+                        return Err(self.words().t("guest.unknown").into());
+                    };
+                    match vm.state {
+                        VmState::Running => return Ok(()),
+                        VmState::Starting | VmState::Resuming => {}
+                        _ => {
+                            return Err(self.words().startup_failure(
+                                &vm.name,
+                                created,
+                                vm.startup_error.as_deref(),
+                            ));
+                        }
+                    }
+                }
+                Err(error) if failed => return Err(error),
+                Err(_) => failed = true,
+            }
             thread::sleep(next.saturating_duration_since(Instant::now()));
         }
     }
@@ -727,7 +781,7 @@ impl Host for Cli {
                 self.start_service(pkexec, self.words())
             }
             Action::Start(vm) => self.start(vm, false),
-            Action::Stop(vm) => self.change(&["vm", "stop", vm, "--json"]).map(drop),
+            Action::Stop(vm) => self.power(vm, false),
             Action::Delete(vm) => self.change(&["vm", "delete", vm, "--json"]).map(drop),
             Action::Create(new) => self.create(new, downloaded),
             Action::Terminal { vm, folder } => {

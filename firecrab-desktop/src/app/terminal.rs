@@ -413,16 +413,17 @@ impl Desktop {
     pub(super) fn no_terminal(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) {
         let t = ui.theme;
         let running = vm.state == VmState::Running;
-        let turning = self.terms.waiting.contains(&vm.id) || vm.state == VmState::Starting;
+        let turning = self.terms.waiting.contains(&vm.id) || self.session.progress(vm).is_some();
         let line = if running {
             None
         } else if vm.state.can_start() && !turning {
-            Some(
-                self.words
-                    .fill("ai.sandbox_off", &[("vm", &vm.short_name())]),
-            )
+            Some(self.words.fill("ai.sandbox_off", &[("vm", &vm.name)]))
         } else {
-            Some(self.session.state_text(vm).into())
+            Some(
+                self.session
+                    .wait_text(vm)
+                    .unwrap_or_else(|| self.session.state_text(vm).into()),
+            )
         };
         let label = if running {
             self.words.of(label::TERMINAL)

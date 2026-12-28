@@ -13,7 +13,7 @@ use super::pictures::Picture;
 use super::screen::{
     BOLD, Button, DIM, NORMAL, REVERSE, Screen, button_rows, buttons_width, prefix, tail, wrap,
 };
-use super::sidebar::{Link, middle};
+use super::sidebar::Link;
 use super::{Dialog, Message, Tui};
 
 fn lit(vm: &Vm) -> bool {
@@ -63,15 +63,17 @@ impl Tui {
         if self.covered || self.small || self.dialog.is_some() || !self.in_form() {
             self.pause_film();
         }
-        if (self.small
-            || self.covered
-            || self.dialog.is_some()
-            || !matches!(
+        if self.ai_page().is_none()
+            && !matches!(
                 self.nav.page(),
                 crate::nav::Page::Containers(_)
                     | crate::nav::Page::Apps(_)
                     | crate::nav::Page::Manage(_)
-            ))
+            )
+        {
+            self.scene = None;
+        }
+        if (self.small || self.covered || self.dialog.is_some())
             && let Some(card) = &mut self.scene
         {
             card.pause();
@@ -230,7 +232,7 @@ impl Tui {
         let new = Button::new("n", w.of(label::NEW));
         let tabs = vms
             .iter()
-            .map(|vm| vm.name.width().min(28) + 3 + s.mark_width())
+            .map(|vm| vm.name.width() + 3 + s.mark_width())
             .sum::<usize>()
             .max(11);
         let extra = making.map_or(0, |name| words + name.width() + 2);
@@ -310,7 +312,6 @@ impl Tui {
             .into_iter()
             .enumerate()
             .map(|(i, text)| (i > 0 || !installing, text))
-            .chain((vm.name.width() > 28).then(|| (false, vm.name.clone())))
             .flat_map(|(alert, text)| {
                 wrap(&text, s.w - 6)
                     .into_iter()
@@ -330,6 +331,15 @@ impl Tui {
         let mut buttons = action_rows(&actions);
         if buttons > 2 && actions.last().is_some_and(|b| b.key == "Tab") {
             actions.retain(|b| b.key != "Esc");
+            buttons = action_rows(&actions);
+        }
+        // Prefer the folder rows to the optional Tab reminder on short screens.
+        if info + buttons + folder_rows + usize::from(!notices.is_empty()) > s.h {
+            actions.retain(|button| button.key != "Tab");
+            if let Some(i) = actions.iter().position(|button| button.key == "d") {
+                let last = actions.len() - 1;
+                actions.swap(i, last);
+            }
             buttons = action_rows(&actions);
         }
         let needed = info + buttons + notices.len() + folder_rows;
@@ -367,11 +377,14 @@ impl Tui {
             self.session.state_text(vm)
         }
         .to_owned();
+        if let Some(progress) = self.session.wait_text(vm) {
+            state = progress;
+        }
         if failed {
             state.insert_str(0, "! ");
         }
         let room = s.w.saturating_sub(x + state.width() + 3).max(3);
-        let end = s.fit(x, top, room, &middle(&vm.name, room.min(28)), BOLD);
+        let end = s.fit(x, top, room, &crate::cells::shorten(&vm.name, room), BOLD);
         s.put(
             end + 2,
             top,
@@ -437,7 +450,8 @@ impl Tui {
         let selected = rows.iter().position(|row| Some(&row.folder) == chosen);
         if let Some(error) = &snapshot.folder_error {
             let end = bottom.saturating_sub(usize::from(!rows.is_empty()));
-            y = s.folder_notice(y, end, &format!("! {error}"), s.colors.attention());
+            let issue = crate::cli::explain(error, w, None);
+            y = s.folder_notice(y, end, &format!("! {}", issue.text), s.colors.attention());
         }
         let connecting = match self.session.doing(&format!("connect {}", vm.id)) {
             Some(Action::Connect { folder, .. }) if !rows.iter().any(|r| r.folder == *folder) => {
@@ -525,7 +539,7 @@ impl Screen<'_> {
         desk: Option<&crate::ai::Desk>,
     ) -> usize {
         let mark_width = self.mark_width();
-        let width = |vm: &Vm| vm.name.width().min(28) + 3 + mark_width;
+        let width = |vm: &Vm| vm.name.width() + 3 + mark_width;
         let mut start = chosen.min(vms.len() - 1);
         let mut used = width(&vms[start]);
         let compact = self.w < 52;
@@ -574,7 +588,7 @@ impl Screen<'_> {
                 x,
                 0,
                 max,
-                &middle(&vm.name, max.min(28)),
+                &crate::cells::shorten(&vm.name, max),
                 if active { BOLD } else { DIM },
             );
             self.hit(from, 0, x + 1, Hit::Link(Link::Sandbox(vm.id.clone())));
@@ -653,14 +667,18 @@ impl Screen<'_> {
 impl Message {
     fn draw(&self, s: &mut Screen<'_>, words: Words) {
         let failed = self.until.is_none();
-        let older = failed && crate::host::older_service(&self.text);
-        let text = if older {
-            format!("! {}", words.t("guest.needs_update"))
-        } else if failed {
-            format!("! {}", self.text)
-        } else {
-            self.text.clone()
-        };
+        let mut text = self.issue.text.clone();
+        if self.expanded
+            && let Some(details) = &self.issue.details
+        {
+            text = details.clone();
+        }
+        if let Some(title) = &self.issue.title {
+            text = format!("{title}\n{text}");
+        }
+        if failed {
+            text.insert_str(0, "! ");
+        }
         let lines = wrap(&text, s.w - 4);
         let top = s.h.saturating_sub(2 + lines.len());
         s.line(top);
@@ -669,16 +687,25 @@ impl Message {
             if let Some(line) = lines.get(y - top - 1)
                 && (!failed || y < s.h - 1)
             {
-                s.put(2, y, line, if failed { s.colors.error() } else { NORMAL });
+                let mut style = if failed { s.colors.error() } else { NORMAL };
+                if y == top + 1 && self.issue.title.is_some() {
+                    style = style.patch(BOLD);
+                }
+                s.put(2, y, line, style);
             }
         }
-        if older {
-            s.buttons(
-                4,
-                s.h - 1,
-                s.w,
-                &[Button::new("u", words.t("group.update.name"))],
-            );
+        let mut actions = Vec::new();
+        if let Some(repair) = &self.issue.repair {
+            actions.push(Button::new("u", repair.label(words)));
+        }
+        if self.issue.details.is_some() {
+            actions.push(Button::new("d", words.t("word.details")));
+        }
+        if self.expanded {
+            actions.push(Button::new("c", words.t(label::COPY)));
+        }
+        if !actions.is_empty() {
+            s.buttons(4, s.h - 1, s.w, &actions);
         } else if failed {
             s.put(4, s.h - 1, words.t("keys.any"), DIM);
         }

@@ -118,6 +118,7 @@ pub enum WindowEvent {
 enum Dialog {
     RemoveScreen(String, Option<crate::words::Text>),
     StopChats,
+    Details(String, ScrollState),
     InstallAgent {
         vm: String,
         provider: crate::ai::Provider,
@@ -130,10 +131,7 @@ enum Dialog {
     New(Box<NewForm>),
     Run(Box<commands::Question>),
     Stop(String),
-    Delete {
-        vm: String,
-        name: String,
-    },
+    Delete(crate::session::Deletion),
     Connect {
         vm: String,
         name: String,
@@ -220,7 +218,7 @@ fn column(area: Rect) -> Rect {
 
 /// The name of a sandbox in `width`.
 fn cut(ui: &mut Ui, name: &str, width: f32, style: TextStyle) -> String {
-    look::middle_cut(name, |text| ui.text(text, style).width <= width)
+    look::cut_end(name, |text| ui.text(text, style).width <= width)
 }
 
 fn tab_area(ui: &Ui, r: Rect) -> Rect {
@@ -427,10 +425,7 @@ impl Desktop {
             if let (Some(s), Some(d)) = (snapshot, self.session.ai.as_ref()) {
                 for vm in &s.vms {
                     for _ in d.chats(&vm.id).iter().filter(|head| head.asks > 0) {
-                        questions.push(
-                            self.words
-                                .fill("ai.notice.ask", &[("vm", &vm.short_name())]),
-                        );
+                        questions.push(self.words.fill("ai.notice.ask", &[("vm", &vm.name)]));
                     }
                 }
             }
@@ -500,6 +495,7 @@ impl Desktop {
                     self.chat_service();
                     if let Some(snapshot) = self.session.snapshot() {
                         self.hints.read(snapshot);
+                        self.messages.resolved(&self.session, snapshot);
                     }
                     if matches!(
                         self.session.state(),
@@ -524,6 +520,7 @@ impl Desktop {
                 }
                 News::Ai(event) => self.chat_news(event),
                 News::Said(text, failed) => self.messages.push(text, failed),
+                News::Failed(issue) => self.messages.issue(issue),
             }
         }
         self.command_news();
@@ -536,27 +533,35 @@ impl Desktop {
         let Some(snapshot) = self.session.snapshot() else {
             return;
         };
-        let empty =
-            match &self.dialog {
-                Some(Dialog::InstallAgent { vm, .. }) => self
-                    .session
-                    .vm(vm)
-                    .is_none_or(|v| v.state != VmState::Running),
-                Some(Dialog::RemoveScreen(vm, _)) => self
-                    .session
-                    .vm(vm)
-                    .is_none_or(|v| v.state != VmState::Running),
-                Some(Dialog::Stop(id)) => !self.can_stop(id),
-                Some(Dialog::Delete { vm, .. }) => !self.session.can_delete(vm),
-                Some(Dialog::Connect { vm, .. }) => self.session.vm(vm).is_none(),
-                Some(Dialog::Conflicts { vm, folder, .. }) => !snapshot.folders.iter().any(|row| {
-                    row.vm_id == *vm && row.folder == *folder && !row.conflicts.is_empty()
-                }),
-                Some(Dialog::Add(add)) => self.session.vm(&add.vm).is_none(),
-                Some(Dialog::Review(review)) => self.session.inside.question(&review.key).is_none(),
-                Some(Dialog::StopChats | Dialog::Language | Dialog::New(_) | Dialog::Run(_))
-                | None => false,
-            };
+        let empty = match &self.dialog {
+            Some(Dialog::InstallAgent { vm, .. }) => self
+                .session
+                .vm(vm)
+                .is_none_or(|v| v.state != VmState::Running),
+            Some(Dialog::RemoveScreen(vm, _)) => self
+                .session
+                .vm(vm)
+                .is_none_or(|v| v.state != VmState::Running),
+            Some(Dialog::Stop(id)) => !self.can_stop(id),
+            Some(Dialog::Delete(request)) => {
+                self.session.deletion(&request.id).as_ref() != Some(request)
+            }
+            Some(Dialog::Connect { vm, .. }) => self.session.vm(vm).is_none(),
+            Some(Dialog::Conflicts { vm, folder, .. }) => !snapshot
+                .folders
+                .iter()
+                .any(|row| row.vm_id == *vm && row.folder == *folder && !row.conflicts.is_empty()),
+            Some(Dialog::Add(add)) => self.session.vm(&add.vm).is_none(),
+            Some(Dialog::Review(review)) => self.session.inside.question(&review.key).is_none(),
+            Some(
+                Dialog::Details(..)
+                | Dialog::StopChats
+                | Dialog::Language
+                | Dialog::New(_)
+                | Dialog::Run(_),
+            )
+            | None => false,
+        };
         if empty {
             self.dialog = None;
         }
@@ -611,9 +616,9 @@ impl Desktop {
             self.words.of(if off {
                 label::DELETE_SANDBOX
             } else {
-                label::OFF_TO_DELETE
+                label::STOP_DELETE_MENU
             }),
-            off && free,
+            self.session.deletion(&vm.id).is_some(),
         ));
         let at = Rect::new(r.right() - 38., r.y + 10., 28., 28.);
         let tip = self.words.of(label::MORE);
@@ -630,10 +635,7 @@ impl Desktop {
             ui.focus(None);
             self.show_terminal(&vm.id, true);
         } else if chosen == Some(Id::of("delete")) {
-            self.dialog = Some(Dialog::Delete {
-                vm: vm.id.clone(),
-                name: vm.name.clone(),
-            });
+            self.dialog = self.session.deletion(&vm.id).map(Dialog::Delete);
         }
         ui.theme = window;
     }
@@ -654,7 +656,7 @@ impl Desktop {
         let mono = ui.style().mono().line_height(20.);
         let big = mono.with_size(17.).weight(600);
         let at = Rect::new(x, y, r.right() - 48. - x, 26.);
-        let name = cut(ui, &vm.short_name(), at.w, big);
+        let name = cut(ui, &vm.name, at.w, big);
         ui.label(at, &name, big, t.ink);
         if name != vm.name {
             ui.tooltip(Id::of(("sandbox-name", &vm.id)), at, &vm.name);
@@ -689,25 +691,51 @@ impl Desktop {
         let line = r.inset(32., 1., 12., 0.);
         let working = self.session.is_busy(&vm.id);
         let right = self.sandbox_actions(ui, line, vm, true);
-        let room = line.with_w(right - 8. - line.x);
+        let mut room = line.with_w(right - 8. - line.x);
+        if !working && self.session.boot_log(&vm.id).is_some() {
+            let label = self.words.t("power.boot_log");
+            let width = look::button_width(ui, label);
+            let button = room.cut_right(width).center_v(28.);
+            if look::button(ui, Id::of("boot-log"), button, label, Kind::Soft, true) {
+                self.open_boot_log(ui, &vm.id);
+            }
+        }
         if vm.state == VmState::Running && !working {
             let mono = ui.style().mono();
             let end = ui.text(":~$", mono).width;
-            let prompt = cut(ui, &vm.short_name(), room.w - 16. - end, mono) + ":~$";
+            let prompt = cut(ui, &vm.name, room.w - 16. - end, mono) + ":~$";
             let width = ui.text(&prompt, mono).width.ceil() + 1.;
             let text = room.with_w(width);
             ui.label(text, &prompt, mono, t.ink);
             let cursor = Rect::new(text.right() + 7., line.y, 8., line.h);
             ui.p.fill(cursor.center_v(16.), t.ink2);
+            if !self.session.opening(&vm.id)
+                && sidebar::hit(
+                    ui,
+                    Id::of("shell-prompt"),
+                    room,
+                    self.words.of(label::TERMINAL),
+                )
+            {
+                ui.focus(None);
+                self.show_terminal(&vm.id, true);
+            }
         } else {
             let failed = vm.state == VmState::Error && !working;
             let ink = if failed { t.amber } else { t.muted };
-            ui.label(room, self.session.state_text(vm), ui.style(), ink);
+            let waiting = self.session.wait_text(vm);
+            ui.label(
+                room,
+                waiting
+                    .as_deref()
+                    .unwrap_or_else(|| self.session.state_text(vm)),
+                ui.style(),
+                ink,
+            );
         }
     }
 
-    /// The terminal page has its own way to a terminal: there only turning on or off.
-    fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm, terminal: bool) -> f32 {
+    fn sandbox_actions(&mut self, ui: &mut Ui, line: Rect, vm: &Vm, overview: bool) -> f32 {
         let mut tools = Tools {
             right: line.right(),
             middle: line.y + line.h / 2.,
@@ -729,38 +757,51 @@ impl Desktop {
                 label::TERMINAL
             })
         };
-        let other = self
-            .words
-            .of(if off { label::TURN_ON } else { label::TURN_OFF });
-        let width = look::button_width(ui, label)
-            .min((line.w - look::button_width(ui, other) - 56.).max(80.));
-        if terminal {
-            let at = tools.take(width);
-            if look::button(ui, Id::of("terminal"), at, label, Kind::Strong, can) {
-                ui.focus(None);
-                self.show_terminal(&vm.id, true);
-            }
-            if !can {
-                let id = Id::of("terminal-reason");
-                ui.p.hitbox(at, id, CursorIcon::Default);
-                ui.tooltip(id, at, self.session.state_text(vm));
-            }
-        }
-        if off {
-            if tools.button(ui, Id::of("start"), other, Kind::Soft, free) {
-                self.act(Action::Start(vm.id.clone()));
-            }
+        let reserved = if overview {
+            look::button_width(ui, self.power_label(vm)) + 56.
         } else {
-            let label = self.words.of(label::TURN_OFF);
-            if tools.button(ui, Id::of("stop"), label, Kind::Soft, self.can_stop(&vm.id)) {
-                if self.session.stop_question(&vm.id).is_some() {
-                    self.ask_to_stop(vm.id.clone());
-                } else {
-                    self.act(Action::Stop(vm.id.clone()));
-                }
-            }
+            0.
+        };
+        let width = look::button_width(ui, label).min((line.w - reserved).max(80.));
+        let at = tools.take(width);
+        if look::button(ui, Id::of("terminal"), at, label, Kind::Strong, can) {
+            ui.focus(None);
+            self.show_terminal(&vm.id, true);
+        }
+        if !can {
+            let id = Id::of("terminal-reason");
+            ui.p.hitbox(at, id, CursorIcon::Default);
+            ui.tooltip(id, at, self.session.state_text(vm));
+        }
+        if overview {
+            let at = tools.take(look::button_width(ui, self.power_label(vm)));
+            self.power_button(ui, vm, Id::of(if off { "start" } else { "stop" }), at);
         }
         tools.right
+    }
+
+    fn power_label(&self, vm: &Vm) -> &'static str {
+        self.words.of(if vm.state.can_start() {
+            label::TURN_ON
+        } else {
+            label::TURN_OFF
+        })
+    }
+
+    fn power_button(&mut self, ui: &mut Ui, vm: &Vm, id: Id, at: Rect) {
+        let off = vm.state.can_start();
+        let free = !self.session.opening(&vm.id) && !self.session.is_busy(&vm.id);
+        let enabled = free && (off || self.can_stop(&vm.id));
+        if !look::button(ui, id, at, self.power_label(vm), Kind::Soft, enabled) {
+            return;
+        }
+        if off {
+            self.act(Action::Start(vm.id.clone()));
+        } else if self.session.stop_question(&vm.id).is_some() {
+            self.ask_to_stop(vm.id.clone());
+        } else {
+            self.act(Action::Stop(vm.id.clone()));
+        }
     }
 
     fn paint_folders(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) -> f32 {
@@ -804,7 +845,15 @@ impl Desktop {
         if let Some(error) = &error {
             ui.p.fill(Rect::new(area.x, y, area.w, 1.), t.line);
             y += 11.;
-            y += look::paragraph(ui, (area.x, y), area.w, error, style, t.amber) + 11.;
+            let issue = crate::cli::explain(error, self.words, None);
+            y += look::paragraph(ui, (area.x, y), area.w, &issue.text, style, t.amber) + 11.;
+            if issue.details.is_some() || issue.repair.is_some() {
+                let at = Rect::new(area.x, y, area.w, 28.);
+                if let Some(action) = messages::controls(ui, at, self.words, &issue) {
+                    self.respond(ui, action);
+                }
+                y += 34.;
+            }
         }
         for row in &rows {
             y += self.paint_folder(ui, Rect::new(area.x, y, area.w, ROW), vm, row);
@@ -923,7 +972,7 @@ impl Desktop {
         }
     }
 
-    /// A message in the middle of `area`, with one button at most.
+    /// A message in the middle of `area`.
     fn notice(
         &mut self,
         ui: &mut Ui,
@@ -944,6 +993,17 @@ impl Desktop {
         let big = style.with_size(17.).weight(600).line_height(24.);
         y += look::paragraph(ui, (x, y), w, title, big, t.ink) + 6.;
         y += look::paragraph(ui, (x, y), w, text, style.line_height(20.), t.ink2) + 18.;
+        if let Some(Err(Trouble::Other(raw))) = self.session.state() {
+            let issue = crate::cli::explain(raw, self.words, None);
+            if issue.details.is_some() || issue.repair.is_some() {
+                let at = Rect::new(x, y, w, 28.);
+                if let Some(response) = messages::controls(ui, at, self.words, &issue) {
+                    self.respond(ui, response);
+                    return false;
+                }
+                y += 36.;
+            }
+        }
         let Some((key, label, enabled)) = action else {
             return false;
         };
@@ -1053,6 +1113,7 @@ impl Desktop {
         let keep = match current {
             Dialog::RemoveScreen(vm, problem) => self.remove_screen(ui, vm, problem),
             Dialog::StopChats => self.stop_chats(ui),
+            Dialog::Details(raw, scroll) => self.details_dialog(ui, raw, scroll),
             Dialog::InstallAgent {
                 vm,
                 provider,
@@ -1065,7 +1126,7 @@ impl Desktop {
             Dialog::New(form) => self.new_dialog(ui, form),
             Dialog::Run(question) => self.run_dialog(ui, question),
             Dialog::Stop(id) => self.stop_dialog(ui, id),
-            Dialog::Delete { vm, name } => self.delete_dialog(ui, vm, name),
+            Dialog::Delete(request) => self.delete_dialog(ui, request),
             Dialog::Connect { vm, name, folder } => self.connect_dialog(ui, vm, name, folder),
             Dialog::Conflicts { vm, folder, keep } => self.conflict_dialog(ui, vm, folder, keep),
         };
@@ -1168,24 +1229,29 @@ impl Desktop {
         (!cancel).then_some(Dialog::Stop(id))
     }
 
-    fn delete_dialog(&mut self, ui: &mut Ui, vm: String, name: String) -> Option<Dialog> {
-        if !self.session.can_delete(&vm) {
+    fn delete_dialog(&mut self, ui: &mut Ui, request: crate::session::Deletion) -> Option<Dialog> {
+        if self.session.deletion(&request.id).as_ref() != Some(&request) {
             return None;
         }
-        let (heading, text) = self.session.delete_question(&vm, &name);
+        let (heading, text) = self.session.delete_question(&request.id, &request.name);
         let (yes, cancel) = self.sandbox_question(
             ui,
             "delete-dialog",
             &heading,
             &text,
-            label::DELETE,
+            if request.stop {
+                label::STOP_DELETE
+            } else {
+                label::DELETE
+            },
             Kind::Danger,
         );
         if yes {
-            self.act(Action::Delete(vm));
+            let news = self.session.confirm_delete(&request);
+            self.hear(news);
             return None;
         }
-        (!cancel).then_some(Dialog::Delete { vm, name })
+        (!cancel).then_some(Dialog::Delete(request))
     }
 
     fn sandbox_question(
@@ -1410,8 +1476,8 @@ impl UiApp for Desktop {
             ui.focus(None);
         }
         let shown = std::mem::take(&mut self.guest.shown);
-        if self.messages.paint(ui, self.words, modal, &shown) {
-            self.open_group("update");
+        if let Some(action) = self.messages.paint(ui, self.words, modal, &shown) {
+            self.respond(ui, action);
         }
         #[cfg(target_os = "linux")]
         if matches!(
@@ -1720,4 +1786,34 @@ fn a_hidden_window_comes_back_once_for_each_stop_question() {
     app.session.foreign_write("1", None);
     assert!(app.wake_for_stop());
     assert!(!app.wake_for_stop());
+}
+
+#[cfg(test)]
+#[test]
+fn power_races_while_an_agent_needs_the_sandbox_leave_the_start_alone() {
+    let host = Arc::new(crate::mock::Mock::sample());
+    host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Starting;
+    let mut app = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
+    app.chat_news(crate::ai::News::AiNeedsOn { vm: "1".into() });
+    assert!(host.asked().is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn power_races_keep_one_requested_install_until_the_sandbox_is_on() {
+    let host = Arc::new(crate::mock::Mock::sample());
+    host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Starting;
+    let mut app = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
+    let p = crate::ai::Provider::Claude;
+    for _ in 0..2 {
+        app.account_action("1", p, crate::session::AccountAction::Install);
+    }
+    assert!(host.asked().is_empty());
+    host.state.lock().unwrap().as_mut().unwrap().vms[0].state = VmState::Running;
+    app.apply(Msg::Snapshot(host.snapshot()));
+    let desk = app.session.ai.as_mut().unwrap();
+    assert!(desk.preparing("1", p));
+    desk.cancel_setup("1", p);
+    app.apply(Msg::Snapshot(host.snapshot()));
+    assert!(!app.session.ai.as_ref().unwrap().preparing("1", p));
 }

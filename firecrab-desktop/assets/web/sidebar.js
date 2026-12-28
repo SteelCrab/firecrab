@@ -1,5 +1,5 @@
 import { act, attr, button, closeMenu, element, enabled, failure, iconButton, mark, move,
-  newSandbox, request, rows, state, stopSandbox, svg, text, visible, words } from './app.js'
+  newSandbox, remedies, request, rows, state, stopSandbox, svg, text, visible, words } from './app.js'
 import { agents, chats, chatRow, pages, touching } from './ai.js'
 import { edge } from './edge.js'
 import { commandPage } from './commands.js'
@@ -12,6 +12,7 @@ const signs = {
   'ai/all': 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   'ai/ctl': 'M12 3 4 6v5q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
   'ai/acct': 'M14 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM3 20q0-5 7-5t7 5M17 5q5 3 0 6m1 4q3 1 3 5',
+  more: 'M5 9l7 7 7-7',
   toggle: 'M3 5h18v14H3zM9 5v14',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
   containers: 'M3 6h18v12H3zM8 9v6m4-6v6m4-6v6',
@@ -233,6 +234,11 @@ function statusOf(vm) {
   return vm.running ? words.text['scene.service.on'] : vm.state
 }
 
+function sidebarChats(heads, open) {
+  const rank = h => h.priority ? 0 : h.id === open ? 1 : 2
+  return [...heads].sort((a, b) => rank(a) - rank(b)).slice(0, 3)
+}
+
 function sandboxRow(id, choose) {
   const name = element('bdi', 'side-label')
   const status = element('span', 'side-state')
@@ -240,12 +246,8 @@ function sandboxRow(id, choose) {
   row.append(status)
   row.update = vm => {
     mark(row, vm, 15)
-    if (name.title !== vm.name) {
-      const letters = Array.from(vm.name)
-      const end = letters.splice(letters.length - Math.min(6, Math.floor(letters.length / 3))).join('')
-      name.title = vm.name
-      name.replaceChildren(element('span', '', letters.join('')), end)
-    }
+    text(name, vm.name)
+    name.title = vm.name
     attr(row, 'aria-label', vm.name + ' · ' + vm.state)
     row.title = vm.name + ' · ' + vm.state
     status.classList.toggle('running', vm.running && !vm.error)
@@ -264,7 +266,7 @@ function sections(choose, ai) {
   const status = element('span')
   const chat = button(sign('chat'), ai.toggle, 'button show-chat')
   chat.append(words.text['ai.chat'])
-  const name = element('div', 'sandbox-name', title, status, chat)
+
   const list = element('div', 'sections')
   attr(list, 'role', 'tablist')
   attr(list, 'aria-label', words.text['sidebar.sections'])
@@ -283,15 +285,17 @@ function sections(choose, ai) {
     const next = move(event, Array.from(list.children).filter(tab => !tab.hidden), 'ArrowLeft', 'ArrowRight')
     if (next) { next.click(); next.focus() }
   }
-  const stop = button(words.TURN_OFF, (byKey, node, clicks) => {
+  const power = button('', (byKey, node, clicks) => {
     if (clicks >= 2) return
-    if (current.stopQuestion) stopSandbox(current, byKey)
+    if (current.off) act('start', { vm: current.id }, node)
+    else if (current.stopQuestion) stopSandbox(current, byKey)
     else act('stop', { vm: current.id }, node)
   }, 'button')
   const terminal = button(words.TERMINAL, (_, node, clicks) => {
     if (clicks < 2) act('terminal', { vm: current.id }, node)
   }, 'button strong')
-  const controls = element('div', 'sandbox-actions', stop, terminal)
+  const name = element('div', 'sandbox-name', title, status, power, chat)
+  const controls = element('div', 'sandbox-actions', terminal)
   const node = element('header', 'sandbox-head', name, element('div', 'section-line', list, controls))
   return {
     node,
@@ -302,7 +306,7 @@ function sections(choose, ai) {
       mark(name, vm, 17)
       text(title, vm.shortName)
       title.title = vm.name
-      text(status, statusOf(vm))
+      text(status, vm.progress ?? statusOf(vm))
       status.classList.toggle('attention', vm.error)
       attr(chat, 'aria-pressed', ai.openVMs.has(vm.id))
       for (const tab of list.children) {
@@ -317,11 +321,9 @@ function sections(choose, ai) {
           : tab.key === 'terminal' ? vm.terminals?.rows.length || null : count(vm.id, tab.key)
         text(tab.lastChild, n == null ? '' : String(n))
       }
-      visible(controls, active !== 'overview')
-      // On its own tab, "+" opens another terminal.
-      visible(terminal, active !== 'terminal')
-      visible(stop, !vm.off)
-      enabled(stop, vm.can.stop)
+      visible(controls, active !== 'overview' && active !== 'terminal')
+      text(power, vm.power)
+      enabled(power, vm.off ? vm.can.start : vm.can.stop)
       text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
       enabled(terminal, vm.can.terminal)
     },
@@ -393,15 +395,23 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   }, 'side-all')
   const creating = element('span', 'side-making')
   const groups = element('div', 'side-groups')
+  const moreLabel = element('span')
+  const more = button(sign('more'), (_, node) => act('manageMore', { open: !state.manageMore }, node), 'side-row')
+  more.append(moreLabel)
+  const updateLink = button(sign('update'), () => manage('update'), 'side-row')
+  updateLink.append(element('span', '', t['ai.update']))
+  updateLink.title = t['ai.update']
+  const toggleGroups = element('div', 'side-more', more, updateLink)
+  const extra = element('div', 'side-groups')
   const aiGroup = element('div', 'side-groups side-ai')
   const scroll = element('div', 'side-scroll', heading, vms, all, creating,
-    element('div', 'side-caption', t['sidebar.ai']), aiGroup, element('div', 'side-caption', t['sidebar.manage']), groups)
+    element('div', 'side-caption', t['sidebar.ai']), aiGroup, element('div', 'side-caption', t['sidebar.manage']), groups, toggleGroups, extra)
   function fade() {
     scroll.classList.toggle('above', scroll.scrollTop > 0)
     scroll.classList.toggle('below', scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1)
   }
   const height = new ResizeObserver(fade)
-  for (const part of [scroll, vms, aiGroup, groups]) height.observe(part)
+  for (const part of [scroll, vms, aiGroup, groups, extra]) height.observe(part)
   const children = new MutationObserver(fade)
   children.observe(scroll, { childList: true, subtree: true })
   scroll.addEventListener('scroll', fade, { signal })
@@ -417,7 +427,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const work = previous?.work ?? new Set()
   const head = sections(choose, ai)
   main.before(head.node)
-  const guest = inside({ manage, scene, look, section: choose })
+  const guest = inside({ manage, scene, look, section: choose, signal })
   const term = terminalPage({
     render,
     go: vm => choose(vm, 'terminal'),
@@ -438,6 +448,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     try {
       const answer = await navigate('sandbox', { vm, tab: tab === 'work' ? undefined : tab })
       if (next !== turn || signal.aborted) return
+      beforeSearch?.commands?.dispose()
+      beforeSearch = null
       active = 'sandbox'
       if (tab === 'work') work.add(vm)
       else if (tab) work.delete(vm)
@@ -477,7 +489,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       const value = await request('catalog')
       if (signal.aborted) return
       if (value.loading) return setTimeout(read, 160)
-      if (value.error) error = value.error
+      if (value.error) error = { text: value.error, ...value.issue }
       else {
         const translate = !catalog && commands
         catalog = value
@@ -485,7 +497,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
         else commands?.refresh(value)
       }
     } catch (reason) {
-      error = reason.status === 503 ? words.busy : words.changed
+      error = { text: reason.status === 503 ? words.busy : words.changed }
     } finally {
       loading = false
     }
@@ -503,7 +515,23 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     }
   }
 
+  let beforeSearch
+  function back() {
+    if (commands?.back()) return true
+    if (!beforeSearch) return false
+    const previous = beforeSearch
+    beforeSearch = null
+    commands?.dispose()
+    commands = previous.commands
+    active = previous.active
+    navigate('back').catch(() => {})
+    render()
+    window.scrollTo(0, previous.scroll)
+    return true
+  }
+
   function visit({ vm, page }) {
+    if (page === 'back') return back()
     if (vm) return choose(vm)
     if (page === 'sandbox.new') return newSandbox(true)
     if (page === 'ai.new_chat') return manage('ai/new')
@@ -514,6 +542,13 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     ++turn
     size.close()
     closeMenu()
+    if (key === 'search' && active !== 'search') {
+      beforeSearch = { active, commands, scroll: window.scrollY }
+      commands = null
+    } else if (key !== 'search') {
+      beforeSearch?.commands?.dispose()
+      beforeSearch = null
+    }
     active = key
     if (command()) {
       if (key === 'search') navigate(key).catch(() => {})
@@ -566,10 +601,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       const id = sandbox.id
       itemsByVM.push(sandbox)
       const heads = chats(id)
-      const shown = heads.filter(h => h.recent || h.loaded).slice(0, 5)
-      for (const head of shown) itemsByVM.push({ id: 'chat:' + head.id, vm: id, head,
-        selected: active === 'sandbox' && id === vm?.id && (section === 'work' || ai.openVMs.has(id)) && ai.chosen(id) === head.id })
-      if (heads.length > shown.length) itemsByVM.push({ id: 'more:' + id, vm: id })
+      const open = active === 'sandbox' && id === vm?.id && (section === 'work' || ai.openVMs.has(id))
+        ? ai.chosen(id) : null
+      const shown = sidebarChats(heads, open)
+      for (const head of shown) itemsByVM.push({ id: 'chat:' + head.id, vm: id, head, selected: open === head.id })
+      if (heads.length > shown.length) itemsByVM.push({ id: 'more:' + id, vm: id, count: heads.length - shown.length })
     }
     rows(vms, itemsByVM, item => item.id, id => id.startsWith('chat:') || id.startsWith('more:')
       ? chatRow(ai.open, ai.list) : sandboxRow(id, choose))
@@ -583,12 +619,20 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     }
     text(creating, state.making ?? '')
     const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] }]
+    const others = []
+    const current = commands?.current ?? active
+    visible(toggleGroups, Boolean(catalog))
+    visible(updateLink, state.hasUpdate && !state.manageMore && current !== 'update')
+    attr(more, 'aria-expanded', Boolean(state.manageMore))
+    more.title = t[state.manageMore ? 'scene.card.fold' : 'word.more']
+    text(moreLabel, more.title)
     for (const key of ['image', 'network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
       const item = catalog?.groups.find(group => group.key === key)
-      if (item) items.push(item)
+      if (item && (state.manageMore || key === current)) others.push(item)
     }
     rows(aiGroup, Object.entries(pages).map(([key, name]) => ({ key, name: t[name] })), item => item.key, groupRow)
     rows(groups, items, item => item.key, groupRow)
+    rows(extra, others, item => item.key, groupRow)
     head.update(active === 'sandbox' ? vm : null, section)
     if (active.startsWith('ai/') || active === 'sandbox' && section === 'work') {
       guest.hide()
@@ -606,8 +650,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       main.id = 'commands'
       main.removeAttribute('role')
       if (!catalog) {
-        main.replaceChildren(element('p', '', error ?? words.LOADING))
-        if (error) main.append(button(words.TRY_AGAIN, read, 'button'))
+        if (!error || main.problem !== error || !main.firstChild) {
+          main.problem = error
+          main.replaceChildren(element('p', '', error?.text ?? words.LOADING))
+          if (error) main.append(button(words.TRY_AGAIN, read, 'button'), remedies(error))
+        }
       } else if (!commands) {
         commands = commandPage(catalog, changed, ai.open, visit)
         main.replaceChildren(commands.detail)
@@ -646,10 +693,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     get section() { return section },
     get commands() { return commands },
     get overview() { return active === 'sandbox' && section === 'overview' },
-    ai, work, choose, manage, update, read, flip: size.flip,
+    ai, work, choose, manage, update, read, back, flip: size.flip,
     close: () => size.close() || desk.classList.contains('chat-over') && ai.close(),
     dispose() {
       events.abort()
+      beforeSearch?.commands?.dispose()
       height.disconnect()
       children.disconnect()
       ai.dispose()

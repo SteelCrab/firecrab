@@ -176,8 +176,10 @@ impl Tui {
                     _ => return None,
                 };
                 if self.failed() {
-                    self.dismiss_error(matches!(hit, Hit::Key(KeyCode::Char('u'))));
-                    return Some(Effect::Redraw);
+                    return self.error_key(match hit {
+                        Hit::Key(code) => code,
+                        _ => KeyCode::Esc,
+                    });
                 }
                 self.bar.focus = None;
                 self.click(hit)
@@ -225,13 +227,38 @@ impl Tui {
         }
     }
 
-    fn dismiss_error(&mut self, update: bool) {
-        if let Some(message) = self.message.take()
-            && update
-            && crate::host::older_service(&message.text)
-        {
-            self.manage("update");
+    pub(super) fn repair(&mut self, repair: crate::cli::Repair) -> Option<Effect> {
+        match repair {
+            crate::cli::Repair::Service => return self.start_service(),
+            crate::cli::Repair::Boot(id) => self.open_boot_log(&id),
+            crate::cli::Repair::Update => self.manage("update"),
+            crate::cli::Repair::Stop(id) if self.session.stop_question(&id).is_some() => {
+                self.show(Dialog::Stop(id))
+            }
+            crate::cli::Repair::Stop(id) => self.act(Action::Stop(id)),
         }
+        Some(Effect::Redraw)
+    }
+
+    pub(super) fn error_key(&mut self, key: KeyCode) -> Option<Effect> {
+        use KeyCode::Char;
+        if let Some(msg) = &mut self.message {
+            if key == Char('d') && msg.issue.details.is_some() {
+                msg.expanded = !msg.expanded;
+                return Some(Effect::Redraw);
+            }
+            if key == Char('c') && msg.expanded {
+                return msg.issue.details.clone().map(Effect::CopyOutput);
+            }
+            if key == Char('u')
+                && let Some(repair) = msg.issue.repair.take()
+            {
+                self.message = None;
+                return self.repair(repair);
+            }
+        }
+        self.message = None;
+        Some(Effect::Redraw)
     }
 
     fn key(&mut self, key: KeyEvent, quiet: bool) -> Option<Effect> {
@@ -244,9 +271,19 @@ impl Tui {
         if self.small {
             return matches!(key.code, Char(c) if shortcut(c) == Char('q')).then(|| self.quit());
         }
-        if self.failed() {
-            self.dismiss_error(matches!(key.code, Char(c) if shortcut(c) == Char('u')));
+        if key.code == F(6)
+            && self.dialog.is_none()
+            && self.hits.iter().any(|(_, h)| matches!(h, Hit::Key(F(6))))
+            && let Some(card) = &mut self.scene
+        {
+            card.folded = !card.folded;
+            let folded = card.folded;
+            let key = card.player.scene.seen_key();
+            self.hints.store_mut().change(|s| s.fold(key, folded));
             return Some(Effect::Redraw);
+        }
+        if self.failed() {
+            return self.error_key(key.code);
         }
         if self.dialog.is_none() && self.hints.guide().is_none() {
             if ctrl && key.code == Char('j') {
@@ -584,6 +621,12 @@ impl Tui {
             }
             Up | Down | Home | End => self.move_folder(key),
             Esc => self.folder = None,
+            Char('d' | 'u') if self.session.chosen().is_none() => {
+                if let Some(Err(Trouble::Other(raw))) = self.session.state() {
+                    self.issue(crate::cli::explain(raw, self.words, None), true);
+                    return self.error_key(key);
+                }
+            }
             Enter if self.session.chosen().is_none() => match self.session.state() {
                 Some(Err(Trouble::ServiceOff)) => return self.start_service(),
                 Some(Err(Trouble::Other(_))) => self.refresh(),
@@ -652,8 +695,18 @@ impl Tui {
         if self.place().abilities.folder && !self.session.is_busy(&format!("connect {}", vm.id)) {
             buttons.push(Button::new("f", w.of(label::CONNECT_FOLDER)));
         }
-        if off && free {
-            buttons.push(Button::new("d", w.of(label::DELETE)));
+        if free && self.session.boot_log(&vm.id).is_some() {
+            buttons.push(Button::new("o", w.t("power.boot_log")));
+        }
+        if free && self.session.deletion(&vm.id).is_some() {
+            buttons.push(Button::new(
+                "d",
+                w.of(if off {
+                    label::DELETE
+                } else {
+                    label::STOP_DELETE_MENU
+                }),
+            ));
         }
         if !off && vm.ipv4.is_some() {
             buttons.push(Button::new("C", w.t("sandbox.copy_address")));
@@ -677,6 +730,7 @@ impl Tui {
                     folder: self.folder.clone(),
                 });
             }
+            Char('o') => self.open_boot_log(&id),
             Char('s') if vm.state.can_start() => self.act(Action::Start(id)),
             Char('s') if self.session.stop_question(&id).is_some() => self.show(Dialog::Stop(id)),
             Char('s') => self.act(Action::Stop(id)),
@@ -689,8 +743,8 @@ impl Tui {
             Char('d') => {
                 if let Some(folder) = self.folder.take() {
                     self.act(Action::Disconnect { vm: id, folder });
-                } else {
-                    self.show(Dialog::Delete(id));
+                } else if let Some(request) = self.session.deletion(&id) {
+                    self.show(Dialog::Delete(request));
                 }
             }
             Char('r') => {
@@ -716,6 +770,7 @@ impl Tui {
         if cfg!(target_os = "linux") {
             // The CLI asks for sudo on the calling terminal.
             return self.in_terminal(crate::commands::Line {
+                vm: None,
                 path: "service start".into(),
                 kind: crate::commands::Kind::Terminal,
                 args: vec!["service".into(), "start".into()],
@@ -869,12 +924,11 @@ impl Tui {
                 self.hear(news);
                 return Effect::Redraw;
             }
-            Dialog::Delete(vm) if key == Char('y') => {
-                if !self.session.can_delete(vm) {
-                    self.close_dialog();
-                    return Effect::Redraw;
-                }
-                Some(Action::Delete(vm.clone()))
+            Dialog::Delete(r) if key == Char('y') => {
+                let news = self.session.confirm_delete(r);
+                self.close_dialog();
+                self.hear(news);
+                return Effect::Redraw;
             }
             Dialog::Connect { vm, folder } if key == Enter => Some(Action::Connect {
                 vm: vm.clone(),

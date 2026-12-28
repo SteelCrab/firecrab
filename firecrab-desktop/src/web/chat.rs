@@ -5,7 +5,7 @@ mod items;
 mod setup;
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -50,6 +50,11 @@ pub(super) fn request(state: &Mutex<State>, body: &[u8], until: Instant) -> Resu
     let (answer, news) = action::run(&mut state.session, task)?;
     state.terms.opened = None;
     for event in news {
+        if let ai::News::AiNeedsOn { vm } = &event
+            && state.session.vm(vm).is_some_and(|v| v.state.turning_on())
+        {
+            continue;
+        }
         state.chat_news(event);
     }
     let mut answer = answer;
@@ -170,11 +175,10 @@ fn summary(head: &Head, shown: Option<&Shown>, vm: &str, revision: u64, w: Words
         Phase::Ended(_) => json!("Ended"),
         phase => json!(phase),
     };
-    let recent = head.phase.running()
-        || head.changed.elapsed().unwrap_or_default() < Duration::from_secs(7 * 86400);
+    let priority = head.phase.running() || head.asks > 0;
     let mut value = json!({"id":head.chat,"vm":head.vm,"provider":head.provider,"title":row.title,
         "line":row.line,"tone":format!("{:?}",row.tone),"phase":phase,"running":head.phase.running(),
-        "recent":recent,"folder":head.folder,"model":head.model,"modelName":head.model.as_deref().map(|id|view::model_name(&[],Some(id),w)),"effort":head.effort,"revision":revision,
+        "priority":priority,"asks":head.asks,"folder":head.folder,"model":head.model,"modelName":head.model.as_deref().map(|id|view::model_name(&[],Some(id),w)),"effort":head.effort,"revision":revision,
         "questions":[],"last":[],"count":0,"waiting":[],"loaded":shown.is_some()});
     let Some(s) = shown else { return value };
     let questions: Vec<_> = s

@@ -132,6 +132,9 @@ impl Setup {
             self.next_tick = Some(now + Duration::from_secs(1));
         }
         self.accounts.retain(|(vm, _), account| {
+            if session.vm(vm).is_some_and(|v| v.state.turning_on()) {
+                return true;
+            }
             if session.vm(vm).is_none_or(|v| v.state != VmState::Running) {
                 return false;
             }

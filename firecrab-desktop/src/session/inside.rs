@@ -214,6 +214,13 @@ pub(crate) fn progress(w: Words, step: &crate::guest::Step) -> String {
 }
 
 impl Lack {
+    pub(crate) fn prepare_label(&self) -> crate::words::Text {
+        match self {
+            Lack::Podbag { found: Some(_) } => "ai.update",
+            Lack::Podbag { found: None } => "guest.install_engine",
+            _ => "guest.prepare",
+        }
+    }
     pub fn message(&self, words: Words) -> String {
         podbag::Error::Lack(self.clone()).message(|key, fields| words.fill(key, fields))
     }

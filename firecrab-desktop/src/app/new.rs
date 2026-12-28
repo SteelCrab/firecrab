@@ -67,7 +67,8 @@ impl Desktop {
                     y += 40.;
                 }
                 Some(Err(error)) => {
-                    y += look::paragraph(ui, (r.x, y), r.w, error, style, t.red) + 8.;
+                    let issue = crate::cli::explain(error, self.words, None);
+                    y += look::paragraph(ui, (r.x, y), r.w, &issue.text, style, t.red) + 8.;
                 }
                 Some(Ok(choices)) => {
                     let options = choices.linuxes();
@@ -171,14 +172,15 @@ impl Desktop {
                         y += cards.h + 12.;
                         true
                     };
-                    if let Some(source) = options.get(form.image).map(|row| row.source) {
+                    if let Some(row) = options.get(form.image) {
+                        let source = row.source;
                         image = Some(source.image());
                         smallest = source.min_disk_gb();
                         ready = ready_to_use;
                         if !ready {
                             let hint = self.words.t("sandbox.unavailable");
                             y += look::paragraph(ui, (r.x, y), r.w, hint, small, t.muted) + 6.;
-                        } else if let Some(hint) = source.hint(self.words) {
+                        } else if let Some(hint) = row.hint(self.words) {
                             y += look::paragraph(ui, (r.x, y), r.w, hint, small, t.muted) + 6.;
                         }
                     }

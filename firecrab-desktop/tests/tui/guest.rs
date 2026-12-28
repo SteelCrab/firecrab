@@ -42,7 +42,7 @@ fn management_shows_a_group_for_each_sandbox_and_can_filter() {
     let page = screen(&mut app);
     assert!(
         page.contains("nginx:1.29")
-            && page.contains("Set up")
+            && page.contains("Install engine")
             && page.contains("Sandboxes that are off 1"),
         "{page}"
     );
@@ -51,7 +51,7 @@ fn management_shows_a_group_for_each_sandbox_and_can_filter() {
     key(&mut app, Enter);
     let page = screen(&mut app);
     assert!(
-        page.contains("nginx:1.29") && !page.contains("Set up"),
+        page.contains("nginx:1.29") && !page.contains("Install engine"),
         "{page}"
     );
 }
@@ -150,7 +150,7 @@ fn removing_the_filtered_sandbox_restores_the_other_groups() {
     assert!(
         page.contains("All sandboxes")
             && page.contains("Sandboxes that are off 1")
-            && page.contains("Set up"),
+            && page.contains("Install engine"),
         "{page}"
     );
 }
@@ -205,7 +205,7 @@ fn a_refresh_keeps_the_draft_and_the_last_sandbox_in_view() {
     draw(&mut app, 80, 24);
     key(&mut app, End);
     let before = screen(&mut app);
-    assert!(before.contains("المثل"), "{before}");
+    assert!(before.contains(&("z".repeat(55) + "المثل")), "{before}");
     let mut snapshot = mock.snapshot().unwrap();
     snapshot.vms[0].name = "first".into();
     app.apply(Msg::Snapshot(Ok(snapshot)));
@@ -314,7 +314,9 @@ fn the_catalog_and_sidebar_both_say_linux_images() {
     draw(&mut app, 140, 38);
     keys(
         &mut app,
-        &[Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter],
+        &[
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+        ],
     );
     let page = text(&draw(&mut app, 140, 38));
     assert_eq!(page.matches("Linux images").count(), 2);
@@ -339,7 +341,9 @@ fn the_image_alias_appears_under_the_name_and_the_state_stays_on_the_first_line(
     draw(&mut app, 140, 48);
     keys(
         &mut app,
-        &[Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter],
+        &[
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+        ],
     );
     let page = text(&draw(&mut app, 140, 48));
     let mut lines = page.lines().skip_while(|line| !line.contains("Debian 13"));
@@ -349,15 +353,14 @@ fn the_image_alias_appears_under_the_name_and_the_state_stays_on_the_first_line(
 }
 
 #[test]
-fn long_sandbox_names_keep_both_ends_in_headings_and_the_full_name_in_details() {
+fn long_sandbox_names_fit_the_room_in_each_heading() {
     let full = "abcdefghijklmn-01234567890123456789-nopqrstuvwxyz";
     let mock = sample(|s| s.vms[0].name = full.to_owned());
     let (_, mut app) = open(mock, Store::sample(), false);
     let page = text(&draw(&mut app, 135, 40));
-    assert!(page.contains("abcdefghijklmn…nopqrstuvwxyz"), "{page}");
     assert!(page.contains(full));
     keys(&mut app, &[Char('2')]);
-    assert!(text(&draw(&mut app, 135, 40)).contains("abcdefghijklmn…nopqrstuvwxyz"));
+    assert!(text(&draw(&mut app, 135, 40)).contains(full));
 }
 
 #[test]

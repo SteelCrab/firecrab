@@ -340,14 +340,7 @@ impl Tui {
             }
         }
         if key == Esc {
-            self.pause_film();
-            self.cmd.auto = false;
-            self.nav.back();
-            self.cmd.view = if self.nav.page() == &crate::nav::Page::Search {
-                View::Find
-            } else {
-                View::List
-            };
+            self.back_from_form();
             return Some(Effect::Redraw);
         }
         if self.cmd.run(&self.session).is_some_and(Run::running) {

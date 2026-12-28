@@ -69,17 +69,17 @@ impl Tui {
             }
             Popup::Confirm(line, warning) => {
                 let mut p = Panel::new(s, 64);
-                p.text(&line.shown(), BOLD);
-                p.space();
+                let Some(form) = self.session.commands.form.as_ref() else {
+                    return 0;
+                };
+                if !form.command.deletes() {
+                    p.text(&line.shown(), BOLD);
+                    p.space();
+                }
                 p.text(warning, NORMAL);
-                let confirm = self
-                    .session
-                    .commands
-                    .form
-                    .as_ref()
-                    .map_or(w.of(label::RUN), |form| form.command.confirm(w));
+                let confirm = form.command.confirm(w);
                 let keys = [Button::new("y", confirm), cancel.strong()];
-                p.draw(s, w.of(label::RUN_QUESTION), &keys, self.scroll, 2, 1)
+                p.draw(s, &form.question(w), &keys, self.scroll, 2, 1)
             }
             Popup::Quit(text) => {
                 let mut p = Panel::new(s, 64);

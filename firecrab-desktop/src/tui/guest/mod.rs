@@ -135,6 +135,7 @@ pub(in crate::tui) enum Out {
 pub(super) struct State {
     rows: Vec<Row>,
     page: Option<(What, Option<String>)>,
+    places: std::collections::HashMap<Option<String>, Place>,
     at: usize,
     offset: usize,
     detail: Option<Do>,
@@ -152,6 +153,13 @@ pub(super) struct State {
     report: Option<(Vec<String>, usize)>,
 }
 
+struct Place {
+    vm: String,
+    name: String,
+    detail: Option<Do>,
+    offset: usize,
+}
+
 impl State {
     /// The lines of a failure fill the page and take its keys.
     pub(super) fn reading(&self) -> bool {
@@ -159,6 +167,7 @@ impl State {
     }
 
     pub(super) fn forget(&mut self, id: &str) {
+        self.places.retain(|_, place| place.vm != id);
         self.plans.retain(|(key, _)| key.vm != id);
         if self.secret.as_ref().is_some_and(|s| s.vm == id) {
             self.secret = None;
@@ -278,6 +287,20 @@ impl Tui {
         let filter = self.guest_filter().map(str::to_owned);
         let page = (what, filter.clone());
         if self.guest.page.as_ref() != Some(&page) {
+            if let Some((What::Podbag(Group::Containers), filter)) = self.guest.page.take()
+                && let Some(row) = self.guest.rows.get(self.guest.at)
+                && !row.actions.is_empty()
+            {
+                self.guest.places.insert(
+                    filter,
+                    Place {
+                        vm: row.vm.clone(),
+                        name: row.name.clone(),
+                        detail: self.guest.detail,
+                        offset: self.guest.offset,
+                    },
+                );
+            }
             self.guest.page = Some(page);
             self.guest.off = None;
             self.guest.at = 0;
@@ -308,10 +331,26 @@ impl Tui {
         });
         let rows = self.guest_rows(&ids, what, waiting);
         let old = self.guest.rows.get(self.guest.at);
-        let selected = old.and_then(|old| {
+        let mut selected = old.and_then(|old| {
             rows.iter()
                 .position(|r| r.vm == old.vm && r.name == old.name && !r.actions.is_empty())
         });
+        if what == What::Podbag(Group::Containers)
+            && let Some(place) = self.guest.places.get(&filter)
+            && let Some(at) = rows
+                .iter()
+                .position(|r| r.vm == place.vm && r.name == place.name && !r.actions.is_empty())
+        {
+            self.guest.offset = place.offset;
+            self.guest.detail = place.detail;
+            self.guest.places.remove(&filter);
+            selected = Some(at);
+        } else if what == What::Podbag(Group::Containers)
+            && let Some(place) = self.guest.places.get(&filter)
+            && self.session.inside.containers(&place.vm).known().is_some()
+        {
+            self.guest.places.remove(&filter);
+        }
         let first = rows.iter().position(|r| {
             r.actions.iter().any(|(_, a)| *a == Do::Logs)
                 && r.actions.first().is_some_and(|(_, a)| *a != Do::Start)
@@ -428,7 +467,7 @@ impl Tui {
         if let Some((lines, top)) = &mut self.guest.report {
             match key {
                 Esc => self.guest.report = None,
-                Char('c') => return Some(Effect::Copy(lines.join("\n"))),
+                Char('c') => return Some(Effect::CopyOutput(lines.join("\n"))),
                 Up | PageUp => *top = top.saturating_sub(if key == Up { 1 } else { 10 }),
                 Down | PageDown => *top += if key == Down { 1 } else { 10 },
                 Home => *top = 0,
@@ -564,7 +603,7 @@ impl Tui {
                     inside.dismiss(&key.clone());
                 }
             }
-            Copy => return Some(Effect::Copy(value)),
+            Copy => return Some(Effect::CopyOutput(value)),
             Details => self.guest.report = Some((r.lines.clone(), 0)),
             AddApps => self.add_to(&vm),
             Open | Address => {

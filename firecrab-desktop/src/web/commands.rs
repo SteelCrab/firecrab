@@ -20,6 +20,7 @@ type Values = BTreeMap<String, String>;
 #[derive(Default)]
 pub(super) struct Commands {
     loading: bool,
+    pub(super) needs_service: bool,
     lists: VecDeque<List>,
     readers: VecDeque<Reader>,
     reading: u64,
@@ -137,9 +138,18 @@ pub(super) fn request(
     match api {
         "/api/catalog" => return Ok(s.catalog()),
         "/api/film" => {
-            let film::Watch { path, played } = parse(body)?;
+            let film::Watch {
+                path,
+                played,
+                folded,
+            } = parse(body)?;
             let cmd = s.known()?.command(&path).ok_or(400_u16)?.clone();
             let settings = s.hints.store_mut();
+            if let Some(choice) = folded {
+                drop(s);
+                return super::actions::settings(state, until, |now| now.fold(path, choice))
+                    .map_err(Into::into);
+            }
             let seen = settings.get().seen_films.contains(&path);
             if played {
                 if seen {
@@ -151,10 +161,15 @@ pub(super) fn request(
                 })
                 .map_err(Into::into);
             }
-            let autoplay = settings.get().films && !seen;
+            let folded = settings.get().folded(&path);
+            let autoplay = settings.get().films && !seen && !folded;
+            let open =
+                !folded && (settings.get().films || settings.get().open_films.contains(&path));
             let w = s.session.words;
             drop(s);
-            return Ok(film::story(&cmd, w, autoplay));
+            let mut story = film::story(&cmd, w, autoplay);
+            story["open"] = open.into();
+            return Ok(story);
         }
         "/api/suggest" => {
             let Search { query } = parse(body)?;
@@ -192,7 +207,9 @@ pub(super) fn request(
             let Search { query } = parse(body)?;
             use crate::commands::search::Target;
             let vms = s.session.snapshot().map_or(&[][..], |s| s.vms.as_slice());
-            let found = s.known()?.results(s.session.words, &query, vms);
+            let found = s
+                .known()?
+                .search(s.session.words, &query, vms, &s.session.commands.recent);
             return Ok(Value::Array(
                 found
                     .into_iter()
@@ -232,7 +249,9 @@ pub(super) fn request(
         if input.load {
             s.read_form(state, &form)?;
         }
-        return s.preview(&mut form, &input).map_err(Into::into);
+        let value = s.preview(&mut form, &input)?;
+        s.session.commands.opened(&form.command.path);
+        return Ok(value);
     }
     run(state, s, form, input, until)
 }
@@ -258,7 +277,9 @@ fn choices(state: &Mutex<State>, host: &dyn Host, form: Form, source: &str) -> R
     let choices = host.choices_of(kind, &form.at(), &form);
     let answer = match &choices {
         Ok(items) => json!({"choices": options(items)}),
-        Err(error) => json!({"error": error}),
+        Err(error) => {
+            json!({"error": crate::cli::explain(error,lock(state).session.words,None).text})
+        }
     };
     remember(&mut lock(state).commands.lists, &form, kind, choices);
     Ok(answer)
@@ -364,16 +385,24 @@ fn open(host: Arc<dyn Host>, line: &Line, words: Words) -> Value {
     }
     match host.open_command(line) {
         Ok(()) => json!({"opened":words.of(crate::words::label::TERMINAL_OPENED)}),
-        Err(error) => json!({"error":error,"line":line.shown()}),
+        Err(error) => {
+            json!({"error":crate::cli::explain(&error,words,None).text,"line":line.shown()})
+        }
     }
 }
 
 fn table(state: &Mutex<State>, host: &dyn Host, path: &str) -> Result<Value, u16> {
     let table = match host.table(path, &At::default()) {
         Ok(table) => table,
-        Err(error) => return Ok(json!({"error": error})),
+        Err(error) => {
+            let mut s = lock(state);
+            let issue = crate::cli::explain(&error, s.session.words, None);
+            s.commands.needs_service = matches!(issue.repair, Some(crate::cli::Repair::Service));
+            return Ok(json!({"error":issue.text,"issue":issue}));
+        }
     };
     let mut s = lock(state);
+    s.commands.needs_service = false;
     let w = s.session.words;
     let group = s
         .known()?
@@ -460,7 +489,7 @@ fn field(f: &Field, w: Words) -> Value {
         "name":f.name, "kind":kind, "source": f.kind.list(),
         "label":f.label(w), "help":f.help(w), "default":f.default, "value":f.value,
         "problem":f.problem.map(|p| w.of(p)),
-        "choices":options(&f.choices), "loading":f.loading, "error":f.error
+        "choices":options(&f.choices), "loading":f.loading, "error":f.error.as_ref().map(|e|crate::cli::explain(e,w,None).text)
     })
 }
 
@@ -567,7 +596,10 @@ impl State {
         let catalog = match &self.session.commands.catalog {
             Some(Ok(catalog)) => catalog,
             Some(Err(error)) => {
-                let error = json!({"error":error});
+                let issue = crate::cli::explain(error, w, None);
+                self.commands.needs_service =
+                    matches!(issue.repair, Some(crate::cli::Repair::Service));
+                let error = json!({"error":issue.text, "issue":issue});
                 self.session.commands.catalog = None;
                 return error;
             }
@@ -629,6 +661,7 @@ impl State {
                 form.set_choices(list.kind, list.choices.clone());
             }
         }
+        form.hide_json();
         Ok(form)
     }
 
@@ -774,7 +807,7 @@ impl State {
         Ok(json!({
             "line":line.shown(), "terminal":line.needs_terminal(), "match":same, "valid":valid, "elapsed":elapsed,
             "read":form.command.kind == Kind::Read, "error":form.command.error,
-            "warning":form.warning(w), "danger":form.command.deletes(), "confirm":form.command.confirm(w), "elsewhere":target,
+            "question":form.question(w), "warning":form.warning(w), "danger":form.command.deletes(), "confirm":form.command.confirm(w), "elsewhere":target,
             "asked":asked, "summary":summary, "none":none, "when":when(form),
             "resumed":input.resume.then_some(&input.values),
             "fields": fields,"first":form.first().len(),"more":w.more_options(more)
@@ -838,8 +871,10 @@ impl State {
                 .end
                 .as_ref()
                 .map_or_else(|| w.running(run.started.elapsed()), |end| w.ended(end));
-            runs[path] = json!({"id":started.id,"revision":started.revision,
-                "lines":started.lines, "running":run.running(),
+            let issue = self.session.command_issue(run);
+            let status = issue.as_ref().map_or(status, |i| i.text.clone());
+            runs[path] = json!({"id":started.id,"revision":started.revision,"issue":issue,
+                "lines":started.lines, "running":run.running(), "changed":run.changed(),
                 "status":status,"failed":run.end.as_ref().is_some_and(|end|!end.exit.success()),
                 "message":started.message});
         }
