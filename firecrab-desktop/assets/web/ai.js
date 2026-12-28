@@ -1,6 +1,7 @@
 import { act, attr, button, element, failure, films, foldFilm, icon, mark, newSandbox, request, rows, seenFilm,
   state, svg, text, visible, words } from './app.js'
 import { Film } from './scene.js'
+import { playButton } from './scenes.js'
 import { chatColumn, composer, showPicker } from './chat.js'
 import { workPage, stepIcon } from './work.js'
 import { management } from './ai-pages.js'
@@ -57,25 +58,29 @@ export function touching(vm, type, name) {
 
 export function chatRow(open, list) {
   const title = element('bdi')
-  const note = element('bdi')
-  const row = button(element('span', '', title, note), (_, node) => {
+  const badge = element('i')
+  const row = button(element('span', '', title), (_, node) => {
     if (node.head) open(node.head.vm, node.head.id)
     else list(node.vm, node)
   }, 'side-row side-chat')
+  row.append(badge)
   row.update = item => {
     row.vm = item.vm
     row.head = item.head
     const head = item.head
     if (!head) {
-      text(title, label('sidebar.chats', { count: item.count.toLocaleString(words.lang) }))
-      return
+      const count = item.count.toLocaleString(words.lang)
+      text(title, '+' + count)
+      row.classList.add('side-chats-more')
+      row.title = label('sidebar.chats', { count })
+    } else {
+      if (!row.querySelector('svg')) row.prepend(providerMark(head.provider, 13))
+      text(title, head.title)
+      badge.dataset.tone = head.activity
+      row.title = [head.title, head.line].filter(Boolean).join(' · ')
+      attr(row, 'aria-current', item.selected)
     }
-    if (!row.querySelector('svg')) row.prepend(providerMark(head.provider, 13))
-    text(title, head.title)
-    text(note, head.line)
-    note.dataset.tone = head.tone
-    row.title = head.title + ' · ' + head.line
-    attr(row, 'aria-current', item.selected)
+    attr(row, 'aria-label', row.title)
   }
   return row
 }
@@ -107,13 +112,13 @@ function popup(anchor, choices, title) {
   showPicker(anchor, node)
 }
 
-export function illustration(key, node, open) {
+export function illustration(key, node, open, trigger) {
   const name = key.split('/')[1]
   const pair = [films.scenes[key], films.scenes['use/' + name]].filter(Boolean)
   if (!pair.length) return
   return Film.card(node, pair, films.labels, {
     open: state.open_films.includes('scene.' + name) || (open ?? (!state.seen_films.includes('scene.' + name) && !state.folded_films.includes('scene.' + name))),
-    fold: foldFilm,
+    trigger, fold: foldFilm,
     seen: seenFilm,
   })
 }
@@ -140,7 +145,7 @@ function newPage(context, select) {
     choice.append(task)
     suggestions.append(choice)
   }
-  const node = element('section', 'ai-new', title, note, entry.node, where, suggestions)
+  const node = element('section', 'ai-new', element('header', 'film-title', title), note, entry.node, where, suggestions)
   function update(vm) {
     rows(pick, state.vms, v => v.id, id => {
       const option = element('option')
@@ -166,9 +171,10 @@ function aiPage(context, page, vm) {
   const node = element('section', 'ai-page')
   const fresh = page === 'ai/new'
   const scene = element('div', 'ai-scene')
-  let body, shown, stop
+  let body, shown, stop, trigger
   if (!fresh) {
     const title = element('header', 'ai-head', element('h1', '', label(pages[page])))
+    if (page === 'ai/acct') title.firstChild.title = label('ai.sandbox_keys')
     if (page === 'ai/all') title.append(button(label('ai.new_chat'), () => context.newChat(vm?.id), 'button strong'))
     node.append(title)
   }
@@ -179,6 +185,7 @@ function aiPage(context, page, vm) {
     else if (page === 'ai/acct') body = accounts(context)
     else body = management(context)
     node.append(body.node)
+    trigger = playButton(node.querySelector('header'))
     node.append(scene)
   }
   function update(vm, setup) {
@@ -190,7 +197,7 @@ function aiPage(context, page, vm) {
     stop?.()
     scene.replaceChildren()
     shown = films
-    stop = illustration(fresh ? 'ai/all' : page, scene, fresh ? false : undefined)
+    stop = illustration(fresh ? 'ai/all' : page, scene, fresh ? false : undefined, trigger)
   }
   return { node, update, dispose() { stop?.(); body?.dispose() } }
 }
@@ -239,10 +246,11 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     guide(key) {
       const dialog = element('dialog', 'ai-guide')
       const root = element('div')
-      dialog.append(root, button(words.CLOSE, () => dialog.close(), 'button'))
+      const head = element('header', 'film-title')
+      dialog.append(head, root, button(words.CLOSE, () => dialog.close(), 'button'))
       document.body.append(dialog)
       dialog.showModal()
-      const stop = illustration(key, root, true)
+      const stop = illustration(key, root, true, playButton(head))
       dialog.onclose = () => { stop?.(); dialog.remove() }
     },
     selectProvider(name, vm) { pickedProviders.set(vm, name); render() },
@@ -477,7 +485,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     if (banner.firstChild?.key === key) return
     const row = button(providerMark(ask.provider), () => open(ask.vm, ask.id))
     row.key = key
-    row.append(element('bdi', '', name), element('span', '', question.title),
+    row.append(element('bdi', '', name), element('span', 'ask-text', question.title),
       element('span', 'button', label('word.open')))
     row.title = question.title
     banner.replaceChildren(row)

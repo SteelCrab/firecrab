@@ -84,23 +84,17 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_shows_the_newest_edition_or_the_requested_place() {
+    fn a_replacement_shows_the_newest_edition() {
         let mut app = Desktop::new(
             Arc::new(crate::mock::Mock::interactive()),
             Jobs::Inline,
             Words::EN,
         );
-        app.after_install(true, None, Some("not-a-page"));
+        app.after_install(true, None);
         assert_eq!(app.nav.page(), &Page::Manage("update".into()));
         assert!(app.session.updates.done);
         assert_eq!(app.session.updates.editions[0].version, news::CURRENT);
-        assert!(app.session.updates.destination.is_none());
-        app.after_install(true, None, Some("containers"));
-        assert_eq!(
-            app.session.updates.destination.as_deref(),
-            Some("containers")
-        );
-        app.after_install(false, Some("denied"), None);
+        app.after_install(false, Some("denied"));
         assert!(!app.session.updates.done);
         assert!(
             app.session
@@ -211,7 +205,6 @@ impl Desktop {
         }
         let replaced = arrival.pending.is_some();
         let failure = std::env::var("FIRECRAB_UPDATE_FAILED").ok();
-        let place = std::env::var("FIRECRAB_UPDATE_PLACE").ok();
         if let Some(folder) = self.hints.store().data_folder() {
             self.session.updates.manual = manual(
                 &folder.join("last-version"),
@@ -223,19 +216,15 @@ impl Desktop {
             }
         }
         if replaced || failure.is_some() {
-            self.after_install(replaced, failure.as_deref(), place.as_deref());
+            self.after_install(replaced, failure.as_deref());
         }
     }
 
-    fn after_install(&mut self, replaced: bool, failure: Option<&str>, place: Option<&str>) {
+    fn after_install(&mut self, replaced: bool, failure: Option<&str>) {
         let u = &mut self.session.updates;
         u.done = replaced;
         u.latest = None;
         u.current = news::CURRENT.into();
-        u.destination = place
-            .filter(|_| replaced)
-            .and_then(news::place)
-            .map(String::from);
         u.failure = failure.map(|reason| {
             self.words
                 .t(match reason {

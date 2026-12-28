@@ -46,7 +46,7 @@ impl Tui {
                     return;
                 }
                 self.cmd.update_top = 0;
-                self.session.start_update(key == Char('w'), None)
+                self.session.start_update(key == Char('w'))
             }
             _ => (),
         }
@@ -66,7 +66,7 @@ impl Tui {
             }
         };
         let work = self.session.update_work().filter(|_| u.latest.is_some());
-        let status = work.as_deref().map_or_else(|| u.status(w), str::to_owned);
+        let status = u.status_with_work(w, work.as_deref());
         let title = u.title(w);
         add(&format!("{title}  {status}"), BOLD, None);
         if !u.running()

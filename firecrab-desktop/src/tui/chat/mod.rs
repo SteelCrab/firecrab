@@ -123,6 +123,7 @@ pub(super) enum Act {
 pub(super) enum Account {
     Retry,
     RefreshModels,
+    Details,
     Another,
     Key,
     CopyCode,
@@ -178,6 +179,7 @@ struct Code {
     at: usize,
 }
 struct Menu {
+    groups: Vec<(usize, String)>,
     search: Option<String>,
     source: bool,
     title: String,
@@ -231,6 +233,7 @@ pub(super) struct State {
     credential: Option<accounts::Field>,
     providers: bool,
     provider_find: Option<String>,
+    account_details: Option<(String, Provider)>,
     setup: HashMap<(String, Provider), accounts::Progress>,
     off: HashMap<Provider, bool>,
     pub(super) animate: Option<Instant>,
@@ -533,11 +536,7 @@ impl Tui {
                 .map(|h| Link::Chat(vm.into(), h.chat.clone())),
         );
         if other > 0 {
-            links.push(Link::More(
-                vm.into(),
-                self.words
-                    .fill("sidebar.chats", &[("count", &other.to_string())]),
-            ));
+            links.push(Link::More(vm.into(), format!("+{other}")));
         }
     }
 
@@ -548,7 +547,6 @@ impl Tui {
         id: &ChatId,
         y: usize,
         style: Style,
-        second: bool,
     ) {
         let Some(desk) = &self.session.ai else {
             return;
@@ -557,26 +555,24 @@ impl Tui {
             return;
         };
         let row = view::row(head, desk.shown(id), self.words);
-        let room = self.bar.width.saturating_sub(7);
-        if second {
-            s.put(
-                5,
-                y,
-                &middle(&row.line, room),
-                ink(s, row.tone).patch(style),
-            );
-        } else {
-            let picture = Picture::provider(head.provider, self.pictures.light, style == REVERSE);
-            if !picture.is_some_and(|pic| s.picture(2, y, pic)) {
-                let sign = if head.provider == Provider::Claude {
-                    "✳"
-                } else {
-                    "◇"
-                };
-                s.put(3, y, sign, style);
-            }
-            s.put(5, y, &crate::cells::shorten(&row.title, room), style);
+        let picture = Picture::provider(head.provider, self.pictures.light, style == REVERSE);
+        if !picture.is_some_and(|pic| s.picture(2, y, pic)) {
+            let sign = if head.provider == Provider::Claude {
+                "✳"
+            } else {
+                "◇"
+            };
+            s.put(3, y, sign, style);
         }
+        let room = self.bar.width.saturating_sub(9);
+        s.put(5, y, &crate::cells::shorten(&row.title, room), style);
+        let (sign, mark) = match view::activity(head, desk.shown(id)) {
+            view::Tone::Now => ("◌", DIM),
+            view::Tone::Warn => ("●", s.colors.attention()),
+            view::Tone::Bad => ("●", s.colors.error()),
+            _ => return,
+        };
+        s.put(self.bar.width - 3, y, sign, mark.patch(style));
     }
 
     pub(super) fn ai_news(&mut self, news: Vec<News>) {

@@ -1,7 +1,8 @@
-use super::inside::{input, pair, size};
+use super::inside::{input, size};
 use super::*;
 use crate::guest::podbag::{Act, What};
 use crate::images::{self, Suggestion};
+use crate::look::grid::{self, Caption};
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -191,7 +192,7 @@ impl Desktop {
             .fields
             .entry(id)
             .or_insert_with(|| input(id, w.t("cimages.search")));
-        field.set_placeholder(w.t("cimages.search"));
+        field.set_placeholder(w.t("containers.find"));
         let picker = self.guest.picker.entry(vm.id.clone()).or_default();
         let mut line = r.with_h(32.);
         let mut tools = Tools {
@@ -211,6 +212,7 @@ impl Desktop {
             picker.changed(field.content());
         }
         ui.theme.line = border;
+        ui.tooltip(id, line, w.t("cimages.search"));
         let Some(data) = self
             .session
             .inside
@@ -294,8 +296,8 @@ impl Desktop {
         }
         let count = data.images.len();
         for i in 0..count {
-            let mut row = r.with_h(50.);
-            r.y += 50.;
+            let row = r.with_h(grid::PICTURE_ROW);
+            r.y += grid::PICTURE_ROW;
             let Some(image) = self
                 .session
                 .inside
@@ -308,16 +310,16 @@ impl Desktop {
             if !inside::visible(ui, row) {
                 if self.session.inside.error(&vm.id, &image.name).is_some() {
                     let name = image.name.clone();
-                    self.row_error(ui, r, &vm.id, &name);
+                    self.open_row_error(ui, r, &vm.id, &name);
                 }
                 continue;
             }
             let row_name = image.name.clone();
             ui.p.fill(row.with_h(1.), t.line);
             let key = Id::of(("image", &vm.id, &image.id, &image.name));
-            let menu = row.cut_right(28.).center_v(28.);
-            logo(ui, row.cut_left(24.).center_v(24.), &image.name, dark);
-            row.cut_left(12.);
+            let cells = inside::columns(ui, row, w);
+            let menu = cells.end;
+            logo(ui, cells.icon, &image.name, dark);
             let named = !image.name.is_empty() && !image.name.contains("<none>");
             let name = if named {
                 &image.name
@@ -331,14 +333,19 @@ impl Desktop {
                 w.t("cimages.unused").to_owned()
             };
             let sz = size(w, image.bytes);
-            let right = row.cut_right(86.);
-            ui.label(right, &sz, ui.style().with_size(12.5), t.muted);
-            if row.w > 330. {
-                let width = row.w * 0.54;
-                pair(ui, row.cut_left(width), name, "");
-                ui.label(row, &who, ui.style().with_size(12.), t.muted);
-            } else {
-                pair(ui, row, name, &who);
+            let style = ui.style().weight(600);
+            let display = cut(ui, name, cells.name.w - 6., style);
+            ui.caption(cells.name, &display, style, t.ink);
+            let detail = ui.style().with_size(12.);
+            if cells.detail.w > 0. {
+                let line = cut(ui, &who, cells.detail.w - 6., detail);
+                ui.caption(cells.detail, &line, detail, t.muted);
+            }
+            let title = key.with("name");
+            ui.p.hitbox(cells.title(), title, CursorIcon::Default);
+            ui.tooltip(title, cells.title(), &format!("{name} · {who} · {sz}"));
+            if self.session.inside.error(&vm.id, &row_name).is_none() {
+                ui.caption(cells.state, &sz, ui.style().with_size(12.5), t.muted);
             }
             let entries = [
                 Entry::new(key.with("add"), w.t("containers.add"), named),
@@ -375,7 +382,8 @@ impl Desktop {
                     );
                 }
             }
-            self.row_error(ui, r, &vm.id, &row_name);
+            self.row_failure(ui, cells.state, &vm.id, &row_name, key.with("problem"));
+            self.open_row_error(ui, r, &vm.id, &row_name);
         }
     }
 }

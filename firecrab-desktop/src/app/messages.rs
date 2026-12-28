@@ -40,6 +40,8 @@ pub(super) struct Messages {
     items: Vec<Message>,
     next_serial: usize,
     previous: Option<Id>,
+    pub(super) question_top: Option<f32>,
+    pub(super) tip_height: f32,
 }
 
 impl Messages {
@@ -145,6 +147,8 @@ impl Messages {
         shown: &HashSet<Key>,
         marks: impl Fn(&str) -> Option<(crate::identity::Art, bool)>,
     ) -> Option<Response> {
+        let question = self.question_top.take();
+        let tip_height = std::mem::take(&mut self.tip_height);
         self.expire(ui.now());
         let hidden = |m: &Message| m.key.as_ref().is_some_and(|key| shown.contains(key));
         if self.items.iter().all(hidden) {
@@ -163,7 +167,7 @@ impl Messages {
         let bounds = ui.bounds();
         let max = 420_f32.min(bounds.w - 36.);
         let style = ui.style().with_size(13.5);
-        let mut bottom = bounds.bottom() - 18.;
+        let mut bottom = question.map_or(bounds.bottom() - 18. - tip_height, |y| y - 8.);
         let mut closed = None;
         let mut response = None;
         ui.on_layer(layer::TOP, |ui| {

@@ -4,16 +4,23 @@
 .command > header h1 { font-size: 14px; }
 .command > header .back { margin: 0; margin-inline: -8px -4px; }
 .command > header + p:not(.elsewhere) { margin-block-start: 18px; }
-.command > input[role=combobox] { margin: 14px 0 6px; }
+.command:has(> input[role=combobox]) { position: relative; padding-top: 14px; }
+.command > input[role=combobox] { margin: 0 0 6px; width: calc(100% - 26px); margin-inline-start: 26px; }
+.command > input[role=combobox] + header > .back { position: absolute; top: 15px; inset-inline-start: -8px; margin: 0; }
+.command > input[role=combobox] + header:has(h1[hidden]) { min-height: 0; }
 .command-list { margin: 16px 0; }
 .command-list summary { color: var(--ink2); cursor: pointer; min-height: 36px; line-height: 36px; }
 .command-list summary::marker { color: var(--muted); font-size: 11px; }
 .command .line { margin-top: 16px; }
-.command .line .typed { align-items: center; padding: 12px; padding-inline-start: 18px; font-size: 12.5px; }
-.command .line .typed .button:last-child { margin-inline-start: auto; }
-.command .line .typed .button { font-family: system-ui, sans-serif; max-width: 45%; white-space: normal; min-height: 28px; height: auto; }
-.command .line .prompt { padding-block: 5px; }
-.command .line .prompt .icon { margin-inline-start: auto; }
+.command .run-command { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 40px; }
+.command .run-command > .button { margin-inline-start: auto; min-height: 28px; height: auto; white-space: normal; }
+.command .line-toggle, .plan-change { padding-inline-start: 0; color: var(--muted); font-size: 12.5px; min-height: 28px; }
+.command .line-toggle:hover, .plan-change:hover { color: var(--ink); }
+.command .run-status { display: flex; align-items: center; min-width: 0; gap: 4px; color: var(--muted); }
+.command .run-status .failed { color: var(--red); }
+.command .line .typed { padding: 13px 14px; font-size: 12.5px; }
+.command .line .typed + .command-term { margin-top: 0; }
+.command .line .command-term .term-box { margin-top: 0; }
 .command .plan-empty { margin-top: 20px; }
 .command .actions button:hover { background: var(--hover); }
 
@@ -33,11 +40,9 @@
 .plan-chip[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 600; color: var(--ink); }
 .plan-chip span { color: var(--muted); font-weight: 400; }
 .plan-chips > input[type=text] { width: 108px; }
+.plan-chips > input[hidden] + .chip-unit { display: none; }
 .plan-chips[aria-invalid=true], .plan-when[aria-invalid=true] { outline: 1px solid var(--red); border-radius: 7px; }
 .plan-rest { display: flex; gap: 10px; align-items: baseline; margin-top: 14px; }
-.plan-summary { display: flex; gap: 4px 14px; flex-wrap: wrap; color: var(--ink2); }
-.plan-summary bdi { color: var(--ink); font-weight: 500; }
-.plan-change { flex: none; text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
 .plan-extra { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
 .plan-when > select { width: auto; }
 .plan-when input[type=text] { width: 90px; }
@@ -68,10 +73,6 @@
   background: var(--sunken); overflow: hidden; container-type: inline-size;
 }
 .demo.expanded { height: 206px; }
-.demo-open { display: flex; align-items: center; gap: 9px; width: 100%; height: 100%; padding: 0 14px; color: var(--ink2); }
-.demo-open b { font-weight: 500; color: var(--ink); }
-.demo-open span { color: var(--muted); }
-.demo-open:focus-visible { outline-offset: -3px; }
 .demo-caption {
   position: absolute; inset-inline: 12px; bottom: 30px; max-height: 40px;
   font-size: 13px; line-height: 19px; font-weight: 600; text-align: center;
@@ -145,7 +146,6 @@
   .plan-rest { flex-wrap: wrap; }
   .command .line .typed { flex-wrap: wrap; }
   .command .line .typed p { flex-basis: calc(100% - 38px); }
-  .command .line .typed .button { width: 100%; max-width: 100%; min-height: 34px; }
 }
 :is(.demo,.plan,.plan-options) .logo { color: var(--faint); }
 :is(.demo,.plan,.plan-options) .logo.on { color: light-dark(var(--logo),var(--logo-dark)); }

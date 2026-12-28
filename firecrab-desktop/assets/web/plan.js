@@ -155,6 +155,7 @@ function chips(ask, field, change) {
       custom.select()
     }, 'plan-chip')
     list.append(other, custom)
+    if (ask.unit) list.append(element('span', 'chip-unit', ask.unit))
   }
   return {
     node: list,
@@ -307,7 +308,7 @@ function ordinary(field, ask, change) {
 
 function makeField(field, ask, change) {
   const row = element('div', 'field')
-  const label = element('label', '', field.label)
+  const label = element('label', '', !field.error && ask?.unit ? ask.label : field.label)
   const issue = element('span', 'problem')
   const chip = ask && (ask.control === 'cards' || ask.control === 'chips' ||
     (ask.control === 'list' && field.kind !== 'suggest' && ask.items.length <= 6))
@@ -354,10 +355,9 @@ function makeField(field, ask, change) {
 
 export function questions(change) {
   const main = element('div', 'plan-main')
-  const summary = element('div', 'plan-summary')
   const extra = element('div', 'plan-extra')
   const toggle = button(words.text['word.change'], () => expand(extra.hidden), 'plan-change')
-  const rest = element('div', 'plan-rest', summary, toggle)
+  const rest = element('div', 'plan-rest', toggle)
   const node = element('div', 'values plan', main, rest, extra)
   const controls = new Map()
   let problem
@@ -365,7 +365,7 @@ export function questions(change) {
   function expand(open) {
     extra.hidden = !open
     attr(toggle, 'aria-expanded', open)
-    text(toggle, words.text[open ? 'scene.card.fold' : 'word.change'])
+    text(toggle, (toggle.label ?? '') + (open ? ' ▾' : node.matches(':dir(rtl)') ? ' ◂' : ' ▸'))
   }
   expand(false)
 
@@ -403,9 +403,9 @@ export function questions(change) {
       editor.row.remove()
       controls.delete(key)
     }
-    summary.replaceChildren(...answer.summary.map(([label, value]) =>
-      element('span', '', label + ' ', element('bdi', '', value))))
-    if (!answer.summary.length) text(summary, answer.more)
+    toggle.label = answer.more
+    toggle.title = answer.summary.map(([label, value]) => label + ' ' + value).join(' · ')
+    expand(!extra.hidden)
     visible(rest, other.length)
     if (other.some(field => field.problem && !field.loading)) expand(true)
   }

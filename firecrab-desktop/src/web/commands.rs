@@ -359,7 +359,8 @@ fn run<'a>(
     {
         return Err(Refusal::Status(409));
     }
-    if line.outside_update() || input.window.is_some() {
+    let app_update = line.app_update();
+    if !app_update && (line.outside_update() || input.window.is_some()) {
         let host = s.host.clone();
         let words = s.session.words;
         drop(s);
@@ -371,6 +372,10 @@ fn run<'a>(
             s.publish();
             return Err(Refusal::Busy(reason));
         }
+    }
+    if app_update {
+        s.publish();
+        return Ok(json!({"page":"update"}));
     }
     s.commands.next += 1;
     let id = s.commands.next;
@@ -533,20 +538,11 @@ fn question(a: plans::Asked<'_>, w: Words, around: &Around) -> Value {
     let chips: Vec<_> =
         a.of.iter()
             .map(|value| {
-                let number = value.parse::<u32>().ok();
-                let label = match (f.name.as_str(), value.as_str(), number) {
-                    ("--action", "start", _) => w.t("power.on").into(),
-                    ("--action", "stop", _) => w.t("power.off").into(),
-                    ("--keep", "mac", _) => w.t("conflict.here").into(),
-                    ("--keep", "sandbox", _) => w.t("conflict.there").into(),
-                    ("--ram", _, Some(n)) => w.memory(n),
-                    ("--size" | "--disk", _, Some(n)) => w.gb(n),
-                    _ => value.clone(),
-                };
+                let label = a.chip(value, w);
                 json!({"value":value, "name":label})
             })
             .collect();
-    json!({"name":f.name, "control":film::control(a.control), "other":a.other(),
+    json!({"name":f.name, "control":film::control(a.control), "other":a.other(), "unit":a.unit(w), "label":a.label(w),
         "items":if a.control == Control::Chips { chips } else { choices }})
 }
 

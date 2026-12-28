@@ -41,6 +41,24 @@ fn used(w: Words, names: &[String]) -> String {
     }
 }
 
+impl Row {
+    fn open_app(&mut self, app: &apps::App) {
+        if app.is_terminal() {
+            self.action("word.open", Do::Shell);
+            self.action("apps.open_window", Do::App);
+        } else {
+            self.action(
+                if app.runs.is_some() {
+                    "apps.window"
+                } else {
+                    "word.open"
+                },
+                Do::App,
+            );
+        }
+    }
+}
+
 impl Tui {
     pub(super) fn system_key(&self) -> Text {
         if self.remote {
@@ -165,17 +183,22 @@ impl Tui {
                 row.busy = true;
                 metered.insert(row.vm.clone());
                 row.detail = meter(line);
-            } else if let Some((_, step)) = self.session.inside.busy(&row.vm, &name) {
+            } else if let Some((key, step)) = self.session.inside.busy(&row.vm, &name) {
                 row.detail =
                     if let Some(line) = self.session.inside.installing(&row.vm, Some(&name)) {
                         metered.insert(row.vm.clone());
                         meter(line)
-                    } else if row.actions.first().is_some_and(|(_, a)| *a == Do::App) {
+                    } else if row.actions.iter().any(|(_, a)| *a == Do::App) {
                         self.words.t("apps.opening").into()
                     } else {
                         progress(self.words, step)
                     };
-                row.busy = true;
+                if self.session.inside.checking_packages(key) {
+                    row.actions.clear();
+                    row.action(label::CANCEL, Do::CancelCheck);
+                } else {
+                    row.busy = true;
+                }
             } else if let Some((key, fault)) = self.session.inside.error(&row.vm, &name) {
                 row.detail = format!("! {}", fault.text);
                 if self.guest.kernel.as_ref() == Some(key) {
@@ -315,7 +338,7 @@ impl Tui {
                         row.action(label::TURN_OFF, Do::Stop);
                     }
                     row.action("containers.log", Do::Logs);
-                    row.action("containers.info", Do::Info);
+                    row.action("word.details", Do::Info);
                     if c.state == State::Running {
                         row.action("containers.processes", Do::Processes);
                     }
@@ -500,27 +523,11 @@ impl Tui {
                     continue;
                 }
                 let mut r = Row::new(vm, &a.id, &a.name);
-                let mut detail = vec![a.about.clone()];
-                if let Some(version) = &a.version {
-                    detail.push(version.clone());
-                }
-                if let Some(bytes) = a.bytes {
-                    detail.push(size(w, bytes));
-                }
-                if a.in_launcher {
-                    detail.push(w.t("apps.in_launcher").into());
-                }
-                if a.update.is_some() {
-                    detail.push(w.t("apps.update_available").into());
-                }
-                detail.retain(|s| !s.is_empty());
-                r.detail = detail.join("  ");
-                if a.runs.is_some() {
-                    r.title.insert_str(0, "● ");
-                    r.action("apps.window", Do::App);
+                r.detail = a.version.as_deref().unwrap_or(&a.about).to_owned();
+                r.on = a.runs.is_some();
+                r.open_app(a);
+                if r.on {
                     r.action(label::CLOSE, Do::Close);
-                } else {
-                    r.action("word.open", Do::App);
                 }
                 let launcher = if cfg!(windows) {
                     "apps.start_menu"
@@ -569,7 +576,7 @@ impl Tui {
                 row.detail = w.t("apps.installed").into();
                 if let Some(app) = data.rows.iter().find(|a| a.package.as_deref() == Some(pkg)) {
                     row.name.clone_from(&app.id);
-                    row.action("word.open", Do::App);
+                    row.open_app(app);
                 }
                 true
             };

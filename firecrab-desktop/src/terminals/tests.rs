@@ -1024,3 +1024,30 @@ fn a_rename_changes_an_open_shell_title_in_both_views_without_replacing_the_sess
     list.text(key, "q");
     assert_eq!(wait(&list, key, |_| false), None);
 }
+
+#[test]
+fn a_rename_updates_the_bash_title_and_keeps_the_current_directory() {
+    let sandbox = Sandbox::new(
+        r#"printf '\033]2;root@spike: ~/code\007'; echo ready; head -c 1 >/dev/null; exit 0"#,
+    );
+    let mut list = terminals(&sandbox);
+    let other = list.share(Arc::new(|| {}));
+    let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
+    until(|| text(&list, key).contains("ready"));
+    assert_eq!(list.rows("vm-1")[0].title, "root@spike: ~/code");
+    for name in ["work", "again", "spike"] {
+        list.rename(&[crate::mock::vm(
+            "vm-1",
+            name,
+            "ubuntu",
+            crate::host::VmState::Running,
+        )]);
+        for view in [&list, &other] {
+            let row = &view.rows("vm-1")[0];
+            assert_eq!(row.id, key);
+            assert_eq!(row.title, format!("root@{name}: ~/code"));
+        }
+    }
+    list.text(key, "q");
+    assert_eq!(wait(&list, key, |_| false), None);
+}

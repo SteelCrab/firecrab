@@ -1,6 +1,7 @@
+import { sign } from './sidebar.js'
 import { changeButton } from './icons.js'
 import { announce, remedies, copyButton, mark, attr, button, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
-  act, request, state, text, visible, words } from './app.js'
+  act, enabled, request, state, text, visible, words } from './app.js'
 import { providerMark } from './ai.js'
 import './updater.js'
 import { scene } from './scenes.js'
@@ -25,7 +26,7 @@ function header(title, path, back) {
   const heading = element('h1', '', title)
   heading.tabIndex = -1
   const row = element('header', '', heading)
-  if (path) row.append(element('code', '', 'firecrab ' + path))
+  if (path) heading.title = 'firecrab ' + path
   if (back) {
     const go = iconButton('left', words.BACK, back)
     go.classList.add('back')
@@ -90,9 +91,17 @@ export function commandPage(catalog, onPage, openChat, visit) {
     closeMenu()
   }
 
-  function actions(items, root) {
+  function actions(items, byType = false) {
     const list = element('div', 'actions')
+    let last, parent = list
     for (const cmd of items) {
+      if (byType && last !== cmd.kind) {
+        last = cmd.kind
+        parent = element('section', '', element('h2', '', last))
+        attr(parent, 'role', 'group')
+        attr(parent, 'aria-label', last)
+        list.append(parent)
+      }
       const name = element('b')
       if (!group) {
         const vm = cmd.vm && state.vms.find(item => item.id === cmd.vm)
@@ -100,23 +109,23 @@ export function commandPage(catalog, onPage, openChat, visit) {
           mark(name, vm, 17)
           name.classList.add('identity')
         } else {
-          const icon = element('span', '', cmd.page ? '▤  ' : '›  ')
-          attr(icon, 'aria-hidden', true)
-          name.append(icon)
+          const picture = !cmd.page || cmd.page === 'commands' ? icon('prompt', 17)
+            : ['ai.new_chat', 'sandbox.new'].includes(cmd.page) ? icon('plus', 17) : sign(cmd.page)
+          const cell = element('span', '', picture)
+          attr(cell, 'aria-hidden', true)
+          name.append(cell)
         }
       }
       name.append(cmd.name)
       if (cmd.page || cmd.vm) {
         const row = button(name, () => cmd.page === 'commands' ? find(true) : visit(cmd))
-        row.append(element('span'), element('code', '', cmd.kind))
-        list.append(row)
+        parent.append(row)
         continue
       }
       const row = button(name, () => open(cmd.path))
-      row.title = cmd.about
-      const suffix = root && cmd.display.startsWith(root + ' ') ? cmd.display.slice(root.length + 1) : cmd.display
-      row.append(element('span', '', cmd.about), element('code', '', group ? suffix : cmd.groupName ?? commands.get(cmd.path)?.groupName))
-      list.append(row)
+      const section = cmd.groupName ?? commands.get(cmd.path)?.groupName
+      row.title = ['firecrab ' + cmd.display, section, cmd.about].filter(Boolean).join('\n')
+      parent.append(row)
     }
     return list
   }
@@ -199,6 +208,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
       return
     }
     const heading = header(item.name, item.root)
+    heading.firstChild.title = [heading.firstChild.title, item.about].filter(Boolean).join('\n')
     const create = item.commands.find(c => / (create|add|import)$/.test(c.path))
     if (create) heading.append(button(create.name, () => open(create.path), 'button strong'))
     const where = element('p', 'elsewhere')
@@ -208,11 +218,11 @@ export function commandPage(catalog, onPage, openChat, visit) {
       detail.append(element('section', 'status-panel'))
       panel()
     }
-    const card = scene(item.key)
+    const card = scene(item.key, heading)
     if (card) detail.append(card)
     detail.append(where)
     const summary = element('summary', '', item.count)
-    const more = element('details', 'command-list', summary, actions(item.commands, item.root))
+    const more = element('details', 'command-list', summary, actions(item.commands))
     more.open = !item.list
     if (item.list) {
       const list = element('div', 'listing')
@@ -264,6 +274,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
     options = []
     const heading = header(query ? words.FOUND : all ? words.ALL_COMMANDS : words.FIND_COMMAND, null,
       () => { if (!back()) visit({ page: 'back' }) })
+    if (!all && !query) heading.querySelector('h1').hidden = true
     if (detail.firstChild !== search) detail.replaceChildren(search, heading)
     else {
       while (detail.lastChild !== search) detail.lastChild.remove()
@@ -277,14 +288,16 @@ export function commandPage(catalog, onPage, openChat, visit) {
           ? request('chat', { op: 'find', query }).catch(error => ({ error: problem(error) })) : null
         const [paths, found] = await Promise.all([loading, chats])
         if (loading !== pending || disposed) return
-        items = paths.map(path => typeof path === 'string' ? commands.get(path) : path).filter(Boolean)
+        const kind = words.text[query ? 'command.title' : 'search.recent']
+        items = paths.map(path => typeof path === 'string' && commands.has(path)
+          ? { ...commands.get(path), kind } : path).filter(hit => hit && typeof hit !== 'string')
         hits = found?.hits ?? []
         issue = found?.error
       }
       if (!items.length && !hits.length) {
         return detail.append(issue ? retry(issue, find) : element('p', '', words.NOT_FOUND))
       }
-      results = actions(items)
+      results = actions(all ? [] : items, !all)
       if (all) {
         results.replaceChildren(...catalog.groups.map(item =>
           element('section', '', element('h2', '', item.name), actions(item.commands))))
@@ -320,11 +333,12 @@ export function commandPage(catalog, onPage, openChat, visit) {
     if (!translate) {
       origin = { nodes: Array.from(detail.childNodes), opener: document.activeElement, scroll: window.scrollY }
     }
-    const heading = header(cmd.name, null, back)
-    detail.replaceChildren(heading, element('p', '', cmd.about))
+    const heading = header(cmd.name, cmd.display, back)
+    heading.lastChild.title += '\n' + cmd.about
+    detail.replaceChildren(heading)
     if (!translate) window.scrollTo(0, 0)
     heading.querySelector('h1').focus({ preventScroll: true })
-    form = commandForm(detail, cmd, values, () => !disposed && form?.heading === heading, translate, changed)
+    form = commandForm(detail, cmd, values, () => !disposed && form?.heading === heading, translate, changed, show)
     if (!translate) onPage('command', path)
   }
 
@@ -399,7 +413,7 @@ export function commandPage(catalog, onPage, openChat, visit) {
         const more = detail.querySelector('.command-list')
         if (!more) return show(group.key)
         text(more.firstChild, group.count)
-        more.lastChild.replaceWith(actions(group.commands, group.root))
+        more.lastChild.replaceWith(actions(group.commands))
         destination(detail.querySelector('.elsewhere'), group.elsewhere)
         const list = detail.querySelector('.listing')
         if (list && group.list) load(list, group.list, more)
@@ -494,7 +508,7 @@ function table(data, commands, open) {
   return node
 }
 
-function commandForm(detail, cmd, preset, current, translate, changed) {
+function commandForm(detail, cmd, preset, current, translate, changed, openGroup) {
   const { path } = cmd
   const heading = detail.firstChild
   const where = element('p', 'elsewhere')
@@ -502,12 +516,12 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
   const values = { ...preset }
   const fields = questions(change)
   const empty = element('p', 'plan-empty')
-  const edit = path === 'vm update' && scene('edit')
-  const film = edit ? null : demonstration(path)
+  const edit = path === 'vm update' && scene('edit', heading)
+  const film = edit ? null : demonstration(path, heading)
   const movie = edit || film.node
   const typed = element('p')
   const copy = copyButton(words.COPY, () => preview.line)
-  const toggle = button('', (_, node) => act('commandLine', {open: !state.commandLine}, node), 'button')
+  const toggle = button('', (_, node) => act('commandLine', {open: !state.commandLine}, node), 'line-toggle')
   const status = element('p')
   attr(status, 'aria-live', 'polite')
   const go = button(cmd.name, (_, node, count) => { if (count < 2) run(true) }, 'button strong')
@@ -515,9 +529,10 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
   const problems = element('div')
   let problemId
   typed.dir = 'ltr'
-  const card = element('section', 'screen line', element('div', 'typed', toggle, copy, go),
-    element('div', 'typed preview', typed),
-    element('div', 'prompt', status, output.copy), output.removed, output.node, problems)
+  const screen = element('div', 'screen', element('div', 'typed preview', typed, copy),
+    output.removed, output.node)
+  const card = element('section', 'line', element('div', 'run-command', toggle,
+    element('div', 'run-status', status, output.copy), go), screen, problems)
   const loading = element('p', '', words.LOADING)
   detail.append(movie, loading)
   let terminal, focusRun
@@ -534,7 +549,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
       show(first)
     } catch (err) {
       loading.replaceWith(retry(problem(err), () => {
-        detail.replaceChildren(heading, element('p', '', cmd.about), movie, loading)
+        detail.replaceChildren(heading, movie, loading)
         start()
       }))
     }
@@ -604,7 +619,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
 
   function update() {
     if (!preview || !current()) return
-    visible(typed.parentNode, state.commandLine)
+    enabled(toggle, true)
     attr(toggle, 'aria-expanded', state.commandLine)
     text(toggle, words.text[state.commandLine ? 'command.hide_line' : 'command.show_line'])
     const run = state.runs[path]
@@ -640,6 +655,9 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     const danger = !same && preview.warning && preview.danger
     go.className = danger ? 'button danger' : 'button strong'
     const fallback = same && run.failedStart
+    const embedded = Boolean(same && run.terminal && !fallback)
+    visible(toggle, !embedded)
+    visible(typed.parentNode, embedded || state.commandLine)
     text(go, fallback ? words.text['term.window'] : busy ? run.terminal ? words.text['ai.stop'] : words.STOP
       : same && preview.read ? words.RUN_AGAIN : preview.terminal ? words.RUN_IN_TERMINAL : cmd.name)
     const issue = same && run.issue
@@ -649,11 +667,11 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
       problems.replaceChildren(...(issue ? [remedies(issue)] : []))
     }
     output.update(same && !waiting && !issue && !run.terminal ? run : null)
-    if (same && run.terminal && !fallback) {
+    if (embedded) {
       if (!terminal) {
         film?.pause()
         terminal = terminalPage({ command: go })
-        card.after(terminal.node)
+        screen.append(terminal.node)
       }
       terminal.showCommand(run.terminal, focusRun === run.id && detail.isConnected)
       focusRun = null
@@ -710,6 +728,7 @@ function commandForm(detail, cmd, preset, current, translate, changed) {
     try {
       const filled = Object.fromEntries(preview.fields.filter(f => f.value).map(f => [f.name, f.value]))
       const result = await request('run', { path, values: filled, confirm, window: external })
+      if (result.page === 'update' && current()) return openGroup('update')
       if (result.error) failure(result.error)
       if (result.id) {
         preview.match = submitted = result.id

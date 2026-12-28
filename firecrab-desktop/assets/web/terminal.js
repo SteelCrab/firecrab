@@ -1,6 +1,6 @@
 // The terminals of a sandbox: a strip of chips above the one in use. The server owns them and
 // their emulator; this page paints rows of text and sends keys in order.
-import { act, attr, button, element, enabled, failure, icon, iconButton, request, rows, state, text, visible,
+import { act, attr, button, element, enabled, failure, icon, iconButton, menuButton, request, rows, state, text, visible,
   words } from './app.js'
 import { label } from './ai.js'
 import { packets } from './screen.js'
@@ -548,20 +548,27 @@ export function addTab(title, run) {
   return plus
 }
 
-export function emptyTerminal(openOutside) {
+export function emptyTerminal(openOutside, update) {
   let vm
   const emptyLine = element('p')
-  const first = button('', (_, node) => openOutside && !state.terminalsHere
-    ? openOutside(node) : act('terminal', { vm: vm.id }, node), 'button strong')
-  const empty = element('div', 'term-empty', emptyLine, first)
+  const first = button('', (_, node) => {
+    if (openOutside && !state.terminalsHere) return state.terminalUpdate ? update() : openOutside(node)
+    return act('terminal', { vm: vm.id }, node)
+  }, 'button strong')
+  const more = menuButton(false, () => [
+    { id: 'window', label: words.text['term.window'], disabled: !vm.can.terminal, run: () => openOutside(first) },
+  ])
+  const empty = element('div', 'term-empty', emptyLine, element('div', 'term-actions', first, more))
   empty.update = next => {
     vm = next
-    if (openOutside && !state.terminalsHere) {
-      text(emptyLine, words.text['term.unavailable'])
-      text(first, words.text['term.window'])
+    const unavailable = openOutside && !state.terminalsHere
+    visible(more, unavailable && state.terminalUpdate)
+    if (unavailable) {
+      text(emptyLine, words.text[state.terminalUpdate ? 'term.update' : 'term.unavailable'])
+      text(first, words.text[state.terminalUpdate ? 'command.update.name' : 'term.window'])
       visible(emptyLine, true)
       visible(first, true)
-      enabled(first, vm.can.terminal)
+      enabled(first, state.terminalUpdate || vm.can.terminal)
       return
     }
     const turning = vm.terminals?.waiting || vm.opening
@@ -632,7 +639,7 @@ export function terminalPage(context) {
       return act('terminal', { vm: vm.id, window: true, folder: outside.folder }, node)
     }
     return act('terminal', { vm: vm.id, window: true }, node)
-  })
+  }, context.update)
   const node = element('section', 'term-page', strip, sign, box, end, empty, spoken)
 
   const ask = (id, event, done) => send?.(id, event, done)

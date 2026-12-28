@@ -253,7 +253,12 @@ fn a_question_outside_the_chat_keeps_the_sandbox_sections_visible() {
     let (mut app, now) = asking();
     at(&mut app, now, Esc);
     let image = frame(&mut app, now, 80, 24);
-    assert!(image.contains("Waiting for permission") && image.contains("Overview"));
+    assert!(
+        image.contains("Delete the data volume?")
+            && image.contains("Open")
+            && image.contains("Overview"),
+        "{image}"
+    );
 }
 
 #[test]

@@ -841,3 +841,638 @@ fn command_arrays_keep_port_container_and_internet_blocks() {
         );
     }
 }
+
+fn active(p: Provider) -> Acp {
+    let mut d = start(p, Preset::All.rights(), false);
+    prompt(&mut d);
+    d
+}
+
+fn prompt(d: &mut Acp) {
+    d.order(Order::Say {
+        text: "run".into(),
+        model: None,
+        effort: None,
+    });
+    let out = reply(d, config(d.provider));
+    assert_eq!(out.send[0]["method"], "session/prompt");
+}
+
+fn update(d: &mut Acp, id: &str, mut change: Value) -> Out {
+    change["toolCallId"] = json!(id);
+    if change.get("sessionUpdate").is_none() {
+        change["sessionUpdate"] = json!("tool_call_update");
+    }
+    d.line(&json!({"method":"session/update","params":{"sessionId":"one","update":change}}))
+}
+
+fn shell_step(d: &mut Acp, id: &str, line: &str) {
+    update(
+        d,
+        id,
+        json!({"sessionUpdate":"tool_call","kind":"execute","title":"Bash",
+        "rawInput":{"command":line}}),
+    );
+}
+
+fn permission(id: &str, mut change: Value) -> Value {
+    let mut q = ask(80, "execute");
+    change["toolCallId"] = json!(id);
+    q["params"]["toolCall"] = change;
+    q
+}
+
+fn shell_permission(p: Provider, id: &str, line: &str) -> Value {
+    let call = match p {
+        Provider::Cursor => json!({"kind":"execute","status":"pending",
+            "title":format!("`{}`",line.replace('`',"\\`"))}),
+        Provider::Kimi => json!({"title":"Bash","content":[
+            {"type":"content","content":{"type":"text","text":line}},
+            {"type":"content","content":{"type":"text","text":"Working directory\n/empty"}},
+            {"type":"content","content":{"type":"text","text":"Requesting approval to run a command"}}
+        ]}),
+        _ => unreachable!(),
+    };
+    permission(id, call)
+}
+
+fn selected(out: Out, option: &str) {
+    assert!(out.events.is_empty());
+    assert_eq!(out.send.len(), 1);
+    assert_eq!(out.send[0]["result"]["outcome"]["optionId"], option);
+}
+
+#[test]
+fn cursor_and_kimi_use_the_full_structured_command_for_every_permission_row() {
+    for p in [Provider::Cursor, Provider::Kimi] {
+        let mut d = active(p);
+        for (line, row) in [
+            ("echo a", Reach::Command),
+            ("echo `pwd`\necho b", Reach::Command),
+            ("systemctl poweroff", Reach::Sandbox),
+            ("nc -l 80", Reach::Port),
+            ("docker container start web", Reach::Container),
+            ("git fetch", Reach::Internet),
+        ] {
+            shell_step(&mut d, line, line);
+            let q = shell_permission(p, line, line);
+            for rule in [Rule::Allow, Rule::Ask, Rule::Block] {
+                let mut rights = Preset::All.rights();
+                rights[row] = rule;
+                d.control(rights);
+                let out = d.line(&q);
+                match rule {
+                    Rule::Allow => selected(out, "yes"),
+                    Rule::Block => selected(out, "no"),
+                    Rule::Ask => {
+                        assert!(
+                            matches!(out.events.as_slice(), [Event::Asks { what: What::Command {line:cmd,..},.. }] if cmd==line)
+                        );
+                        permission_card(rights, out);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_partial_changed_or_absent_display_never_authorizes_a_saved_command() {
+    for p in [Provider::Cursor, Provider::Kimi] {
+        let mut d = active(p);
+        let shown = shell_permission(p, "a", "echo a");
+        shell_step(&mut d, "a", "echo a");
+        update(&mut d, "a", shown["params"]["toolCall"].clone());
+        for q in [
+            shell_permission(p, "a", "echo a; next"),
+            shell_permission(p, "a", "echo b"),
+            shell_permission(p, "a", "echo a…"),
+            shell_permission(p, "a", "echo a\n"),
+            permission("a", json!({})),
+            permission("a", json!({"title":"echo a"})),
+            permission(
+                "a",
+                json!({"title":"Bash","content":[
+                {"type":"content","content":{"type":"text","text":"echo b"}},
+                {"type":"content","content":{"type":"text","text":"echo a"}}]}),
+            ),
+        ] {
+            let mut rights = Preset::All.rights();
+            d.control(rights);
+            let out = d.line(&q);
+            assert!(matches!(out.events.as_slice(), [Event::Interaction { .. }]));
+            assert!(permission_card(rights, out).always.is_none());
+            rights[Reach::Command] = Rule::Block;
+            d.control(rights);
+            selected(d.line(&q), "no");
+        }
+    }
+}
+
+#[test]
+fn the_last_input_replaces_the_first_piece_in_the_step_and_in_the_decision() {
+    for p in [Provider::Cursor, Provider::Kimi] {
+        let mut d = active(p);
+        shell_step(&mut d, "a", "echo a");
+        let line = "echo a; git fetch";
+        let q = shell_permission(p, "a", line);
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+        update(
+            &mut d,
+            "a",
+            json!({"content":[{"type":"content","content":{"type":"text","text":"one"}}]}),
+        );
+        let out = update(&mut d, "a", json!({"rawInput":{"command":line}}));
+        assert!(
+            matches!(out.events.as_slice(),[Event::Step(Step { what:What::Command{line:cmd,..},.. })] if cmd==line)
+        );
+        update(&mut d, "a", json!({"status":"in_progress"}));
+        selected(d.line(&q), "yes");
+        assert!(
+            permission_card(d.rights, d.line(&shell_permission(p, "a", "echo a")))
+                .always
+                .is_none()
+        );
+        update(&mut d, "a", json!({"rawInput":null}));
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    }
+}
+
+#[test]
+fn an_ended_evicted_or_unknown_call_cannot_lend_its_input_to_a_reused_id() {
+    let p = Provider::Cursor;
+    let mut d = active(p);
+    let q = shell_permission(p, "0", "echo a");
+    for status in ["completed", "failed", "cancelled"] {
+        shell_step(&mut d, "0", "echo a");
+        selected(d.line(&q), "yes");
+        update(&mut d, "0", json!({"status":status}));
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    }
+    for n in 0..256 {
+        shell_step(&mut d, &n.to_string(), "echo a");
+    }
+    selected(d.line(&q), "yes");
+    update(&mut d, "0", json!({"status":"in_progress"}));
+    shell_step(&mut d, "256", "echo a");
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    selected(d.line(&shell_permission(p, "1", "echo a")), "yes");
+    assert!(
+        permission_card(d.rights, d.line(&shell_permission(p, "257", "echo a")))
+            .always
+            .is_none()
+    );
+}
+
+#[test]
+fn a_fresh_turn_and_a_different_session_never_reuse_an_open_call() {
+    let p = Provider::Kimi;
+    let mut d = active(p);
+    // Without an approval prompt this still needs an earlier structured input.
+    let mut q = shell_permission(p, "0", "echo a");
+    q["params"]["toolCall"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    for stop in [false, true] {
+        shell_step(&mut d, "0", "echo a");
+        selected(d.line(&q), "yes");
+        if stop {
+            d.order(Order::Stop);
+        }
+        reply(&mut d, json!({"stopReason":"end_turn"}));
+        prompt(&mut d);
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    }
+    d.line(&json!({"method":"session/update","params":{"sessionId":"two","update":{
+        "sessionUpdate":"tool_call","toolCallId":"0","kind":"execute","rawInput":{"command":"echo a"}}}}));
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+}
+
+#[test]
+fn different_kinds_keep_both_rows_and_a_complete_request_uses_its_own_input() {
+    let mut d = active(Provider::OpenCode);
+    for (a, b, blocked) in [
+        ("read", "fetch", Reach::File),
+        ("fetch", "edit", Reach::Internet),
+        ("edit", "execute", Reach::File),
+        ("execute", "read", Reach::Command),
+        ("execute", "fetch", Reach::Internet),
+    ] {
+        let mut rights = Preset::All.rights();
+        let mut call = json!({"sessionUpdate":"tool_call","kind":a});
+        if a == "execute" {
+            call["rawInput"] = json!({"command":"echo first"});
+        }
+        update(&mut d, a, call);
+        let mut fields = json!({"kind":b});
+        if a == "execute" || b == "execute" {
+            fields["rawInput"] = json!({"command":"echo second"});
+        }
+        let q = permission(a, fields);
+        rights[blocked] = Rule::Block;
+        d.control(rights);
+        selected(d.line(&q), "no");
+        rights[blocked] = Rule::Ask;
+        d.control(rights);
+        permission_card(rights, d.line(&q));
+    }
+    shell_step(&mut d, "shell", "git fetch");
+    let mut rights = Preset::All.rights();
+    rights[Reach::Internet] = Rule::Block;
+    d.control(rights);
+    selected(
+        d.line(&permission(
+            "shell",
+            json!({"kind":"execute","rawInput":{"command":"echo ok"}}),
+        )),
+        "yes",
+    );
+    assert!(
+        permission_card(
+            rights,
+            d.line(&permission("shell", json!({"title":"`git fetch`"})))
+        )
+        .always
+        .is_none()
+    );
+}
+
+#[test]
+fn sparse_requests_inherit_structured_fields_without_reusing_replaced_fields() {
+    let mut d = active(Provider::Kimi);
+    let q = permission("a", json!({}));
+    update(
+        &mut d,
+        "a",
+        json!({"sessionUpdate":"tool_call","kind":"other","name":"look"}),
+    );
+    update(&mut d, "a", json!({"_meta":{"mcp":{"server":"screen"}}}));
+    selected(d.line(&q), "yes");
+    update(&mut d, "a", json!({"_meta":null}));
+    assert!(matches!(
+        d.line(&q).events.as_slice(),
+        [Event::Interaction { .. }]
+    ));
+    update(
+        &mut d,
+        "a",
+        json!({"kind":"edit","locations":[{"path":"from step"}]}),
+    );
+    d.control(Preset::Ask.rights());
+    assert!(
+        matches!(d.line(&q).events.as_slice(),[Event::Asks{what:What::Files(files),..}] if files[0].path=="from step")
+    );
+    update(
+        &mut d,
+        "a",
+        json!({"content":[{"type":"diff","path":"updated","newText":"text"}]}),
+    );
+    assert!(
+        matches!(d.line(&q).events.as_slice(),[Event::Asks{what:What::Files(files),..}] if files[0].path=="updated")
+    );
+    let q = permission(
+        "a",
+        json!({"content":[],"locations":[{"path":"from request"}]}),
+    );
+    assert!(
+        matches!(d.line(&q).events.as_slice(),[Event::Asks{what:What::Files(files),..}] if files[0].path=="from request")
+    );
+}
+
+#[test]
+fn kimis_approval_supplies_the_command_before_the_lazy_call_gets_its_input() {
+    let mut d = active(Provider::Kimi);
+    let id = "2:b";
+    let line =
+        "echo `date`\necho the preview ends after fifty characters but the command continues";
+    let q = shell_permission(Provider::Kimi, id, line);
+    update(
+        &mut d,
+        id,
+        json!({"sessionUpdate":"tool_call","title":"Bash","kind":"execute",
+        "status":"pending","content":[{"type":"content","content":{"type":"text","text":"{"}}]}),
+    );
+    update(
+        &mut d,
+        id,
+        json!({"status":"in_progress","content":[
+        {"type":"content","content":{"type":"text","text":json!({"command":line}).to_string()}}]}),
+    );
+    let mut without_prompt = q.clone();
+    without_prompt["params"]["toolCall"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    assert!(
+        permission_card(d.rights, d.line(&without_prompt))
+            .always
+            .is_none()
+    );
+    selected(d.line(&q), "yes");
+    let out = update(
+        &mut d,
+        id,
+        json!({"title":"Running: echo `date`…","status":"in_progress",
+        "kind":"execute","rawInput":{"command":line}}),
+    );
+    assert!(
+        matches!(out.events.as_slice(),[Event::Step(Step {what:What::Command{line:cmd,..},..})] if cmd==line)
+    );
+    selected(d.line(&q), "yes");
+}
+
+#[test]
+fn oversized_ids_and_commands_never_match_a_saved_prefix() {
+    let mut d = active(Provider::Cursor);
+    let id = "i".repeat(talk::MAX_TEXT);
+    shell_step(&mut d, &format!("{id}x"), "echo ok");
+    let short = shell_permission(Provider::Cursor, &id, "echo ok");
+    assert!(permission_card(d.rights, d.line(&short)).always.is_none());
+    let large = shell_permission(Provider::Cursor, &format!("{id}x"), "echo ok");
+    assert!(permission_card(d.rights, d.line(&large)).always.is_none());
+    let line = "a".repeat(MAX_COMMAND);
+    shell_step(&mut d, "x", &format!("{line}; next"));
+    let q = shell_permission(Provider::Cursor, "x", &line);
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    shell_step(&mut d, "x", "echo ok");
+    let mut q = shell_permission(Provider::Cursor, "x", "echo ok");
+    q["params"]["toolCall"]["rawInput"] = Value::Null;
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    q["params"]["toolCall"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rawInput");
+    selected(d.line(&q), "yes");
+}
+
+#[test]
+fn a_second_piece_of_text_is_not_a_kimi_approval_caption() {
+    let mut d = active(Provider::Kimi);
+    shell_step(&mut d, "a", "echo a");
+    let mut q = shell_permission(Provider::Kimi, "a", "echo a");
+    let content = &mut q["params"]["toolCall"]["content"];
+    content[1]["content"]["text"] = json!("; next");
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+}
+
+#[test]
+fn a_file_and_network_conflict_keeps_both_rows_on_the_card() {
+    let mut d = active(Provider::Kimi);
+    update(
+        &mut d,
+        "a",
+        json!({"sessionUpdate":"tool_call","kind":"read"}),
+    );
+    d.control(Rights::default());
+    let q = permission("a", json!({"kind":"fetch"}));
+    let out = d.line(&q);
+    assert!(matches!(
+        out.events.as_slice(),
+        [Event::Asks {
+            what: What::Fetch(_),
+            reach: Reach::File,
+            ..
+        }]
+    ));
+    permission_card(d.rights, out);
+    let q = permission(
+        "a",
+        json!({"kind":"fetch","rawInput":{"command":"echo hi"}}),
+    );
+    for row in [Reach::File, Reach::Internet, Reach::Command] {
+        let mut rights = Preset::All.rights();
+        rights[row] = Rule::Block;
+        d.control(rights);
+        selected(d.line(&q), "no");
+    }
+}
+
+#[test]
+fn a_replaced_diff_leaves_the_step_without_replaying_old_output() {
+    let mut d = active(Provider::Kimi);
+    update(
+        &mut d,
+        "a",
+        json!({"sessionUpdate":"tool_call","kind":"edit","locations":[{"path":"kept"}],
+        "content":[{"type":"diff","path":"old","newText":"edit"}]}),
+    );
+    let out = update(&mut d, "a", json!({"content":[]}));
+    assert!(
+        matches!(out.events.as_slice(),[Event::Step(Step{what:What::Files(files),..})] if files[0].path=="kept")
+    );
+}
+
+#[test]
+fn reopening_or_loading_a_session_discards_open_input_before_history_replay() {
+    for method in ["session/new", "session/load", "session/resume"] {
+        let mut d = active(Provider::Cursor);
+        shell_step(&mut d, "a", "echo a");
+        d.session = (method != "session/new").then(|| "one".into());
+        d.resume = method == "session/resume";
+        d.load = method == "session/load";
+        let out = d.open(Waiting::Open);
+        assert_eq!(out.send[0]["method"], method);
+        shell_step(&mut d, "a", "echo a");
+        reply(&mut d, config(Provider::Cursor));
+        if d.waiting == Waiting::Mode {
+            reply(&mut d, config(Provider::Cursor));
+        }
+        prompt(&mut d);
+        let q = shell_permission(Provider::Cursor, "a", "echo a");
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    }
+}
+
+#[test]
+fn discarding_an_oversized_value_cannot_turn_an_unknown_server_into_the_screen() {
+    let mut d = active(Provider::Kimi);
+    update(
+        &mut d,
+        "a",
+        json!({"sessionUpdate":"tool_call","kind":"other","name":"screen_look",
+        "_meta":{"mcp":{"server":"unknown"},"other":"x".repeat(talk::MAX_TEXT)}}),
+    );
+    let q = permission("a", json!({}));
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    update(&mut d, "a", json!({"_meta":{"mcp":{"server":"screen"}}}));
+    selected(d.line(&q), "yes");
+}
+
+#[test]
+fn a_title_update_only_changes_the_visible_step_and_never_supplies_input() {
+    let mut d = active(Provider::Cursor);
+    update(
+        &mut d,
+        "a",
+        json!({"sessionUpdate":"tool_call","kind":"execute","title":"`echo`"}),
+    );
+    let out = update(&mut d, "a", json!({"title":"`echo ok`"}));
+    assert!(
+        matches!(out.events.as_slice(), [Event::Step(Step{what:What::CommandTitle{title,..},..})] if title=="`echo ok`")
+    );
+    let q = shell_permission(Provider::Cursor, "a", "echo ok");
+    assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+}
+
+fn kimi_bash(line: &str) -> Value {
+    let preview = line.chars().take(50).collect::<String>();
+    let suffix = if preview.len() < line.len() {
+        "…"
+    } else {
+        ""
+    };
+    permission(
+        "2:b",
+        json!({"title":"Bash","content":[
+            {"type":"content","content":{"type":"text","text":line}},
+            {"type":"content","content":{"type":"text","text":format!("Requesting approval to Running: {preview}{suffix}")}}
+        ]}),
+    )
+}
+
+#[test]
+fn kimis_own_bash_request_before_the_step_obeys_the_normal_command_rules() {
+    let mut d = active(Provider::Kimi);
+    for (line, row) in [
+        ("echo ok", Reach::Command),
+        ("systemctl poweroff", Reach::Sandbox),
+        ("nc -l 80", Reach::Port),
+        ("docker container start web", Reach::Container),
+        ("git fetch", Reach::Internet),
+    ] {
+        let q = kimi_bash(line);
+        for rule in [Rule::Allow, Rule::Ask, Rule::Block] {
+            let mut rights = Preset::All.rights();
+            rights[row] = rule;
+            d.control(rights);
+            let out = d.line(&q);
+            match rule {
+                Rule::Allow => selected(out, "yes"),
+                Rule::Block => selected(out, "no"),
+                Rule::Ask => {
+                    assert!(
+                        matches!(out.events.as_slice(), [Event::Asks {what:What::Command{line:cmd,..},reach,..}] if cmd==line && *reach==row)
+                    );
+                    permission_card(rights, out);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_short_kimi_background_preview_does_not_hide_a_second_command_after_a_newline() {
+    let mut d = active(Provider::Kimi);
+    let line = "echo abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ\nsystemctl poweroff";
+    let mut q = kimi_bash(line);
+    let blocks = q["params"]["toolCall"]["content"].as_array_mut().unwrap();
+    blocks[1]["content"]["text"] = json!(
+        "Requesting approval to Starting background: echo abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHI…"
+    );
+    blocks.insert(
+        1,
+        json!({"type":"content","content":{"type":"text","text":"Working directory\n/empty"}}),
+    );
+    let out = d.line(&q);
+    assert!(
+        matches!(out.events.as_slice(), [Event::Asks { what:What::Command{line:command,folder},reach:Reach::Sandbox,.. }] if command==line && folder=="/empty")
+    );
+    permission_card(d.rights, out);
+}
+
+#[test]
+fn the_kimi_request_must_be_complete_and_specific_to_the_builtin_bash_tool() {
+    let mut d = active(Provider::Kimi);
+    let q = kimi_bash("echo ok");
+    for title in [
+        "bash",
+        "Bash ",
+        "Terminal",
+        "mcp__server__Bash",
+        "server:Bash",
+    ] {
+        let mut foreign = q.clone();
+        foreign["params"]["toolCall"]["title"] = json!(title);
+        assert!(permission_card(d.rights, d.line(&foreign)).always.is_none());
+    }
+    for field in ["kind", "rawInput"] {
+        let mut explicit = q.clone();
+        explicit["params"]["toolCall"][field] = Value::Null;
+        assert!(
+            permission_card(d.rights, d.line(&explicit))
+                .always
+                .is_none()
+        );
+    }
+    let mut changed = q.clone();
+    let call = &mut changed["params"]["toolCall"];
+    call["content"][1]["content"]["text"] = json!("Request to run echo ok");
+    assert!(permission_card(d.rights, d.line(&changed)).always.is_none());
+    changed["params"]["toolCall"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert!(permission_card(d.rights, d.line(&changed)).always.is_none());
+    let mut other = active(Provider::Cursor);
+    assert!(
+        permission_card(other.rights, other.line(&q))
+            .always
+            .is_none()
+    );
+    selected(d.line(&q), "yes");
+}
+
+#[test]
+fn a_kimi_request_cannot_override_conflicting_steps_or_omitted_fields() {
+    let q = kimi_bash("echo ok");
+    for change in [
+        json!({"kind":"read"}),
+        json!({"kind":"other"}),
+        json!({"kind":"execute","rawInput":{"command":"echo different"}}),
+        json!({"kind":"execute","rawInput":{"command":"echo"}}),
+        json!({"kind":"execute","name":"mcp__server__Bash"}),
+        json!({"_meta":{"mcp":{"server":"foreign","tool":"Bash"}}}),
+        json!({"kind":"execute","rawInput":{"command":"echo ok"},"content":["x".repeat(talk::MAX_TEXT)]}),
+    ] {
+        let mut d = active(Provider::Kimi);
+        update(&mut d, "2:b", change);
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    }
+}
+
+#[test]
+fn blank_oversized_or_shortened_kimi_commands_need_one_decision() {
+    let mut d = active(Provider::Kimi);
+    for line in [
+        " \t\n",
+        "echo an incomplete command…",
+        &"a".repeat(MAX_COMMAND + 1),
+    ] {
+        assert!(
+            permission_card(d.rights, d.line(&kimi_bash(line)))
+                .always
+                .is_none()
+        );
+    }
+    selected(d.line(&kimi_bash(&"a".repeat(MAX_COMMAND))), "yes");
+}
+
+#[test]
+fn a_kimi_review_may_precede_the_prompt_but_a_changed_preview_cannot_confirm_a_prefix() {
+    let mut d = active(Provider::Kimi);
+    let mut q = kimi_bash("echo a");
+    for prompt in [
+        "Requesting approval to Running: echo a; next",
+        "Requesting approval to Starting background: echo a; next",
+        "Requesting approval to ",
+        "Review\n\nRequesting approval to Running: echo b",
+    ] {
+        q["params"]["toolCall"]["content"][1]["content"]["text"] = json!(prompt);
+        assert!(permission_card(d.rights, d.line(&q)).always.is_none());
+    }
+    q["params"]["toolCall"]["content"][1]["content"]["text"] = json!(
+        "Tool approval review couldn't finish: timeout\n\nRequesting approval to Running: echo a"
+    );
+    selected(d.line(&q), "yes");
+}

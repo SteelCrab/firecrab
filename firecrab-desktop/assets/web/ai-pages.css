@@ -18,19 +18,19 @@
 .glance-cards {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px;
 }
-.glance-card, .scope-table {
+.glance-card {
   min-width: 0; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--line);
 }
 .glance-card.asking { box-shadow: inset 0 0 0 1.5px var(--amber); }
 .glance-open {
-  gap: 7px; width: 100%; min-height: 38px; border-radius: 11px 11px 0 0;
+  gap: 8px; width: 100%; min-height: 38px; border-radius: 11px 11px 0 0;
   padding-inline: 11px 9px; font-weight: 600;
 }
 .glance-open > bdi, .glance-line > bdi, .glance-step > bdi {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .glance-provider, .glance-open > svg:last-child {
-  color: var(--muted); flex: none; font-size: 12px; font-weight: 400; gap: 5px;
+  color: var(--muted); flex: none; font-size: 12px; font-weight: 400; gap: 8px;
 }
 .glance-open > svg:last-child { margin-inline-start: auto; }
 .glance-line {
@@ -51,17 +51,16 @@
   border-radius: 0; box-shadow: none; border-top: 1px solid var(--line);
   margin-inline: 2px; padding: 10px 10px 12px;
 }
-.scope-bar, .scope-about, .scope-row p, .scope-notes {
+.scope-bar, .scope-about, .scope-labels, .scope-notes {
   color: var(--muted); font-size: 12px; line-height: 19px;
 }
-.scope-bar { gap: 8px 12px; flex-wrap: wrap; margin-block: 12px; }
-.scope-bar p { min-width: 0; flex: 1 1 225px; }
+.scope-bar { justify-content: end; margin-block: 12px; }
 .scope-picker {
-  max-width: 100%; padding-inline-start: 8px; gap: 4px; border-radius: 7px;
+  max-width: 100%; padding-inline-start: 8px; gap: 8px; border-radius: 7px;
   background: var(--hover); color: var(--ink);
 }
 .scope-picker select {
-  height: 28px; min-width: 0; max-width: 250px; border: 0; border-radius: 7px;
+  height: 28px; min-width: 0; max-width: 250px; padding-inline-start: 0; border: 0; border-radius: 7px;
   background: var(--hover); font-size: 13px; font-weight: 500; text-overflow: ellipsis;
 }
 .scope-choices {
@@ -74,15 +73,36 @@
   box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0000001c;
 }
 .scope-about { margin-top: 6px; }
-.scope-table { margin-top: 12px; padding: 2px 14px; }
+.scope-editor { --rule: clamp(72px, 17cqi, 96px); }
+.scope-editor > .scope-choices { margin-block-end: 8px; }
 .scope-row {
-  display: grid; grid-template-columns: 17px minmax(0, 1fr) auto; align-items: center;
-  gap: 6px 11px; min-height: 52px; padding-block: 6px;
+  display: grid; grid-template-columns: var(--first) minmax(0, 1fr) 24px auto;
+  align-items: center; min-height: var(--row-height);
 }
-.scope-row + .scope-row { border-top: 1px solid var(--line); }
-.scope-row > svg { width: 17px; height: 17px; color: var(--ink2); }
-.scope-row strong { font-weight: 600; }
-.scope-notes { margin-top: 12px; margin-inline: 42px 14px; }
+.scope-table .scope-row { border-top: 1px solid var(--line); }
+.scope-row > svg { width: 16px; height: 16px; color: var(--ink2); }
+.scope-row strong { font-weight: 500; overflow-wrap: anywhere; }
+.scope-row .permission-mark { grid-column: 3; text-align: center; margin: 0; }
+.scope-row .scope-choices { grid-column: 4; }
+.scope-labels, .scope-table .scope-choices {
+  display: grid; grid-template-columns: repeat(3, var(--rule)); justify-content: end;
+  text-align: center; padding: 0; background: none;
+}
+.scope-labels { margin-block: 8px 6px; }
+.scope-table .scope-choices button {
+  display: grid; place-items: center; min-height: 40px; background: none; box-shadow: none;
+}
+.scope-table .scope-choices button::after {
+  content: ""; width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box;
+  border: 1px solid var(--muted);
+}
+.scope-table button[aria-checked=true]::after { background: var(--ink); box-shadow: inset 0 0 0 2px var(--page); }
+.scope-notes { display: grid; grid-template-columns: var(--first) minmax(0, 1fr); margin-block: 6px; }
+.scope-info {
+  width: 16px; height: 16px; margin-block-start: 2px; border: 1px solid currentColor;
+  border-radius: 50%; font-size: 11px; font-weight: 600; text-align: center; line-height: 1;
+}
+.scope-info:hover, .scope-info[aria-expanded=true] { color: var(--ink); }
 .scope-notes p + p { margin-top: 4px; }
 @media (hover: hover) {
   .glance-open:hover { background: var(--hover); }
@@ -92,7 +112,16 @@
   .glance-cards { grid-template-columns: minmax(0, 1fr); }
 }
 @container (width < 470px) {
-  .scope-row { grid-template-columns: 17px minmax(0, 1fr); padding-block: 10px; }
-  .scope-row .scope-choices { grid-column: 2; }
+  .scope-editor { --rule: clamp(56px, 18cqi, 80px); }
+  .scope-labels { font-size: 11px; overflow-wrap: anywhere; }
   .scope-editor > .scope-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (width < 370px) {
+  .scope-row { grid-template-columns: var(--first) minmax(0, 1fr) 24px; }
+  .scope-row .scope-choices { grid-column: 2 / -1; justify-self: end; }
+  .scope-labels { display: none; }
+  .scope-table .scope-choices { display: flex; gap: 4px; }
+  .scope-table .scope-choices button { display: flex; gap: 4px; padding-inline: 2px; }
+  .scope-table .scope-choices button::before { content: attr(aria-label); }
 }

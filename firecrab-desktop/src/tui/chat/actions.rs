@@ -9,6 +9,7 @@ impl Tui {
             g.visible = false;
         }
         self.chat.menu = Some(Menu {
+            groups: vec![],
             search: None,
             source: false,
             title,
@@ -50,12 +51,23 @@ impl Tui {
             .saturating_sub(limit / 2)
             .min(menu.entries.len().saturating_sub(limit));
         let mut p = Panel::new(s, 70);
+        let mut rendered = 0;
         for (i, (text, _)) in menu.entries.iter().enumerate().skip(start).take(limit) {
+            if let Some((first, title)) = menu.groups.iter().rev().find(|(first, _)| *first <= i)
+                && (i == *first || i == start)
+                && !title.is_empty()
+            {
+                p.row(Span::styled(middle(title, p.room()), BOLD), None);
+                rendered += 1;
+            }
+            if i == menu.at {
+                p.focus = Some(rendered);
+            }
+            rendered += 1;
             let style = if i == menu.at { REVERSE } else { NORMAL };
             let text = middle(text, p.room());
             p.row(Span::styled(text, style), Some(Hit::Chat(Act::Menu(i))));
         }
-        p.focus = Some(menu.at - start);
         let w = self.words;
         p.draw(
             s,
@@ -178,6 +190,7 @@ impl Tui {
         let query = search.to_lowercase();
         let mut entries = vec![];
         let mut at = 0;
+        let mut headers = vec![];
         let find = groups.iter().map(|(_, m)| m.len()).sum::<usize>() > 8;
         for (a, models) in &groups {
             let p = a.provider;
@@ -192,12 +205,9 @@ impl Tui {
                 ));
             }
             if models.is_empty() && title.to_lowercase().contains(&query) {
+                headers.push((entries.len(), title.clone()));
                 entries.push((
-                    format!(
-                        "{title} · {} · {}",
-                        w.t("ai.models_failed"),
-                        w.t(ai::AGENT_RETRY)
-                    ),
+                    format!("  {} · {}", w.t("ai.models_failed"), w.t(ai::AGENT_RETRY)),
                     Act::Account(vm.into(), p, Account::RefreshModels),
                 ));
             }
@@ -207,8 +217,14 @@ impl Tui {
                     .contains(&query)
             });
             for (n, model) in matches.enumerate() {
+                if n == 0 {
+                    headers.push((entries.len(), title.clone()));
+                }
                 if n == 8 && expanded != Some(p) && search.is_empty() {
-                    entries.push((w.t("window.show_all").into(), Act::ExpandModels(p)));
+                    entries.push((
+                        format!("  {}", w.t("window.show_all")),
+                        Act::ExpandModels(p),
+                    ));
                     break;
                 }
                 let active =
@@ -217,7 +233,12 @@ impl Tui {
                 if active {
                     at = entries.len()
                 }
-                let name = format!("{mark} {title}  ·  {}", view::detail(&model.name));
+                let label = if active && model.standard {
+                    view::model_name(std::slice::from_ref(model), None, w)
+                } else {
+                    view::detail(&model.name)
+                };
+                let name = format!("{mark} {label}");
                 let pick = |level| Act::PickModel(p, model.id.clone(), level);
                 entries.push((name, pick(None)));
                 if active {
@@ -228,7 +249,7 @@ impl Tui {
                             " "
                         };
                         entries.push((
-                            format!("   {mark} {} · {}", w.t("ai.effort"), view::detail(level)),
+                            format!("   {mark} {}", view::detail(level)),
                             pick(Some(level.clone())),
                         ));
                     }
@@ -236,7 +257,7 @@ impl Tui {
             }
         }
         entries.push((
-            format!("＋ {}", w.t("ai.add_provider")),
+            format!("+ {}", w.t("ai.add_provider")),
             Act::Switch(Page::Accounts),
         ));
         let title = if find {
@@ -244,8 +265,10 @@ impl Tui {
         } else {
             w.t("ai.model").into()
         };
+        headers.push((entries.len() - 1, String::new()));
         self.menu_ai(title, entries);
         if let Some(menu) = self.chat.menu.as_mut() {
+            menu.groups = headers;
             menu.at = at;
             if find {
                 menu.search = Some(search)

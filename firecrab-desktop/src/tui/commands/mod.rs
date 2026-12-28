@@ -43,7 +43,7 @@ pub(super) struct Page {
     expanded: bool,
     notes: Option<usize>,
     pub(super) edition: usize,
-    update_top: usize,
+    pub(super) update_top: usize,
     update_notes: bool,
     search: Edit,
     found: usize,
@@ -722,8 +722,9 @@ impl Tui {
             self.cmd.view = View::Output;
             return Some(Effect::Redraw);
         }
+        let app_update = line.app_update();
         let terminal = line.needs_terminal();
-        if terminal && self.opening.is_some() {
+        if terminal && !app_update && self.opening.is_some() {
             return None;
         }
         let news = match self.session.try_run(line) {
@@ -733,6 +734,10 @@ impl Tui {
                 return Some(Effect::Redraw);
             }
         };
+        if app_update {
+            self.manage("update");
+            return Some(Effect::Redraw);
+        }
         if terminal {
             self.hear(news);
             return self.foreground_command().or(Some(Effect::Redraw));

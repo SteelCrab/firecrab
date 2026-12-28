@@ -526,8 +526,7 @@ impl Session {
         let mut wish = self.edits.pending.get(id).cloned().unwrap_or_default();
         wish.networks = Plan::between(vm.networks.as_deref().unwrap_or_default(), &rows);
         self.edits.errors.remove(id);
-        self.remember_edit(id, wish);
-        if off {
+        if self.remember_edit(id, wish) && off {
             self.restart_edit(id)
         } else {
             Vec::new()

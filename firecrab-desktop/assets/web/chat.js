@@ -1,4 +1,4 @@
-import { attr, button, element, icon, iconButton, move, rows, state, svg, text, visible, words } from './app.js'
+import { attr, button, element, icon, iconButton, mark, move, rows, state, svg, text, visible, words } from './app.js'
 import { action, label, modelMark, providerMark } from './ai.js'
 import { message, question, updateMessage } from './chat-prose.js'
 import { stepIcon, stepDetail } from './work.js'
@@ -82,17 +82,21 @@ function models(context, vm, draft, update) {
   attr(search, 'aria-label', search.placeholder)
   const list = element('div', 'model-viewport')
   const content = element('div')
+  const busy = element('div', 'chat-note', label('ai.model.busy'))
   const levels = element('div', 'chat-efforts')
+  attr(levels, 'role', 'group')
+  attr(levels, 'aria-label', label('ai.effort'))
+  const levelRow = element('div', 'model-levels', levels)
   const expanded = new Set()
-  const add = button(label('ai.add_provider'), () => {
+  const add = button(element('span', '', label('ai.add_provider')), () => {
     node.hidePopover()
     context.setup(vm.id, null)
   }, 'chat-model-row')
   add.prepend(icon('plus'))
   list.append(content)
-  node.append(search, levels, list, add)
+  node.append(search, busy, list, add)
   let head, shown, groups, items, selected, model, effort
-  const height = 34
+  const height = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-height'))
 
   async function choose(provider, id, level) {
     node.hidePopover()
@@ -119,10 +123,16 @@ function models(context, vm, draft, update) {
     }
   }
 
-  function row({ group, item, more, retry }) {
-    if (retry) return button(group.modelsFailed + ' · ' + label('word.try_again'), () =>
-      action({ op: 'refreshModels', vm: vm.id, provider: group.provider }), 'chat-model-row')
-    if (more) return button(label('window.show_all'), () => {
+  function row({ group, item, more, retry, efforts }) {
+    if (efforts) return levelRow
+    if (retry) {
+      const option = button(element('span', '', group.modelsFailed), () =>
+        action({ op: 'refreshModels', vm: vm.id, provider: group.provider }), 'chat-model-row retry')
+      option.append(element('b', '', label('word.try_again')))
+      option.title = group.modelsFailed
+      return option
+    }
+    if (more) return button(element('span', '', label('window.show_all')), () => {
       expanded.add(group.provider)
       filter()
       node.focusModel()
@@ -130,15 +140,21 @@ function models(context, vm, draft, update) {
     if (!item) {
       const duplicate = groups.some(a => a !== group && a.id === group.id)
       const name = duplicate ? group.name + ' · ' + (group.email || group.number) : group.name
-      return element('strong', 'chat-model-row', providerMark(group.mark), element('span', '', name))
+      const heading = element('strong', 'chat-model-row', providerMark(group.mark, 14), element('span', '', name))
+      heading.title = name
+      return heading
     }
-    const active = group.provider === selected && item.id === model
-    const option = button(modelMark(group.mark, item.name),
+    const active = group.provider === selected && (model ? item.id === model : item.standard)
+    const display = active && item.standard ? label('ai.default') + ' · ' + item.name : item.name
+    const option = button(element('span', '', display),
       () => choose(group.provider, item.id, active ? effort : null), 'chat-model-row')
-    option.append(element('span', '', item.name), icon('check', 14))
+    option.append(icon('check', 14))
     attr(option, 'aria-pressed', active)
     if (head && head.provider !== group.provider) option.title = label('ai.opens_new')
-    else if (head?.running) option.disabled = true
+    else {
+      option.title = item.name
+      if (head?.running) option.disabled = true
+    }
     return option
   }
 
@@ -215,7 +231,10 @@ function models(context, vm, draft, update) {
         const chosen = matches.find(item => item.id === model)
         if (chosen && !visible.includes(chosen)) visible[limit - 1] = chosen
       }
-      for (const item of visible) items.push({ group, item })
+      for (const item of visible) {
+        items.push({ group, item })
+        if (group.provider === selected && item.id === model && item.efforts?.length) items.push({ group, efforts: true })
+      }
       if (matches.length > limit) items.push({ group, more: true })
     }
     draw(true)
@@ -235,6 +254,7 @@ function models(context, vm, draft, update) {
     if (next === shown) return
     shown = next
     search.hidden = groups.reduce((count, a) => count + a.models.length, 0) <= 8
+    busy.hidden = !head?.running
     levels.replaceChildren()
     for (const value of current?.efforts ?? []) {
       const option = button(value, () => choose(selected, model, value === effort ? null : value))
@@ -326,12 +346,12 @@ export function composer(context) {
     const rights = state.ai.vms[vm.id]?.rights
     const model = head ? head.model : draft.model
     const effort = head ? head.effort : draft.effort
-    const modelName = head?.runningModel ?? data?.models?.find(m => m.id === model)?.name ?? head?.modelName ?? model ?? data?.defaultModel ?? label('ai.default')
-    const title = [data?.name ?? name, modelName, effort].filter(Boolean).join(' · ')
-    const maker = model || head?.runningModel ? modelName : data?.models?.find(m => m.standard)?.name
+    const maker = head?.runningModel ?? data?.models?.find(m => model ? m.id === model : m.standard)?.name
+      ?? head?.modelName ?? model ?? data?.defaultModel
+    const display = maker || data?.name || name
+    const title = [data?.name ?? name, maker, effort].filter(Boolean).join(' · ')
     if (agent.title !== title || agent.markName !== maker) {
       agent.markName = maker
-      const display = model ? [modelName, effort].filter(Boolean).join(' · ') : title
       agent.replaceChildren(modelMark(name, maker), element('span', '', display))
       agent.title = title
       attr(agent, 'aria-label', title)
@@ -486,7 +506,9 @@ function transcriptRows(items, expanded) {
 
 function stepRun(log, vm, pick, fold, opened) {
   const group = element('div', 'chat-run')
-  const earlier = button('', () => fold(run.index), 'chat-step')
+  const summary = element('span')
+  const earlier = button(icon('right', 15), () => fold(run.index), 'chat-step')
+  earlier.append(summary)
   const list = element('div')
   group.append(earlier, list)
   let run, lo, hi, detail, active
@@ -548,7 +570,7 @@ function stepRun(log, vm, pick, fold, opened) {
     group.item = run.first
     visible(earlier, run.count)
     if (run.count) {
-      text(earlier, (run.open ? '▾ ' : '▸ ') + label('ai.steps.before', { count: run.count }))
+      text(summary, label('ai.steps.before', { count: run.count }))
       attr(earlier, 'aria-expanded', run.open)
     }
     group.draw(true)
@@ -724,7 +746,9 @@ function transcript(context) {
 export function chatColumn(context) {
   let vm, head, provider
   const name = element('bdi')
-  const title = button(name, (_, control) => context.list(vm.id, control), 'chat-chip')
+  const badge = element('span', 'chat-sandbox')
+  const title = button(badge, (_, control) => context.list(vm.id, control), 'chat-chip')
+  title.append(name)
   title.append(sign('m5 9 7 7 7-7', 13))
   const add = iconButton('plus', label('ai.new_chat'), () => context.newChat(vm.id))
   const close = iconButton('close', words.CLOSE, () => context.close())
@@ -737,11 +761,12 @@ export function chatColumn(context) {
   function update(sandbox, chat, items) {
     vm = sandbox
     head = chat
+    mark(badge, vm, 16)
     const next = head?.provider ?? context.provider()
     if (provider !== next) {
       provider = next
-      if (title.firstElementChild?.matches('svg')) title.firstElementChild.remove()
-      title.prepend(providerMark(provider, 15))
+      if (name.previousElementSibling !== badge) name.previousElementSibling.remove()
+      name.before(providerMark(provider, 16))
     }
     text(name, head?.title || label('ai.new_chat'))
     title.title = name.textContent

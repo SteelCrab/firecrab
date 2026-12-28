@@ -141,7 +141,7 @@ function reachIcon(reach) {
   return stepIcon(reach === 'Command' ? 'Terminal' : reach === 'Internet' ? 'Globe' : reach)
 }
 
-function choices(change) {
+function choices(change, radio = false) {
   const node = element('div', 'scope-choices')
   attr(node, 'role', 'radiogroup')
   node.addEventListener('keydown', event => {
@@ -160,8 +160,9 @@ function choices(change) {
       })
       attr(control, 'role', 'radio')
       control.update = item => {
-        text(control, item.label)
-        control.title = item.about ?? ''
+        if (radio) attr(control, 'aria-label', item.label)
+        else text(control, item.label)
+        control.title = item.about ?? item.label
       }
       return control
     })
@@ -176,10 +177,22 @@ function choices(change) {
 function permissionTable(vmId, change, context) {
   const presets = choices(preset => change(vmId, { preset }))
   const about = element('p', 'scope-about')
+  const screen = element('div')
+  const heads = element('div', 'scope-labels')
   const table = element('div', 'scope-table')
   const remove = removeScreen(vmId)
   const kept = element('p')
-  const node = element('div', 'scope-editor', presets, about, table, remove, kept)
+  const password = element('p', '', label('ai.screen.password'))
+  const hint = button('i', () => {
+    const open = hint.getAttribute('aria-expanded') !== 'true'
+    attr(hint, 'aria-expanded', open)
+    text(password, label(open ? 'ai.screen.kept' : 'ai.screen.password'))
+  }, 'scope-info')
+  hint.title = label('ai.screen.kept')
+  attr(hint, 'aria-expanded', false)
+  attr(hint, 'aria-label', hint.title)
+  const warning = element('div', 'scope-notes', hint, element('div', '', password, kept))
+  const node = element('div', 'scope-editor', presets, about, screen, warning, remove, heads, table)
   node.update = vm => {
     const notice = state.ai.vms[vmId]?.screenKept
     text(kept, notice || '')
@@ -187,13 +200,20 @@ function permissionTable(vmId, change, context) {
     const rights = state.ai.vms[vm.id].rights
     presets.update(label('ai.scope'), rights.presets, rights.preset)
     remove.update(state.ai.vms[vmId])
-    text(about, rights.preset ? rights.about : rights.label + ' · ' + rights.about)
-    rows(table, rights.rows, row => row.reach, reach => {
+    about.hidden = Boolean(rights.preset)
+    text(about, rights.label)
+    about.title = rights.about
+    const common = rights.rows.filter(r => r.reach !== 'Screen')
+    rows(heads, common[0].rules, rule => rule.rule, () => {
+      const label = element('span')
+      label.update = rule => text(label, rule.label)
+      return label
+    })
+    const rowView = reach => {
       const title = element('strong')
-      const detail = element('p')
-      const rules = choices(rule => change(vmId, { reach, rule }))
+      const rules = choices(rule => change(vmId, { reach, rule }), reach !== 'Screen')
       const mark = element('span', 'permission-mark', '●')
-      const row = element('div', 'scope-row', reachIcon(reach), element('div', '', title, mark, detail), rules)
+      const row = element('div', 'scope-row', reachIcon(reach), title, mark, rules)
       row.update = item => {
         const data = state.ai.vms[vmId]
         const agent = data.agents.find(a => a.provider === context.rightsProvider(vmId))
@@ -201,11 +221,15 @@ function permissionTable(vmId, change, context) {
         mark.title = mark.hidden ? '' : label('ai.without_asking', { agent: agent.name })
         mark.classList.toggle('blocked', item.rule === 'Block')
         text(title, item.name)
-        text(detail, item.about)
+        title.title = item.about
+        attr(title, 'aria-description', item.about)
         rules.update(item.name, item.rules, item.rule)
+        attr(rules, 'aria-description', item.about)
       }
       return row
-    })
+    }
+    rows(screen, rights.rows.filter(r => r.reach === 'Screen'), r => r.reach, rowView)
+    rows(table, common, r => r.reach, rowView)
   }
   return node
 }
@@ -215,10 +239,19 @@ function permissions(context) {
   attr(select, 'aria-label', label('option.--sandbox.label'))
   const picker = element('label', 'scope-picker', select)
   const applies = element('p')
-  const bar = element('div', 'scope-bar', picker, applies)
+  const bar = element('div', 'scope-bar', picker)
   const editor = element('div')
-  const notes = element('div', 'scope-notes', element('p', '', label('ai.rules.scope')),
+  const details = element('div', '', element('p', '', label('ai.rules.scope')),
     element('p', '', label('ai.rules.read')))
+  details.hidden = true
+  const toggle = button('i', () => {
+    details.hidden = !details.hidden
+    attr(toggle, 'aria-expanded', !details.hidden)
+  }, 'scope-info')
+  toggle.title = label('ai.rules.scope') + '\n' + label('ai.rules.read')
+  attr(toggle, 'aria-label', toggle.title)
+  attr(toggle, 'aria-expanded', false)
+  const notes = element('div', 'scope-notes', toggle, element('div', '', applies, details))
   const empty = element('p', 'agent-empty')
   const node = element('div', 'scope', bar, editor, notes, empty)
   const pending = new Set()

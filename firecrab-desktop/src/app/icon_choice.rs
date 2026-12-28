@@ -12,6 +12,7 @@ pub(super) struct Picker(Option<Choice>);
 struct Choice {
     id: Id,
     at: Option<Rect>,
+    below_facts: Option<f32>,
     target: Target,
     tiles: Vec<Art>,
     line: usize,
@@ -32,6 +33,7 @@ impl Picker {
         self.0 = Some(Choice {
             id,
             at: Some(at),
+            below_facts: None,
             target,
             tiles,
             line,
@@ -42,6 +44,12 @@ impl Picker {
         });
         ui.open_popup(Some(id));
         ui.focus(Some(id));
+    }
+
+    pub(super) fn clear_facts(&mut self, anchor: Id, facts: Rect) {
+        if let Some(choice) = self.0.as_mut().filter(|c| c.id == anchor) {
+            choice.below_facts = Some(facts.bottom());
+        }
     }
 
     pub(super) fn button(
@@ -55,7 +63,10 @@ impl Picker {
     ) {
         let (id, at) = anchor;
         let big = at.w > 40.;
-        let hover = ui.hovered(id) || ui.has_focus(id) || ui.popup_open(id);
+        let hover = ui.hovered(id)
+            || ui.has_focus(id)
+            || ui.popup_open(id)
+            || self.0.as_ref().is_some_and(|choice| choice.id == id);
         let t = ui.theme;
         if !big && hover {
             ui.p.rounded(at, 7., t.gray_soft);
@@ -187,8 +198,14 @@ impl Choice {
         let height = (tile * 6. + GAP).min(content) + 16. + extra;
         let height = height.min(bounds.h);
         let x = at.x.clamp(bounds.x, (bounds.right() - width).max(bounds.x));
-        let y = if at.bottom() + 6. + height <= bounds.bottom() {
-            at.bottom() + 6.
+        // The sandbox facts extend beyond the centered logo. Keep their
+        // last line clear whenever the full palette fits below them.
+        let below = at.bottom() + 6.;
+        let clear = self.below_facts.take().map_or(below, |edge| edge + 6.);
+        let y = if clear + height <= bounds.bottom() {
+            clear
+        } else if below + height <= bounds.bottom() {
+            below
         } else {
             (at.y - height - 6.).max(bounds.y)
         };

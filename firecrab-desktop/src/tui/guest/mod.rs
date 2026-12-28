@@ -52,6 +52,7 @@ pub(super) enum Do {
     Processes,
     Remove,
     Dismiss,
+    CancelCheck,
     New,
     Pull,
     PullAgain,
@@ -277,6 +278,7 @@ impl Tui {
     }
 
     pub(super) fn read_guest(&mut self, now: Instant) {
+        self.session.package_page(&self.nav);
         let visible =
             self.dialog.is_none() && !self.covered && !self.small && self.hints.guide().is_none();
         if !visible {
@@ -382,6 +384,7 @@ impl Tui {
     }
 
     pub(super) fn guest_news(&mut self) {
+        self.session.package_page(&self.nav);
         for news in self.session.inside.news() {
             if let News::Done { key, .. } | News::Found { key, .. } = &news
                 && self.message.as_ref().and_then(|m| m.guest.as_ref()) == Some(&key.vm)
@@ -457,9 +460,12 @@ impl Tui {
                 _ => {}
             }
         }
-        if self.dialog.is_none()
+        while self.dialog.is_none()
             && let Some((key, plan)) = self.guest.plans.pop_front()
         {
+            if self.session.inside.question(&key).is_none() {
+                continue;
+            }
             self.guest.expanded = false;
             self.show(Dialog::Guest(Box::new(Popup::Plan(key, plan))));
             self.hits.clear();
@@ -524,6 +530,7 @@ impl Tui {
             Char('a') => self.choose_guest(true),
             Char('x') if self.secret_visible() => self.guest.secret = None,
             Char('C') if self.secret_visible() => self.guest.out.push_back(Out::CopySecret),
+            Esc if self.session.inside.cancel_package_check() => {}
             Esc if what == What::Apps(Shelf::Add) && self.guest.search.is_some() => {
                 self.guest.search = None
             }
@@ -630,6 +637,9 @@ impl Tui {
                 inside.act(&vm, Pod::Check);
             }
             NewSandbox => self.new_form(Default::default()),
+            CancelCheck => {
+                inside.cancel_package_check();
+            }
             Dismiss => {
                 if let Some((key, _)) = inside.error(&vm, &r.busy_name(what)) {
                     inside.dismiss(&key.clone());
@@ -684,7 +694,11 @@ impl Tui {
                     PrepareApps => Act::PrepareWindows,
                     _ => Act::Repair,
                 };
-                inside.act(&vm, act);
+                if matches!(action, App | Close | Launcher(_)) {
+                    inside.act(&vm, act);
+                } else {
+                    inside.package_plan(&vm, act);
+                }
                 if action == App {
                     self.say(self.words.t(self.system_key()).into(), false);
                 }

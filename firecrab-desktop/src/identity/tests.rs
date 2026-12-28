@@ -286,3 +286,25 @@ fn refreshing_the_same_picture_reuses_its_registered_images() {
     assert_eq!(image(false), image(false));
     assert_ne!(image(true), image(false));
 }
+
+#[test]
+fn neutral_logos_use_the_same_ink_as_their_ground() {
+    for dark in [false, true] {
+        let ink = crate::images::ink(dark);
+        let ground = if dark { 0x24231e } else { 0xf5f4f0 };
+        for name in [
+            "rust",
+            "deno",
+            "bun",
+            "ghost",
+            "kafka",
+            "vaultwarden",
+            "linux",
+        ] {
+            assert_eq!(crate::images::color(name, dark), ink, "{name}");
+            assert_eq!(Art::Logo(name).color(ground), ink, "{name}");
+        }
+        assert_eq!(crate::distro::Distro::of("custom").color(dark), ink);
+        assert_ne!(Art::Logo("ubuntu").color(ground), ink);
+    }
+}

@@ -426,10 +426,17 @@ impl History {
                         };
                         let title = middle(
                             &format!("{} {}", row.title, row.detail),
-                            room.saturating_sub(row.status.width() + mark.width() + 2),
+                            room.saturating_sub(row.status.width() + 4),
                         );
+                        let gap = room.saturating_sub(3 + title.width() + row.status.width());
+                        let indent = " ".repeat(3_usize.saturating_sub(mark.width()));
+                        let padding = if row.status.is_empty() {
+                            String::new()
+                        } else {
+                            " ".repeat(gap)
+                        };
                         note.lines.push(Line::action(
-                            format!("{mark} {title} {}", row.status),
+                            format!("{mark}{indent}{title}{padding}{}", row.status),
                             ink(s, line.tone),
                             Act::Step(step.id.clone()),
                             room,

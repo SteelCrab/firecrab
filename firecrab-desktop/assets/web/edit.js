@@ -1,5 +1,5 @@
 import { validName } from './sandbox.js'
-import { act, attr, button, dialog, element, enabled, input, state, svg, text, visible, words } from './app.js'
+import { act, attr, button, element, enabled, input, state, svg, text, visible, words } from './app.js'
 
 const fields = ['cpu', 'ram', 'diskGb']
 
@@ -20,12 +20,11 @@ function drawing(i) {
   return picture
 }
 
-export function controlWidth() {
+export function controlWidth(keys = ['edit.save', 'edit.open', 'net.remove', 'word.copy', 'word.open', 'folder.connect', 'apps.add', 'conflict.resolve'], padding = 12) {
   const ctx = document.createElement('canvas').getContext('2d')
   if (!ctx) return '72px'
   ctx.font = '500 12.5px ' + getComputedStyle(document.body).fontFamily
-  const keys = ['edit.save', 'edit.open', 'net.remove', 'word.copy', 'word.open', 'folder.connect', 'apps.add', 'conflict.resolve']
-  const widths = keys.map(key => Math.ceil(ctx.measureText(words.text[key]).width) + 12)
+  const widths = keys.map(key => Math.ceil(ctx.measureText(words.text[key]).width) + padding)
   return Math.max(72, ...widths) + 'px'
 }
 
@@ -105,16 +104,9 @@ export function card(more, start, stop, terminal, logo, shell, log) {
     }
     act('editLimits')
   }, 'button')
-  const restart = button(t('containers.restart'), (byKey, control, clicks) => {
+  const restart = button(t('containers.restart'), (_, control, clicks) => {
     if (clicks > 1) return
-    const vm = current
-    const send = confirmed => act('restartEdit', { vm: vm.id, confirmed }, control)
-    if (!vm.edit.confirm) return send(false)
-    const ready = () => current.id === vm.id && current.edit.pending && current.edit.ready
-    dialog(byKey, 'restart', t('containers.restart'), [element('p', '', vm.edit.confirm)], t('containers.restart'), node => {
-      node.close()
-      if (ready()) send(true)
-    }, ready)
+    act('restartEdit', { vm: current.id }, control)
   }, 'button')
   const cancel = button(t('word.cancel'), close, 'button')
   const save = button(t('edit.save'), async (_, node, clicks) => {

@@ -459,7 +459,14 @@ fn restarting_for_an_edit_gives_the_same_package_warning_as_stopping() {
     s.inside.send = Some(Arc::new(|_| {}));
     assert!(s.inside.go(&key));
     let (_, text) = s.stop_question("1").unwrap();
-    assert_eq!(s.restart_question("1"), Some(text));
+    let mut draft = s.draft(s.vm("1").unwrap());
+    draft.cpu = 2;
+    let _ = s.save_edit(draft);
+    let _ = s.restart_edit("1");
+    let (number, _, warning) = s.stop_prompt().unwrap();
+    assert_eq!(warning, text);
+    let _ = s.answer_stop(number, false);
+    assert!(s.pending_edit("1"));
 }
 
 #[test]

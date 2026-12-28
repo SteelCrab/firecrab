@@ -98,6 +98,17 @@ impl Session {
         self.panel.version = None;
     }
 
+    pub(in crate::session) fn release_changed(&mut self) {
+        let check = &mut self.panel.update;
+        check.last = None;
+        check.result = None;
+        if check.busy {
+            check.again = true;
+        } else {
+            self.check_update(true);
+        }
+    }
+
     pub fn check_update(&mut self, manual: bool) {
         let check = &mut self.panel.update;
         if self.updates.running()
@@ -114,7 +125,7 @@ impl Session {
             self.job(|h| Msg::Panel(Reply::Version(h.version().unwrap_or_default())));
         }
         let folder = self.updates.folder.clone();
-        let window = self.updates.window;
+        let window = self.updates.includes_app();
         self.job(move |host| {
             let result = crate::session::updates::check(
                 host,

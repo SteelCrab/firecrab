@@ -199,8 +199,9 @@ function clock(seconds) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 }
 
-export function demonstration(path) {
+export function demonstration(path, head) {
   const node = element('section', 'demo')
+  node.hidden = true
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const events = new AbortController()
   const { signal } = events
@@ -263,6 +264,7 @@ export function demonstration(path) {
   function display(expanded) {
     pause()
     visible(curtain, !expanded)
+    visible(node, expanded)
     visible(picture.node, expanded)
     visible(caption, expanded)
     visible(bar, expanded)
@@ -292,8 +294,10 @@ export function demonstration(path) {
         display(true)
         play()
         ;(reduced.matches ? next : toggle).focus({ preventScroll: true })
-      }, 'demo-open')
-      curtain.append(element('b', '', label), element('span', '', data.duration))
+      }, 'icon film-open')
+      curtain.title = label + ' · ' + data.duration
+      attr(curtain, 'aria-label', curtain.title)
+      head.append(curtain)
       caption = element('p', 'demo-caption')
       attr(caption, 'aria-hidden', true)
       toggle = button(sign('play'), play, 'icon')
@@ -318,13 +322,16 @@ export function demonstration(path) {
       })
       bar = element('div', 'demo-controls', back, next, toggle,
         element('div', 'demo-track', progress, timeline), time, fold)
-      node.replaceChildren(curtain, picture.node, caption, bar, steps)
+      node.replaceChildren(picture.node, caption, bar, steps)
       const start = data.autoplay && !touched && !document.hidden
       display(data.open)
       if (start) play()
       reduced.addEventListener('change', () => display(curtain.hidden), { signal })
     } catch (error) {
-      if (!signal.aborted) node.replaceChildren(button(words.TRY_AGAIN, load, 'button'))
+      if (!signal.aborted) {
+        node.hidden = false
+        node.replaceChildren(button(words.TRY_AGAIN, load, 'button'))
+      }
     }
   }
 
@@ -337,6 +344,7 @@ export function demonstration(path) {
     dispose() {
       pause()
       events.abort()
+      curtain?.remove()
       picture?.dispose()
     },
   }

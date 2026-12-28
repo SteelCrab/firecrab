@@ -72,7 +72,7 @@ trait Applications {
     fn shelf(&self) -> Result<Vec<apps::Choice>, apps::Problem>;
     fn find(&self, text: &str) -> Result<Vec<apps::Found>, apps::Problem>;
     fn updates(&self, now: u64, force: bool) -> Result<Vec<apps::Package>, apps::Problem>;
-    fn plan(&self, act: &apps::Act) -> Result<apps::Plan, apps::Problem>;
+    fn plan(&self, act: &apps::Act, start: Instant) -> Result<apps::Plan, apps::Problem>;
     fn apply(&mut self, plan: &apps::Plan, now: u64) -> Result<Option<apps::Job>, apps::Problem>;
     fn status(&self, job: &apps::Job) -> Result<apps::Status, apps::Problem>;
     fn follow(
@@ -364,7 +364,7 @@ enum Message {
     Step(Key, crate::guest::Step),
     Log(u64, crate::guest::shell::End),
     Lines(u64),
-    WindowStarted(Key, &'static str),
+    WindowStarted(Key, &'static str, Arc<std::sync::atomic::AtomicUsize>),
     WindowEnded(Key, Option<apps::Problem>),
     Ssh(u64, bool),
 }
@@ -818,7 +818,7 @@ impl Pages {
             Message::Step(key, step) => self.actions.progress(&key, step),
             Message::Log(id, end) => self.end_log(id, end),
             Message::Lines(id) => self.lines(id),
-            Message::WindowStarted(key, notice) => self.window_started(key, notice),
+            Message::WindowStarted(key, notice, count) => self.window_started(key, notice, count),
             Message::WindowEnded(key, problem) => self.window_ended(key, problem),
             Message::Ssh(serial, ready) => self.checked_ssh(serial, ready),
         }

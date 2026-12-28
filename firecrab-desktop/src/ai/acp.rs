@@ -1,4 +1,5 @@
 //! One ACP connection owns one sandbox session.
+mod calls;
 mod options;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,7 @@ pub struct Acp {
     request: u64,
     retry: Option<Instant>,
     attempts: usize,
+    calls: calls::Calls,
     questions: HashMap<String, Question>,
     next_ask: u64,
     options: Value,
@@ -81,6 +83,7 @@ impl Acp {
             request: 1,
             retry: None,
             attempts: 0,
+            calls: calls::Calls::default(),
             questions: HashMap::new(),
             next_ask: 0,
             options: Value::Null,
@@ -101,6 +104,7 @@ impl Acp {
         Out::send(json!({"jsonrpc":"2.0","id":self.request,"method":method,"params":params}))
     }
     fn open(&mut self, waiting: Waiting) -> Out {
+        self.calls.clear();
         self.screen_registered = self.rights[Reach::Screen] != Rule::Block;
         let mut params = json!({"cwd":self.folder,"mcpServers":servers(self.rights)});
         let method = if let Some(id) = &self.session {
@@ -286,6 +290,7 @@ impl Acp {
         }
     }
     fn cancelled(&mut self) -> Out {
+        self.calls.clear();
         let mut out = Out::default();
         for (id, q) in self.questions.drain() {
             out.send.push(q.answer(None));
@@ -308,26 +313,27 @@ impl Acp {
         {
             return Out::send(q.answer(None));
         }
-        let call = &params["toolCall"];
-        let what = if cursor {
-            tools::questions(params)
+        let (what, command, extra) = if cursor {
+            (tools::questions(params), false, vec![])
         } else {
-            tools::what(call, self.screen_registered)
+            self.calls
+                .permission(&params["toolCall"], self.provider, self.screen_registered)
         };
-        // A command in a file or network call needs both permissions, also on the card.
-        let command = !cursor && tools::is_command(call);
-        let reach = match (command, call["kind"].as_str()) {
-            (true, Some("read" | "search" | "edit" | "delete" | "move")) => Reach::File,
-            (true, Some("fetch")) => Reach::Internet,
-            _ => what.reach(),
-        };
+        // The card carries one additional row. Keep the strictest one.
+        let reach = extra
+            .iter()
+            .copied()
+            .max_by_key(|&row| self.rights[row])
+            .unwrap_or_else(|| what.reach());
         let manual = cursor || matches!(what, What::Tool { .. } | What::CommandTitle { .. });
         if manual {
-            if command && self.rights.rule(&[Reach::Command, reach]) == Rule::Block {
+            if (command && self.rights[Reach::Command] == Rule::Block)
+                || self.rights.rule(&extra) == Rule::Block
+            {
                 return Out::send(q.answer(Some(Choice::No)));
             }
         } else {
-            match decide(self.rights, &what, &[reach]) {
+            match decide(self.rights, &what, &extra) {
                 Rule::Allow => return Out::send(q.answer(Some(Choice::Once))),
                 Rule::Block => return Out::send(q.answer(Some(Choice::No))),
                 Rule::Ask => {}
@@ -336,7 +342,12 @@ impl Acp {
         self.next_ask += 1;
         let id = format!("acp-{}-{}", self.request, self.next_ask);
         self.questions.insert(id.clone(), q);
-        Out::event(if manual {
+        // Two additional questions cannot both be remembered by a single card.
+        let asks = extra
+            .iter()
+            .filter(|&&row| self.rights[row] == Rule::Ask)
+            .count();
+        Out::event(if manual || asks > 1 {
             Event::Interaction { id, what, reach }
         } else {
             Event::Asks { id, what, reach }
@@ -518,7 +529,7 @@ impl Acp {
             "tool_call" | "tool_call_update" => {
                 self.part += 1;
                 Out {
-                    events: tools::step(update, self.screen_registered),
+                    events: self.calls.step(update, self.screen_registered),
                     send: vec![],
                 }
             }

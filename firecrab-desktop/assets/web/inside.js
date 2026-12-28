@@ -1,6 +1,7 @@
+import { controlWidth } from './edit.js'
 import { act, attr, button, closeMenu, element, mark, move, newSandbox, rows, state, text, visible,
   words } from './app.js'
-import { meter, busy, events, hear, info, issue, panel, size, t, unavailable } from './guest-actions.js'
+import { meter, busy, cancelCheck, checkingPackages, events, hear, info, issue, panel, size, t, task, unavailable } from './guest-actions.js'
 import { appError, programs, where } from './guest-apps.js'
 import { podbagMark } from './icons.js'
 import { enginePanel, podbag } from './guest-containers.js'
@@ -48,20 +49,27 @@ function heading(vm, data, apps) {
 function sandboxGroup(id, context) {
   const name = element('bdi')
   const linux = element('span')
-  const use = element('span')
+  const use = element('span', 'guest-use')
+  const all = button(t('apps.update_all'), () => {
+    if (checkingPackages(busy(id, 'app:@packages'))) return cancelCheck()
+    task(id, { kind: 'upgrade' })
+  }, 'button')
   const brand = podbagMark(18)
-  const label = element('div', 'guest-group', name, brand, linux, use)
+  const label = element('div', 'guest-group', name, brand, linux, use, all)
   const asleep = element('p', 'guest-muted')
   const message = element('p', 'guest-muted guest-install-status')
   attr(message, 'role', 'status')
   const bar = meter()
-  const notices = element('div')
   const body = element('div')
-  const node = element('section', 'guest-sandbox', label, asleep, message, bar, notices, body)
+  const node = element('section', 'guest-sandbox list-rows', label, asleep, message, bar, body)
   node.update = vm => {
     const data = state.inside?.vms[id]
     const { tab, apps } = context
     const view = data?.[source(tab)]
+    visible(all, tab === 'updates' && view?.state === 'known' && view.rows.length)
+    const check = busy(id, 'app:@packages')
+    text(all, checkingPackages(check) ? t('word.cancel') : t('apps.update_all'))
+    all.disabled = Boolean(check && !checkingPackages(check))
     bar.update(apps ? data?.installing : null)
     const note = apps ? data?.installing?.text || data?.activity
       : data?.skipped ? t('guest.podbag_skipped', { count: data.skipped }) : null
@@ -77,29 +85,6 @@ function sandboxGroup(id, context) {
     brand.toggleAttribute('hidden', !version)
     info(linux, apps ? vm.facts[0][1] : version || '')
     info(use, apps ? heading(vm, data, apps) : '')
-    const displayed = apps && ['apps', 'installed', 'running'].includes(tab)
-      ? data?.apps?.rows?.filter(row => tab !== 'running' || row.runs) : []
-    const messages = events(id).filter(e => e.type === 'notice' ||
-      (e.type === 'failed' && !displayed?.some(row => e.busyName === 'app:' + row.id)))
-    rows(notices, messages, e => e.id, () => {
-      const line = element('div')
-      line.update = entry => {
-        if (line.firstChild) return
-        if (entry.type === 'notice') {
-          const notice = issue(id, entry)
-          attr(notice, 'role', 'status')
-          notice.classList.add('guest-muted')
-          line.append(notice)
-        } else if (apps) line.append(appError(id, entry))
-        else if (entry.action) {
-          const help = unavailable(vm, entry)
-          const error = issue(vm.id, entry)
-          help.append(error.lastChild)
-          line.append(help)
-        } else line.append(issue(id, entry))
-      }
-      return line
-    })
     if (!context.manage && vm.progress) {
       body.replaceChildren(element('p', 'guest-progress', [vm.progress, vm.step].filter(Boolean).join(' · ')))
       return
@@ -123,6 +108,32 @@ function sandboxGroup(id, context) {
   return node
 }
 
+function noticesFor(id) {
+  const notices = element('div')
+  notices.update = ({ vm, messages, apps }) => {
+    rows(notices, messages, e => e.id, () => {
+      const line = element('div')
+      line.update = entry => {
+        if (line.firstChild) return
+        if (entry.type === 'notice' || entry.notice) {
+          const notice = issue(id, entry.notice ? { ...entry, text: entry.notice } : entry)
+          attr(notice, 'role', 'status')
+          notice.classList.add('guest-muted')
+          line.append(notice)
+        } else if (apps) line.append(appError(id, entry))
+        else if (entry.action) {
+          const help = unavailable(vm, entry)
+          const error = issue(vm.id, entry)
+          help.append(error.lastChild)
+          line.append(help)
+        } else line.append(issue(id, entry))
+      }
+      return line
+    })
+  }
+  return notices
+}
+
 function offRow(id) {
   const name = element('bdi')
   const linux = element('span')
@@ -138,7 +149,7 @@ function offRow(id) {
   return node
 }
 
-function offGroup() {
+export function offGroup() {
   const count = element('small')
   const list = element('div')
   const toggle = button(t('manage.off'), () => {
@@ -167,9 +178,9 @@ function management(page, config, context, draw) {
   const apps = page === 'apps'
   const title = element('h1', '', t('sidebar.' + page))
   const filter = picker([], true)
-  const add = button(t(apps ? 'apps.add' : 'containers.add'),
-    key => apps ? context.switch('add') : context.add(key), 'button strong')
-  const head = element('header', 'guest-head', title, filter, add)
+  const head = element('header', 'guest-head', title, filter)
+  const add = apps ? null : button(t('containers.add'), key => context.add(key), 'button strong')
+  if (add) head.append(add)
   const choices = element('div', 'guest-tabs')
   attr(choices, 'role', 'tablist')
   attr(choices, 'aria-label', title.textContent)
@@ -193,22 +204,14 @@ function management(page, config, context, draw) {
     config.vm = filter.value || null
     draw()
   })
-  const intro = element('p', 'guest-platform', apps ? where() : '')
-  const columns = element('div', 'guest-columns')
-  if (apps) {
-    for (const key of ['apps.program', 'column.vm list.STATE', 'column.volume list.SIZE_GIB']) {
-      columns.append(element('span', '', t(key)))
-    }
-  }
+  if (apps) title.title = where()
   const node = element('div', 'guest-management', head, choices,
-    context.scene(apps ? 'app' : 'container'), intro, columns)
+    context.scene(apps ? 'app' : 'container', head))
   node.update = (vms, selected) => {
     filter.update(vms)
     filter.value = config.vm || ''
     visible(filter, vms.length > 1)
-    add.disabled = !selected.some(vm => apps ? vm.on : canAddContainer(vm))
-    visible(intro, apps && ['installed', 'running'].includes(context.tab))
-    visible(columns, context.tab === 'installed' && selected.some(vm => vm.on && count(vm.id, 'installed') > 0))
+    if (add) add.disabled = !selected.some(canAddContainer)
     for (const button of buttons) {
       const active = context.tab === button.tab
       attr(button, 'aria-selected', active)
@@ -229,7 +232,11 @@ export function inside({ scene, look, section, manage, signal }) {
   const list = element('div')
   list.id = 'guest-list'
   const off = offGroup()
-  const node = element('div', 'inside', head, empty, list, off)
+  const alerts = element('div', 'guest-notices')
+  const node = element('div', 'inside', head, empty, list, off, alerts)
+  node.style.setProperty('--control', controlWidth([
+    'word.open', 'word.copy', 'power.on', 'containers.log', 'guest.install', 'command.update.name',
+  ], 24))
   let page, sandbox, tab, selection, detail, place
   const places = new Map()
   window.addEventListener('scroll', () => {
@@ -346,6 +353,14 @@ export function inside({ scene, look, section, manage, signal }) {
     const stopped = group ? selected.filter(vm => vm.off) : []
     const active = group ? selected.filter(vm => !vm.off) : selected
     rows(list, active, vm => vm.id, id => sandboxGroup(id, context))
+    // Use the failures the current view actually drew. Filtered, asleep
+    // and unavailable rows can still report an error at the foot.
+    const reported = new Set(Array.from(list.querySelectorAll('.row-failed:not([hidden])'), row => row.issueId))
+    const notes = active.map(vm => ({
+      vm, apps: context.apps,
+      messages: events(vm.id).filter(e => e.type === 'failed' ? !reported.has(e.id) : e.type === 'notice' || e.notice),
+    })).filter(group => group.messages.length)
+    rows(alerts, notes, group => group.vm.id, noticesFor)
     off.update(stopped, !active.length)
   }
 

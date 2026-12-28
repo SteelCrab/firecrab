@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 pub(super) enum Output {
     Waiting(Box<Request>, Activity),
@@ -22,7 +23,12 @@ pub(super) enum Output {
     Found(Vec<apps::Found>),
 }
 
-fn preview(apps: &dyn Applications, act: &App, words: Words) -> Result<apps::Plan, Problem> {
+fn preview(
+    apps: &dyn Applications,
+    act: &App,
+    words: Words,
+    start: Instant,
+) -> Result<apps::Plan, Problem> {
     if let App::Close(id) | App::Launcher { id, .. } = act {
         if !apps
             .installed(words.lang.tag())?
@@ -37,7 +43,7 @@ fn preview(apps: &dyn Applications, act: &App, words: Words) -> Result<apps::Pla
             free: None,
         });
     }
-    apps.plan(act)
+    apps.plan(act, start)
 }
 
 fn change(
@@ -63,7 +69,7 @@ fn change(
         apps::Status::Finished => Ok(None),
         apps::Status::Running => Err(Problem::Busy),
         apps::Status::Interrupted => Err(Problem::RepairNeeded),
-        apps::Status::Changed => Err(Problem::Changed(Box::new(apps.plan(act)?))),
+        apps::Status::Changed => Err(Problem::Changed(Box::new(apps.plan(act, Instant::now())?))),
         apps::Status::Failed(lines) => Err(Problem::Program(lines)),
     }
 }
@@ -79,7 +85,15 @@ fn program(
 ) -> Result<Output, Problem> {
     let real_act = act.clone();
     if ask {
-        let plan = link.programs(words, false, move |apps| preview(apps, &real_act, words))?;
+        // The per-sandbox worker may still be answering a dismissed preview.
+        let start = Instant::now();
+        let stop = stop.clone();
+        let plan = link.programs(words, false, move |apps| {
+            if stop.asked() {
+                return Err(Lack::Stopped.into());
+            }
+            preview(apps, &real_act, words, start)
+        })?;
         return Ok(Output::Question {
             act: act.into(),
             changes: Box::new(Plan::Apps(plan)),

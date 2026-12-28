@@ -13,7 +13,8 @@ impl State {
             .map(|k| {
                 json!({
                     "id":k.path, "name":k.name,"on":k.on,"fingerprint":k.fingerprint,
-                    "detail":k.detail(w),"usable":k.usable(),"error":message(&k.path),
+                    "kind":k.kind, "detail":k.detail(w),"usable":k.usable(),
+                    "error":message(&k.path).map(str::to_owned).or_else(||k.problem.as_ref().map(|_| k.detail(w))),
                     "action": k.switch()
                 })
             })
@@ -24,11 +25,12 @@ impl State {
             json!({
                 "id": v.id, "name": v.name, "running": v.running(),
                 "command": ssh.command(&v.id), "status": v.status(w),
+                "account":key.filter(|k|k.connected()).and_then(|k|k.name.as_deref()),
                 "public": key.map(|k| &k.public), "connected": key.is_some_and(|k| k.connected()),
                 "error": message(&v.id).or_else(|| issue.map(|t| w.t(t)))
             })
         }).collect::<Vec<_>>();
-        json!({"keys":keys,"vms":vms,"notice":ssh.notice_text(w),
+        json!({"keys":keys,"vms":vms,"config":crate::session::ssh::CONFIG_LINE,"notice":ssh.notice_text(w),
             "busy":ssh.busy.as_ref().map(|act|json!({"id":act.id(),"word":w.t(act.word())})),
             "error":message("new").or_else(||message("list"))})
     }

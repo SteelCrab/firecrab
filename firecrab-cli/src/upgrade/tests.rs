@@ -140,10 +140,6 @@ fn only_a_report_for_the_right_build_confirms_a_restart() {
     use std::time::Duration;
     let root = tempfile::tempdir().unwrap();
     let fake = root.path().join("desktop");
-    let desktop = Desktop {
-        destination: Some("containers".into()),
-        ..Desktop::default()
-    };
     for code in [
         "exit 1",
         "printf 0.5.1 > \"$FIRECRAB_UPDATE_RECEIPT\"",
@@ -151,26 +147,17 @@ fn only_a_report_for_the_right_build_confirms_a_restart() {
     ] {
         crate::test_program::write_program(
             &fake,
-            format!(
-                "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\n[ \"$FIRECRAB_UPDATE_PLACE\" = containers ] || exit 2\n{code}\n"
-            ),
+            format!("#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\n{code}\n"),
         );
         assert_eq!(
-            restart::verify_launch(
-                &fake,
-                "0.5.3",
-                &desktop,
-                root.path(),
-                Duration::from_secs(5),
-                true
-            )
-            .is_ok(),
+            restart::verify_launch(&fake, "0.5.3", root.path(), Duration::from_secs(5), true)
+                .is_ok(),
             code.contains("0.5.3")
         );
     }
     crate::test_program::write_program(&fake, "#!/bin/sh\nwhile true; do :; done\n");
     assert_eq!(
-        restart::verify_launch(&fake, "0.5.3", &desktop, root.path(), Duration::ZERO, true),
+        restart::verify_launch(&fake, "0.5.3", root.path(), Duration::ZERO, true),
         Err("timeout")
     );
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
@@ -441,14 +428,7 @@ fn a_late_app_without_rollback_keeps_running() {
         format!("#!/bin/sh\nsleep 0.15\ntouch '{}'\n", marker.display()),
     );
     assert_eq!(
-        restart::verify_launch(
-            &exe,
-            "0.5.3",
-            &Desktop::default(),
-            root.path(),
-            Duration::ZERO,
-            false
-        ),
+        restart::verify_launch(&exe, "0.5.3", root.path(), Duration::ZERO, false),
         Err("timeout")
     );
     for _ in 0..100 {
@@ -572,4 +552,43 @@ fn an_active_bootstrap_folder_and_unrecognized_names_survive_cleanup() {
     cleanup::attempts(root.path(), "v0.5.3");
     assert!(!stage.exists());
     assert!(other.join("private").exists());
+}
+
+#[test]
+fn service_wait_observes_all_power_holders_cancellation_and_the_deadline() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("power.lock");
+    let holder = || {
+        let f = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        f.lock_shared().unwrap();
+        f
+    };
+    let (a, b) = (holder(), holder());
+    let limit = Duration::from_secs(2);
+    let mut n = 0;
+    let result = wait_for_power(dir.path(), limit, || {
+        n += 1;
+        match n {
+            1 => a.unlock().map_err(|_| "unlock"),
+            2 => Err("cancelled"),
+            _ => panic!("cancel must end wait"),
+        }
+    });
+    assert_eq!(result, Err("cancelled"));
+    wait_for_power(dir.path(), Duration::ZERO, || Ok(())).unwrap();
+    b.unlock().unwrap();
+    let mut calls = 0;
+    wait_for_power(dir.path(), limit, || {
+        calls += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
 }

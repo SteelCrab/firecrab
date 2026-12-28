@@ -1,5 +1,5 @@
 import { Film } from './scene.js'
-import { foldFilm, seenFilm, state, words } from './app.js'
+import { button, foldFilm, seenFilm, state, words } from './app.js'
 
 class SceneCard extends HTMLElement {
   connectedCallback() {
@@ -7,6 +7,7 @@ class SceneCard extends HTMLElement {
     const key = 'scene.' + this.key
     this.stop = Film.card(this, [scenes[this.key]], labels, {
       open: !state.folded_films.includes(key) && (!state.seen_films.includes(key) || state.open_films.includes(key)),
+      trigger: this.trigger,
       seen: seenFilm,
       fold: foldFilm,
     })
@@ -19,9 +20,17 @@ class SceneCard extends HTMLElement {
 
 customElements.define('scene-card', SceneCard)
 
-export function scene(key) {
+export function playButton(head) {
+  const trigger = button('▷', () => {}, 'icon film-open')
+  trigger.hidden = true
+  head.append(trigger)
+  return trigger
+}
+
+export function scene(key, head) {
   if (!words.films.scenes[key]) return document.createDocumentFragment()
   const card = document.createElement('scene-card')
   card.key = key
+  card.trigger = playButton(head)
   return card
 }

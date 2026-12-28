@@ -72,4 +72,5 @@
   min-height: 160px; padding-bottom: 40px; text-align: center;
 }
 .term-empty p { color: var(--muted); }
+.term-actions { display: flex; align-items: center; gap: 8px; }
 .term-hint { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }

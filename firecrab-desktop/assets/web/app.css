@@ -82,13 +82,15 @@ main[tabindex="-1"]:focus, [role="region"][tabindex="-1"]:focus { outline: none;
 }
 
 /* List columns stay put when a row has no action or menu. */
-.list-rows {
-  container-type: inline-size;
+:root {
   --row-height: 44px;
   --picture-height: 52px;
   --first: 44px;
   --last: 40px;
   --picture: 28px;
+}
+.list-rows {
+  container-type: inline-size;
   --action: clamp(72px, var(--control, 96px), 104px);
   --state: clamp(110px, 20cqi, 170px);
 }
@@ -393,7 +395,6 @@ dialog .message p { margin-bottom: 0; }
 
 .command > header { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .command h1 { font-size: 17px; font-weight: 600; line-height: 26px; }
-.command header code { font: 12px/18px var(--mono); color: var(--muted); }
 .command header .button { margin-inline-start: auto; }
 .command header .back { margin: 0 -4px 0 -8px; }
 .command > p { max-width: 62ch; line-height: 20px; color: var(--ink2); }
@@ -405,10 +406,12 @@ dialog .message p { margin-bottom: 0; }
 .items td:last-child { width: 28px; padding: 0; }
 .items code { font: 12.5px/18px var(--mono); }
 .items .attention { color: var(--amber); }
-.actions button { display: flex; align-items: baseline; gap: 14px; width: 100%; min-height: 40px; padding: 10px 2px; border-top: 1px solid var(--line); }
-.actions b { flex: none; width: 168px; font-weight: 500; }
+.actions button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); }
+.actions b { flex: 1; min-width: 0; display: flex; align-items: center; font-weight: 500; }
+.actions b > span { flex: 0 0 44px; text-align: start; }
+.command .actions b.identity { gap: 27px; }
+.command .actions h2 { margin: 0; line-height: 32px; }
 .actions span { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.actions code { font: 12px/18px var(--mono); color: var(--faint); }
 .values { margin-top: 14px; }
 .values .field { --label-width: 124px; padding: 4px 0; }
 .values .field > small { grid-column: 2; padding: 3px 0 4px; font-size: 12px; line-height: 17px; color: var(--muted); }
@@ -424,11 +427,7 @@ dialog .message p { margin-bottom: 0; }
 .line .typed .icon { margin: -4px 0; }
 .line pre { max-height: 300px; margin: 0; padding: 14px 20px 16px; overflow: auto; border-top: 1px solid var(--screen-line); font: 12.5px/19px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--screen-ink2); }
 .line pre.err { color: #f2938c; }
-.line .prompt { padding-inline-start: 20px; }
-.line .prompt .failed { color: #f2938c; }
 @media (max-width: 620px) {
-  .actions b { width: auto; flex: 1; }
-  .actions span { display: none; }
   .values .field { grid-template-columns: minmax(0, 1fr); }
   .values .field > small, .values .field > .problem, .values .check { grid-column: 1; }
   .items .less { display: none; }
@@ -457,8 +456,6 @@ dialog .message p { margin-bottom: 0; }
 .items th, .items td > :is(span,code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .items td > :is(span,code) { display: block; }
 .items tr, .actions button, .values :is(input,select,textarea) { scroll-margin-top: 60px; }
-.actions code { max-width: 46%; }
-.actions b { min-width: 0; }
 .values .field > :empty:is(small, .problem) { display: none; }
 .values .field > small, dialog.warning p, .line .typed p { white-space: pre-wrap; }
 .values textarea { width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--field-edge); border-radius: 7px; padding: 6px 10px; background: var(--page); color: inherit; font: 13px/20px var(--mono); }
@@ -466,9 +463,7 @@ dialog .message p { margin-bottom: 0; }
 .values .more[aria-expanded=true] svg { transform: rotate(90deg); }
 .line .removed { padding: 0 20px 12px; color: var(--screen-muted); }
 .line pre:focus-visible { outline-offset: -3px; }
-.line .prompt p { white-space: normal; }
 .line pre.long { white-space: pre; }
-.screen.line .button.danger { background: var(--danger); color: white; }
 dialog.delete.warning { --wide: 440px; }
 
 

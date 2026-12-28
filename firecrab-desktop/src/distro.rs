@@ -209,7 +209,7 @@ impl Distro {
         Self {
             name: image.to_owned(),
             logo: Logo::Linux,
-            colors: (0x5a5852, 0xd9d6cb),
+            colors: (crate::images::ink(false), crate::images::ink(true)),
         }
     }
 

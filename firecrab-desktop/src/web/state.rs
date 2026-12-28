@@ -177,7 +177,7 @@ impl State {
         self.notices(news);
         if let Some(path) = change {
             self.run_news(&path);
-            if self.quitting.is_some() {
+            if self.quitting.is_some() || self.session.updates.latest.is_some() {
                 self.publish();
                 return;
             }
@@ -282,6 +282,7 @@ impl State {
         }
         let inside = self.inside.view(&mut self.session);
         let ai = self.chat.view(&mut self.session);
+        self.session.publish_work();
         let s = &self.session;
         let w = s.words;
         let snapshot = s.snapshot();
@@ -339,13 +340,14 @@ impl State {
             "notice": self.notice(),
             "commands": self.has_commands(),
             "runs": self.runs(),
-            "stopPrompt":s.stop_prompt(),
+            "stopPrompt":s.stop_prompt(), "stopLabel":s.stop_label(),
             "quitting":self.quitting,
             "unfinished":unfinished,
             "vms": vms,
             "chosen": self.session.chosen().map(|vm| &vm.id),
             "sample": s.sample_label(),
             "terminalsHere": s.terminals.ready(),
+            "terminalUpdate": s.terminal_needs_update(),
             "lang": w.lang.tag(), "language": self.hints.store().language().tag(),
             "folders": snapshot.is_some_and(|snap| snap.abilities.folder),
             "folderError": folder_issue.as_ref().map(|i| &i.text), "folderIssue": folder_issue,
@@ -476,7 +478,6 @@ impl State {
                 "wish":crate::session::edit::Field::ALL.map(|field|field.text(s.draft(vm).get(field),w)),
                 "ready":!working && !vm.state.moving() && !s.opening(&vm.id),
                 "working":s.editing_status(vm),"error":s.edit_error(&vm.id),
-                "confirm":s.restart_question(&vm.id),
             },
             "state": s.state_text(vm), "facts": w.facts(vm),
             "can": self.controls(vm), "folders": folders, "connecting": connecting.is_some(),
@@ -576,7 +577,6 @@ mod tests {
         state.session.load_catalog();
         let install = || Destination::Updater {
             action: "install".into(),
-            place: Some("chat".into()),
         };
         assert_eq!(state.navigate("wrong".into(), install()), Err(400));
         state
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(state.view["updates"]["step"], 0);
         state.navigate("one".into(), Destination::Back {}).unwrap();
         assert_eq!(state.view["updateCard"], true);
-        assert_eq!(state.session.updates.destination.as_deref(), Some("chat"));
+        assert!(state.view["updates"].get("destination").is_none());
     }
 
     #[test]

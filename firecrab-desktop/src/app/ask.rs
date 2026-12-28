@@ -247,21 +247,7 @@ impl Controls {
             }
         } else {
             for value in ask.of {
-                let label = match (field.name.as_str(), value.as_str()) {
-                    ("--ram", _) => value
-                        .parse()
-                        .map(|n| w.memory(n))
-                        .unwrap_or_else(|_| value.clone()),
-                    ("--size" | "--disk", _) => w.amount("unit.gb", value),
-                    ("--action", "start") => w.of(label::TURN_ON).into(),
-                    ("--action", "stop") => w.of(label::TURN_OFF).into(),
-                    _ => field
-                        .choices
-                        .iter()
-                        .find(|c| c.value == *value)
-                        .map_or(value, |c| &c.name)
-                        .clone(),
-                };
+                let label = ask.chip(value, w);
                 if choice(ui, value, &label, field.value == *value) {
                     self.custom.remove(&field.name);
                     change = Some(value.clone());
@@ -282,11 +268,20 @@ impl Controls {
                         ui.focus(Some(id));
                         entry.select_all();
                     }
-                    if line.w < 82. {
+                    let unit = ask.unit(w);
+                    let reserve = unit
+                        .as_deref()
+                        .map_or(0., |u| ui.text(u, ui.style()).width.ceil() + 8.);
+                    if line.w < 82. + reserve {
                         line = row.with_h(32.).translate(0., line.bottom() - row.y + 6.);
                     }
-                    if text_field(ui, entry, line.with_w(line.w.min(100.)), None, enabled) {
+                    let field = line.cut_left((line.w - reserve).clamp(0., 100.));
+                    if text_field(ui, entry, field, None, enabled) {
                         change = Some(entry.content().into());
+                    }
+                    if let Some(unit) = unit {
+                        line.cut_left(6.);
+                        ui.label(line.with_w(reserve), &unit, ui.style(), ui.theme.ink2);
                     }
                 }
             }

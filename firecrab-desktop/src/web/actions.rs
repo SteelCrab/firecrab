@@ -73,7 +73,6 @@ pub(super) enum Ask {
     },
     RestartEdit {
         vm: String,
-        confirmed: bool,
     },
     Service {},
     SetupStart {},
@@ -454,12 +453,9 @@ impl State {
                 }
                 s.undo_edit(&vm);
             }
-            Ask::RestartEdit { vm, confirmed } => {
+            Ask::RestartEdit { vm } => {
                 if !s.pending_edit(&vm) || s.is_busy(&vm) {
                     return Err(409);
-                }
-                if !confirmed && s.restart_question(&vm).is_some() {
-                    return Err(428);
                 }
                 let _ = s.restart_edit(&vm);
             }
@@ -720,9 +716,7 @@ fn the_page_validates_changes_and_waits_for_a_separate_restart() {
     assert_eq!(state.session.vm("1").unwrap().name, "dev-next");
     assert_eq!(state.session.vm("1").unwrap().cpu, 4);
     state
-        .ask(ask(
-            json!({"action":"restartEdit","vm":"1","confirmed":true}),
-        ))
+        .ask(ask(json!({"action":"restartEdit","vm":"1"})))
         .unwrap();
     assert_eq!(state.session.vm("1").unwrap().cpu, 2);
     assert_eq!(state.view["vms"][0]["edit"]["pending"], false);

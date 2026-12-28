@@ -41,7 +41,6 @@ impl Screen {
     ) {
         let frame = frame_id(&self.vm);
         let id = frame.with("windows");
-        let rtl = w.lang.rtl();
         let mut tabs = Vec::new();
         let list = windows.list.as_deref().unwrap_or_default();
         let new = self.sheet.shown(windows);
@@ -110,13 +109,9 @@ impl Screen {
         let mut room = row;
         let add = !new && !busy;
         if add {
-            if rtl {
-                room.cut_left(32.);
-            } else {
-                room.cut_right(32.);
-            }
+            room.cut_right(32.);
         }
-        let (act, used) = chips::chips(ui, (id, room), &tabs, &mut self.strip, !busy, rtl);
+        let (act, used) = chips::chips(ui, (id, room), &tabs, &mut self.strip, !busy, false);
         if add
             && chips::plus(
                 ui,
@@ -125,7 +120,7 @@ impl Screen {
                 used,
                 w.t("ai.screen.add_tab"),
                 true,
-                rtl,
+                false,
             )
             .0
         {

@@ -300,12 +300,22 @@ impl Desktop {
         // A wide font needs more room: the space between the tabs gives way
         // before the last tab loses a part of its name.
         let mut widths = tab_width(ui, self.words.t("ai.work"), None, working).1;
-        for &(section, key, count) in &tabs {
+        let mut counts = [0.; 5];
+        for (i, &(section, key, count)) in tabs.iter().enumerate() {
             let count = count.map(|n| n.to_string());
             let selected = !working && current == section;
-            widths += tab_width(ui, self.words.t(key), count.as_deref(), selected).1;
+            let (label, total) = tab_width(ui, self.words.t(key), count.as_deref(), selected);
+            counts[i] = total - label;
+            widths += total;
         }
         let spaces = tabs.len();
+        for count in counts.iter_mut().rev() {
+            if widths + spaces as f32 * 4. <= row.w {
+                break;
+            }
+            widths -= *count;
+            *count = 0.;
+        }
         let gap = ((row.w - widths) / spaces as f32).floor().clamp(4., gap);
         if section_tab(
             ui,
@@ -322,10 +332,10 @@ impl Desktop {
             self.show_work(&vm.id);
             ui.repaint();
         }
-        for (section, key, count) in tabs {
+        for ((section, key, count), space) in tabs.into_iter().zip(counts) {
             let id = Id::of(("section", section));
             let text = self.words.t(key);
-            let count = count.map(|n| n.to_string());
+            let count = count.filter(|_| space > 0.).map(|n| n.to_string());
             let selected = !working && current == section;
             if self.touched(&vm.id, section, None).is_some() {
                 ui.p.rounded(
@@ -367,10 +377,15 @@ pub(super) fn tab(
 }
 
 /// The width of the name of a tab, and the width with its count.
-fn tab_width(ui: &mut Ui, text: &str, count: Option<&str>, selected: bool) -> (f32, f32) {
+pub(super) fn tab_width(
+    ui: &mut Ui,
+    text: &str,
+    count: Option<&str>,
+    selected: bool,
+) -> (f32, f32) {
     let style = ui.style().weight(if selected { 600 } else { 400 });
     let small = ui.style().with_size(11.5);
-    let width = ui.text(text, style).width.ceil() + 1.;
+    let width = ui.text(&look::isolate(text), style).width.ceil() + 1.;
     let count = count.map_or(0., |text| ui.text(text, small).width.ceil() + 7.);
     (width, width + count)
 }
@@ -388,7 +403,8 @@ fn section_tab(
     let style = ui.style().weight(if selected { 600 } else { 400 });
     let small = ui.style().with_size(11.5);
     let (width, total) = tab_width(ui, text, count, selected);
-    let mut at = row.cut_left(total);
+    let count = count.filter(|_| total <= row.w);
+    let mut at = row.cut_left(if count.is_some() { total } else { width });
     row.cut_left(gap);
     if selected {
         ui.p.fill(at.with_h(2.).translate(0., at.h - 1.), t.ink);

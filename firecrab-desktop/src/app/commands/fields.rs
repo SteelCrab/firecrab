@@ -54,6 +54,7 @@ impl Desktop {
             .filter(|_| !fallback)
             .and_then(|r| r.terminal)
             .and_then(|id| self.session.terminals.row(id));
+        let command = terminal.as_ref().map(|_| form.line().shown());
         let blocked = self.dialog.is_some() || self.quitting;
         let mut run = false;
         let mut response = None;
@@ -69,7 +70,27 @@ impl Desktop {
             true,
         );
         row.cut_left(6.);
-        heading(ui, row, cmd.name(words), None);
+        if terminal.is_none() {
+            if cmd.path == "vm update" {
+                crate::app::scene::title(
+                    ui,
+                    &mut row,
+                    "edit",
+                    words,
+                    &self.preferences,
+                    &mut self.commands.film,
+                );
+            } else if let Some(player) = &mut self.commands.player {
+                player.title_button(ui, &mut row, words);
+            }
+        }
+        heading(
+            ui,
+            row,
+            cmd.name(words),
+            Some(cmd.display_path()),
+            cmd.about(words),
+        );
         body.cut_top(12.);
         let screen = terminal.map(|row| {
             let height = (body.h * 0.53).floor();
@@ -124,14 +145,6 @@ impl Desktop {
         scroll_view(ui, Id::of("command-page"), area, &mut scroll, |ui, r| {
             origin = r.y;
             let mut at = Rect::new(body.x, r.y, body.w, 30.);
-            at.y += ui.paragraph(
-                at.x,
-                at.y,
-                at.w,
-                cmd.about(words),
-                ui.style().line_height(20.),
-                ui.theme.ink2,
-            );
             let target = state
                 .catalog()
                 .and_then(|c| c.elsewhere(&cmd.path, &form.at()));
@@ -144,9 +157,7 @@ impl Desktop {
                 at.y += crate::app::scene::card(
                     ui,
                     at,
-                    "edit",
                     words,
-                    &self.preferences,
                     &mut self.commands.film,
                     !self.hidden && !blocked,
                 );
@@ -219,7 +230,9 @@ impl Desktop {
             return;
         }
         let watched = seen.then(|| cmd.path.clone());
-        if let Some(folded) = self.commands.player.as_mut().and_then(|p| p.choice.take()) {
+        if cmd.path == "vm update" {
+            self.save_command_guide();
+        } else if let Some(folded) = self.commands.player.as_mut().and_then(|p| p.choice.take()) {
             self.save(crate::app::menu::Preference::Fold(cmd.path.clone(), folded));
         }
         if show_line != self.preferences.command_line {
@@ -235,7 +248,13 @@ impl Desktop {
             player.pause();
         }
         if let Some((area, row)) = screen {
-            self.terminal_screen(ui, area.inset(0., -spare, 0., 0.), None, &row);
+            self.terminal_screen(
+                ui,
+                area.inset(0., -spare, 0., 0.),
+                None,
+                &row,
+                command.as_deref(),
+            );
         }
         if blocked {
             return;
@@ -343,24 +362,28 @@ impl Editor {
 
     fn options(&mut self, ui: &mut Ui, at: &mut Rect, words: Words, form: &Form, count: usize) {
         let id = Id::of("command-options");
-        let mut row = at.with_h(36.).translate(0., 4.);
-        let label = words.t("word.change");
-        let button = row.cut_right(look::button_width(ui, label)).center_v(28.);
-        if look::button(ui, id, button, label, Kind::Quiet, true) {
+        let label = format!(
+            "{} {}",
+            words.more_options(count),
+            if self.more { "▾" } else { "▸" }
+        );
+        let button = at
+            .with_h(28.)
+            .with_w(look::button_width(ui, &label))
+            .translate(-12., 8.);
+        if look::button(ui, id, button, &label, Kind::Quiet, true) {
             self.more = !self.more;
             ui.repaint();
         }
-        let mut text = plans::summed(form)
+        let text = plans::summed(form)
             .into_iter()
             .map(|(f, value)| format!("{} {value}", plans::summary_label(f, words)))
             .collect::<Vec<_>>()
             .join("  ·  ");
-        if text.is_empty() {
-            text = words.more_options(count);
+        if !text.is_empty() {
+            ui.tooltip(id, button, &text);
         }
-        ui.label(row, &text, ui.style().with_size(12.5), ui.theme.ink2);
-        ui.tooltip(id, button, &text);
-        at.y = row.bottom() + 4.;
+        at.y += 44.;
     }
 
     fn fields(
@@ -410,7 +433,7 @@ impl Editor {
             ui.focus(Some(id));
         }
         let mut area = at.with_h(32.).translate(0., 4.);
-        let label = field.label(words);
+        let label = ask.map_or_else(|| field.label(words), |(a, _)| a.label(words));
         if ui.bounds().w >= 640. {
             let left = area.cut_left(124.);
             area.cut_left(8.);

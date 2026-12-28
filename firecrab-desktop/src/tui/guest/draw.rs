@@ -13,6 +13,7 @@ impl Tui {
         &mut self,
         s: &mut Screen<'_>,
         key: &str,
+        head: usize,
         y: usize,
         room: usize,
     ) -> usize {
@@ -48,18 +49,17 @@ impl Tui {
             card.pause();
             return y;
         }
-        let action = self.words.t(if card.folded {
-            "scene.card.structure"
-        } else {
-            "scene.card.fold"
-        });
+        if card.folded {
+            card.pause();
+            let x = s.w.saturating_sub(7);
+            let end = s.put(x, head, "F6 ▷", DIM);
+            s.hit(x, head, end, Hit::Key(KeyCode::F(6)));
+            return y;
+        }
+        let action = self.words.t("scene.card.fold");
         let end = s.fit(2, y, s.w - 4, &format!("F6 {action}"), DIM);
         s.hit(2, y, end, Hit::Key(KeyCode::F(6)));
         let y = y + 1;
-        if card.folded {
-            card.pause();
-            return y;
-        }
         let room = room - 1;
         let area = Rect::new((s.left + 2) as u16, y as u16, (s.w - 4) as u16, room as u16);
         let height = card.draw(
@@ -142,7 +142,7 @@ impl Tui {
             let end = s.fit(
                 x,
                 line,
-                s.w.saturating_sub(x + 3),
+                s.w.saturating_sub(x + 8),
                 &format!("f ‹ {filter} ›"),
                 DIM,
             );
@@ -206,7 +206,7 @@ impl Tui {
                 x = end + gap;
             }
             y += 1;
-            y = self.scene_card(s, scene, y, s.h.saturating_sub(y + 9));
+            y = self.scene_card(s, scene, line, y, s.h.saturating_sub(y + 9));
         } else if let Some(vm) = self.session.chosen() {
             let start = if matches!(what, What::Podbag(_)) && s.picture(2, y - 1, Picture::Podbag) {
                 s.put(2, y - 1, "   ", NORMAL)
@@ -230,10 +230,6 @@ impl Tui {
                     x = s.button(x, y - 1, &b) + 2;
                 }
             }
-        }
-        if matches!(what, What::Apps(_)) {
-            s.fit(2, y, s.w - 3, w.t(self.system_key()), DIM);
-            y += 1;
         }
         if let Some(secret) = &self.guest.secret
             && self.secret_visible()
@@ -541,14 +537,21 @@ impl Tui {
                 detail = rest.trim_end();
             }
         }
-        s.fit(next, y, room, detail, sub);
+        if program && r.actions.iter().any(|(_, a)| *a == Do::App) && room > 8 {
+            s.fit(next, y, room - 3, detail, sub);
+            if r.on && !r.busy {
+                s.put(right - 2, y, "●", s.colors.distro(Logo::Rocky).patch(ink));
+            }
+        } else {
+            s.fit(next, y, room, detail, sub);
+        }
     }
 
     fn draw_details(&self, s: &mut Screen<'_>, row: &Row, detail: Do, top: usize, lines: usize) {
         let mut x = 2;
         for (key, name, action) in [
             ('z', "containers.log", Do::Logs),
-            ('o', "containers.info", Do::Info),
+            ('o', "word.details", Do::Info),
             ('p', "containers.processes", Do::Processes),
         ] {
             if !row.actions.iter().any(|(_, a)| *a == action) {

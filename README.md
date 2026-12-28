@@ -52,13 +52,16 @@
 
 - **Just pick.** Name, CPU and memory are set for you. Type a few letters and Firecrab finds the images that fit, with their icons.
 - **A real Linux.** A sandbox is a small computer with its own kernel. When one breaks, the others go on.
+- **Change it later.** Edit the name, CPU, memory, disk, networks and ports of a sandbox, and give it an icon.
 - **The same on Mac, Windows and Linux.** One app, one set of commands, the same Linux. The apps for Windows and Linux are still a preview.
 - **Linux apps in ordinary windows.** Click an app in the sandbox and it opens as a window on your screen.
+- **Terminals inside the app.** Open a sandbox in a tab. You need no other terminal app.
 - **Containers start with a click.** Images from Docker Hub work as they are. Open them at a localhost address.
-- **AI works inside the sandbox.** Give work to Codex or Claude. You can allow screen control, limit access to viewing or block access.
+- **AI works inside the sandbox.** Sign in to Codex, Claude, Cursor, GitHub Copilot and other providers, and choose a model in the chat. You and the agent can use the sandbox at the same time. You decide what the agent may do.
+- **SSH keys.** Make keys in the app to [connect to a sandbox](public-docs/guides/ssh-keys.md), and from a sandbox to GitHub.
+- **Updates in the app.** Firecrab shows a new version and installs it when you choose Update. A short film shows each new feature.
 - **Your files stay outside.** A sandbox cannot see your photos, documents or passwords. Delete it, and they are still there.
 - **Window, terminal, browser.** See the same sandboxes where it suits you. On a server over SSH, use the terminal screen.
-- Use an [SSH key](public-docs/guides/ssh-keys.md) to connect to a running local sandbox.
 - **See how it fits together.** Moving pictures in the app show how networks and storage connect.
 
 The app also has schedules, networks, volumes and a short how-to film for every command. It speaks 18 languages.
@@ -130,6 +133,8 @@ The [architecture guide](public-docs/reference/architecture.md) has the details.
 - The apps for Linux and Windows are still a preview. We have not tested the Windows app and the Linux window on physical computers for this release.
 - Your computer and a sandbox cannot share a folder yet.
 - Firecrab opens Linux apps in their own windows. Apps that require X11 cannot open.
+- For some AI providers the agent cannot run in Alpine: Antigravity, Cursor and Kimi.
+- Some AI agents read files or run commands without asking. The permissions in the app mark what they do.
 - `firecrab shell` works on macOS only and makes Ubuntu sandboxes only.
 
 [All known limits](https://firecrab.dev/en/docs/known-limits)

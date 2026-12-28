@@ -305,8 +305,10 @@ fn a_long_failure_is_one_sentence_in_its_row_with_the_lines_on_request() {
         .fail_launch("1", app, printed());
     h.repaint();
     h.repaint();
-    assert_eq!(said(&h, SENTENCE), 1);
+    assert_eq!(said(&h, SENTENCE), 0);
     assert_eq!(said(&h, "Gtk-WARNING"), 0);
+    h.click_id(Id::of(("program", "1", app)).with("problem"));
+    assert_eq!(said(&h, SENTENCE), 1);
     h.click_id(Id::of(("details", &key)));
     assert_eq!(said(&h, "Gtk-WARNING 20: theme"), 1);
     assert_eq!(said(&h, "What the program reported"), 1);
@@ -387,7 +389,7 @@ fn the_engine_has_its_own_panel_and_every_container_uses_the_same_columns() {
         assert!(icons.iter().any(|i| i.icon == Icon::Bag.id()));
         let panel = icons
             .iter()
-            .find(|i| i.icon == Icon::Podbag.id() && i.rect.w == 34.)
+            .find(|i| i.icon == Icon::Podbag.id() && i.rect.w == 28.)
             .unwrap();
         assert_eq!(panel.color, rgb(0x8b65bf));
         assert!(icons.iter().any(|i| i.icon == Icon::PodbagInk.id()
@@ -410,10 +412,22 @@ fn the_engine_has_its_own_panel_and_every_container_uses_the_same_columns() {
             let menu = h.hitbox(id.with("more")).unwrap();
             assert_eq!(menu.x, add.x);
             assert_eq!(button.w, 72.);
-            assert_eq!(button.x + 76., menu.x);
+            assert_eq!(button.right() + 12., menu.x);
             assert_eq!(row.h, 52.);
             assert!((row.y - add.y - 30. - 52. * i as f32).abs() < 1.);
-            assert_eq!(h.hitbox(id.with("icon")).unwrap().x, panel.rect.x - 16.);
+            assert_eq!(h.hitbox(id.with("icon")).unwrap().x, panel.rect.x);
+            let label_x = |label: &str| {
+                h.scene()
+                    .layers
+                    .iter()
+                    .flat_map(|l| &l.texts)
+                    .find(|t| {
+                        t.layout.text() == label && t.x > panel.rect.x && t.y >= panel.rect.y - 10.
+                    })
+                    .unwrap()
+                    .x
+            };
+            assert_eq!(label_x(name), label_x("podbag"));
         }
         assert!(!h.shows("Healthy"));
         assert!(!h.shows("127.0.0.1:8080"));
@@ -705,4 +719,48 @@ fn a_failed_container_keeps_the_next_row_in_place_and_opens_details_when_pressed
     h.click_id(Id::of(("container", "1", "mock-web", "web")).with("problem"));
     h.click_id(Id::of(("dismiss", &key)));
     assert!(h.view().app.session.inside.error("1", "web").is_none());
+}
+
+#[test]
+fn apps_share_name_action_and_menu_columns_with_or_without_a_running_mark() {
+    let mut h = sandbox_apps(Mock::sample());
+    for width in [1000., 735., 500.] {
+        h.resize(width, 900.);
+        let a = Id::of(("program", "1", "gimp"));
+        let b = Id::of(("program", "1", "xterm"));
+        for (left, right) in [
+            (a, b),
+            (a.with("launch"), b.with("launch")),
+            (
+                Id::of(("launch", "1", "gimp")),
+                Id::of(("launch", "1", "xterm")),
+            ),
+        ] {
+            assert_eq!(h.hitbox(left).unwrap().x, h.hitbox(right).unwrap().x);
+        }
+    }
+}
+
+#[test]
+fn leaving_a_package_check_does_not_open_a_late_sheet() {
+    use crate::nav::Shelf;
+    for next in [Some(Shelf::Updates), None] {
+        let mut h = window();
+        h.view_mut().app.nav.apps(Shelf::Add);
+        h.repaint();
+        let app = &mut h.view_mut().app;
+        let key = app
+            .session
+            .inside
+            .plan("1", apps::Act::Install("foot".into()))
+            .unwrap();
+        if let Some(page) = next {
+            app.nav.apps(page);
+        } else {
+            h.press_key(KeyPress::named(NamedKey::Escape));
+        }
+        h.repaint();
+        assert!(h.view().app.session.inside.question(&key).is_none());
+        assert!(!matches!(h.view().app.dialog, Some(Dialog::Review(_))));
+    }
 }

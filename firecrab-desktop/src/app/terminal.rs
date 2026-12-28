@@ -372,7 +372,7 @@ impl Desktop {
                 return;
             }
         }
-        self.terminal_screen(ui, body, Some(vm), &row);
+        self.terminal_screen(ui, body, Some(vm), &row, None);
     }
 
     fn terminal_strip(
@@ -448,15 +448,25 @@ impl Desktop {
     }
 
     fn unavailable_terminal(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) {
-        let line = self.words.t("term.unavailable");
+        let update = self.session.terminal_needs_update();
+        let line = self.words.t(if update {
+            "term.update"
+        } else {
+            "term.unavailable"
+        });
         let opening = self.session.opening(&vm.id);
-        let label = self.words.t(if opening {
+        let label = self.words.t(if update {
+            "command.update.name"
+        } else if opening {
             "power.turning_on"
         } else {
             "term.window"
         });
-        let layout =
-            ui.p.layout_wrapped(line, ui.style().line_height(21.), area.w.min(560.));
+        let layout = ui.p.layout_wrapped(
+            &look::isolate(line),
+            ui.style().line_height(21.),
+            area.w.min(560.),
+        );
         let at = area.center(layout.width, layout.height + 46.);
         ui.p.draw_text(&layout, at.x, at.y, ui.theme.muted);
         let width = look::button_width(ui, label).min(area.w);
@@ -469,14 +479,33 @@ impl Desktop {
         let can = !opening
             && !self.session.is_busy(&vm.id)
             && (vm.state.can_start() || vm.state == VmState::Running);
-        if !look::button(
-            ui,
-            Id::of(("terminal-window", &vm.id)),
-            button,
-            label,
-            Kind::Strong,
-            can,
-        ) {
+        let outside = Id::of(("terminal-window", &vm.id));
+        if update {
+            let menu = button.with_w(28.).translate(width - 8., 1.).with_h(28.);
+            if look::button(
+                ui,
+                Id::of(("terminal-update", &vm.id)),
+                button.translate(-16., 0.),
+                label,
+                Kind::Strong,
+                true,
+            ) {
+                self.open_group("update");
+                return;
+            }
+            if look::menu(
+                ui,
+                Id::of(("terminal-more", &vm.id)),
+                menu,
+                (Icon::More, self.words.of(label::MORE)),
+                &[look::Entry::new(outside, self.words.t("term.window"), can)],
+                self.appearance,
+                &mut self.menu,
+            ) != Some(outside)
+            {
+                return;
+            }
+        } else if !look::button(ui, outside, button, label, Kind::Strong, can) {
             return;
         }
         ui.focus(None);
@@ -588,11 +617,41 @@ impl Desktop {
         }
     }
 
-    pub(super) fn terminal_screen(&mut self, ui: &mut Ui, area: Rect, vm: Option<&Vm>, row: &Row) {
+    pub(super) fn terminal_screen(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        vm: Option<&Vm>,
+        row: &Row,
+        command: Option<&str>,
+    ) {
         let dark = self.dark(ui);
         let window = std::mem::replace(&mut ui.theme, look::screen(dark));
         ui.p.rounded(area, 10., ui.theme.page);
-        let inner = area.pad(PADDING, PADDING);
+        let mut inner = area.pad(PADDING, PADDING);
+        if let Some(command) = command {
+            let mut header = inner.cut_top(28.);
+            let copy = header.cut_right(28.);
+            if look::icon_button(
+                ui,
+                Id::of("copy-line"),
+                copy,
+                Icon::Copy,
+                self.words.of(label::COPY),
+                false,
+                true,
+            ) {
+                ui.p.clipboard().write(command.to_owned());
+                self.messages.push(self.words.copied(None), false);
+            }
+            let prompt = format!("$ {command}");
+            let style = ui.style().mono().with_size(FONT);
+            let id = Id::of("terminal-command");
+            ui.p.hitbox(header, id, podbag_ui::CursorIcon::Default);
+            ui.tooltip(id, header, command);
+            ui.label(header, &prompt, style, ui.theme.ink);
+            inner.cut_top(6.);
+        }
         let line = (FONT * 1.35).round();
         let style = TextStyle::new(FONT).mono().line_height(line);
         let cell = Some(ui.text("0000000000", style).width / 10.)

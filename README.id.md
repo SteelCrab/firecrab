@@ -52,13 +52,16 @@
 
 - **Tinggal pilih.** Firecrab mengatur nama, jumlah CPU, dan memori. Ketik beberapa huruf untuk melihat image yang cocok beserta ikonnya.
 - **Linux sungguhan.** Sandbox adalah komputer kecil dengan kernel sendiri. Jika satu sandbox rusak, yang lain tetap berjalan.
+- **Bisa diubah nanti.** Ubah nama, jumlah CPU, memori, ukuran disk, jaringan, dan port sandbox. Anda juga bisa memilih ikonnya.
 - **Sama di Mac, Windows, dan Linux.** Aplikasi, perintah, dan Linux yang Anda pakai sama. Versi Windows dan Linux masih dalam tahap pratinjau.
 - **Aplikasi Linux di jendela biasa.** Klik aplikasi di dalam sandbox. Aplikasi itu akan terbuka di jendela tersendiri di layar Anda.
+- **Terminal di dalam aplikasi.** Buka sandbox di sebuah tab. Anda tidak perlu aplikasi terminal lain.
 - **Jalankan kontainer dengan sekali klik.** Gunakan image dari Docker Hub tanpa mengubahnya. Setelah kontainer berjalan, buka alamatnya di localhost.
-- **AI bekerja di dalam sandbox.** Beri tugas kepada Codex atau Claude. Anda dapat mengizinkan kontrol layar, membatasi akses untuk melihat saja, atau memblokir akses.
+- **AI bekerja di dalam sandbox.** Masuk ke akun Codex, Claude, Cursor, GitHub Copilot, atau penyedia lain. Pilih model AI di obrolan. Anda tetap bisa menggunakan sandbox yang sama saat agen bekerja. Anda menentukan apa yang boleh dilakukan agen.
+- **Kunci SSH.** Buat kunci di aplikasi untuk [terhubung ke sandbox](public-docs/guides/ssh-keys.md) atau untuk terhubung ke GitHub dari sandbox.
+- **Pembaruan di dalam aplikasi.** Firecrab memberi tahu Anda jika ada versi baru dan menginstalnya saat Anda memilih “Perbarui”. Setiap fitur baru ditampilkan dalam video singkat.
 - **File Anda tetap di luar.** Sandbox tidak bisa melihat foto, dokumen, atau kata sandi Anda. Meskipun sandbox dihapus, semuanya tetap di tempatnya.
 - **Jendela, terminal, atau peramban.** Lihat sandbox yang sama di tampilan pilihan Anda. Jika terhubung ke server lewat SSH, gunakan tampilan terminal.
-- Gunakan [kunci SSH](public-docs/guides/ssh-keys.md) untuk terhubung ke sandbox lokal yang sedang berjalan.
 - **Lihat cara kerjanya.** Animasi di aplikasi memperlihatkan bagaimana jaringan dan penyimpanan saling terhubung.
 
 Anda juga bisa mengatur jadwal, jaringan, dan volume. Video singkat untuk tiap perintah menunjukkan cara menggunakannya. Aplikasi ini tersedia dalam 18 bahasa.
@@ -130,6 +133,8 @@ Penjelasan lengkapnya ada di [panduan arsitektur](public-docs/reference/architec
 - Aplikasi untuk Linux dan Windows masih dalam tahap pratinjau. Untuk rilis ini, aplikasi Windows dan jendela di Linux belum diuji di komputer fisik.
 - Komputer Anda dan sandbox belum bisa berbagi folder.
 - Firecrab membuka aplikasi Linux di jendela masing-masing. Aplikasi yang memerlukan X11 tidak bisa dibuka.
+- Agen Antigravity, Cursor, dan Kimi tidak bisa dijalankan di Alpine.
+- Beberapa agen AI membaca file atau menjalankan perintah tanpa bertanya. Di bagian “Izin”, aplikasi menandai tindakan ini dengan titik.
 - `firecrab shell` hanya berfungsi di macOS dan hanya membuat sandbox Ubuntu.
 
 [Lihat semua batasan](https://firecrab.dev/id/docs/known-limits)

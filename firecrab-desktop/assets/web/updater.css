@@ -44,9 +44,9 @@ update-page { display: block; padding-bottom: 36px; word-break: keep-all; }
 }
 .update-tabs button[aria-selected=true] { color: var(--ink); font-weight: 600; border-color: currentColor; }
 .edition-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
-.update-dot { color: var(--red); margin-inline-start: auto; font-size: 16px; }
+.update-dot:not(:empty) { margin-inline-start: auto; width: 6px; height: 6px; flex: none; font-size: 0; background: var(--red); border-radius: 50%; }
 .strip .side-row:has(.update-dot) { position: relative; }
-.strip .update-dot { position: absolute; inset-block-start: 0; inset-inline-end: 3px; }
+.strip .update-dot { position: absolute; inset-block-start: 6px; inset-inline-end: 3px; }
 .features .update-row { border-top: 1px solid var(--line); padding: 18px 0 8px; justify-content: space-between; }
 .features h3 { font-size: 14.5px; margin: 0; line-height: 1.45; }
 .features .film-card { display: block; width: 100%; background: var(--sunken); margin-block-end: 18px; }

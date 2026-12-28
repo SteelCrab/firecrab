@@ -183,7 +183,36 @@ creates a temporary connection through the app. Closing the app ends it.
 
 In the terminal interface, press `e` to edit, `a` for attached networks or `p` for ports.
 Use the arrow keys to choose a value. Press Enter to save or Esc to cancel.
-See [the command examples](../reference/cli.md#change-a-vm) for scripts.
+
+### Update a VM from the CLI
+
+Start with the [rename and port example](../reference/cli.md#change-a-vm).
+Repeat `-p HOST:GUEST[/PROTO]` or `--unpublish HOST[/PROTO]` to edit several ports.
+TCP is the default. Linux also accepts `/udp`. A new rule replaces the old one for
+that host port and protocol. With a local service the CLI checks new TCP ports on this computer.
+
+A running or paused VM needs `--restart` for CPU, RAM (MiB), disk (GiB) or network changes.
+The command stops the VM once, saves the settings and waits for startup. Disks can only grow.
+Omit `--restart` when the VM is off. The service picks a subnet if you omit `--subnet`.
+
+```sh
+firecrab vm update web -p 8080:3000
+firecrab vm update web --unpublish 8080
+firecrab vm update web --cpu 4 --ram 4096 --disk-gb 32 --address 172.31.20.8 --restart
+firecrab network create test
+firecrab vm update web --network test,internet=off --restart
+firecrab vm update web --network app,address=172.31.20.9 --remove-network test --restart
+firecrab vm show web
+```
+
+Use `--address` with one network. With several, repeat `--network NAME[,address=IPV4][,internet=on|off]`
+and `--remove-network NAME`. Both take names or UUIDs. Omitted settings stay unchanged.
+New attachments inherit internet access from the primary network. To replace the last
+network, pass `--network NEW` and `--remove-network OLD` in the same command.
+
+If a write fails after a stop, the CLI tries to start the VM again. A port error lists
+settings already saved. Check `vm show` before retrying. Scripts can read the resulting
+VM with `--json`. Keep the output out of logs because it can contain environment values.
 
 ## Retry VM network recovery
 

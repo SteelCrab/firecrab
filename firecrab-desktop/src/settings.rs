@@ -108,7 +108,7 @@ pub enum Pictures {
 #[derive(Clone, Default)]
 struct Saved {
     ignored_ports: std::collections::HashMap<String, std::collections::BTreeSet<u16>>,
-    edits: std::collections::HashMap<String, crate::session::edit::Wish>,
+    edits: std::collections::HashMap<String, edits::Entry>,
     settings: Settings,
     pictures: Pictures,
     language: Option<String>,
@@ -117,7 +117,9 @@ struct Saved {
     icons: crate::identity::Icons,
 }
 
+mod edits;
 mod file;
+pub use edits::Claim;
 mod writer;
 use file::Change;
 
@@ -206,19 +208,6 @@ impl Store {
         {
             self.save(Change::IgnorePort(id.into(), port));
         }
-    }
-
-    pub(crate) fn edits(&self) -> &std::collections::HashMap<String, crate::session::edit::Wish> {
-        &self.now.edits
-    }
-
-    pub(crate) fn remember_edit(&mut self, id: &str, wish: Option<crate::session::edit::Wish>) {
-        if let Some(value) = &wish {
-            self.now.edits.insert(id.into(), value.clone());
-        } else {
-            self.now.edits.remove(id);
-        }
-        self.save(Change::Edit(id.into(), wish));
     }
 
     pub fn refresh(&mut self) -> bool {

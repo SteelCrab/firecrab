@@ -72,19 +72,8 @@ impl Screen<'_> {
         self.buttons(2, self.h - 1, self.w, &keys);
     }
 
-    pub(super) fn heading(&mut self, left: usize, title: &str, path: Option<&str>) -> usize {
-        let x = self.fit(left, self.top(), self.w - left - 2, title, BOLD) + 2;
-        if let Some(path) = path {
-            self.fit(
-                x,
-                self.top(),
-                self.w.saturating_sub(x + 2),
-                &format!("firecrab {path}"),
-                DIM,
-            ) + 2
-        } else {
-            x
-        }
+    pub(super) fn heading(&mut self, left: usize, title: &str) -> usize {
+        self.fit(left, self.top(), self.w - left - 2, title, BOLD) + 2
     }
 
     pub(super) fn highlight(&mut self, x: usize, y: usize) {
@@ -92,35 +81,25 @@ impl Screen<'_> {
         self.put(x - 2, y, "›", REVERSE);
     }
 
-    pub(super) fn command_row(
-        &mut self,
-        x: usize,
-        y: usize,
-        title: &str,
-        code: &str,
-        selected: bool,
-    ) {
+    pub(super) fn command_row(&mut self, x: usize, y: usize, title: &str, selected: bool) {
         if selected {
             self.highlight(x, y);
         }
         let end = self.w - if x == 4 { 2 } else { 4 };
-        let code = tail(code, (end - x) / 2);
-        let right = end - code.width();
         self.fit(
             x,
             y,
-            right - x - 1,
+            end - x - 1,
             title,
             if selected { REVERSE } else { NORMAL },
         );
-        self.put(right, y, &code, if selected { REVERSE } else { DIM });
     }
 
-    fn input(&mut self, x: usize, y: usize, edit: &Edit, hint: &str) {
+    fn input(&mut self, x: usize, y: usize, edit: &Edit, hint: &str, end: usize) {
         let (before, after) = edit.text.split_at(edit.cursor);
         let mut letters = after.graphemes(true);
         let cursor = letters.next().unwrap_or(" ");
-        let width = self.w - x - 2;
+        let width = end - x;
         let before = tail(before, width.saturating_sub(cursor.width()));
         let line = NORMAL.add_modifier(Modifier::UNDERLINED);
         let at = self.fit(x, y, width, &before, line);
@@ -128,8 +107,8 @@ impl Screen<'_> {
         if edit.text.is_empty() && !hint.is_empty() {
             self.fit(at, y, width, hint, DIM);
         } else {
-            let next = self.fit(at, y, self.w - at - 2, cursor, REVERSE);
-            self.fit(next, y, self.w - next - 2, letters.as_str(), line);
+            let next = self.fit(at, y, end - at, cursor, REVERSE);
+            self.fit(next, y, end - next, letters.as_str(), line);
         }
     }
 
@@ -239,7 +218,7 @@ impl Tui {
                 w.t("word.find")
             };
             let x = s.put(2, y, title, DIM) + 2;
-            s.input(x, y, &self.cmd.search, "");
+            s.input(x, y, &self.cmd.search, "", s.w - 2);
         }
         match self.cmd.view {
             View::Form | View::Output => {
@@ -252,7 +231,7 @@ impl Tui {
                         .is_some_and(|f| f.command.path == "vm update");
                 let top = s.top() + 2 + usize::from(s.h >= 18);
                 let after = if edit && s.h >= 31 {
-                    self.scene_card(s, "edit", top, s.h.saturating_sub(top + 8))
+                    self.scene_card(s, "edit", s.top(), top, s.h.saturating_sub(top + 8))
                 } else {
                     top
                 };
@@ -278,17 +257,8 @@ impl Tui {
                     Hit::Key(ratatui::crossterm::event::KeyCode::Esc),
                 );
                 let show_line = self.hints.store().get().command_line;
-                s.heading(4, command.name(w), None);
+                s.heading(4, command.name(w));
                 let mut y = s.top() + 1;
-                if !output {
-                    let about = command.about(w);
-                    if about.width() <= s.w - 4 {
-                        s.put(2, y, about, DIM);
-                    } else if let Some(line) = wrap(about, s.w - 5).first() {
-                        s.put(2, y, &format!("{line}…"), DIM);
-                    }
-                    y += 1;
-                }
                 y = self.destination(s, 2, &command.path, &form.at(), y);
                 if s.h >= 18 {
                     y += 1;
@@ -408,15 +378,40 @@ impl Tui {
         let top = s.top() + 2;
         let results = self.cmd.found(&self.session);
         let room = s.h - top - 3;
-        let start = (self.cmd.found + 1).saturating_sub(room);
+        let heading = |i| {
+            i == results.len()
+                || i < results.len() && crate::commands::search::starts_group(&results, i)
+        };
+        let mut start = self.cmd.found;
+        let mut used = 2;
+        while start > 0 {
+            let need = 1 + usize::from(heading(start));
+            if used + need > room {
+                break;
+            }
+            used += need;
+            start -= 1;
+        }
         let title = w.of(label::FOUND);
         if !self.cmd.search.text.is_empty()
             && self.cmd.search.text.width() + title.width() + 22 < s.w
         {
             s.put(s.w - 2 - title.width(), s.top(), title, DIM);
         }
-        for (i, command) in results.iter().enumerate().skip(start).take(room) {
-            let y = top + i - start;
+        let mut next = top;
+        for (i, command) in results.iter().enumerate().skip(start) {
+            if i == start || heading(i) {
+                if next + 1 >= top + room {
+                    break;
+                }
+                s.fit(2, next, s.w - 4, &command.kind, DIM);
+                next += 1;
+            }
+            if next >= top + room {
+                break;
+            }
+            let y = next;
+            next += 1;
             use crate::commands::search::Target as To;
             let mark = match command.target {
                 To::Page(_) => "▤",
@@ -427,7 +422,6 @@ impl Tui {
                 4,
                 y,
                 &format!("{mark} {}", command.name),
-                &command.kind,
                 i == self.cmd.found,
             );
             s.hit(0, y, s.w, Hit::Command(Target::Result(i)));
@@ -440,10 +434,21 @@ impl Tui {
             .unwrap_or_default();
         for (j, hit) in chats.iter().enumerate() {
             let i = results.len() + j;
-            if i < start || i >= start + room {
+            if i < start {
                 continue;
             }
-            let y = top + i - start;
+            if j == 0 || i == start {
+                if next + 1 >= top + room {
+                    break;
+                }
+                s.fit(2, next, s.w - 4, w.t("ai.chat_search"), DIM);
+                next += 1;
+            }
+            if next >= top + room {
+                break;
+            }
+            let y = next;
+            next += 1;
             let name = self
                 .session
                 .vm(&hit.head.vm)
@@ -455,11 +460,7 @@ impl Tui {
             }
             let style = if chosen { REVERSE } else { NORMAL };
             let right = s.w.saturating_sub(2 + date.width());
-            let prefix = format!(
-                "{} · {}",
-                w.t("ai.chat_search"),
-                crate::ai::view::detail(name)
-            );
+            let prefix = crate::ai::view::detail(name);
             let prefix = crate::cells::shorten(&prefix, (right.saturating_sub(6)) / 2);
             let x = s.put(4, y, &prefix, style) + 2;
             let title = crate::cells::shorten(&hit.head.title, right.saturating_sub(x + 1));
@@ -543,7 +544,7 @@ fn draw_control(
                 if &field.value == choice {
                     selected = Some(items.len());
                 }
-                items.push(choice.clone());
+                items.push(ask.chip(choice, w));
             }
             if selected.is_none() && ask.other() {
                 return false;
@@ -599,27 +600,15 @@ impl Fields {
         show_line: bool,
     ) {
         let rows = self.rows(form);
-        let more = if self.expanded {
-            w.t("command.fewer_options").to_owned()
-        } else {
-            let summary = crate::plans::summed(form)
-                .into_iter()
-                .map(|(field, value)| {
-                    let name = crate::plans::summary_label(field, w);
-                    format!("{name} {value}")
-                })
-                .collect::<Vec<_>>()
-                .join(" · ");
-            if summary.is_empty() {
-                w.more_options(
-                    form.fields()
-                        .len()
-                        .saturating_sub(crate::plans::asked(form).len()),
-                )
-            } else {
-                format!("{}  {summary}", w.t("word.change"))
-            }
-        };
+        let count = form
+            .fields()
+            .len()
+            .saturating_sub(crate::plans::asked(form).len());
+        let more = format!(
+            "{} {}",
+            w.more_options(count),
+            if self.expanded { "▾" } else { "▸" }
+        );
         let line = form.line();
         let run = run.filter(|r| r.line == line);
         let preview = if show_line {
@@ -628,6 +617,11 @@ impl Fields {
             Vec::new()
         };
         let locked = run.is_some_and(Run::running);
+        let summary = crate::plans::summed(form)
+            .into_iter()
+            .map(|(field, value)| format!("{} {value}", crate::plans::summary_label(field, w)))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let mut help = form.command.about(w);
         let mut ink = NORMAL;
         if let Some(error) = &form.command.error {
@@ -679,16 +673,18 @@ impl Fields {
                         ink = s.colors.error();
                     }
                 }
-                if let Some(a) = crate::plans::asked(form)
-                    .iter()
-                    .find(|a| a.field.name == field.name)
+                let asked = crate::plans::asked(form)
+                    .into_iter()
+                    .find(|a| a.field.name == field.name);
+                if let Some(a) = &asked
                     && !field.loading
                     && problem.is_none()
                     && draw_control(s, form, a, (x, y), at, w, on)
                 {
-                    s.fit(4, y, x - 5, field.label(w), if on { BOLD } else { DIM });
+                    s.fit(4, y, x - 5, a.label(w), if on { BOLD } else { DIM });
                 } else {
-                    self.draw_field(s, field, index, (x, y), w, on);
+                    let unit = asked.and_then(|a| a.unit(w));
+                    self.draw_field(s, (field, index), unit.as_deref(), (x, y), w, on);
                 }
                 if on && !self.images.is_empty() {
                     let room = s.h.saturating_sub(y + 4);
@@ -725,7 +721,7 @@ impl Fields {
             } else {
                 s.fit(4, y, s.w - 6, &more, if on { REVERSE } else { DIM });
                 if on {
-                    help = &more;
+                    help = if summary.is_empty() { &more } else { &summary };
                 }
             }
             y += 1;
@@ -755,8 +751,8 @@ impl Fields {
     fn draw_field(
         &self,
         s: &mut Screen<'_>,
-        field: &Field,
-        index: usize,
+        (field, index): (&Field, usize),
+        unit: Option<&str>,
         at: (usize, usize),
         w: Words,
         on: bool,
@@ -771,15 +767,29 @@ impl Fields {
             DIM
         };
         if index == 0 {
-            s.fit(4, y, x - 5, field.label(w), style);
+            let label = if unit.is_some() {
+                crate::plans::summary_label(field, w)
+            } else {
+                field.label(w)
+            };
+            s.fit(4, y, x - 5, label, style);
         }
         let value = field.value.split('\n').nth(index).unwrap_or_default();
+        let hint = field.default.as_deref().unwrap_or("");
+        let mut end = s.w - 2;
+        if let Some(unit) = unit.filter(|u| x + u.width() + 3 < end && !field.loading) {
+            end = (x + value.width().max(hint.width()).max(6) + 1).min(end - unit.width() - 1);
+            s.put(end + 1, y, unit, DIM);
+        }
         if on && editable(field) && (field.choices.is_empty() || field.shown() == value) {
-            s.input(
+            s.input(x, y, &self.edit(value), hint, end);
+        } else if unit.is_some() && !field.loading {
+            s.fit(
                 x,
                 y,
-                &self.edit(value),
-                field.default.as_deref().unwrap_or(""),
+                end - x,
+                if value.is_empty() { hint } else { value },
+                if value.is_empty() { DIM } else { NORMAL },
             );
         } else {
             s.value(field, value, w, at, on);

@@ -38,10 +38,12 @@ impl Desktop {
             return;
         }
         self.open_group("update");
+        let live = state.strip_suffix("-busy");
+        let state = live.unwrap_or(state);
         self.updater = State {
             selected: index,
             example: Some(6.),
-            sample_busy: matches!(state, "busy" | "wait"),
+            sample_busy: matches!(state, "busy" | "wait") || live.is_some() && state != "app",
             ..Default::default()
         };
         self.updater.scroll.offset = offset;
@@ -92,10 +94,8 @@ impl Desktop {
     }
 
     fn update_work(&self) -> Option<String> {
-        if self.session.updates.step.is_some() {
-            None
-        } else if self.updater.sample_busy {
-            updates::work(self.words, (2, 1), self.session.updates.waiting)
+        if self.updater.sample_busy {
+            updates::work(self.words, (2, 1, 0), self.session.updates.waiting)
         } else if self.updater.example.is_some() {
             None
         } else {
@@ -126,7 +126,7 @@ impl Desktop {
             );
         let version = u.latest.as_deref().unwrap_or(&u.current);
         let status = if u.running() {
-            self.update_work().unwrap_or_else(|| u.status(w))
+            u.status_with_work(w, self.update_work().as_deref())
         } else {
             String::new()
         };
@@ -174,6 +174,12 @@ impl Desktop {
         }
     }
 
+    pub(super) fn newest_edition(&mut self) {
+        self.updater.selected = 0;
+        self.updater.notes = false;
+        self.updater.scroll.to_top();
+    }
+
     pub(super) fn update_frame(&mut self, ui: &mut Ui) {
         if self.updater.arrival.frame() {
             ui.repaint()
@@ -189,13 +195,6 @@ impl Desktop {
             ui.repaint_at(ui.now() + Duration::from_millis(100));
         }
         if self.session.updates.done
-            && self.session.state().is_some()
-            && let Some(place) = self.session.updates.destination.take()
-        {
-            self.feature_place(ui, &place)
-        }
-        if self.session.updates.done
-            && self.session.updates.destination.is_none()
             && !matches!(self.nav.page(),Page::Manage(key) if key=="update")
         {
             self.session.updates.done = false;
@@ -330,7 +329,7 @@ impl Desktop {
             0.
         };
         let below = line.w < title_width + action_width + wait_width + 8.;
-        let status = work.as_deref().map_or_else(|| u.status(w), str::to_owned);
+        let status = u.status_with_work(w, work.as_deref());
         let width = ui.text(&status, ui.style()).width.ceil();
         let inline =
             line.w > title_width + width + 24. + if below { 0. } else { action_width + wait_width };
@@ -418,7 +417,7 @@ impl Desktop {
                         let _ = menu::page(updates::DOWNLOAD, w);
                     }
                 } else {
-                    self.session.start_update(false, None);
+                    self.session.start_update(false);
                 }
                 ui.repaint();
             } else if later.is_some_and(|at| {
@@ -431,7 +430,7 @@ impl Desktop {
                     true,
                 )
             }) {
-                self.session.start_update(true, None);
+                self.session.start_update(true);
                 ui.repaint();
             }
         }
@@ -454,14 +453,14 @@ impl Desktop {
             let u = &self.session.updates;
             let state = &mut self.updater;
             if state.help {
-                r.y += scene::card(
+                let mut head = r.with_h(36.);
+                scene::title(
                     ui,
-                    r,
+                    &mut head,
                     "update",
                     w,
                     &self.preferences,
                     &mut self.commands.film,
-                    true,
                 );
                 if let Some(cmd) = self
                     .session
@@ -469,9 +468,15 @@ impl Desktop {
                     .catalog()
                     .and_then(|c| c.command("update"))
                 {
-                    let player = state
+                    state
                         .usage
-                        .get_or_insert_with(|| super::film::Player::new(cmd, w, &self.preferences));
+                        .get_or_insert_with(|| super::film::Player::new(cmd, w, &self.preferences))
+                        .title_button(ui, &mut head, w);
+                }
+                ui.label(head, w.t("update.how"), ui.style().weight(600), t.ink);
+                r.y += head.h;
+                r.y += scene::card(ui, r, w, &mut self.commands.film, true);
+                if let Some(player) = &mut state.usage {
                     let dark = t.page == look::window(true).page;
                     player.draw(ui, &mut r, w, dark, !self.hidden && self.dialog.is_none());
                 }
@@ -598,6 +603,12 @@ impl Desktop {
             r.y + 30. - area.y
         });
         self.updater.scroll = scroll;
+        if self.updater.help {
+            self.save_command_guide();
+            if let Some(folded) = self.updater.usage.as_mut().and_then(|p| p.choice.take()) {
+                self.save(menu::Preference::Fold("update".into(), folded));
+            }
+        }
         if let Some(place) = jump {
             self.feature_place(ui, place)
         }

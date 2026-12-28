@@ -149,46 +149,15 @@ See [Run and inspect](../guides/oci.md#run-and-inspect) for `vm run`, `--publish
 
 ### Change a VM
 
-Use a VM name or UUID. Supply at least one change. A new name or port rule
-takes effect while the VM runs. Use the new name in later commands.
+Use a VM name or UUID and supply at least one change. Names and port rules change immediately.
+Use the new name in later commands. For example, rename the VM you just created and publish port 80.
 
 ```sh
 firecrab vm show app-1
 firecrab vm update app-1 --name web -p 8080:80
-firecrab vm update web -p 8080:3000
-firecrab vm update web --unpublish 8080
 ```
 
-Repeat `-p HOST:GUEST[/PROTO]` or `--unpublish HOST[/PROTO]` to edit more
-ports. TCP is the default. Use `/udp` on Linux. A rule replaces the previous
-rule for that host port and protocol. The command checks new TCP ports on the
-local computer when using the local service. See [who can reach a published
-port](../guides/operations.md#connect-to-a-server).
-
-A running or paused VM needs `--restart` for CPU, memory, disk and network
-changes. This stops the VM once, writes the changes and waits for startup.
-Leave out `--restart` when the VM is off. RAM uses MiB and disk size uses GiB.
-The disk can grow only.
-
-```sh
-firecrab vm update web --cpu 4 --ram 4096 --disk-gb 32 --address 172.31.20.8 --restart
-firecrab network create test
-firecrab vm update web --network test,internet=off --restart
-firecrab vm update web --network app,address=172.31.20.9 --remove-network test --restart
-firecrab vm show web
-```
-
-Use `--address` with one network. With several networks, repeat
-`--network NAME[,address=IPV4][,internet=on|off]` and `--remove-network NAME`.
-Each accepts a name or UUID. Omitted settings stay unchanged. A new attachment
-inherits internet access from the primary network. To replace the last network,
-specify both `--network NEW` and `--remove-network OLD` in one command.
-The service can choose the subnet when you omit `--subnet`.
-
-If a write fails after a stop, the command attempts to start the VM again.
-It reports any settings already saved before a port error. Check `vm show`
-before retrying. Use `--json` to read the resulting VM in a script. The JSON
-can include environment values. Keep it out of logs.
+See [VM updates from the CLI](../guides/operations.md#update-a-vm-from-the-cli) for ports, sizing, networks and restarts.
 
 ### Console
 

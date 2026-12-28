@@ -1,5 +1,7 @@
 use super::*;
+use crate::commands::search::starts_group;
 use crate::commands::search::{Hit, Target};
+use crate::look::grid::{Caption, FIRST, HEAD};
 
 fn hit_id(hit: &Hit) -> Id {
     match &hit.target {
@@ -14,7 +16,6 @@ fn result_row(
     row: Rect,
     hit: &Hit,
     selected: bool,
-    dark: bool,
     marks: (&crate::identity::Icons, &[Vm]),
 ) -> bool {
     let id = hit_id(hit);
@@ -24,16 +25,17 @@ fn result_row(
         if ui.hovered(id) || selected {
             ui.p.rounded(row, 7., ui.theme.hover);
         }
-        let mut area = row.pad(8., 0.);
+        let mut area = row;
         let icon = match hit.target {
             Target::Command(_) => Icon::Prompt,
             Target::Sandbox(_) => Icon::Box,
             Target::Page("sandbox.new" | "ai.new_chat") => Icon::Plus,
             Target::Page("ai.accounts") => Icon::Account,
             Target::Page("ai.scope") => Icon::Shield,
-            Target::Page(_) => Icon::Dashboard,
+            Target::Page("ai.all") => Icon::Dashboard,
+            Target::Page(key) => crate::app::sidebar::destination_icon(key),
         };
-        let at = area.cut_left(17.).center_v(17.);
+        let at = area.cut_left(FIRST).with_w(17.).center_v(17.);
         if let Target::Sandbox(id) = &hit.target
             && let Some(vm) = marks.1.iter().find(|vm| vm.id == *id)
         {
@@ -46,15 +48,10 @@ fn result_row(
         } else {
             ui.p.icon(icon.id(), at, ui.theme.ink2);
         }
-        area.cut_left(9.);
-        let muted = ui.style().with_size(12.);
-        let width = (ui.text(&hit.kind, muted).width.ceil() + 1.).min(area.w * 0.45);
-        let kind = area.cut_right(width);
-        area.cut_right(9.);
-        let style = ui.style().weight(500);
-        let y = look::baseline(ui, area, &hit.name, style);
-        look::line(ui, (area.x, y), area.w, &hit.name, style, ui.theme.ink);
-        look::line(ui, (kind.x, y), kind.w, &hit.kind, muted, look::faint(dark));
+        ui.caption(area, &hit.name, ui.style().weight(500), ui.theme.ink);
+        if let Target::Command(path) = &hit.target {
+            ui.tooltip(id, row, &format!("firecrab {path}\n{}", hit.about));
+        }
     }
     ui.clicked(id)
 }
@@ -103,11 +100,10 @@ impl Page {
         mut area: Rect,
         found: &[Hit],
         words: Words,
-        dark: bool,
         marks: (&crate::identity::Icons, &[Vm]),
     ) -> Option<Target> {
         if !self.find.content().trim().is_empty() {
-            heading(ui, area.cut_top(STEP), words.of(label::FOUND), None);
+            heading(ui, area.cut_top(STEP), words.of(label::FOUND), None, "");
         }
         let mut chosen = None;
         self.cursor = self.cursor.min(found.len().saturating_sub(1));
@@ -122,9 +118,13 @@ impl Page {
                 if id != self.find.id {
                     ui.focus(Some(hit_id(&found[i])));
                 }
-                let start = i as f32 * ROW;
-                self.search_list.offset =
-                    self.search_list.offset.min(start).max(start + ROW - area.h);
+                let headings = (0..=i).filter(|&j| starts_group(found, j)).count();
+                let start = i as f32 * ROW + headings as f32 * HEAD;
+                self.search_list.offset = self
+                    .search_list
+                    .offset
+                    .min(start - HEAD)
+                    .max(start + ROW - area.h);
             }
             if id == self.find.id && ui.key_for(id, NamedKey::Enter) {
                 chosen = found.get(self.cursor).map(|hit| hit.target.clone());
@@ -144,13 +144,21 @@ impl Page {
                         ui.theme.muted,
                     );
                 }
+                let mut at = r.with_w(area.w);
                 for (i, cmd) in found.iter().enumerate() {
-                    let row = Rect::new(r.x, r.y + i as f32 * ROW, area.w, ROW);
-                    if result_row(ui, row, cmd, self.cursor == i, dark, marks) {
+                    if starts_group(found, i) {
+                        ui.caption(
+                            at.cut_top(HEAD),
+                            &cmd.kind,
+                            ui.style().with_size(12.),
+                            ui.theme.muted,
+                        );
+                    }
+                    if result_row(ui, at.cut_top(ROW), cmd, self.cursor == i, marks) {
                         chosen = Some(cmd.target.clone());
                     }
                 }
-                found.len() as f32 * ROW + 14.
+                at.y - r.y + 14.
             },
         );
         chosen

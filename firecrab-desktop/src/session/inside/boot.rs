@@ -56,6 +56,7 @@ impl Pages {
                 let limit = Limit {
                     time: time.min(Limit::READ.time),
                     bytes: 4096,
+                    ..Limit::READ
                 };
                 let ready = access
                     .run(&vm, "true", &[], limit)

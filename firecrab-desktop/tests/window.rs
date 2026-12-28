@@ -1571,9 +1571,10 @@ fn closing_command_search_returns_to_the_chosen_sandbox() {
     let (_, mut h) = open(Mock::sample());
     h.click_id(Id::of(("vm", "2")));
     choose(&mut h, Id::of("menu"), Id::of("all-commands"));
-    assert!(h.shows("firecrab vm") && h.ime_enabled());
+    assert!(h.hitbox(Id::of("command-heading")).is_some() && h.ime_enabled());
     h.click_id(Id::of(("group", "volume")));
-    assert!(h.shows("firecrab volume"));
+    assert!(!h.shows("firecrab volume"));
+    assert!(h.hitbox(Id::of("command-heading")).is_some());
     h.press_key(KeyPress::shortcut('k'));
     h.press_key(KeyPress::shortcut('w'));
     assert!(h.shows("Debian 13"));
@@ -1596,6 +1597,19 @@ fn opening_commands_during_the_guide_keeps_the_place_in_the_guide() {
     assert!(h.shows("Find a command"));
     h.press_key(KeyPress::shortcut('w'));
     assert!(h.shows("1 / 2"));
+}
+
+#[test]
+fn search_has_one_heading_for_each_group_and_enter_still_uses_the_best_match() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(735., 1080.);
+    h.press_key(KeyPress::shortcut('k'));
+    for label in ["Sandboxes", "Screens"] {
+        assert_eq!(h.texts().iter().filter(|s| *s == label).count(), 1);
+    }
+    h.press_key(KeyPress::char("volume create"));
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    assert!(h.hitbox(Id::of("command-options")).is_some());
 }
 
 #[test]
@@ -1665,6 +1679,8 @@ fn a_missing_value_disables_run_and_gets_the_focus_on_the_shortcut() {
     assert!(h.shows("숫자를 넣으세요."));
     value(&mut h, "--size", "10");
     h.click_id(Id::of("command-options"));
+    assert!(h.hitbox(Id::of("copy-line")).is_none());
+    h.click_id(Id::of("command-line"));
     h.click_id(Id::of("copy-line"));
     assert_eq!(
         h.clipboard().read().as_deref(),
@@ -1782,7 +1798,8 @@ fn the_arrows_move_within_groups_and_results_even_at_the_smallest_width() {
         assert_eq!(h.focused(), Some(Id::of(("group", name))));
         assert!(h.hitbox(Id::of(("group", name))).unwrap().w > 0.);
     }
-    assert!(h.shows("firecrab volume"));
+    assert!(!h.shows("firecrab volume"));
+    assert!(h.hitbox(Id::of("command-heading")).is_some());
     let first = h.hitbox(Id::of(("group", "sandbox"))).unwrap();
     let last = h.hitbox(Id::of(("group", "volume"))).unwrap();
     assert_eq!(first.y, last.y);
@@ -1838,7 +1855,7 @@ fn the_last_of_two_hundred_sandboxes_is_reachable_in_the_list_and_in_a_field() {
     assert!(!h.shows("box-200 (ubuntu)"));
     h.input(Synthetic::Scroll(
         Point::new(540., 300.),
-        ScrollDelta::Pixels(0., -8100.),
+        ScrollDelta::Pixels(0., -200. * firecrab_desktop::look::grid::ROW),
     ));
     assert_eq!(h.hitbox(Id::of("primary-command")), head);
     let menu = Id::of(("item", "sandbox", "200")).with("more");
@@ -2063,7 +2080,8 @@ fn a_double_click_on_a_row_opens_its_menu_at_the_smallest_size() {
     assert!(h.hitbox(remove).is_some_and(|r| r.bottom() <= 460.));
     h.press_key(KeyPress::named(NamedKey::Escape));
     assert!(h.hitbox(remove).is_none());
-    assert!(h.shows("firecrab vm"));
+    assert!(!h.shows("firecrab vm"));
+    assert!(h.hitbox(Id::of("command-heading")).is_some());
 }
 
 #[test]
@@ -2363,14 +2381,24 @@ fn choosing_an_image_with_enter_keeps_the_recipe_open_until_accepted() {
 }
 
 #[test]
-fn the_log_has_shortcuts_for_the_container_that_is_selected() {
+fn power_restart_and_shell_belong_to_the_container_row() {
     use firecrab_desktop::nav::Section;
     let (_, mut h) = in_language(Mock::sample(), false);
     h.click_id(Id::of(("section", Section::Containers)));
-    assert!(h.hitbox(Id::of(("log-stop", "1", "mock-web"))).is_some());
-    h.click_id(Id::of(("container", "1", "mock-db", "db")));
-    assert!(h.hitbox(Id::of(("log-stop", "1", "mock-web"))).is_none());
-    assert!(h.hitbox(Id::of(("log-stop", "1", "mock-db"))).is_some());
+    for name in ["web", "db"] {
+        let id = Id::of(("container", "1", format!("mock-{name}"), name));
+        h.click_id(id);
+        assert!(h.hitbox(Id::of(("detail", "1", name, 0usize))).is_some());
+        assert!(
+            h.hitbox(Id::of(("log-stop", "1", format!("mock-{name}"))))
+                .is_none()
+        );
+        h.click_id(id.with("more"));
+        for item in ["stop", "restart", "shell"] {
+            assert!(h.hitbox(id.with(item)).is_some());
+        }
+        h.press_key(KeyPress::named(NamedKey::Escape));
+    }
 }
 
 #[test]
@@ -2647,6 +2675,12 @@ fn the_pool_summary_shows_each_unit_once_and_the_cards_use_distribution_names() 
     let (_, mut h) = in_language(Mock::sample(), false);
     find_command(&mut h, "pool create");
     assert!(h.shows("Debian 13"));
+    let options = h.hitbox(Id::of("command-options")).unwrap();
+    show_tip(
+        &mut h,
+        Point::new(options.x + 12., options.y + 10.),
+        "Memory 4 GB",
+    );
     assert!(h.shows("Memory 4 GB"));
     assert!(h.shows("Disk 16 GB"));
     assert!(!h.shows("Memory (MiB) 4 GB"));
@@ -2680,6 +2714,8 @@ fn the_first_available_volume_and_linux_are_already_in_the_command() {
         let (mock, mut h) = open(Mock::sample());
         find_command(&mut h, path);
         assert!(mock.lines().is_empty());
+        assert!(h.hitbox(Id::of("copy-line")).is_none());
+        h.click_id(Id::of("command-line"));
         h.click_id(Id::of("copy-line"));
         assert!(h.clipboard().read().is_some_and(|s| s.contains(value)));
         assert!(h.hitbox(Id::of("run")).is_some());
@@ -2750,7 +2786,7 @@ fn the_container_icon_and_the_row_have_different_tooltips() {
     show_tip(
         &mut h,
         Point::new(icon.x + 14., icon.y + 14.),
-        "Change icon",
+        "Change the icon",
     );
     assert!(!h.shows("127.0.0.1:8080"));
 }
@@ -2758,11 +2794,14 @@ fn the_container_icon_and_the_row_have_different_tooltips() {
 #[test]
 fn the_menus_open_the_icon_picker_at_the_originating_button() {
     let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(735., 900.);
     let card = Id::of(("sandbox-icon", "1"));
     h.click_id(Id::of("more"));
-    assert!(h.shows("Change icon"));
+    assert!(h.shows("Change the icon"));
     h.click_id(card.with("change"));
-    assert!(h.hitbox(card.with("icons")).is_some());
+    let palette = h.hitbox(card.with("icons")).unwrap();
+    let anchor = h.hitbox(card).unwrap();
+    assert!(palette.y > anchor.y + anchor.h / 2. + 94.);
     h.press_key(KeyPress::named(NamedKey::Escape));
     assert_eq!(h.focused(), Some(card));
     h.click_id(Id::of((
@@ -2918,7 +2957,9 @@ fn service_errors_show_only_the_reason_until_details_are_opened() {
     *host.failure.lock().unwrap() = Some(raw.into());
     w.click_id(Id::of(("vm", "2")));
     w.click_id(Id::of("start"));
-    assert!(w.shows("legacy is starting"));
+    assert!(w.shows("legacy · Turn on failed"));
+    assert!(w.shows("Sandbox is starting"));
+    assert!(!w.shows("legacy is starting"));
     assert!(!w.shows("requestId"));
     w.click_id(Id::of(("error-details", 0usize)));
     assert!(w.shows("hidden"));
@@ -3037,7 +3078,7 @@ fn more_pages_start_folded_and_keep_the_selected_page_when_folded() {
 }
 
 #[test]
-fn a_seen_service_guide_opens_folded_below_the_service_controls() {
+fn a_seen_service_guide_reopens_from_the_title_above_the_service_controls() {
     let mut settings = Settings {
         guided: true,
         ..Settings::default()
@@ -3054,7 +3095,7 @@ fn a_seen_service_guide_opens_folded_below_the_service_controls() {
     h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "service")));
     let open = Id::of(("film-open", "service"));
-    assert!(h.hitbox(open).unwrap().y > h.hitbox(Id::of(("panel", 'r'))).unwrap().y);
+    assert!(h.hitbox(open).unwrap().y < h.hitbox(Id::of(("panel", 'r'))).unwrap().y);
     h.click_id(open);
     h.click_id(Id::of(("manage", "app")));
     h.click_id(Id::of(("manage", "service")));
@@ -3078,13 +3119,13 @@ fn empty_search_lists_destinations_and_returns_to_the_same_page() {
 }
 
 #[test]
-fn pinned_programs_have_a_note_and_a_menu_instead_of_a_switch() {
+fn pinned_programs_keep_their_check_mark_in_the_menu() {
     let (_, mut h) = in_language(Mock::sample(), false);
     h.resize(1190., 1100.);
     h.click_id(Id::of(("manage", "app")));
     let key = Id::of(("program", "1", "gimp"));
     assert!(h.hitbox(key.with(("switch", true))).is_none());
-    assert!(h.shows("In this computer’s launcher"));
+    assert!(!h.shows("In this computer’s launcher"));
     h.click_id(key);
     assert!(h.hitbox(key.with(("launcher", true))).is_some());
 }
@@ -3112,7 +3153,7 @@ fn both_container_pages_offer_tabs_and_return_to_the_selected_details() {
     let section = |s| Id::of(("section", s));
     let db = Id::of(("container", "1", "mock-db", "db"));
     let info = Id::of(("detail", "1", "db", 1usize));
-    let stop = Id::of(("log-stop", "1", "mock-db"));
+    let menu = db.with("more");
     h.click_id(section(Section::Containers));
     h.click_id(db);
     assert!(h.hitbox(info).is_some());
@@ -3120,10 +3161,10 @@ fn both_container_pages_offer_tabs_and_return_to_the_selected_details() {
     assert!(h.shows("mock-db"));
     h.click_id(section(Section::Images));
     h.click_id(section(Section::Containers));
-    assert!(h.shows("mock-db") && h.hitbox(stop).is_some());
+    assert!(h.shows("mock-db") && h.hitbox(menu).is_some());
     h.click_id(Id::of(("manage", "container")));
     h.click_id(db);
-    assert!(h.hitbox(info).is_some() && h.hitbox(stop).is_some());
+    assert!(h.hitbox(info).is_some() && h.hitbox(menu).is_some());
 }
 
 #[test]
@@ -3377,3 +3418,30 @@ fn when_the_terminal_is_unavailable_the_tab_waits_for_an_explicit_click() {
 }
 #[path = "window/edit.rs"]
 mod edit;
+
+#[test]
+fn the_old_service_offers_an_update_with_external_terminal_in_more() {
+    let host = Mock::sample();
+    host.state
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .abilities
+        .orderly_stop = false;
+    let (mock, mut h) = in_language(host, false);
+    h.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Terminal,
+    )));
+    assert!(h.shows(Words::EN.t("term.update")));
+    assert!(!h.shows(Words::EN.t("term.unavailable")) && !h.shows(Words::EN.t("term.window")));
+    assert!(h.hitbox(Id::of(("terminal-update", "1"))).is_some());
+    assert!(mock.asked().is_empty());
+    choose(
+        &mut h,
+        Id::of(("terminal-more", "1")),
+        Id::of(("terminal-window", "1")),
+    );
+    assert_eq!(mock.asked(), [terminal("1", None)]);
+}

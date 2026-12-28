@@ -1,7 +1,7 @@
 import { changeButton, personal, podbagMark } from './icons.js'
 import { attr, button, dialog, element, icon, input, mark, menuButton, request, rows, state,
   svg, text, visible, words } from './app.js'
-import { busy, events, info, named, panel, size, t, task, toggle, twoLines } from './guest-actions.js'
+import { busy, events, info, named, panel, rowIssue, size, t, task, toggle, twoLines } from './guest-actions.js'
 import { download, firstImages, passwords } from './guest-draft.js'
 import { looked } from './sidebar.js'
 import { touching } from './ai.js'
@@ -37,11 +37,12 @@ function containerRow(vm, context) {
   let item
   const choose = () => context.select(vm, item)
   const act = kind => task(vm, { kind, name: item.name })
-  const select = button('', choose, 'guest-select')
+  const select = button('', choose, 'guest-select row-name')
   const badge = changeButton(28)
-  const image = element('bdi', 'container-image')
-  const status = element('span', 'container-status')
-  const main = element('div', 'guest-primary')
+  const image = element('span', 'container-image row-detail')
+  const status = element('span', 'container-status row-state')
+  const problem = rowIssue(vm, status)
+  const main = element('div', 'guest-primary row-action')
   const menu = menuButton(false, () => {
     const on = item.state === 'running'
     const disabled = !item.name || Boolean(busy(vm, item.name))
@@ -56,9 +57,11 @@ function containerRow(vm, context) {
       { id: 'remove', label: words.DELETE, disabled, separate: true, run: () => act('remove') },
     ]
   })
-  const node = element('div', 'guest-container', badge, select, image, status, main, menu)
+  badge.classList.add('row-icon')
+  menu.classList.add('row-end')
+  const node = element('div', 'guest-container list-row with-picture', badge, select, image, status, problem.show, main, menu, problem.more)
   node.addEventListener('click', event => {
-    if (!event.target.closest('button,.menu-at,.guest-primary') && !window.getSelection()?.toString()) choose()
+    if (!event.target.closest('button,.menu-at,.guest-primary,.guest-row-error') && !window.getSelection()?.toString()) choose()
   })
   node.update = value => {
     item = value
@@ -68,7 +71,9 @@ function containerRow(vm, context) {
     const chosen = context.chosen(vm, item)
     const description = containerDetails(item)
     const taskLabel = touching(vm, 'Container', item.name)
-    const error = events(vm).find(e => e.type === 'failed' && e.busyName === item.name)?.text
+    const failed = events(vm).find(e => !e.action && e.type === 'failed' && e.busyName === (item.name || item.id))
+    problem.update(failed)
+    const error = failed?.text
     const notice = error || taskLabel || running?.text || description.problem
     const title = [description.title, notice].filter(Boolean).join(' · ')
     attr(select, 'aria-pressed', chosen)
@@ -150,35 +155,25 @@ function transcript(vm, name) {
 }
 
 function details(vm, item, context) {
-  const tab = element('div', 'guest-tools')
+  const tab = element('div', 'guest-tabs container-tabs')
   const body = element('div')
-  const node = element('section', 'guest-log', tab, body)
-  const title = element('bdi', '', item.name || item.id)
-  tab.append(title)
-  const following = element('span', 'guest-follow', t('containers.following'))
+  const title = element('bdi', 'guest-log-title', item.name || item.id)
+  const node = element('section', '', tab, element('section', 'guest-log', title, body))
   const sections = ['log', 'info', 'processes']
-  const keys = ['containers.log', 'command.info.name', 'containers.processes']
+  const keys = ['containers.log', 'word.details', 'containers.processes']
   const options = sections.map((name, i) => button(t(keys[i]), () => {
     context.select(vm, item, name)
     if (name === 'processes') task(vm, { kind: name, name: item.name })
   }))
-  const actions = [
-    ['containers.terminal', 'terminal'], ['containers.restart', 'restart'], ['power.off', 'stop'],
-  ].map(([label, kind]) => button(t(label), () => task(vm, { kind, name: item.name }), 'button'))
-  tab.append(...options, following, ...actions)
-
+  tab.append(...options)
   node.update = current => {
     item = current
     const view = item.name ? context.detail() : 'info'
-    actions.forEach((b, i) => {
-      const key = i === 0 ? 'terminal:' + item.name : item.name
-      b.disabled = item.state !== 'running' || Boolean(busy(vm, key))
-    })
     options.forEach((b, i) => {
       attr(b, 'aria-pressed', sections[i] === view)
       b.disabled = !item.name
     })
-    visible(following, view === 'log')
+    text(title, item.name || item.id)
     if (view === 'log') {
       panel(body, view, () => transcript(vm, item.name)).update()
     } else if (view === 'info') {
@@ -203,17 +198,17 @@ function details(vm, item, context) {
 }
 
 function pendingRow(vm) {
-  const name = element('bdi', 'guest-select')
-  const image = element('bdi', 'container-image')
-  const progress = element('span', 'container-status has-message')
-  const node = element('div', 'guest-container pending', name, image, progress,
-    element('span', 'guest-primary'), element('span', 'menu-at'))
+  const name = element('span', 'guest-select row-name')
+  const image = element('span', 'container-image row-detail')
+  const progress = element('span', 'container-status has-message row-state')
+  const node = element('div', 'guest-container pending list-row with-picture', name, image, progress,
+    element('span', 'guest-primary row-action'), element('span', 'menu-at row-end'))
   node.update = item => {
     const notice = item.error || item.text || words.LOADING
     personal(node, 'container:' + vm + '/' + item.name, item.defaultIcon, 28, false)
     text(name, item.name)
     text(image, item.image)
-    text(progress, notice)
+    text(progress, item.error ? t('cell.failed') : notice)
     progress.classList.toggle('problem', Boolean(item.error))
     node.title = [item.name, item.image, notice].join(' · ')
   }
@@ -227,8 +222,8 @@ function engineAction(view) {
 
 export function enginePanel(vm, context) {
   let view
-  const version = element('span')
-  const prepare = button('', () => task(vm, { kind: 'prepare' }), 'button')
+  const version = element('span', 'row-detail')
+  const prepare = button('', () => task(vm, { kind: 'prepare' }), 'button row-action')
   const menu = menuButton(false, () => {
     const disabled = Boolean(busy(vm, '@engine')) || view.state !== 'known'
     return [
@@ -239,16 +234,19 @@ export function enginePanel(vm, context) {
   })
   menu.firstChild.title = t('containers.settings')
   attr(menu.firstChild, 'aria-label', menu.firstChild.title)
-  const node = element('section', 'engine-panel', podbagMark(34), element('b', '', 'podbag'), version, prepare, menu)
+  menu.classList.add('row-end')
+  const name = element('span', 'row-title', element('b', '', 'podbag'), version)
+  const progress = element('span', 'row-state')
+  const node = element('section', 'engine-panel list-row', podbagMark(28), name, progress, prepare, menu)
   attr(node, 'aria-label', t('containers.engine'))
   node.update = value => {
     view = value
     text(version, view.rows?.version || view.version || '')
     const action = engineAction(view)
     const doing = busy(vm, '@engine')
-    visible(prepare, action || doing)
-    prepare.disabled = Boolean(doing)
-    text(prepare, doing?.text || (action ? t(action) : ''))
+    visible(prepare, action && !doing)
+    text(progress, doing?.text || '')
+    text(prepare, action ? t(action) : '')
   }
   return node
 }
@@ -264,7 +262,7 @@ function containers(vm, context) {
   const empty = element('div')
   const list = element('div', 'container-list')
   const detail = element('div')
-  const node = element('div', 'guest-containers', engine, head, secrets, empty, list, detail)
+  const node = element('div', 'guest-containers list-rows', engine, head, secrets, empty, list, detail)
   node.update = (sandbox, data) => {
     const items = data.containers.rows
     const first = !items.length && !data.pending.length
@@ -302,38 +300,32 @@ function remove(vm, kind, item, users) {
 
 function imageRow(vm, context) {
   let item
-  const label = twoLines()
-  const amount = element('span', 'guest-size')
-  const reference = element('bdi', 'guest-reference')
-  const users = element('span', 'guest-use')
+  const badge = element('span', 'row-icon')
+  const name = element('span', 'row-name')
+  const users = element('span', 'row-detail')
+  const amount = element('span', 'row-state')
+  const problem = rowIssue(vm, amount)
   const start = byKey => context.add(byKey, vm, item.name)
-  const add = button(t('containers.add'), start, 'button')
   const menu = menuButton(false, () => [
-    { id: 'start', label: t('containers.add'), disabled: add.disabled, run: start },
-    { id: 'pull', label: t('cimages.again'), disabled: add.disabled,
+    { id: 'start', label: t('containers.add'), disabled, run: start },
+    { id: 'pull', label: t('cimages.again'), disabled,
       run: () => task(vm, { kind: 'pull', name: item.name }) },
     remove(vm, 'removeImage', item, item.usedBy),
   ])
-  const node = element('div', 'guest-row guest-image', label, reference, amount, users, add, menu)
+  menu.classList.add('row-end')
+  let disabled = true
+  const node = element('div', 'guest-image list-row with-picture', badge, name, users, amount, problem.show, menu, problem.more)
   node.update = value => {
     item = value
-    mark(node, { logo: item.logo, on: true }, 18)
+    mark(badge, { logo: item.logo, on: true }, 28)
     const untagged = !item.name || item.name.includes('<none>')
-    label.update(untagged ? t('containers.untagged') : item.name,
-      untagged ? item.id : context.manage ? usedBy(item.usedBy) : '')
-    const tag = item.name.match(/^([^@]+):([^/:]+)$/)
-    const split = Boolean(!context.manage && tag && !untagged)
-    visible(label, !split)
-    visible(reference, split)
-    if (split && reference.title !== item.name) {
-      reference.title = item.name
-      reference.replaceChildren(element('b', '', tag[1]), ' ', tag[2])
-    }
+    const use = usedBy(item.usedBy)
+    text(name, untagged ? t('containers.untagged') : item.name)
     info(amount, size(item.bytes))
-    info(users, usedBy(item.usedBy))
-    visible(users, !context.manage)
-    visible(add, context.manage)
-    add.disabled = untagged || Boolean(busy(vm, item.name))
+    info(users, use)
+    name.title = [untagged ? item.id : item.name, use, size(item.bytes)].join(' · ')
+    disabled = untagged || Boolean(busy(vm, item.name))
+    problem.update(events(vm).find(e => !e.action && e.type === 'failed' && e.busyName === (item.name || item.id)))
   }
   return node
 }
@@ -354,7 +346,7 @@ function images(vm, context) {
   const clean = button('', () => task(vm, { kind: 'clean', what: 'images' }), 'button')
   const space = element('div', 'guest-space')
   const summary = element('div', 'guest-storage', space, clean)
-  const list = element('div')
+  const list = element('div', 'list-rows')
   const empty = element('div')
   const node = element('div', 'guest-images', download(vm), summary, list, empty)
   node.update = (sandbox, data) => {

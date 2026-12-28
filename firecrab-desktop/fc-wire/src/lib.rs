@@ -58,6 +58,10 @@ pub enum Report {
         open: bool,
     },
     Shown,
+    // Viewer to parent only. There is no change to Guest or Host packets.
+    Windows {
+        count: usize,
+    },
     Ended {
         code: Option<i32>,
         lines: Vec<String>,

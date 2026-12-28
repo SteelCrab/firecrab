@@ -58,21 +58,34 @@ fn command_line(value: &Value) -> Option<String> {
     Some(line)
 }
 
+pub(super) fn unreadable(call: &Value) -> What {
+    let title = text(&call["title"]);
+    if title.trim().is_empty() {
+        What::Tool {
+            server: String::new(),
+            name: String::new(),
+        }
+    } else {
+        What::CommandTitle {
+            title,
+            folder: text(&call["rawInput"]["cwd"]),
+        }
+    }
+}
+
 pub(super) fn what(call: &Value, screen_registered: bool) -> What {
     let kind = call["kind"].as_str();
     let raw = &call["rawInput"];
-    let title = text(&call["title"]);
     if is_command(call) {
-        let folder = text(&raw["cwd"]);
         return match command_line(&raw["command"]) {
-            Some(line) => What::Command { line, folder },
-            None if title.trim().is_empty() => What::Tool {
-                server: String::new(),
-                name: String::new(),
+            Some(line) => What::Command {
+                line,
+                folder: text(&raw["cwd"]),
             },
-            None => What::CommandTitle { title, folder },
+            None => unreadable(call),
         };
     }
+    let title = text(&call["title"]);
     match kind {
         Some("read" | "search") => return What::Search(string(&raw["path"]).unwrap_or(title)),
         Some("fetch") => return What::Fetch(string(&raw["url"]).unwrap_or(title)),
@@ -136,16 +149,11 @@ fn diff(value: &Value) -> Change {
         diff,
     }
 }
-pub(super) fn step(update: &Value, screen_registered: bool) -> Vec<Event> {
+pub(super) fn step(update: &Value, what: Option<What>) -> Vec<Event> {
     let id = text(&update["toolCallId"]);
     let mut events = vec![];
-    if update["sessionUpdate"] == "tool_call"
-        || list(&update["content"]).iter().any(|x| x["type"] == "diff")
-    {
-        events.push(Event::Step(Step::new(
-            id.clone(),
-            what(update, screen_registered),
-        )));
+    if let Some(what) = what {
+        events.push(Event::Step(Step::new(id.clone(), what)));
     }
     for content in list(&update["content"]) {
         if content["type"] == "content" && content["content"]["type"] == "text" {
@@ -158,6 +166,7 @@ pub(super) fn step(update: &Value, screen_registered: bool) -> Vec<Event> {
     let state = match update["status"].as_str() {
         Some("completed") => StepState::Done,
         Some("failed") => StepState::Failed,
+        Some("cancelled") => StepState::Unknown,
         _ => return events,
     };
     events.push(Event::StepEnd {

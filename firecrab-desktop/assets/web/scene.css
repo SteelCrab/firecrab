@@ -44,13 +44,15 @@
 .film-bars {padding:6px 8px 0}
 .film-bars button {flex:1;display:flex;align-items:center;height:14px}
 .film-bars button::before {content:"";width:100%;height:3px;border-radius:2px;background:linear-gradient(var(--ink),var(--ink)) 0/var(--progress,0%) 100% no-repeat var(--edge)}
-.film-card.folded {padding:0;border-radius:9px}
-.film-card.folded>button {height:38px;padding:0 14px;width:100%}
+.film-title {display:flex;align-items:center;gap:8px}
+.film-title h3, .ai-head h1 {margin-inline-end:auto}
+.command > header h1:has(+ .film-open) {margin-inline-end:auto}
+.film-open {flex:none}
 .film-card:not(.compact)>ol,.film-card.compact>svg,.film-card.compact .film-bars,.film-card.compact .film-captions,.film-card.compact .film-tools button:not(:last-child),.film-card:not(.side) .film-bars span {display:none}
 .film-tools [hidden] {visibility:hidden}
 .film-card.compact>ol {padding-inline-start:22px;margin:0;overflow-wrap:anywhere}
 @container(max-width:520px){.film-card.ai .film-captions{flex-basis:100%}}
-.film-card.side:not(.folded) {
+.film-card.side {
   display:grid;height:295.5px;padding-bottom:10px;column-gap:20px;direction:ltr;
   grid-template-columns:570px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 32px
 }

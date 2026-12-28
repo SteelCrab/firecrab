@@ -20,7 +20,7 @@ fn frame() -> Id {
 }
 
 #[test]
-fn the_picture_follows_focus_and_shows_the_trust_notice_only_while_focused() {
+fn the_picture_follows_focus_and_keeps_the_trust_notice_out_of_the_status_line() {
     let mut h = screen();
     assert!(h.hitbox(frame().with("take")).is_none());
     assert!(!h.shows(Words::EN.t("ai.screen.trust")));
@@ -28,7 +28,7 @@ fn the_picture_follows_focus_and_shows_the_trust_notice_only_while_focused() {
     h.repaint();
     assert_eq!(h.focused(), Some(frame()));
     assert!(h.shows(Words::EN.t("ai.screen.keys")));
-    assert!(h.shows(Words::EN.t("ai.screen.trust")));
+    assert!(!h.shows(Words::EN.t("ai.screen.trust")));
     h.window_focus(false);
     assert!(!h.shows(Words::EN.t("ai.screen.keys")));
     h.window_focus(true);
@@ -89,6 +89,8 @@ fn removing_a_screen_needs_a_separate_question_in_permissions() {
     h.click_id(Id::of(("ai", "ai.scope")));
     h.click_id(Id::of(("screen-remove", "1")));
     assert!(h.shows(&Words::EN.fill("ai.screen.remove", &[("vm", "dev")])));
+    assert!(h.shows(Words::EN.t("ai.screen.kept")));
+    assert!(h.shows(Words::EN.t("ai.screen.signout")));
     h.click_id(Id::of("cancel"));
     assert!(h.hitbox(Id::of(("screen-remove", "1"))).is_some());
 }

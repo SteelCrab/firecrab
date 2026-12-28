@@ -63,10 +63,11 @@ let serial = 0
 
 function imageField(vm, title, { pick, changed }) {
   const field = input('')
-  field.placeholder = t(title)
+  field.title = t(title)
+  field.placeholder = t('containers.find')
   attr(field, 'role', 'combobox')
   attr(field, 'aria-autocomplete', 'list')
-  attr(field, 'aria-label', field.placeholder)
+  attr(field, 'aria-label', field.title)
   const list = element('div', 'guest-options')
   list.id = 'guest-images-' + ++serial
   attr(list, 'role', 'listbox')

@@ -19,11 +19,20 @@ pub(crate) fn account(
         include_str!("../../../firecrab-cli/src/sandbox_shell/guest/account.sh")
     );
     let wanted = wanted_account();
-    for (action, time) in [("check", Limit::READ.time), ("create", CREATE_ACCOUNT)] {
+    for (action, limit) in [
+        (
+            "check",
+            Limit {
+                bytes: 4096,
+                ..Limit::READ
+            },
+        ),
+        ("create", Limit::write(CREATE_ACCOUNT, 4096)),
+    ] {
         if action == "create" {
             making();
         }
-        let out = shell.run(vm, &script, &[action, &wanted], Limit { time, bytes: 4096 })?;
+        let out = shell.run(vm, &script, &[action, &wanted], limit)?;
         let text = String::from_utf8_lossy(&out.out);
         match text.strip_suffix('\n').unwrap_or(&text) {
             "missing" if out.code == 0 => continue,

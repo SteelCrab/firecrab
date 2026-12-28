@@ -27,8 +27,8 @@ impl Applications for Apps<'_> {
     fn updates(&self, now: u64, force: bool) -> Result<Vec<Package>, Problem> {
         self.updates(now, force)
     }
-    fn plan(&self, act: &Act) -> Result<Plan, Problem> {
-        self.review(act)
+    fn plan(&self, act: &Act, start: std::time::Instant) -> Result<Plan, Problem> {
+        self.review_since(act, start)
     }
     fn apply(&mut self, plan: &Plan, now: u64) -> Result<Option<Job>, Problem> {
         Apps::apply(self, plan, now).map(Some)
@@ -115,7 +115,7 @@ impl Applications for Mock {
     fn updates(&self, _: u64, _: bool) -> Result<Vec<Package>, Problem> {
         self.updates()
     }
-    fn plan(&self, act: &Act) -> Result<Plan, Problem> {
+    fn plan(&self, act: &Act, _: std::time::Instant) -> Result<Plan, Problem> {
         self.plan(act)
     }
     fn apply(&mut self, plan: &Plan, now: u64) -> Result<Option<Job>, Problem> {

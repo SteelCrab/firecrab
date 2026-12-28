@@ -320,7 +320,7 @@ impl Tui {
         let w = self.words;
         let mut panel = Panel::new(s, 72);
         let mut buttons = vec![Button::new("Esc", w.of(label::CANCEL))];
-        let title;
+        let mut title;
         let heading;
         let button;
         match p {
@@ -482,7 +482,10 @@ impl Tui {
                 }
             }
             Popup::Menu {
-                name, actions, at, ..
+                vm,
+                name,
+                actions,
+                at,
             } => {
                 title = name;
                 for (i, (key, _)) in actions.iter().enumerate() {
@@ -492,6 +495,29 @@ impl Tui {
                     );
                 }
                 panel.focus = Some(*at);
+                if actions.iter().any(|(_, a)| *a == Do::App)
+                    && let Some(app) = self
+                        .session
+                        .inside
+                        .apps(vm)
+                        .known()
+                        .and_then(|rows| rows.iter().find(|a| a.id == *name))
+                {
+                    title = &app.name;
+                    if !app.about.is_empty() {
+                        panel.text(&app.about, DIM);
+                    }
+                    if let Some(bytes) = app.runs.as_ref().map(|r| r.memory).or(app.bytes) {
+                        panel.text(&size(w, bytes), DIM);
+                    }
+                    if app.in_launcher {
+                        panel.text(w.t("apps.in_launcher"), DIM);
+                    }
+                    if app.update.is_some() {
+                        panel.text(w.t("apps.update_available"), DIM);
+                    }
+                    panel.text(w.t(self.system_key()), DIM);
+                }
             }
             Popup::Choose { ids, at, .. } => {
                 title = w.t("containers.select");
@@ -511,7 +537,7 @@ impl Tui {
                 let (heading, submit) = match e.kind {
                     Add::Find => ("apps.find", "word.find"),
                     Add::New => ("containers.add", "containers.run"),
-                    Add::Pull => ("cimages.search", "sandbox.download"),
+                    Add::Pull => ("containers.find", "sandbox.download"),
                     Add::Volume => ("containers.volume_add", "containers.volume_add"),
                     Add::Compose => ("containers.compose", "guest.up"),
                 };

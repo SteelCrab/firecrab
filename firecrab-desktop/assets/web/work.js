@@ -75,8 +75,7 @@ function terminal(vm, step) {
   const node = element('pre', 'work-terminal')
   node.dir = 'ltr'
   if (step.folder != null) {
-    node.append(element('bdi', 'work-prompt', vm.name),
-      element('bdi', 'work-folder', (step.folder ? ':' + step.folder : '') + '$ '))
+    node.append(element('bdi', 'work-prompt', vm.name + '$ '))
   }
   node.append(step.mono || step.label)
   return node
@@ -119,7 +118,7 @@ export function stepDetail(vm, step) {
     header.replaceChildren()
     if (next.copy != null || next.output) {
       const control = iconButton('copy', words.COPY, (_, button) => copy(next.copy ?? next.output, button))
-      header.append(element('bdi', '', next.label), control)
+      header.append(element('bdi', '', next.folder ?? next.label), control)
     }
     if (next.files?.length) content.replaceChildren(...next.files.map(fileView))
     else if (next.container) content.replaceChildren(containerCard(vm, next, item, next.active))

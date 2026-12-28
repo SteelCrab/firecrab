@@ -1,6 +1,7 @@
 //! One set of rows for the sandbox sections and the two management pages.
 
 use super::*;
+use crate::look::grid::{self, Caption};
 #[cfg(test)]
 mod tests;
 use crate::guest::{Lack, apps, podbag};
@@ -45,7 +46,7 @@ pub(super) struct State {
     places: HashMap<Option<String>, Place>,
     /// The failed rows painted on the screen in this frame: they need no notice.
     pub shown: HashSet<Key>,
-    pub container_error: Option<Key>,
+    pub row_detail: Option<Key>,
     report: Option<(Id, ScrollState)>,
 }
 
@@ -96,6 +97,10 @@ pub(super) fn pair(ui: &mut Ui, mut at: Rect, name: &str, detail: &str) {
 
 impl Desktop {
     pub(super) fn inside_news(&mut self, ui: &mut Ui) {
+        self.session.package_page(&self.nav);
+        if self.dialog.is_none() && ui.keys().any(|(_, key)| key.is(NamedKey::Escape)) {
+            self.session.inside.cancel_package_check();
+        }
         let pages = &self.session.inside;
         let current = |key: &Key| {
             pages
@@ -103,6 +108,7 @@ impl Desktop {
                 .is_some_and(|(current, _)| current == key)
         };
         self.guest.kernel.retain(current);
+        self.guest.row_detail.take_if(|k| !current(k));
         self.messages.keep_guest(current);
         for news in self.session.inside.news() {
             match news {
@@ -254,11 +260,11 @@ impl Desktop {
             let mut body = column(r);
             if manage {
                 self.guest_tabs(ui, &mut body, what, vms);
-                let (key, state) = match what {
-                    What::Podbag(_) => ("container", &mut self.guest.containers),
-                    What::Apps(_) => ("app", &mut self.guest.apps),
+                let state = match what {
+                    What::Podbag(_) => &mut self.guest.containers,
+                    What::Apps(_) => &mut self.guest.apps,
                 };
-                body.y += scene::card(ui, body, key, w, &self.preferences, state, visible);
+                body.y += scene::card(ui, body, w, state, visible);
                 let fold = state.as_mut().and_then(|card| card.take_fold());
                 if let Some(key) = state.as_mut().and_then(|card| card.take_seen()) {
                     self.save(super::menu::Preference::Watched(key));
@@ -295,6 +301,46 @@ impl Desktop {
                         anchor = Some((offset - old, area.y - r.y));
                     }
                     let mut group = body.with_h(42.);
+                    if what == What::Apps(Shelf::Updates)
+                        && self
+                            .session
+                            .inside
+                            .updates(&vm.id)
+                            .known()
+                            .is_some_and(|rows| !rows.is_empty())
+                    {
+                        let checking = self
+                            .session
+                            .inside
+                            .busy(&vm.id, "app:@packages")
+                            .is_some_and(|(key, _)| self.session.inside.checking_packages(key));
+                        let text = if checking {
+                            w.of(label::CANCEL)
+                        } else {
+                            w.t("apps.update_all")
+                        };
+                        let action = group.cut_right(look::button_width(ui, text)).center_v(28.);
+                        group.cut_right(8.);
+                        if look::button(
+                            ui,
+                            Id::of(("update-all", vm.id.as_str())),
+                            action,
+                            text,
+                            Kind::Soft,
+                            self.session
+                                .inside
+                                .installing(&vm.id, Some("app:@packages"))
+                                .is_none(),
+                        ) {
+                            if checking {
+                                self.session.inside.cancel_package_check();
+                            } else {
+                                self.session
+                                    .inside
+                                    .package_plan(&vm.id, apps::Act::Update(None));
+                            }
+                        }
+                    }
                     self.sandbox_logo(ui, group.cut_left(17.).center_v(17.), vm);
                     group.cut_left(9.);
                     let detail = format!(
@@ -347,7 +393,7 @@ impl Desktop {
         }
     }
 
-    fn off_group(&mut self, ui: &mut Ui, r: &mut Rect, vms: &[&Vm], alone: bool) {
+    pub(super) fn off_group(&mut self, ui: &mut Ui, r: &mut Rect, vms: &[&Vm], alone: bool) {
         let w = self.words;
         let t = ui.theme;
         let open = self.guest.off.get_or_insert(alone);
@@ -405,6 +451,12 @@ impl Desktop {
         }
         let mut head = column(head);
         let pod = matches!(what, What::Podbag(_));
+        let (key, state) = if pod {
+            ("container", &mut self.guest.containers)
+        } else {
+            ("app", &mut self.guest.apps)
+        };
+        scene::title(ui, &mut head, key, w, &self.preferences, state);
         let name = w.t(if pod {
             "sidebar.containers"
         } else {
@@ -412,7 +464,7 @@ impl Desktop {
         });
         let style = ui.style().with_size(14.).weight(600);
         let width = ui.text(name, style).width.ceil() + 12.;
-        ui.label(head.cut_left(width), name, style, ui.theme.ink);
+        ui.caption(head.cut_left(width), name, style, ui.theme.ink);
         let mut tools = Tools {
             right: head.right(),
             middle: head.y + 22.,
@@ -433,19 +485,6 @@ impl Desktop {
             )
         {
             self.open_add(ui, None, "");
-        }
-        if !pod
-            && what != What::Apps(Shelf::Add)
-            && tools.button(
-                ui,
-                Id::of("add-application"),
-                w.t("apps.add"),
-                Kind::Strong,
-                true,
-            )
-        {
-            self.nav.apps(Shelf::Add);
-            ui.repaint();
         }
         let Some(snapshot) = self.session.snapshot() else {
             return;
@@ -515,10 +554,8 @@ impl Desktop {
                 }
             }
             let count = total.map(|n| n.to_string());
-            let width = count
-                .as_deref()
-                .map_or(0., |n| ui.text(n, ui.style()).width.ceil() + 6.);
-            if line.w < ui.text(name, ui.style().weight(600)).width + width + 2. {
+            let (_, width) = sections::tab_width(ui, name, count.as_deref(), what == target);
+            if line.w < width && line.x != r.x {
                 line = r.with_h(39.);
                 r.y += 40.;
             }
@@ -544,7 +581,7 @@ impl Desktop {
         if let What::Apps(shelf) = what
             && let Some(progress) = self.session.inside.installing(id, None)
         {
-            if !self.install_in_list(id, shelf, manage) {
+            if !self.install_in_list(id, shelf) {
                 super::apps::meter(ui, r.with_h(30.), &progress);
                 r.y += 42.;
             }
@@ -664,7 +701,9 @@ impl Desktop {
                     self.session.inside.plan(id, podbag::Act::Prepare);
                 }
                 Lack::Windows => {
-                    self.session.inside.plan(id, apps::Act::PrepareWindows);
+                    self.session
+                        .inside
+                        .package_plan(id, apps::Act::PrepareWindows);
                 }
                 Lack::Kernel(_) => self.open_new(Default::default()),
                 _ => self.session.inside.refresh(id),
@@ -685,6 +724,46 @@ impl Desktop {
         }
         if matches!(lack, Lack::Starting | Lack::Busy) {
             ui.repaint_at(ui.now() + Duration::from_secs(1));
+        }
+    }
+
+    /// Keep a failure in the row until the person asks for its details.
+    pub(super) fn row_failure(
+        &mut self,
+        ui: &mut Ui,
+        state: Rect,
+        vm: &str,
+        name: &str,
+        id: Id,
+    ) -> bool {
+        let Some((key, fault)) = self.session.inside.error(vm, name) else {
+            return false;
+        };
+        if visible(ui, state) {
+            self.guest.shown.insert(key.clone());
+            ui.caption(state, self.words.t("cell.failed"), ui.style(), ui.theme.red);
+            if sidebar::hit(ui, id, state, &fault.text) {
+                let open = self.guest.row_detail.as_ref() == Some(key);
+                self.guest.row_detail = (!open).then(|| key.clone());
+                ui.repaint();
+            }
+        }
+        true
+    }
+
+    pub(super) fn open_row_error(&mut self, ui: &mut Ui, r: &mut Rect, vm: &str, name: &str) {
+        if self
+            .guest
+            .row_detail
+            .as_ref()
+            .is_some_and(|key| key.vm == vm && key.name == name)
+            && self
+                .session
+                .inside
+                .error(vm, name)
+                .is_some_and(|(key, _)| self.guest.row_detail.as_ref() == Some(key))
+        {
+            self.row_error(ui, r, vm, name);
         }
     }
 
@@ -834,6 +913,22 @@ fn status<T>(view: View<'_, T>) -> View<'_, ()> {
     }
 }
 
+/// Keep actions in the same columns when switching between programs and containers.
+pub(super) fn columns(ui: &mut Ui, line: Rect, w: Words) -> grid::Row {
+    let width = [
+        "word.open",
+        label::COPY,
+        label::TURN_ON,
+        "containers.log",
+        "guest.install",
+        "command.update.name",
+    ]
+    .into_iter()
+    .map(|k| look::button_width(ui, w.t(k)))
+    .fold(72., f32::max);
+    grid::Row::new(line, width)
+}
+
 pub(super) fn off_toggle(
     ui: &mut Ui,
     r: &mut Rect,
@@ -852,7 +947,7 @@ pub(super) fn off_toggle(
     let icon = if *open { Icon::Down } else { Icon::Right };
     ui.p.icon(
         icon.id(),
-        bar.cut_left(22.).center(14., 14.),
+        bar.cut_left(22.).with_w(14.).center_v(14.),
         ui.theme.muted,
     );
     counted_title(ui, bar, title, count);
@@ -861,10 +956,10 @@ pub(super) fn off_toggle(
 
 pub(super) fn counted_title(ui: &mut Ui, mut bar: Rect, title: &str, count: usize) {
     let style = ui.style().weight(600);
-    let width = ui.text(title, style).width.ceil() + 8.;
-    ui.label(bar.cut_left(width), title, style, ui.theme.ink);
+    let width = ui.text(&look::isolate(title), style).width.ceil() + 8.;
+    ui.caption(bar.cut_left(width), title, style, ui.theme.ink);
     if count > 0 {
-        ui.label(
+        ui.caption(
             bar,
             &count.to_string(),
             ui.style().with_size(11.5),

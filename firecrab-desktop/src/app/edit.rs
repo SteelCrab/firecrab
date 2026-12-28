@@ -41,6 +41,11 @@ impl Desktop {
                 self.can_stop(&vm.id),
             ));
         }
+        let ssh = self.session.ssh.command(&vm.id);
+        let copy = Id::of("ssh-copy");
+        if ssh.is_some() {
+            entries.push(Entry::new(copy, self.words.t("ssh.copy_command"), true));
+        }
         let icon = Id::of(("sandbox-icon", &vm.id));
         entries.push(Entry::new(
             icon.with("change"),
@@ -72,6 +77,10 @@ impl Desktop {
             self.show_terminal(&vm.id, true);
         } else if chosen == Some(Id::of("menu-stop")) {
             self.stop_from_card(vm);
+        } else if chosen == Some(copy)
+            && let Some(command) = ssh
+        {
+            self.copy_ssh(ui, command);
         } else if chosen == Some(icon.with("change")) {
             self.picker.open(
                 ui,
@@ -105,6 +114,7 @@ impl Desktop {
             crate::identity::Target::sandbox(vm),
             lit(vm),
         );
+        self.picker.clear_facts(Id::of(("sandbox-icon", &vm.id)), r);
         let facts = self.words.facts(vm);
         let labels = [
             self.words.t("field.name"),
@@ -326,12 +336,8 @@ impl Desktop {
                 Kind::Soft,
                 free,
             ) {
-                if let Some(text) = self.session.restart_question(&vm.id) {
-                    self.dialog = Some(Dialog::Restart(vm.id.clone(), text));
-                } else {
-                    let news = self.session.restart_edit(&vm.id);
-                    self.hear(news);
-                }
+                let news = self.session.restart_edit(&vm.id);
+                self.hear(news);
             }
         } else if off {
             if button(ui, "start", self.words.of(label::TURN_ON), Kind::Soft, free) {
@@ -428,28 +434,6 @@ impl Desktop {
         } else {
             self.act(Action::Stop(vm.id.clone()));
         }
-    }
-
-    pub(super) fn restart_dialog(
-        &mut self,
-        ui: &mut Ui,
-        id: String,
-        text: String,
-    ) -> Option<Dialog> {
-        let (yes, cancel) = self.sandbox_question(
-            ui,
-            "restart-dialog",
-            self.words.t("containers.restart"),
-            &text,
-            "containers.restart",
-            Kind::Strong,
-        );
-        if yes {
-            let news = self.session.restart_edit(&id);
-            self.hear(news);
-            return None;
-        }
-        (!cancel).then_some(Dialog::Restart(id, text))
     }
 }
 

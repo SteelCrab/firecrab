@@ -498,11 +498,10 @@ impl Access {
             .checked_add(limit.time)
             .ok_or(Lack::Invalid)?;
         let mut cmd = self.job(vm, args, end.min(Instant::now() + Limit::READ.time), waits)?;
-        let read = limit.time <= Limit::READ.time;
         limit.time = left(end)?;
-        let script = remote_script(script, read, Some(limit.time))?;
+        let script = limit.script(script)?;
         let output = collect(&mut cmd, &script, limit, false)?;
-        if read && output.code == 124 {
+        if limit.cancel_on_disconnect && output.code == 124 {
             return Err(Lack::Timeout);
         }
         if output.code != 255 {

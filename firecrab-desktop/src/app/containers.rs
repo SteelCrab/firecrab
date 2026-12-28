@@ -1,6 +1,7 @@
 use super::inside::{input, pair, progress, size};
 use super::*;
 use crate::guest::podbag::{self, Act, Container, State};
+use crate::look::grid::{self, Caption};
 use crate::session::inside::{Draft, View};
 use podbag_ui::widgets::logs::follow_now;
 
@@ -11,38 +12,6 @@ pub(super) use add::Add;
 
 fn key(c: &Container) -> &str {
     if c.name.is_empty() { &c.id } else { &c.name }
-}
-
-struct Columns {
-    icon: Rect,
-    name: Rect,
-    image: Rect,
-    state: Rect,
-    action: Rect,
-    menu: Rect,
-}
-
-impl Columns {
-    fn new(ui: &mut Ui, mut line: Rect, w: Words) -> Self {
-        let compact = line.w + 2. * INSET < 600.;
-        let width = ["word.open", label::COPY, label::TURN_ON, "containers.log"]
-            .into_iter()
-            .map(|k| look::button_width(ui, w.t(k)))
-            .fold(72., f32::max);
-        let icon = line.cut_left(44.).with_w(28.).center_v(28.);
-        let menu = line.cut_right(32.).cut_right(28.).center_v(28.);
-        let action = line.cut_right(width).center_v(30.);
-        let state = line.cut_right(if compact { 0. } else { 110. });
-        let image = line.cut_right(if compact { 0. } else { line.w * 0.5 });
-        Self {
-            icon,
-            name: line,
-            image,
-            state,
-            action,
-            menu,
-        }
-    }
 }
 
 impl Desktop {
@@ -134,26 +103,25 @@ impl Desktop {
             {
                 continue;
             }
-            let columns = Columns::new(ui, r.with_h(52.), w);
+            let columns = inside::columns(ui, r.with_h(grid::PICTURE_ROW), w);
             let target = crate::identity::Target::container(id, &name, &image);
             self.hints
                 .icons()
                 .get(&target)
                 .paint(ui, columns.icon, ui.theme.page, false);
-            ui.label(columns.name, &name, ui.style().weight(600), ui.theme.ink);
-            if columns.image.w > 0. {
-                ui.label(columns.image, &image, ui.style(), ui.theme.muted);
+            ui.caption(columns.name, &name, ui.style().weight(600), ui.theme.ink);
+            if columns.detail.w > 0. {
+                ui.caption(columns.detail, &image, ui.style(), ui.theme.muted);
             }
             if let Some((_, step)) = self.session.inside.busy(id, &name) {
-                let at = if columns.state.w > 0. {
-                    columns.state
-                } else {
-                    columns.action
-                };
-                ui.label(at, &progress(w, step), ui.style(), ui.theme.muted);
+                let mut at = columns.state;
+                work::spinner(ui, at.cut_left(20.));
+                ui.caption(at, &progress(w, step), ui.style(), ui.theme.muted);
             }
-            r.y += 52.;
-            self.row_error(ui, r, id, &name);
+            r.y += grid::PICTURE_ROW;
+            if self.row_failure(ui, columns.state, id, &name, Id::of(("pending", id, &name))) {
+                self.open_row_error(ui, r, id, &name);
+            }
         }
         let rows = self
             .session
@@ -192,8 +160,8 @@ impl Desktop {
                 .selected
                 .as_ref()
                 .is_some_and(|(a, b)| a == id && b == key(c));
-            let row = r.with_h(52.);
-            r.y += 52.;
+            let row = r.with_h(grid::PICTURE_ROW);
+            r.y += grid::PICTURE_ROW;
             if selected {
                 chosen = Some(c.clone());
             }
@@ -202,22 +170,16 @@ impl Desktop {
                 self.container_row(ui, row, id, &c, selected);
             }
         }
-        if let Some(error) = self
-            .guest
-            .container_error
-            .clone()
-            .filter(|error| error.vm == id)
-        {
-            if self
-                .session
-                .inside
-                .error(id, &error.name)
-                .is_some_and(|(key, _)| key == &error)
-            {
-                self.row_error(ui, r, id, &error.name);
-            } else {
-                self.guest.container_error = None;
-            }
+        if let Some(error) = self.guest.row_detail.clone().filter(|e| {
+            e.vm == id
+                && self
+                    .session
+                    .inside
+                    .containers(id)
+                    .known()
+                    .is_some_and(|rows| rows.iter().any(|c| key(c) == e.name))
+        }) {
+            self.open_row_error(ui, r, id, &error.name);
         }
         if let Some(c) = chosen {
             if self.session.inside.chosen(id) != Some(key(&c)) {
@@ -325,14 +287,14 @@ impl Desktop {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-        let columns = Columns::new(ui, row, w);
+        let columns = inside::columns(ui, row, w);
         ui.p.fill(row.with_h(1.), t.line);
         if ui.hovered(id) {
             ui.p.rounded(row.pad(-8., 1.), 8., t.sunken);
         }
         let mut detail = row;
         detail.cut_left(44.);
-        detail.cut_right(columns.action.w + 32.);
+        detail.cut_right(columns.button.w + grid::LAST);
         ui.tooltip(id, detail, &info);
         if sidebar::press(ui, id, row) {
             if selected {
@@ -352,39 +314,25 @@ impl Desktop {
             target.clone(),
             up,
         );
-        let mut title = columns.name;
-        let state = if columns.state.w > 0. {
-            columns.state
-        } else if status.is_some() {
-            title.cut_right(110_f32.min(title.w * 0.55))
-        } else {
-            columns.state
-        };
+        let title = columns.name;
+        let state = columns.state;
         let style = ui.style().weight(600);
         let name_text = cut(ui, name, title.w - 10., style);
-        ui.label(title, &name_text, style, t.ink);
-        if columns.image.w > 0. {
-            let image = cut(ui, &c.image, columns.image.w - 10., ui.style());
-            ui.label(columns.image, &image, ui.style(), t.muted);
+        ui.caption(title, &name_text, style, t.ink);
+        if columns.detail.w > 0. {
+            let image = cut(ui, &c.image, columns.detail.w - 10., ui.style());
+            ui.caption(columns.detail, &image, ui.style(), t.muted);
         }
-        if let Some(line) = status {
-            let ink = if problem.is_some() || unhealthy {
-                t.red
-            } else if touch.is_some() {
-                chat::coral(dark)
-            } else {
-                t.ink2
-            };
-            let short = cut(ui, line, state.w - 6., ui.style());
-            ui.label(state, &short, ui.style(), ink);
-            if let Some((key, _)) = self.session.inside.error(vm, name) {
-                self.guest.shown.insert(key.clone());
-                if sidebar::press(ui, id.with("problem"), state) {
-                    let opened = self.guest.container_error.as_ref() == Some(key);
-                    self.guest.container_error = (!opened).then(|| key.clone());
-                    ui.repaint();
-                }
+        if problem.is_some() {
+            self.row_failure(ui, state, vm, name, id.with("problem"));
+        } else if let Some(line) = status {
+            let ink = if unhealthy { t.red } else { t.ink2 };
+            let mut area = state;
+            if !free {
+                work::spinner(ui, area.cut_left(20.));
             }
+            let short = cut(ui, line, area.w - 6., ui.style());
+            ui.caption(area, &short, ui.style(), ink);
         } else if state.w > 0. {
             let mut at = state;
             let dot = at.cut_left(7.).center_v(7.);
@@ -396,7 +344,7 @@ impl Desktop {
             ui.p.rounded(dot, 3.5, ink);
             if let Some(port) = port {
                 at.cut_left(8.);
-                ui.label(at, &port.outside.to_string(), ui.style().mono(), t.ink);
+                ui.caption(at, &port.outside.to_string(), ui.style().mono(), t.ink);
             }
         }
         if touch.is_some() {
@@ -420,13 +368,13 @@ impl Desktop {
         let clicked = look::button(
             ui,
             id.with((action, &addr)),
-            columns.action,
+            columns.button,
             w.t(label),
             Kind::Soft,
             free,
         );
         if !addr.is_empty() {
-            ui.tooltip(id.with((action, &addr)), columns.action, &addr);
+            ui.tooltip(id.with((action, &addr)), columns.button, &addr);
         }
         if clicked {
             if stopped {
@@ -438,7 +386,7 @@ impl Desktop {
                 self.guest.detail = 0;
             }
         }
-        let menu = columns.menu;
+        let menu = columns.end;
         let mut entries = [
             Entry::new(id.with("shell"), w.t("containers.terminal"), up && free),
             Entry::new(id.with("restart"), w.t("containers.restart"), up && free),
@@ -498,7 +446,7 @@ impl Desktop {
         let name = key(c);
         {
             let mut line = r.with_h(36.);
-            for (i, text) in ["containers.log", "containers.info", "containers.processes"]
+            for (i, text) in ["containers.log", "word.details", "containers.processes"]
                 .into_iter()
                 .enumerate()
             {
@@ -518,42 +466,6 @@ impl Desktop {
         let mut card = r.with_h(174.);
         ui.p.rounded(card, 10., t.page);
         let mut top = card.cut_top(42.).pad(16., 0.);
-        let actions = c.state == State::Running && top.w > 478.;
-        if actions {
-            let ready = self.session.inside.busy(vm, name).is_none();
-            let mut tools = Tools {
-                right: top.right(),
-                middle: top.y + 21.,
-            };
-            if tools.button(
-                ui,
-                Id::of(("log-stop", vm, &c.id)),
-                w.of(label::TURN_OFF),
-                Kind::Soft,
-                ready,
-            ) {
-                self.session.inside.act(vm, Act::Stop(name.into()));
-            }
-            if tools.button(
-                ui,
-                Id::of(("log-restart", vm, &c.id)),
-                w.t("containers.restart"),
-                Kind::Soft,
-                ready,
-            ) {
-                self.session.inside.act(vm, Act::Restart(name.into()));
-            }
-            if tools.button(
-                ui,
-                Id::of(("log-shell", vm, &c.id)),
-                w.t("containers.terminal"),
-                Kind::Soft,
-                ready,
-            ) {
-                self.session.inside.terminal(vm, name);
-            }
-            top.w = tools.right - top.x;
-        }
         let stream = self.session.inside.log_for(vm, name).map(|log| log.id);
         let id = Id::of(("log", vm, name, self.guest.detail, stream));
         self.guest.select_log(id);
@@ -574,21 +486,9 @@ impl Desktop {
             follow_now(&mut self.guest.log);
             ui.repaint();
         }
-        let text = if !actions && self.guest.detail == 0 && self.guest.log.follow {
-            w.t("containers.following")
-        } else {
-            ""
-        };
-        let width = ui.text(text, ui.style()).width.ceil() + 2.;
-        ui.label(top.cut_right(width), text, ui.style(), t.muted);
-        let label =
-            w.t(["containers.log", "containers.info", "containers.processes"][self.guest.detail]);
-        ui.label(
-            top,
-            &format!("{name}  ·  {label}"),
-            ui.style().weight(600),
-            t.ink,
-        );
+        let style = ui.style().weight(600);
+        let label = cut(ui, name, top.w, style);
+        ui.caption(top, &label, style, t.ink);
         ui.p.fill(card.with_h(1.), t.line);
         let pages = &self.session.inside;
         if self.guest.detail == 0 {

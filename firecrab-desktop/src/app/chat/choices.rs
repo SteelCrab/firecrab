@@ -9,6 +9,7 @@ pub(in crate::app) const PRESETS: [Preset; 4] =
 #[derive(Clone, Copy)]
 pub(in crate::app) enum Mode {
     Bar,
+    Presets(Words),
     Popup(Option<usize>),
     Busy,
 }
@@ -44,7 +45,7 @@ pub(in crate::app) fn segments(
     let t = ui.theme;
     let bar = if t.page == t.surface {
         t.gray_soft
-    } else if matches!(mode, Mode::Bar) {
+    } else if matches!(mode, Mode::Bar | Mode::Presets(_)) {
         t.sunken
     } else {
         t.page
@@ -88,6 +89,7 @@ pub(in crate::app) fn segments(
         }
         let pressed = match mode {
             Mode::Bar => sidebar::hit(ui, id, at, label),
+            Mode::Presets(w) => sidebar::hit(ui, id, at, view::preset(Some(PRESETS[i]), w).1),
             Mode::Busy => false,
             Mode::Popup(lit) => {
                 if lit == Some(i) {

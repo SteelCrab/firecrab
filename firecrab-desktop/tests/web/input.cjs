@@ -147,13 +147,13 @@ test('the selected size survives frames and only the last key resizes the screen
 })
 
 test('the model button recognises whole names behind provider prefixes', () => {
-  const agent = { replaceChildren(mark) { this.mark = mark } }
+  const agent = { replaceChildren(mark, text) { this.mark = mark; this.text = text } }
   const draft = {}
   const symbols = require('node:fs').readFileSync('assets/web/scene.svg', 'utf8')
   const globals = {
     draft, agent, head: null, vm: { id: '1' }, state: { ai: { vms: {} } },
     context: { agent() {} }, provider: () => draft.provider,
-    attr() {}, element() {}, label: () => 'Default',
+    attr() {}, element: (_, __, name) => name, label: () => 'Default',
     document: { querySelectorAll: () => Array.from(symbols.matchAll(/<symbol id="(film-\w+)"[^>]*data-models="([^"]*)"/g),
       ([, id, models]) => ({ id, dataset: { models } })) },
     svg: (_, attrs) => ({ ...attrs, append(use) { this.href = use.href } }),
@@ -182,6 +182,7 @@ test('the model button recognises whole names behind provider prefixes', () => {
   Object.assign(draft, { provider: 'Claude', model: null })
   refresh()
   assert.equal(agent.mark.href, '#film-codex')
+  assert.equal(agent.text, 'GPT-6.3-Astra')
 })
 
 test('the composer uses the default when a model or its effort disappears', () => {
@@ -201,7 +202,7 @@ test('the composer uses the default when a model or its effort disappears', () =
   data.models=[]
   refresh()
   assert.equal(draft.model, null)
-  assert.equal(agent.title, 'Claude · Default')
+  assert.equal(agent.title, 'Claude')
 })
 
 test('unsent messages wait for an explicit retry', async () => {
@@ -278,7 +279,7 @@ test('the sheet keeps its last contents as the first window fades in', () => {
     for (const picture of [true, false, true]) {
       assert(!sheet.update(window, picture, false))
       assert(sheet.node.inert)
-      assert.equal(elements.strong.hidden, opening)
+      assert.equal(elements.strong, undefined)
       assert.equal(elements['screen-loading'].hidden, !opening)
       if (opening) assert.equal(elements['screen-loading'].text, 'example.com')
       assert.equal(elements['screen-address'].hidden, opening)
@@ -422,7 +423,7 @@ test('a new tab never takes the picture from the guest and closes without a new 
   sheet.open()
   assert(sheet.update(state,false))
   assert(elements.input.focused)
-  assert(elements.strong.hidden)
+  assert.equal(elements.strong, undefined)
   assert(sheet.update(state,true))
   sheet.dismiss()
   assert(!sheet.update(state,false))
@@ -433,6 +434,9 @@ test('the chip for a new tab has no close control when no window is open', () =>
   const strip = page().windowStrip(e => events.push(e))
   strip.update([{id:0,newTab:true,title:'New tab',focused:true}], [], true)
   assert.equal(strip.children[0].children[1].hidden,true)
+  const plus = strip.children[0].children[0].children[1]
+  assert.equal(plus.className, 'screen-plus')
+  assert.equal(plus.hidden, false)
   strip.update([{id:1,app:'x',title:'Test',used:'Agent'}, {id:0,newTab:true,title:'New tab',focused:true}], [], true)
   assert.equal(strip.children[1].children[1].hidden,false)
   assert(strip.children[0].children[0].attrs['aria-label'].includes('ai.screen.used'))
@@ -524,7 +528,7 @@ test('a refusal from the sandbox reopens only the sending tab’s question', asy
   const second = make('dev')
   const warning = { screenInstalled: true, screenRefused: true, screenRemovalError: 'In use' }
   first.update({ screenInstalled: true })
-  first.children[1].children[1].click(false)
+  first.children[0].children[1].click(false)
   await questions[0].accept({ close() {} }, null, {})
   for (const item of [first, first, second]) item.update(warning)
   assert.equal(questions.length, 2)
@@ -768,14 +772,16 @@ test('opening running output follows its end until the reader scrolls away', asy
 
 test('the chat reads a container only in the sandbox that shows it', async () => {
   const visits = []
+  let cancelled = 0
   const { look, chatContainer, done } = load('sidebar','let queue =','document.addEventListener','({ look, chatContainer, done:looked })', {
-    document: {hidden:false}, request: async (_, fields) => visits.push(fields),
+    cancelCheck() { cancelled++ }, document: {hidden:false}, request: async (_, fields) => visits.push(fields),
   })
   look({page:'sandbox',vm:'dev',tab:'apps'})
   chatContainer('dev')
   look({page:'sandbox',vm:'other',tab:'apps'})
   chatContainer(null)
   await done()
+  assert.equal(cancelled, 2)
   assert.deepEqual(visits.map(v => Boolean(v.chatContainer)).slice(0,3),[false,true,false])
 })
 
@@ -821,11 +827,12 @@ function modelPicker(agents, draft = { text: 'unsent text' }) {
     }
   }
   const globals = {
+    getComputedStyle: () => ({ getPropertyValue: name => name === '--row-height' ? '44px' : '' }),
     element, drafts, document, innerWidth: 900, innerHeight: 800, state: { ai: { vms: { dev: { agents } } } },
     attr(node, key, value) { node[key] = value },
     button(name, click, css) { return Object.assign(element('button', css, name), { click }) },
     action(task) { calls.push(task) }, saveDraft(k, v) { saved.set(k, v) }, draftText: k => saved.get(k) ?? '',
-    modelMark: () => '', providerMark: () => '', icon: () => '', label: key => key,
+    providerMark: () => 'mark', icon: () => '', label: key => key,
   }
   globals.move = load('app', 'function move(', 'function positionMenu(', 'move', globals)
   const show = load('chat', 'export function showPicker(', 'function models(', 'showPicker', globals)
@@ -841,16 +848,33 @@ function modelPicker(agents, draft = { text: 'unsent text' }) {
   return { menu, search, list, content: list.children[0], drafts, saved, calls, key, document, anchor, open: () => show(anchor, menu) }
 }
 
+test('the effort selector follows only the chosen model and moves with the choice', () => {
+  const models = ['small', 'large'].map(id => ({ id, name: id, efforts: ['low', 'high'] }))
+  const { menu, content, calls, open, key, document } = modelPicker([{ provider: 'Codex', name: 'Codex', models }])
+  const current = { id: 'old', provider: 'Codex', model: 'small' }
+  menu.refresh(current)
+  open()
+  assert.equal(content.children[2].className, 'model-levels')
+  key('ArrowDown')
+  assert.equal(document.activeElement, content.children[3])
+  menu.refresh({ ...current, model: 'large' })
+  assert.equal(content.children[3].className, 'model-levels')
+  content.children[3].children[0].children[1].click()
+  assert.deepEqual({ ...calls.at(-1) }, { op: 'selectModel', chat: 'old', model: 'large', effort: 'high' })
+})
+
 test('a list of 300 models keeps the current model, filters the whole group and draws only visible rows', () => {
   const models = Array.from({ length: 300 }, (_, i) => ({ id: 'm' + i, name: 'Model ' + i }))
   const { menu, search, list, content } = modelPicker([{ provider: 'OpenRouter', name: 'OpenRouter', models }])
   menu.refresh({ id: 'old', model: 'm299', provider: 'OpenRouter' })
   assert.equal(search.hidden, false)
   assert.equal(content.children.length, 10)
+  assert.equal(content.children[0].children[0], "mark")
+  assert.equal(content.children[1].children[0].tag, "span")
   assert.equal(content.children[8]['aria-pressed'], true)
   content.children[9].click()
   assert.ok(content.children.length < 20)
-  list.scrollTop = 34 * 293
+  list.scrollTop = 44 * 293
   list.scroll()
   assert.equal(content.children.at(-1)['aria-pressed'], true)
   search.value = 'm276'
@@ -932,6 +956,8 @@ function accountPage(account) {
   const globals = {
     element, document, state: { vms: [{ id: '1', name: 'test', on: true }], ai: { vms: { 1: { agents } } } },
     attr(el, name, value) { el[name] = value }, icon: () => element('i'), providerMark: () => '',
+    mark() {}, offGroup: () => ({ update() {} }),
+    iconButton: (_, title, run) => ({ title, click: run, classList: { add() {} } }),
     label: key => key, action: async task => { calls.push(task); return {} }, Option: function () {},
     button(label, run, css) {
       const el = element('button', css, label)
@@ -989,7 +1015,7 @@ test('an account closes and erases its unsent value and a busy row has no Add ac
   assert.equal(input.value, '')
   account.waiting = true
   draw()
-  assert.equal(find(el => el?.css === 'provider-add'), undefined)
+  assert.equal(find(el => el?.title === 'ai.add').disabled, true)
 })
 
 test('updating an old program from the page never asks to sign in', () => {
@@ -1001,7 +1027,7 @@ test('updating an old program from the page never asks to sign in', () => {
 test('arrow keys reach all 300 models and restore the opener after a search', () => {
   const models = Array.from({ length: 300 }, (_, i) => ({ id: 'm' + i, name: 'Model ' + i }))
   const { menu, content, search, list, document, open, anchor, key } = modelPicker([{ provider: 'Grok', name: 'Grok', models }])
-  const focused = () => document.activeElement.children[1].children[0]
+  const focused = () => document.activeElement.children[0].children[0]
   menu.refresh({ id: 'old', provider: 'Grok', model: 'm299' })
   open()
   assert.equal(focused(), 'Model 299')

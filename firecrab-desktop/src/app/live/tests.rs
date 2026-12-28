@@ -110,7 +110,7 @@ fn an_empty_screen_has_a_single_address_field_and_narrow_windows_stack_the_actio
         let mut h = no_chat(width, Words::EN, Holder::Nobody, 0);
         h.click_id(Id::of("work"));
         let frame = frame_id("1");
-        assert!(h.shows(Words::EN.t("ai.screen.empty")));
+        assert!(h.hitbox(frame_id("1").with("empty-url")).is_some());
         assert!(h.hitbox(frame.with("address")).is_none());
         assert_eq!(h.focused(), Some(frame.with("empty-url")));
         let input = h.hitbox(frame.with("empty-url")).unwrap();
@@ -124,10 +124,22 @@ fn an_empty_screen_has_a_single_address_field_and_narrow_windows_stack_the_actio
 }
 
 #[test]
+fn an_idle_picture_has_no_status_and_control_does_not_resize_it() {
+    let mut h = no_chat(1000., Words::EN, Holder::Nobody, 1);
+    h.click_id(Id::of("work"));
+    let id = frame_id("1");
+    let before = h.hitbox(id).unwrap();
+    assert!(!h.shows(Words::EN.t("ai.screen.click")));
+    h.click_id(id);
+    assert!(h.shows(Words::EN.t("ai.screen.keys")));
+    assert_eq!(h.hitbox(id).unwrap(), before);
+}
+
+#[test]
 fn a_person_can_open_an_address_while_an_agent_uses_an_empty_screen() {
     let mut h = no_chat(1280., Words::EN, Holder::Agent, 0);
     h.click_id(Id::of("work"));
-    assert!(h.shows(Words::EN.t("ai.screen.empty")));
+    assert!(h.shows(Words::EN.t("ai.screen.new_tab")));
     assert!(h.hitbox(frame_id("1").with("empty-url")).is_some());
 }
 
@@ -189,7 +201,7 @@ fn opening_work_with_the_keyboard_does_not_move_focus_to_the_url() {
     }
     assert_eq!(h.focused(), Some(Id::of("work")));
     h.press_key(KeyPress::named(NamedKey::Enter));
-    assert!(h.shows(Words::EN.t("ai.screen.empty")));
+    assert!(h.hitbox(frame_id("1").with("empty-url")).is_some());
     assert_ne!(h.focused(), Some(frame_id("1").with("empty-url")));
 }
 
@@ -218,7 +230,7 @@ fn a_window_count_alone_does_not_uncover_the_previous_picture() {
         .0
         .count = 1;
     h.repaint();
-    assert!(h.shows(Words::EN.t("ai.screen.empty")));
+    assert!(h.hitbox(frame_id("1").with("empty-url")).is_some());
     assert!(h.hitbox(frame).is_none());
     h.view_mut()
         .app
@@ -229,12 +241,12 @@ fn a_window_count_alone_does_not_uncover_the_previous_picture() {
         .screens
         .size("1", 800, 560);
     h.repaint();
-    assert!(!h.shows(Words::EN.t("ai.screen.empty")));
+    assert!(h.hitbox(frame_id("1").with("empty-url")).is_none());
     assert!(h.hitbox(frame).is_some());
 }
 
 #[test]
-fn the_first_picture_fades_the_opening_host_without_showing_the_empty_title() {
+fn the_first_picture_fades_the_opening_host_without_restoring_the_input() {
     let mut h = no_chat(1280., Words::EN, Holder::Nobody, 0);
     let state = &mut h.view_mut().app.chats.screen.sample.as_mut().unwrap().0;
     state.opening = true;
@@ -246,7 +258,7 @@ fn the_first_picture_fades_the_opening_host_without_showing_the_empty_title() {
     app.session.ai.as_mut().unwrap().screens.size("1", 800, 560);
     h.repaint();
     assert!(h.hitbox(frame_id("1").with("empty-url")).is_none());
-    assert!(!h.shows(Words::EN.t("ai.screen.empty")));
+    assert!(h.hitbox(frame_id("1")).is_some());
     assert_eq!(
         h.shows("Opening example.com"),
         !crate::settings::reduced_motion()
@@ -580,7 +592,7 @@ fn an_old_helper_has_no_named_window_or_app_tiles() {
 fn the_empty_sheet_opens_an_installed_app_from_its_tile() {
     let mut h = listed(Holder::Nobody, Some(vec![]));
     let frame = frame_id("1");
-    assert!(h.shows(Words::EN.t("ai.screen.empty_help")));
+    assert!(h.shows(Words::EN.t("ai.screen.new_tab")));
     let tile = frame.with(("tile", "org.gnome.Calculator"));
     let field = h.hitbox(frame.with("empty-url")).unwrap();
     assert!(h.hitbox(tile).unwrap().y > field.bottom());
@@ -616,7 +628,7 @@ fn plus_replaces_the_picture_and_escape_close_and_switch_restore_it() {
         assert!(h.hitbox(plus).is_none() && h.hitbox(frame).is_none());
         assert_eq!(h.focused(), Some(frame.with("empty-url")));
         assert!(h.hitbox(chip.with("close")).is_some());
-        assert!(!h.shows(Words::EN.t("ai.screen.empty_help")));
+        assert!(h.shows(Words::EN.t("ai.screen.new_tab")));
         assert!(h.hitbox(frame.with("size")).is_none());
         match exit {
             0 => h.press_key(KeyPress::named(NamedKey::Escape)),

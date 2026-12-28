@@ -43,7 +43,6 @@ enum Dialog {
     Icon(crate::identity::Target, usize),
     Networks(Box<networks::Panel>),
     Ports(Box<ports::Panel>),
-    Restart(String, String),
     Help,
     Guest(Box<guest::Popup>),
     Menu(usize),
@@ -249,6 +248,10 @@ impl Tui {
                 }
             }
         }
+        if matches!(&message, Msg::Update(event) if event.error.as_deref() == Some("changed")) {
+            self.cmd.edition = 0;
+            self.cmd.update_top = 0;
+        }
         let news = self.session.apply(message);
         self.guest_news();
         if catalog {
@@ -369,7 +372,6 @@ impl Tui {
         let gone = match &self.dialog {
             Some(Dialog::Networks(panel)) => self.session.vm(&panel.id).is_none(),
             Some(Dialog::Ports(ports)) => self.session.vm(&ports.id).is_none(),
-            Some(Dialog::Restart(id, _)) => !self.session.pending_edit(id),
             Some(Dialog::Stop(id)) => {
                 self.session.is_busy(id) || self.session.stop_question(id).is_none()
             }

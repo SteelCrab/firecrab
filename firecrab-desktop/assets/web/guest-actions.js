@@ -77,6 +77,33 @@ export function issue(vm, entry) {
   return node
 }
 
+// The state cell opens the same details and remedies as a page notice.
+export function rowIssue(vm, normal, describe = issue) {
+  const more = element('div', 'guest-row-error')
+  const show = button(t('cell.failed'), () => {
+    more.hidden = !more.hidden
+    attr(show, 'aria-expanded', !more.hidden)
+  }, 'row-state row-failed')
+  let current
+  function update(entry) {
+    show.issueId = entry?.id
+    normal.hidden = Boolean(entry)
+    show.hidden = !entry
+    if (!entry || entry.id !== current) {
+      more.hidden = true
+      attr(show, 'aria-expanded', false)
+      current = entry?.id
+      more.replaceChildren()
+      if (entry) {
+        show.title = entry.text
+        attr(show, 'aria-label', entry.text)
+        more.append(describe(vm, entry))
+      }
+    }
+  }
+  return { show, more, update }
+}
+
 export function events(vm) {
   return state.inside?.events.filter(e => e.vm === vm) ?? []
 }
@@ -89,14 +116,51 @@ export function busy(vm, name) {
 // that requested a change can act on the question or open the returned address.
 const waiting = new Map()
 let asking = null
+let checking = null
+
+function dismissCheck(vm, id) {
+  waiting.delete(id)
+  // A revision may have retired the event before its request returned.
+  return request('action', { action: 'guest', vm, task: { kind: 'cancel', id } }).catch(() => {})
+}
+
+export function checkingPackages(entry) {
+  return entry != null && entry.id === checking?.id
+}
+
+export function cancelCheck() {
+  const previous = checking
+  checking = null
+  if (previous?.id != null) return dismissCheck(previous.vm, previous.id)
+}
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && checking && !document.querySelector('dialog[open]')) cancelCheck()
+}, true)
 
 export async function task(vm, command, done) {
+  let check
+  if (['install', 'shelf', 'uninstall', 'upgrade', 'prepareWindows', 'repair'].includes(command.kind)) {
+    const prior = cancelCheck()
+    check = checking = { vm }
+    if (prior) await prior
+    if (checking !== check) return
+  }
   let answer
   try {
     answer = await request('action', { action: 'guest', vm, task: command })
   } catch (error) {
+    if (check && checking !== check) return
+    if (check) checking = null
     failure(error.status === 503 ? words.busy : words.changed)
     return
+  }
+  if (check) {
+    if (checking !== check) {
+      if (answer?.id != null) await dismissCheck(vm, answer.id)
+      return
+    }
+    check.id = answer?.id
   }
   if (answer?.terminal) {
     const target = answer.terminal
@@ -110,27 +174,32 @@ export async function task(vm, command, done) {
   return answer
 }
 
+function forget(id) {
+  if (checking?.id === id) checking = null
+  waiting.delete(id)
+}
+
 export function hear() {
   const changes = state?.inside?.events ?? []
   for (const [id, job] of waiting) {
     if (!state.vms?.some(v => v.id === job.vm)) {
-      waiting.delete(id)
+      forget(id)
       continue
     }
     const entry = changes.find(e => e.id === id && e.vm === job.vm)
     if (!entry && id <= state.inside?.serial) {
-      waiting.delete(id)
+      forget(id)
       job.done?.({})
       continue
     }
     if (!entry || entry.type === 'busy') continue
     if (entry.type === 'plan') {
       if (entry.ticket === job.ticket || asking || document.querySelector('dialog[open]')) continue
-      waiting.delete(id)
+      forget(id)
       confirm(entry, job)
       continue
     }
-    waiting.delete(id)
+    forget(id)
     if (entry.installed) announce(entry.notice)
     if (entry.type === 'terminal') openTerminal({ vm: job.vm, id: entry.terminal })
     if (entry.type === 'address') {

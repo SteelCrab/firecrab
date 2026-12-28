@@ -162,11 +162,20 @@ impl Shell for Sandbox {
     fn run(&self, vm: &Place, script: &str, args: &[&str], limit: Limit) -> Result<Output, Lack> {
         if script.contains("kill -TERM") {
             assert!(limit.time < std::time::Duration::from_secs(20));
+            assert!(!limit.cancel_on_disconnect);
         } else if script.contains("setsid sh")
             && !script.contains(r#"if [ "yes" = yes ]; then : > "$job/loading""#)
         {
-            assert!(limit.time > Limit::READ.time);
+            assert_eq!(limit.time, std::time::Duration::from_secs(20));
+            assert!(!limit.cancel_on_disconnect);
+        } else if ["ready", "find", "updates", "audit", "info", "job"]
+            .iter()
+            .any(|part| script.contains(&format!(r"BEGIN {part}\n")))
+        {
+            assert!(limit.time > Limit::READ.time && limit.time <= Limit::PACKAGES.time);
+            assert!(limit.cancel_on_disconnect);
         } else {
+            assert!(limit.cancel_on_disconnect);
             assert!(limit.time <= Limit::READ.time);
         }
         let values: Vec<_> = args.iter().map(|v| self.script(v)).collect();
@@ -1707,4 +1716,51 @@ fn arch_repair_keeps_a_lock_for_other_managers_and_unrelated_open_descriptors() 
         assert!(matches!(status, Status::Failed(_)));
         assert!(vm.dir.path().join("pacman/db.lck").exists());
     }
+}
+
+#[test]
+fn package_checks_share_the_longer_limit_and_use_local_apt_caches() {
+    let vm = Sandbox::apt();
+    let apps = vm.apps();
+    apps.shelf().unwrap();
+    apps.plan(&Act::Install("draw".into())).unwrap();
+    apps.updates(1, false).unwrap();
+    for line in vm
+        .get("calls")
+        .lines()
+        .filter(|s| s.starts_with("apt-cache ") || s.starts_with("apt-get -s "))
+    {
+        assert!(
+            line.contains(
+                "-o Dir::Cache::pkgcache=pkgcache.bin -o Dir::Cache::srcpkgcache=srcpkgcache.bin"
+            ),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn package_checks_wait_for_a_previous_preview() {
+    let vm = Sandbox::apt();
+    vm.program(
+        "apt-get",
+        "touch entered; while [ ! -e proceed ]; do sleep 0.01; done; cat install",
+    );
+    let apps = vm.apps();
+    let act = Act::Install("draw".into());
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| apps.plan(&act));
+        let started = std::time::Instant::now();
+        while !vm.dir.path().join("entered").exists() {
+            assert!(started.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let release = scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            vm.put("proceed", "");
+        });
+        let next = apps.review(&act);
+        release.join().unwrap();
+        assert_eq!(next.unwrap(), first.join().unwrap().unwrap());
+    });
 }

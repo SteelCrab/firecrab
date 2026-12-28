@@ -148,9 +148,15 @@ impl Player {
         let style = if self.focus { REVERSE } else { BOLD };
         if !self.open || s.h < y + 14 && !self.focus {
             self.last = None;
-            s.put(2, y, &format!("▶ {title}  {seconds}"), style);
-            s.hit(2, y, s.w - 2, Hit::Command(Target::Film(Control::Play)));
-            return y + 1;
+            let x = s.w.saturating_sub(4);
+            s.put(x, s.top(), "▷", style);
+            s.hit(
+                x - 1,
+                s.top(),
+                s.w - 1,
+                Hit::Command(Target::Film(Control::Play)),
+            );
+            return y;
         }
         self.advance(now);
         let frame = self.film.at(self.time);

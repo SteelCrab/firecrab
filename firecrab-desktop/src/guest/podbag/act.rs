@@ -6,10 +6,7 @@ use crate::guest::shell::{
     End, Lack, Limit, Output, Place, Shell, Step, Stop, clean, nonce, quote,
 };
 
-pub(super) const WRITE: Limit = Limit {
-    time: Duration::from_secs(600),
-    bytes: 2 << 20,
-};
+pub(super) const WRITE: Limit = Limit::write(Duration::from_secs(600), 2 << 20);
 
 pub(super) fn checked(output: Output, hidden: &[(String, String)]) -> Result<Vec<u8>, Error> {
     if output.code == 0 {

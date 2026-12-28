@@ -3,8 +3,13 @@ import { scene } from './scenes.js'
 import { demonstration } from './film.js'
 import { Film } from './scene.js'
 
-function send(action, place) {
-  request('nav', { page: 'updater', action, place }).catch(() => failure(words.changed))
+function send(action) {
+  request('nav', { page: 'updater', action }).catch(() => failure(words.changed))
+}
+
+function updateStatus(work) {
+  if (!work) return state.updateStatus
+  return state.updates.step == null ? work : [state.updateStatus, work].join(' · ')
 }
 
 function meter() {
@@ -24,7 +29,7 @@ export function updateCard(open) {
     if (card.hidden) return
     const busy = u.waiting || u.step != null
     const heading = u.latest || u.current
-    const status = u.waiting && state.updateWork || state.updateStatus
+    const status = updateStatus(busy && state.updateWork)
     const key = [heading, u.manual, busy, status, state.updateProgress, words.lang].join()
     if (last === key) return
     last = key
@@ -136,8 +141,10 @@ class UpdatePage extends HTMLElement {
     this.help.hidden = !open
     if (open) {
       if (this.notes) this.notes.hidden = true
-      this.usage = demonstration('update')
-      this.help.append(scene('update'), this.usage.node)
+      const title = element('header', 'film-title', element('h3', '', words.text['update.how']))
+      const guide = scene('update', title)
+      this.usage = demonstration('update', title)
+      this.help.append(title, guide, this.usage.node)
     } else {
       this.usage?.dispose()
       this.usage = null
@@ -159,6 +166,7 @@ class UpdatePage extends HTMLElement {
       request('nav', { page: 'updates' }).then(list => {
         if (rev !== this.rev) return
         const keepNotes = this.notes && !this.notes.hidden
+        if (this.list?.[0]?.version !== list[0]?.version && this.list?.length) edition = null
         this.list = list
         this.show(Math.max(0, list.findIndex(e => e.version === edition)))
         if (keepNotes && this.notes) this.notes.hidden = false
@@ -174,8 +182,8 @@ class UpdatePage extends HTMLElement {
     const heading = element('h1', '', state.updateTitle)
     heading.title = 'firecrab update'
     heading.dir = 'ltr'
-    const work = u.latest && u.step == null && state.updateWork
-    const status = element('span', work ? 'update-status warning' : 'update-status', work || state.updateStatus)
+    const work = u.latest && state.updateWork
+    const status = element('span', work ? 'update-status warning' : 'update-status', updateStatus(work))
     attr(status, 'aria-live', 'polite')
     const info = element('div', 'update-info', heading, status)
     const row = this.row
@@ -204,10 +212,6 @@ class UpdatePage extends HTMLElement {
       row.append(update)
     }
     if (u.step != null) row.append(meter())
-    if (u.done && u.destination && this.went !== u.destination) {
-      this.went = u.destination
-      this.go(u.destination)
-    }
   }
   show(index) {
     this.stop?.()

@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::ai::{self, ChatId, Desk, Head, Provider, Shown, view};
+use crate::look::grid::Caption;
 use podbag_ui::Color;
 use std::collections::HashMap;
 use std::time::Instant;
+
+const EDGE: f32 = 16.;
 
 pub(super) mod choices;
 mod compose;
@@ -100,10 +103,32 @@ fn entry(
 ) -> bool {
     let row = view::row(head, shown, w);
     let id = Id::of(("conversation", &head.chat));
+    let at = r;
     sidebar::highlight(ui, id, r, lit, dark);
     r = r.pad(8., 0.);
     mark(ui, r.cut_left(19.), head.provider, dark);
     r.cut_left(5.);
+    if r.h <= 30. {
+        let mark = r.cut_right(18.);
+        let style = ui
+            .style()
+            .with_size(12.)
+            .weight(if lit { 500 } else { 400 });
+        let name = cut(ui, &row.title, r.w, style);
+        ui.caption(r, &name, style, ui.theme.ink);
+        match view::activity(head, shown) {
+            view::Tone::Now => work::spinner(ui, mark),
+            view::Tone::Warn => ui.p.rounded(mark.center(7., 7.), 3.5, ui.theme.amber),
+            view::Tone::Bad => ui.p.rounded(mark.center(7., 7.), 3.5, ui.theme.red),
+            _ => {}
+        }
+        let mut tip = row.title;
+        if !row.line.is_empty() {
+            tip.push_str(" · ");
+            tip.push_str(&row.line);
+        }
+        return sidebar::hit(ui, id, at, &tip);
+    }
     let mut text = r.center_v(35.);
     let style = ui.style().with_size(12.5).weight(500);
     let name = cut(ui, &row.title, text.w, style);
@@ -390,8 +415,8 @@ impl Desktop {
         let shown = crate::session::sidebar_chats(heads, open);
         let dark = self.dark(ui);
         for head in &shown {
-            let at = list.with_h(42.).inset(29., 0., 10., 0.);
-            list.y += 43.;
+            let at = list.with_h(28.).inset(29., 0., 10., 0.);
+            list.y += 29.;
             if entry(
                 ui,
                 at,
@@ -406,19 +431,20 @@ impl Desktop {
         }
         let other = heads.len() - shown.len();
         if other > 0 {
-            let at = list.with_h(26.).inset(30., 0., 10., 0.);
+            let at = list.with_h(26.).inset(29., 0., 10., 0.);
             list.y += 27.;
-            let text = self
+            let id = Id::of(("more-chats", &vm.id));
+            let tip = self
                 .words
                 .fill("sidebar.chats", &[("count", &other.to_string())]);
-            if look::button(
-                ui,
-                Id::of(("more-chats", &vm.id)),
-                at,
-                &text,
-                Kind::Quiet,
-                true,
-            ) {
+            sidebar::highlight(ui, id, at, false, dark);
+            ui.caption(
+                at.inset(32., 0., 0., 0.),
+                &format!("+{other}"),
+                ui.style().with_size(12.),
+                ui.theme.muted,
+            );
+            if sidebar::hit(ui, id, at, &tip) {
                 return Some(None);
             }
         }
@@ -462,8 +488,8 @@ impl Desktop {
             }
         }
         let Some(vm) = vm.filter(|_| self.chat_open()) else {
-            self.chat_banner(ui, &mut r, None);
             self.paint_page(ui, r);
+            self.chat_banner(ui, r, None);
             return;
         };
         let new = self
@@ -472,8 +498,8 @@ impl Desktop {
             .get(&vm.id)
             .is_some_and(|room| room.new && !room.list);
         if new {
-            self.chat_banner(ui, &mut r, None);
             self.new_chat(ui, r, &vm);
+            self.chat_banner(ui, r, None);
             return;
         }
         let current = self.selected_chat(&vm.id).map(|h| h.chat.clone());
@@ -493,8 +519,8 @@ impl Desktop {
         } else {
             let width = self.chat_width(ui, r);
             self.chat_column(ui, r.cut_left(width), &vm);
-            self.chat_banner(ui, &mut r, current.as_ref());
             self.paint_page(ui, r);
+            self.chat_banner(ui, r, current.as_ref());
             let id = Id::of("chat-handle");
             let zone = Rect::new(r.x - 4., r.y, 8., r.h);
             ui.focusable(id, FocusKind::Group, zone.pad(3., 3.), 1.);
@@ -561,7 +587,7 @@ impl Desktop {
         f32::from(next.min(max))
     }
 
-    fn chat_banner(&mut self, ui: &mut Ui, r: &mut Rect, current: Option<&ChatId>) {
+    fn chat_banner(&mut self, ui: &mut Ui, r: Rect, current: Option<&ChatId>) {
         let Some(d) = &self.session.ai else { return };
         if d.waiting() == 0 || self.agent_page() == Some("ai.all") {
             return;
@@ -583,39 +609,45 @@ impl Desktop {
             return;
         };
         let title = view::card(ask, &vm.name, self.words).title;
-        let mut at = r.cut_top(36.);
-        if at.y == 0.
-            && let WindowFrame::Client { maximized } = ui.p.window_frame()
-        {
-            self.paint_caption(ui, at.cut_right(CAPTION * 3.), maximized);
-        }
         let id = Id::of(("chat-banner", &h.chat, &ask.id));
         let t = ui.theme;
-        ui.p.fill(
-            at,
-            t.amber.with_alpha(if ui.hovered(id) { 0.18 } else { 0.12 }),
+        let w = 320_f32.min(r.w - 32.);
+        let at = Rect::new(
+            r.right() - 16. - w,
+            r.bottom() - self.messages.tip_height - 92.,
+            w,
+            76.,
         );
-        let mut row = at.pad(12., 0.);
-        let open = self.words.t("word.open");
-        let button = row.cut_right(look::button_width(ui, open)).center_v(25.);
-        ui.p.bordered(button, 6., t.surface, 1., t.line);
-        ui.label(
-            button.pad(11., 0.),
-            open,
-            ui.style().with_size(12.).weight(500),
-            t.ink,
-        );
-        row.cut_right(8.);
-        mark(ui, row.cut_left(16.), h.provider, self.dark(ui));
-        row.cut_left(7.);
-        let style = ui.style().weight(600);
-        self.sandbox_logo(ui, row.cut_left(22.).center(15., 15.), vm);
-        let name = cut(ui, &vm.short_name(), row.w * 0.33, style);
-        let width = ui.text(&name, style).width.ceil() + 1.;
-        ui.label(row.cut_left(width), &name, style, t.ink);
-        row.cut_left(8.);
-        ui.label(row, &title, ui.style().with_size(12.5), t.ink);
-        if sidebar::hit(ui, id, at, &format!("{}  {title}", vm.name)) {
+        self.messages.question_top = Some(at.y);
+        let mut clicked = false;
+        ui.on_layer(layer::POPUP, |ui| {
+            ui.p.shadow(at, 9., 14., t.shadow);
+            ui.p.bordered(at, 9., t.surface, 1., t.line);
+            let mut inner = at.pad(12., 8.);
+            let mut row = inner.cut_top(28.);
+            let open = self.words.t("word.open");
+            let button = row.cut_right(look::button_width(ui, open));
+            ui.p.rounded(
+                button,
+                7.,
+                if ui.hovered(id) { t.hover } else { t.gray_soft },
+            );
+            ui.label(
+                button.pad(10., 0.),
+                open,
+                ui.style().with_size(12.5).weight(500),
+                t.ink,
+            );
+            mark(ui, row.cut_left(18.), h.provider, self.dark(ui));
+            row.cut_left(8.);
+            let style = ui.style().weight(600);
+            let name = cut(ui, &vm.short_name(), row.w - 6., style);
+            ui.caption(row, &name, style, t.ink);
+            let text = cut(ui, &title, inner.w, ui.style());
+            ui.caption(inner, &text, ui.style(), t.ink);
+            clicked = sidebar::hit(ui, id, at, &format!("{}\n{title}", vm.name));
+        });
+        if clicked {
             let vm = vm.id.clone();
             let chat = h.chat.clone();
             self.open_chat(ui, &vm, Some(chat));
@@ -630,7 +662,8 @@ impl Desktop {
         let bar = head;
         ui.p.hitbox(head, TITLEBAR, CursorIcon::Default);
         let title = Id::of("chat-title");
-        let mut tools = head.cut_right(70.);
+        let mut tools = head.cut_right(64. + EDGE);
+        tools.cut_right(EDGE);
         let plus = tools.cut_left(32.).center(28., 28.);
         let close = tools.center(28., 28.);
         let w = self.words;
@@ -647,17 +680,22 @@ impl Desktop {
             self.chats.rooms.entry(vm.id.clone()).or_default().list = !list;
             ui.repaint();
         }
-        head.cut_left(12.);
-        self.sandbox_logo(ui, head.cut_left(23.).center(16., 16.), vm);
+        head.cut_left(EDGE);
+        self.sandbox_logo(ui, head.cut_left(24.).with_w(16.).center_v(16.), vm);
         if let Some(h) = &selected {
-            mark(ui, head.cut_left(23.), h.provider, self.dark(ui));
+            mark(
+                ui,
+                head.cut_left(24.).with_w(16.),
+                h.provider,
+                self.dark(ui),
+            );
         }
         ui.p.icon(
             Icon::Down.id(),
             head.cut_right(17.).center(13., 13.),
             t.muted,
         );
-        ui.label(head, &text, ui.style().weight(600), t.ink);
+        ui.caption(head, &text, ui.style().weight(600), t.ink);
         if look::icon_button(
             ui,
             Id::of("chat-new"),
@@ -724,7 +762,7 @@ impl Desktop {
         let key = (vm.id.clone(), Some(h.chat.clone()));
         let Some(shown) = self.session.ai.as_ref().and_then(|d| d.shown(&h.chat)) else {
             ui.label(
-                r.pad(14., 0.),
+                r.pad(EDGE, 0.),
                 w.t("guest.checking"),
                 ui.style(),
                 ui.theme.muted,
@@ -735,7 +773,7 @@ impl Desktop {
         let running = shown.phase.running();
         if follows {
             ui.label(
-                r.cut_bottom(38.).pad(12., 0.),
+                r.cut_bottom(38.).pad(EDGE, 0.),
                 &view::row(h, Some(shown), w).line,
                 ui.style(),
                 ui.theme.muted,
@@ -746,7 +784,7 @@ impl Desktop {
                 .drafts
                 .remove(&key)
                 .unwrap_or_else(|| compose::Draft::new(ui, vm, Some(h), w));
-            let box_area = r.cut_bottom(draft.height(ui) + 20.).pad(10., 10.);
+            let box_area = r.cut_bottom(draft.height(ui) + 20.).pad(EDGE, 10.);
             self.composer(ui, box_area, vm, &mut draft, Some(h), running);
             self.chats.drafts.insert(key, draft);
         }

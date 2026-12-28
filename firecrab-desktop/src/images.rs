@@ -298,13 +298,22 @@ pub(crate) fn luminance(color: u32) -> f32 {
     0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
 }
 
-/// The first shade near the brand color with 3:1 contrast on both backgrounds.
+pub(crate) fn ink(dark: bool) -> u32 {
+    if dark { 0xf1efe8 } else { 0x26251e }
+}
+
+/// Hue-free marks use text ink. Preserve the hue of other marks at 3:1 contrast.
 pub fn color(key: &str, dark: bool) -> u32 {
     let brand = logos::brand(key).unwrap_or(0x686660);
     contrast(brand, if dark { 0x24231e } else { 0xf5f4f0 }, dark)
 }
 
 pub(crate) fn contrast(brand: u32, ground: u32, dark: bool) -> u32 {
+    // Near-black marks can differ by a few units between channels.
+    let [_, r, g, b] = brand.to_be_bytes();
+    if r.max(g).max(b) - r.min(g).min(b) <= 10 {
+        return ink(dark);
+    }
     let bg = luminance(ground) + 0.05;
     let end = if dark { 255 } else { 0 };
     for step in 0..=16 {

@@ -1,216 +1,140 @@
 use super::*;
+use crate::look::grid::{self, Caption};
 use crate::session::ssh::{self as keys, Act, Sandbox};
 use podbag_ui::Color;
-use podbag_ui::widgets::switch::switch;
 
 #[derive(Default)]
 pub(super) struct Page {
     pub film: Option<scene::Card>,
     scroll: ScrollState,
-    selected: Option<String>,
 }
 
-fn text(ui: &mut Ui, at: &mut Rect, text: &str, color: Color) {
+fn text(ui: &mut Ui, at: &mut Rect, message: &str, color: Color) {
     at.y += look::paragraph(
         ui,
         (at.x, at.y),
         at.w,
-        text,
+        message,
         ui.style().with_size(12.5).line_height(18.),
         color,
     ) + 7.;
 }
 
-fn heading(ui: &mut Ui, at: &mut Rect, name: &str, help: &str) {
-    at.y += 14.;
-    at.y += look::paragraph(
-        ui,
-        (at.x, at.y),
-        at.w,
-        name,
-        ui.style().with_size(14.).weight(600).line_height(20.),
-        ui.theme.ink,
-    ) + 3.;
-    text(ui, at, help, ui.theme.muted);
+fn hint(ui: &mut Ui, id: Id, area: Rect, text: &str) {
+    ui.p.hitbox(area, id, CursorIcon::Default);
+    ui.tooltip(id, area, text);
 }
 
-fn border(ui: &mut Ui, start: Rect, end: f32) {
-    ui.p.bordered(
-        start.with_h(end - start.y),
-        9.,
-        Color::TRANSPARENT,
-        1.,
-        ui.theme.line,
-    );
+fn cell(ui: &mut Ui, area: Rect, value: &str, color: Color) {
+    let style = ui.style().with_size(12.5);
+    let value = cut(ui, value, area.w - 4., style);
+    ui.caption(area, &value, style, color);
 }
 
-fn line(ui: &mut Ui, at: Rect) {
-    ui.p.fill(at.with_h(1.), ui.theme.line);
-}
-
-fn label(
-    ui: &mut Ui,
-    mut at: Rect,
-    name: &str,
-    detail: &str,
-    style: TextStyle,
-    ink: Color,
-    off: bool,
-) {
-    let name_style = ui.style().weight(600);
-    let shown = cut(ui, name, at.w, name_style);
-    let row = at.cut_top(19.);
-    ui.label(
-        row,
-        &shown,
-        name_style,
-        if off { ui.theme.muted } else { ui.theme.ink },
-    );
-    if shown != name {
-        ui.tooltip(Id::of(("ssh-name", name)), row, name);
-    }
-    let shown = cut(ui, detail, at.w, style);
-    ui.label(at, &shown, style, ink);
-    if shown != detail {
-        ui.tooltip(Id::of(("ssh-value", name)), at, detail);
-    }
-}
-
-fn action_width(ui: &mut Ui, label: &str, busy: Option<&str>) -> f32 {
-    let width = look::button_width(ui, label);
-    let Some(word) = busy else {
-        return width;
-    };
-    let style = ui.style().with_size(12.);
-    width.max(22. + ui.text(word, style).width.ceil())
-}
-
-fn action(
-    ui: &mut Ui,
-    area: Rect,
-    id: Id,
-    label: &str,
-    kind: Kind,
-    busy: Option<&str>,
-    enabled: bool,
-) -> bool {
-    if let Some(word) = busy {
-        let mut row = area;
-        work::spinner(ui, row.cut_left(20.));
-        let style = ui.style().with_size(12.);
-        if ui.text(word, style).width <= row.w {
-            ui.label(row, word, style, ui.theme.muted);
-        } else {
-            ui.p.hitbox(area, id, CursorIcon::Default);
-            ui.tooltip(id, area, word);
-        }
-        false
-    } else {
-        look::button(ui, id, area, label, kind, enabled)
+fn failure(ui: &mut Ui, id: Id, area: Rect, message: &str, w: Words, dialog: &mut Option<Dialog>) {
+    cell(ui, area, w.t("cell.failed"), ui.theme.red);
+    if sidebar::hit(ui, id, area, message) {
+        *dialog = Some(Dialog::Details(message.to_owned(), Default::default()));
     }
 }
 
 impl Desktop {
     pub(super) fn ssh_page(&mut self, ui: &mut Ui, mut area: Rect) {
+        let w = self.words;
         let mut head = column(area.cut_top(TABS));
         if head.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
             head.cut_right(CAPTION * 3.);
         }
-        ui.label(
+        let at = head.cut_right(28.).center_v(28.);
+        let id = Id::of("ssh-new");
+        if self.session.ssh.busy == Some(Act::New) {
+            work::spinner(ui, at);
+        } else if look::icon_button(
+            ui,
+            id,
+            at,
+            Icon::Plus,
+            w.t("ssh.new"),
+            false,
+            self.session.ssh.busy.is_none(),
+        ) {
+            self.session.ssh_act(Act::New);
+            ui.repaint();
+        }
+        if self.ssh.film.is_none()
+            && let Some(film) = crate::scene::Scene::new("guide/ssh")
+        {
+            self.ssh.film = Some(scene::Card::new(
+                film,
+                crate::scene::Scene::new("use/ssh"),
+                &self.preferences,
+            ));
+        }
+        if let Some(card) = &mut self.ssh.film {
+            card.title_button(ui, &mut head, w);
+        }
+        ui.caption(
             head,
-            self.words.t("ssh.title"),
+            w.t("ssh.title"),
             ui.style().with_size(15.).weight(600),
             ui.theme.ink,
         );
         let mut scroll = std::mem::take(&mut self.ssh.scroll);
         scroll_view(ui, Id::of("ssh-list"), area, &mut scroll, |ui, area| {
             let mut at = column(area);
-            at.y += 10.;
-            self.ssh_guide(ui, &mut at);
+            let visible = !self.hidden && !self.quitting && self.dialog.is_none();
+            let dark = self.dark(ui);
+            if let Some(card) = &mut self.ssh.film {
+                if !card.folded {
+                    at.y += card.draw(ui, at, w, dark, visible) + 10.;
+                }
+                let fold = card.take_fold();
+                if let Some(key) = card.take_seen() {
+                    self.save(menu::Preference::Watched(key));
+                }
+                if let Some((key, folded)) = fold {
+                    self.save(menu::Preference::Fold(key, folded));
+                }
+            }
             self.ssh_local(ui, &mut at);
-            self.ssh_remotes(ui, &mut at);
+            at.y += grid::HEAD_GAP;
+            let row = grid::Row::new(at.cut_top(grid::HEAD), 104.);
+            let heading = ui.style().with_size(13.).weight(600);
+            ui.caption(row.title(), w.t("scene.all.sandbox"), heading, ui.theme.ink);
+            ui.caption(row.state, "GitHub", heading, ui.theme.ink);
+            hint(ui, Id::of("ssh-warning"), row.state, w.t("ssh.warning"));
+            let rows = self.session.ssh.data.sandboxes.clone();
+            if rows.is_empty() {
+                text(ui, &mut at, w.t("plan.vm logs.none"), ui.theme.muted);
+            }
+            for vm in &rows {
+                let rect = at.cut_top(grid::PICTURE_ROW);
+                ui.p.fill(rect.with_h(1.), ui.theme.line);
+                self.ssh_remote(ui, grid::Row::new(rect, 104.), vm);
+            }
             at.y - area.y + 18.
         });
         self.ssh.scroll = scroll;
     }
 
-    fn ssh_guide(&mut self, ui: &mut Ui, at: &mut Rect) {
-        use crate::scene::Scene;
-        if self.ssh.film.is_none()
-            && let Some(film) = Scene::new("guide/ssh")
-        {
-            self.ssh.film = Some(scene::Card::new(
-                film,
-                Scene::new("use/ssh"),
-                &self.preferences,
-            ));
-        }
-        let visible = !self.hidden && !self.quitting && self.dialog.is_none();
-        let dark = self.dark(ui);
-        let Some(card) = &mut self.ssh.film else {
-            return;
-        };
-        at.y += card.draw(ui, *at, self.words, dark, visible) + 4.;
-        let fold = card.take_fold();
-        if let Some(key) = card.take_seen() {
-            self.save(menu::Preference::Watched(key));
-        }
-        if let Some((key, folded)) = fold {
-            self.save(menu::Preference::Fold(key, folded));
-        }
-    }
-
-    fn ssh_error(&self, ui: &mut Ui, at: &mut Rect, id: &str) {
-        if let Some(message) = self.session.ssh.issue(id) {
-            let mut inner = at.pad(if id == "list" { 0. } else { 12. }, 0.);
-            text(ui, &mut inner, self.words.t(message), ui.theme.amber);
-            at.y = inner.y + 3.;
-        }
-    }
-
     fn ssh_local(&mut self, ui: &mut Ui, at: &mut Rect) {
         let w = self.words;
         let t = ui.theme;
-        heading(ui, at, w.t("ssh.into"), w.t("ssh.private"));
-        self.ssh_error(ui, at, "list");
         let keys = self.session.ssh.data.keys.clone();
-        let start = *at;
         let free = self.session.ssh.busy.is_none();
-        let empty = keys.is_empty();
-        if empty {
-            let mut row = at.pad(12., 0.);
-            row.y += 12.;
-            text(
-                ui,
-                &mut row,
-                w.t(if free { "ssh.empty" } else { "word.loading" }),
-                t.muted,
-            );
-            at.y = row.y - 5.;
-        }
-        for key in keys {
-            let mut row = at.with_h(56.).pad(12., 0.);
-            let mark = row.cut_right(50.).center(44., 26.);
-            row.cut_right(10.);
-            let ink = if key.problem.is_some() {
-                t.amber
-            } else {
-                t.muted
-            };
-            label(
-                ui,
-                row.center_v(38.),
-                &key.name,
-                &key.detail(w),
-                ui.style().with_size(12.),
-                ink,
-                false,
-            );
-            if !key.fingerprint.is_empty() {
-                let id = Id::of(("ssh-fingerprint", &key.path));
-                ui.p.hitbox(row, id, CursorIcon::Default);
-                ui.tooltip(id, row, &key.fingerprint);
-            }
+        for key in &keys {
+            let rect = at.cut_top(grid::ROW);
+            ui.p.fill(rect.with_h(1.), t.line);
+            let row = grid::Row::new(rect, 104.);
+            let info = Id::of(("ssh-fingerprint", &key.path));
+            ui.p.icon(Icon::Key.id(), row.icon.center(18., 18.), t.muted);
+            cell(ui, row.title(), &key.name, t.ink);
+            let details = [key.name.as_str(), &key.detail(w), &key.fingerprint]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            hint(ui, info, row.title(), &details);
             let id = Id::of(("ssh-key", &key.path));
             if let Some(act) = self
                 .session
@@ -219,319 +143,217 @@ impl Desktop {
                 .as_ref()
                 .filter(|a| a.id() == key.path)
             {
-                work::spinner(ui, mark);
-                ui.tooltip(id, mark, w.t(act.word()));
+                work::spinner(ui, row.end);
+                cell(ui, row.state, w.t(act.word()), t.muted);
             } else {
                 let mut on = key.on;
-                ui.tooltip(id, mark, &key.name);
-                if switch(ui, id, mark, &mut on, free && key.usable()) {
+                ui.tooltip(id, row.end, w.t("ssh.private"));
+                if grid::switch(ui, id, row.end, &mut on, free && key.usable()) {
                     self.session.ssh_act(key.switch());
                     ui.repaint();
                 }
+                let issue = self.session.ssh.issue(&key.path);
+                if let Some(msg) = issue.filter(|k| *k != "ssh.config") {
+                    failure(
+                        ui,
+                        id.with("error"),
+                        row.state,
+                        w.t(msg),
+                        w,
+                        &mut self.dialog,
+                    );
+                } else if key.problem.is_some() {
+                    failure(
+                        ui,
+                        id.with("error"),
+                        row.state,
+                        &key.detail(w),
+                        w,
+                        &mut self.dialog,
+                    );
+                } else {
+                    cell(ui, row.state, &key.kind, t.muted);
+                }
             }
-            at.y += 56.;
-            self.ssh_error(ui, at, &key.path);
-            line(ui, *at);
-        }
-        let new = w.t("ssh.new");
-        let busy = self
-            .session
-            .ssh
-            .busy
-            .as_ref()
-            .filter(|a| **a == Act::New)
-            .map(|a| w.t(a.word()));
-        let width = action_width(ui, new, busy).min(at.w - 24.);
-        if action(
-            ui,
-            at.with_h(48.).pad(12., 0.).with_w(width).center_v(28.),
-            Id::of("ssh-new"),
-            new,
-            if empty { Kind::Strong } else { Kind::Soft },
-            busy,
-            free,
-        ) {
-            self.session.ssh_act(Act::New);
-            ui.repaint();
-        }
-        at.y += 48.;
-        self.ssh_error(ui, at, "new");
-        border(ui, start, at.y);
-        if let Some(message) = self.session.ssh.notice_text(w) {
-            at.y += 7.;
-            text(ui, at, &message, t.muted);
         }
         let state = &self.session.ssh;
-        if !state.enabled() || state.data.sandboxes.is_empty() {
-            return;
+        if free && keys.is_empty() {
+            text(ui, at, w.t("ssh.empty"), t.muted);
         }
-        at.y += 8.;
-        let vms = &state.data.sandboxes;
-        let current = vms
-            .iter()
-            .position(|v| Some(&v.id) == self.ssh.selected.as_ref())
-            .unwrap_or(0);
-        let mut row = at.with_h(46.).pad(10., 0.);
-        let parts = vms
-            .iter()
-            .map(|v| (Id::of(("ssh-vm", &v.id)), v.name.as_str(), None))
-            .collect::<Vec<_>>();
-        let width = chat::choices::width(ui, &parts, Some(current));
-        let menu = parts.len() > 4 || width > row.w;
-        let split = !menu && width + 215. > row.w;
-        let height = if split { 84. } else { 46. };
-        let width = if menu {
-            row.w.min(144.).min(row.w * 0.36)
-        } else {
-            width
-        };
-        let place = row.cut_left(width).center_v(28.);
-        ui.p.rounded(at.with_h(height), 8., t.sunken);
-        let pick = if menu {
-            let items = vms
-                .iter()
-                .map(|v| Item::Option(&v.name))
-                .collect::<Vec<_>>();
-            select(ui, Id::of("ssh-select"), place, &items, current, true)
-        } else {
-            chat::choices::segments(ui, place, &parts, Some(current), chat::choices::Mode::Bar)
-        };
-        if let Some(i) = pick {
-            self.ssh.selected = Some(vms[i].id.clone());
-            ui.repaint();
-        }
-        if split {
-            row = at.with_h(40.).pad(12., 0.);
-            row.y += 40.;
-        } else {
-            row.cut_left(12.);
-        }
-        if let Some(command) = state.command(&vms[current].id) {
-            self.ssh_command(ui, row, &command);
-        }
-        at.y += height + 6.;
-        text(ui, at, w.t("ssh.vscode"), t.muted);
-    }
-
-    pub(super) fn ssh_overview(&mut self, ui: &mut Ui, at: &mut Rect, id: &str) {
-        if let Some(command) = self.session.ssh.command(id) {
-            at.y += 12.;
-            let mut row = at.with_h(44.).pad(12., 0.);
-            ui.p.rounded(at.with_h(44.), 8., ui.theme.sunken);
-            ui.label(
-                row.cut_left(54.),
-                "SSH",
-                ui.style().weight(600),
-                ui.theme.ink,
-            );
-            self.ssh_command(ui, row, &command);
-            at.y += 44.;
-        }
-    }
-
-    fn ssh_command(&mut self, ui: &mut Ui, mut row: Rect, command: &str) {
-        let copy = self.words.t("word.copy");
-        let width = look::button_width(ui, copy);
-        if look::button(
-            ui,
-            Id::of("ssh-copy"),
-            row.cut_right(width).center_v(28.),
-            copy,
-            Kind::Soft,
-            true,
-        ) {
-            ui.p.clipboard().write(command.into());
-            self.messages.push(self.words.copied(None), false);
-        }
-        row.cut_right(6.);
-        let style = ui.style().mono().with_size(12.5);
-        let visible = cut(ui, command, row.w, style);
-        ui.label(row, &visible, style, ui.theme.ink);
-        if visible != command {
-            ui.tooltip(Id::of("ssh-command"), row, command);
-        }
-    }
-
-    fn ssh_remotes(&mut self, ui: &mut Ui, at: &mut Rect) {
-        let w = self.words;
-        heading(ui, at, w.t("ssh.out"), w.t("ssh.push"));
-        let rows = self.session.ssh.data.sandboxes.clone();
-        if rows.is_empty() {
-            text(ui, at, w.t("plan.vm logs.none"), ui.theme.muted);
-            return;
-        }
-        let start = *at;
-        let mut connected = false;
-        let mut has_key = false;
-        for vm in &rows {
-            if at.y != start.y {
-                line(ui, *at);
+        let error = state
+            .issue("list")
+            .or_else(|| state.issue("new"))
+            .or_else(|| {
+                keys.iter()
+                    .find_map(|k| state.issue(&k.path).filter(|v| *v == "ssh.config"))
+            });
+        if let Some(problem) = error {
+            text(ui, at, w.t(problem), t.red);
+            if problem == "ssh.config" {
+                let mut line = at.cut_top(32.);
+                if look::icon_button(
+                    ui,
+                    Id::of("ssh-config-copy"),
+                    line.cut_right(28.).center_v(28.),
+                    Icon::Copy,
+                    w.t("word.copy"),
+                    false,
+                    true,
+                ) {
+                    self.copy_ssh(ui, keys::CONFIG_LINE.into());
+                }
+                ui.caption(
+                    line,
+                    keys::CONFIG_LINE,
+                    ui.style().mono().with_size(12.5),
+                    t.ink,
+                );
             }
-            self.ssh_remote(ui, at, vm);
-            connected |= vm.github.as_ref().is_some_and(|k| k.connected());
-            has_key |= vm.github.is_some();
-        }
-        border(ui, start, at.y);
-        at.y += 8.;
-        if connected {
-            text(ui, at, w.t("ssh.git"), ui.theme.muted);
-        }
-        if has_key {
-            text(ui, at, w.t("ssh.warning"), ui.theme.muted);
+        } else if let Some(note) = state.notice_text(w) {
+            text(ui, at, &note, t.muted);
         }
     }
 
-    fn ssh_remote(&mut self, ui: &mut Ui, at: &mut Rect, vm: &Sandbox) {
+    pub(super) fn copy_ssh(&mut self, ui: &mut Ui, command: String) {
+        ui.p.clipboard().write(command);
+        self.messages.push(self.words.copied(None), false);
+    }
+
+    fn ssh_remote(&mut self, ui: &mut Ui, row: grid::Row, vm: &Sandbox) {
         let w = self.words;
         let t = ui.theme;
         let id = &vm.id;
+        if let Some(sandbox) = self.session.vm(id) {
+            self.sandbox_logo(ui, row.icon, sandbox);
+        }
+        let mut name = row.title();
+        let style = ui
+            .style()
+            .with_size(if name.w < 134. { 11.5 } else { 12.5 });
+        if !vm.running() {
+            cell(ui, name, &vm.name, t.muted);
+            hint(ui, Id::of(("ssh-name", id)), name, &vm.name);
+            return;
+        }
+        if let Some(command) = self.session.ssh.command(id) {
+            let suffix = ".firecrab";
+            let width = ui.text(suffix, style).width.ceil() + 1.;
+            let wanted = ui.text(&vm.name, style).width.ceil() + 1.;
+            let mut copy = name.with_w(name.w.min(wanted + width + 28.));
+            let button = copy.cut_right(28.).center_v(28.);
+            let ext = copy.cut_right(width);
+            name = copy;
+            ui.caption(ext, suffix, style, t.muted);
+            let tip = format!(
+                "{}\n{}\n{}",
+                w.t("ssh.copy_command"),
+                command,
+                w.t("ssh.vscode")
+            );
+            if look::icon_button(
+                ui,
+                Id::of(("ssh-copy", id)),
+                button,
+                Icon::Copy,
+                &tip,
+                false,
+                true,
+            ) {
+                self.copy_ssh(ui, command);
+            }
+        }
+        let shown = cut(ui, &vm.name, name.w, style);
+        ui.caption(name, &shown, style, t.ink);
+        hint(ui, Id::of(("ssh-name", id)), name, &vm.name);
         let key = vm.github.as_ref();
         let connected = key.is_some_and(|k| k.connected());
-        let copy = w.t("word.copy");
-        let add = w.t("ssh.add");
-        let main = w.t(if key.is_none() {
-            "ssh.make"
-        } else if connected {
-            "ssh.again"
-        } else {
-            "ssh.check"
-        });
-        let ready = vm.running();
         let free = self.session.ssh.busy.is_none();
-        let busy = self
-            .session
-            .ssh
-            .busy
-            .as_ref()
-            .filter(|a| a.id() == id)
-            .map(|a| w.t(a.word()));
-        let mut width = look::button_width(ui, main) + 10.;
-        if key.is_some() {
-            width += 34.;
-            if !connected {
-                width += look::button_width(ui, copy) + look::button_width(ui, add) + 14.;
-            }
+        if let Some(act) = self.session.ssh.busy.as_ref().filter(|a| a.id() == id) {
+            let mut state = row.state;
+            work::spinner(ui, state.cut_left(22.).center_v(20.));
+            cell(ui, state, w.t(act.word()), t.muted);
+            return;
         }
-        let status = vm.status(w);
-        let style = ui.style().with_size(12.);
-        let style = if key.is_some() && ready && !connected {
-            style.mono()
-        } else {
-            style
-        };
-        let sandbox = self.session.vm(id);
-        let logo_width = if sandbox.is_some() { 26. } else { 0. };
-        let stack =
-            ready && width + ui.text(&status, style).width.min(350.) + logo_width + 34. > at.w;
-        let height = if stack { 94. } else { 56. };
-        let mut row = at.with_h(height).pad(12., 0.);
-        if let Some(sandbox) = sandbox {
-            self.sandbox_logo(
-                ui,
-                row.cut_left(logo_width).with_h(56.).center(18., 18.),
-                sandbox,
+        let status = Id::of(("ssh-status", id));
+        if let Some(message) = self.session.ssh.issue(id).or_else(|| key?.issue()) {
+            failure(ui, status, row.state, w.t(message), w, &mut self.dialog);
+        } else if let Some(key) = key {
+            let mut state = row.state;
+            ui.p.rounded(
+                state.cut_left(14.).with_w(7.).center_v(7.),
+                3.5,
+                if connected { t.green } else { t.amber },
             );
-        }
-        let mut tools = Tools {
-            right: row.right(),
-            middle: row.y + if stack { 70. } else { 28. },
-        };
-        if ready {
-            if let Some(key) = key {
-                let mark = tools.take(28.);
-                let remove = Id::of(("ssh-remove", id));
-                let public = Id::of(("ssh-public-menu", id));
-                let entries = [
-                    Entry::new(public, copy, free),
-                    Entry::new(remove, w.t("ssh.remove"), free),
-                ];
-                let chosen = look::menu(
-                    ui,
-                    Id::of(("ssh-more", id)),
-                    mark,
-                    (Icon::More, w.t("word.more")),
-                    &entries,
-                    self.appearance,
-                    &mut self.menu,
-                );
-                if chosen == Some(remove) {
-                    self.dialog = Some(Dialog::DeleteSshKey(id.clone()));
-                    ui.repaint();
-                }
-                if chosen == Some(public) {
-                    ui.p.clipboard().write(key.public.clone());
-                    self.messages.push(w.copied(None), false);
-                }
-            }
-            let spare = if stack {
-                row.w - width
+            let word = if connected {
+                key.name.as_deref().unwrap_or_default()
             } else {
-                row.w - width - ui.text(&status, style).width.min(350.)
+                w.t("ssh.unchecked")
             };
-            let main_width =
-                action_width(ui, main, busy).min(look::button_width(ui, main) + spare.max(0.));
-            if action(
+            cell(ui, state, word, if connected { t.ink } else { t.muted });
+            let tip = if connected {
+                format!("{}\n{}", key.status(w), w.t("ssh.git"))
+            } else {
+                w.t("ssh.check").to_owned()
+            };
+            hint(ui, status, row.state, &tip);
+        }
+        if let Some(key) = key {
+            let remove = Id::of(("ssh-remove", id));
+            let public = Id::of(("ssh-public", id));
+            let check = Id::of(("ssh-check", id));
+            let entries = [
+                Entry::new(
+                    check,
+                    w.t(if connected { "ssh.again" } else { "ssh.check" }),
+                    free,
+                ),
+                Entry::new(public, w.t("ssh.copy_public"), free),
+                Entry::new(remove, w.t("ssh.remove"), free),
+            ];
+            let result = look::menu(
                 ui,
-                tools.take(main_width),
-                Id::of((
-                    if key.is_some() {
-                        "ssh-check"
-                    } else {
-                        "ssh-make"
-                    },
-                    id,
-                )),
-                main,
-                if key.is_none() {
-                    Kind::Strong
-                } else {
-                    Kind::Soft
-                },
-                busy,
-                free,
-            ) {
-                self.session.ssh_act(if key.is_none() {
-                    Act::Make(id.clone())
-                } else {
-                    Act::Check(id.clone())
-                });
+                Id::of(("ssh-more", id)),
+                row.end,
+                (Icon::More, w.t("word.more")),
+                &entries,
+                self.appearance,
+                &mut self.menu,
+            );
+            if result == Some(remove) {
+                self.dialog = Some(Dialog::DeleteSshKey(id.clone()));
+                ui.repaint();
+            } else if result == Some(public) {
+                self.copy_ssh(ui, key.public.clone());
+            } else if result == Some(check) {
+                self.session.ssh_act(Act::Check(id.clone()));
                 ui.repaint();
             }
-            if let Some(key) = key.filter(|_| !connected) {
-                if tools.button(ui, Id::of(("ssh-add", id)), add, Kind::Strong, free) {
+            if !connected {
+                let add = Id::of(("ssh-add", id));
+                let label = w.t("ssh.add");
+                ui.tooltip(add, row.button, label);
+                let short = if look::button_width(ui, label) > row.button.w + 8. {
+                    "+ GitHub ↗"
+                } else {
+                    label
+                };
+                if look::button(ui, add, row.button, short, Kind::Soft, free) {
                     ui.p.clipboard().write(key.public.clone());
                     self.messages.push(w.t("ssh.paste").into(), false);
                     self.open_link(keys::ADD.into());
                 }
-                if tools.button(ui, Id::of(("ssh-public", id)), copy, Kind::Quiet, free) {
-                    ui.p.clipboard().write(key.public.clone());
-                    self.messages.push(w.copied(None), false);
-                }
             }
-            if !stack {
-                row.w = tools.right - row.x;
+        } else {
+            let make = Id::of(("ssh-make", id));
+            ui.tooltip(
+                make,
+                row.button,
+                &format!("{}\n{}", w.t("ssh.push"), w.t("ssh.warning")),
+            );
+            if look::button(ui, make, row.button, w.t("ssh.make"), Kind::Soft, free) {
+                self.session.ssh_act(Act::Make(id.clone()));
+                ui.repaint();
             }
-        }
-        let ink = if connected && ready { t.green } else { t.muted };
-        label(
-            ui,
-            row.with_h(56.).center_v(38.),
-            &vm.name,
-            &status,
-            style,
-            ink,
-            !ready,
-        );
-        at.y += height;
-        if let Some(issue) = self
-            .session
-            .ssh
-            .issue(id)
-            .or_else(|| key.filter(|_| ready).and_then(|k| k.issue()))
-        {
-            let mut inner = at.pad(12., 0.);
-            text(ui, &mut inner, w.t(issue), t.amber);
-            at.y = inner.y + 3.;
         }
     }
 

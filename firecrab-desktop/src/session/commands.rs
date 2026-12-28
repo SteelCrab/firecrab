@@ -3,11 +3,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{CREATE, Jobs, Msg, News, Session, try_job};
+use super::{Jobs, Msg, News, Session, try_job};
 use crate::commands::{
     At, Catalog, Choice, End, Form, Kind, Line, Output, STOP_LIMIT, Stop, Table, Value,
 };
-use crate::host::Action;
 
 pub enum Reply {
     Catalog(usize, Result<Catalog, String>),
@@ -367,10 +366,14 @@ impl Session {
         if !self.commands.can_run(&line.path) {
             return Err(self.words.t("command.busy"));
         }
+        if line.app_update() {
+            self.request_app_update();
+            return Ok(Vec::new());
+        }
         if line.stops_here() {
             let targets = self.stop_targets(&line);
             if !targets.is_empty() {
-                return self.check_stop(targets, Some(line));
+                return self.check_stop(targets, super::stopping::After::Command(line));
             }
         }
         self.launch(line)
@@ -450,6 +453,7 @@ impl Session {
             latest: latest.clone(),
         };
         self.commands.runs.insert(path.clone(), run);
+        self.publish_work();
         if let Some((_, terminal)) = terminal {
             let host = self.host.clone();
             let send: Arc<dyn Fn(Msg) + Send + Sync> = match &self.jobs {
@@ -583,38 +587,7 @@ impl Session {
         }
     }
 
-    pub(super) fn work_counts(&self) -> (u64, u64) {
-        let tasks = self.ai.as_ref().map_or(0, |desk| desk.quit().len());
-        (self.terminals.open_count() as u64, tasks as u64)
-    }
-
-    pub fn unfinished(&self) -> Option<String> {
-        let (terminals, count) = self.work_counts();
-        let lines: Vec<String> = [
-            self.unfinished_command(),
-            (count > 0).then(|| self.words.count("ai.all_quit", count)),
-            (terminals > 0).then(|| self.words.count("term.quit", terminals)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
-    }
-
-    pub(super) fn unfinished_command(&self) -> Option<String> {
-        if let Some(Action::Create(new)) = self.doing(CREATE) {
-            return Some(self.words.unfinished_sandbox(&new.name));
-        }
-        let run = self
-            .commands
-            .runs
-            .values()
-            .filter(|r| r.running() && r.terminal.is_none() && r.line.kind != Kind::Read)
-            .min_by_key(|r| r.started)?;
-        Some(self.words.unfinished(self.command_name(&run.line.path)))
-    }
-
-    fn command_name<'a>(&'a self, path: &'a str) -> &'a str {
+    pub(super) fn command_name<'a>(&'a self, path: &'a str) -> &'a str {
         self.commands
             .catalog()
             .and_then(|catalog| catalog.command(path))

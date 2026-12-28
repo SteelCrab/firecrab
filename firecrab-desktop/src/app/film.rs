@@ -80,6 +80,28 @@ impl Player {
         }
     }
 
+    pub(super) fn title_button(&mut self, ui: &mut Ui, head: &mut Rect, w: Words) {
+        if !self.folded {
+            return;
+        }
+        let duration = w.count("unit.seconds", self.film.length().ceil() as u64);
+        let label = format!("{} · {duration}", w.t("demo.title"));
+        if look::icon_button(
+            ui,
+            Id::of("film-open"),
+            head.cut_right(36.).center(28., 28.),
+            Icon::Play,
+            &label,
+            false,
+            true,
+        ) {
+            self.folded = false;
+            self.choice = Some(false);
+            self.playing = !self.reduced;
+            ui.repaint();
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         ui: &mut Ui,
@@ -90,25 +112,12 @@ impl Player {
     ) -> bool {
         let t = ui.theme;
         let length = self.film.length();
-        let panel = at.with_h(if self.folded { 38. } else { 206. });
-        at.y += panel.h + 16.;
-        ui.p.rounded(panel, 10., t.sunken);
         if self.folded {
-            let id = Id::of("film-open");
-            let mut row = panel.pad(14., 0.);
-            ui.p.icon(Icon::Play.id(), row.cut_left(14.).center_v(14.), t.ink2);
-            row.cut_left(9.);
-            let duration = w.count("unit.seconds", length.ceil() as u64);
-            let label = format!("{}   {duration}", w.t("demo.title"));
-            ui.label(row, &label, ui.style(), t.ink2);
-            if sidebar::hit(ui, id, panel, &label) {
-                self.folded = false;
-                self.choice = Some(false);
-                self.playing = !self.reduced;
-                ui.repaint();
-            }
             return false;
         }
+        let panel = at.with_h(206.);
+        at.y += panel.h + 16.;
+        ui.p.rounded(panel, 10., t.sunken);
         let shown = visible && ui.p.current_clip().intersect(&panel).h > 0.;
         if !shown {
             self.pause();

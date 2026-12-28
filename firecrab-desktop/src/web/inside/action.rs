@@ -421,7 +421,9 @@ impl Inside {
             Cancel { id } | Dismiss { id } => {
                 let event = self.event(vm, id)?;
                 if matches!(task, Cancel { .. }) {
-                    if event.owner.as_deref() != Some(tab) || event.answer["type"] != "plan" {
+                    if event.owner.as_deref() != Some(tab)
+                        || !(event.answer["type"] == "plan" || pages.checking_packages(&event.key))
+                    {
                         return Err(409);
                     }
                     pages.stop(&event.key);
@@ -536,6 +538,25 @@ mod tests {
         let first = inside.watch("first", key.clone(), false);
         inside.watch("second", key, false);
         assert_eq!(inside.event("1", first).unwrap().answer["type"], "found");
+    }
+
+    #[test]
+    fn only_the_owner_can_cancel_a_package_check_before_the_plan_arrives() {
+        let pages = &mut sample();
+        let mut inside = Inside::default();
+        let key = pages.act("1", App::Install("foot".into())).unwrap();
+        let id = inside.watch("one", key.clone(), false);
+        assert_eq!(
+            inside.run(pages, "other", "1", Task::Cancel { id }, Words::EN),
+            Err(409)
+        );
+        assert!(pages.checking_packages(&key));
+        inside
+            .run(pages, "one", "1", Task::Cancel { id }, Words::EN)
+            .unwrap();
+        assert!(!pages.checking_packages(&key));
+        assert!(inside.events.is_empty());
+        assert!(pages.news().is_empty());
     }
 
     #[test]

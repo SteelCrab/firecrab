@@ -373,7 +373,6 @@ impl Tui {
                 Some(
                     Dialog::Delete(_)
                         | Dialog::Stop(_)
-                        | Dialog::Restart(..)
                         | Dialog::StopJob(_)
                         | Dialog::Conflict { .. }
                         | Dialog::Connect { .. }
@@ -840,12 +839,8 @@ impl Tui {
             Char('e') => self.begin_edit(),
             Char('u') => self.session.undo_edit(&id),
             Char('r') if self.folder.is_none() && self.session.pending_edit(&id) => {
-                if let Some(text) = self.session.restart_question(&id) {
-                    self.show(Dialog::Restart(id, text));
-                } else {
-                    let news = self.session.restart_edit(&id);
-                    self.hear(news);
-                }
+                let news = self.session.restart_edit(&id);
+                self.hear(news);
             }
             Char('s') if vm.state.can_start() => self.act(Action::Start(id)),
             Char('s') if self.session.stop_question(&id).is_some() => self.show(Dialog::Stop(id)),
@@ -1059,12 +1054,6 @@ impl Tui {
                     return Effect::Inside(path.edit.text.clone());
                 }
                 None
-            }
-            Dialog::Restart(id, _) if key == Char('y') => {
-                let news = self.session.restart_edit(id);
-                self.close_dialog();
-                self.hear(news);
-                return Effect::Redraw;
             }
             Dialog::StopJob(number) if key == Char('y') => {
                 let news = self.session.answer_stop(*number, true);

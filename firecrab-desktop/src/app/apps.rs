@@ -1,8 +1,9 @@
 //! Programs on the sandbox desktop and packages from its software catalog.
 
-use super::inside::{input, pair, size};
+use super::inside::{input, size};
 use super::*;
 use crate::guest::apps::{self, Act, App, Family};
+use crate::look::grid::{self, Caption};
 use crate::nav::Shelf;
 
 pub(super) fn decode(icon: &apps::Icon) -> Option<Image> {
@@ -26,16 +27,41 @@ pub(super) fn meter(ui: &mut Ui, at: Rect, line: &apps::install::Progress) {
     }
 }
 
+struct Install<'a> {
+    key: &'a str,
+    package: &'a str,
+    name: &'a str,
+    about: &'a str,
+    button: Id,
+    shelf: bool,
+    snap: bool,
+}
+
+fn program_label(ui: &mut Ui, cells: grid::Row, id: Id, name: &str, detail: &str, tip: &str) {
+    let style = ui.style().weight(600);
+    let area = if detail.is_empty() {
+        cells.title()
+    } else {
+        cells.name
+    };
+    let title = cut(ui, name, area.w - 5., style);
+    ui.caption(area, &title, style, ui.theme.ink);
+    if cells.detail.w > 0. && !detail.is_empty() {
+        let style = ui.style().with_size(12.);
+        let text = cut(ui, detail, cells.detail.w - 5., style);
+        ui.caption(cells.detail, &text, style, ui.theme.muted);
+    }
+    ui.p.hitbox(cells.title(), id, CursorIcon::Default);
+    ui.tooltip(id, cells.title(), tip);
+}
+
 impl Desktop {
-    pub(super) fn install_in_list(&self, id: &str, shelf: Shelf, manage: bool) -> bool {
+    pub(super) fn install_in_list(&self, id: &str, shelf: Shelf) -> bool {
         let pages = &self.session.inside;
         let Some(data) = pages.programs(id, shelf).known() else {
             return false;
         };
         let tracked = |key: &str| pages.installing(id, Some(&format!("app:{key}"))).is_some();
-        if !manage {
-            return false;
-        }
         match shelf {
             Shelf::Add => {
                 if let Some(found) = self.guest.results.get(id) {
@@ -62,53 +88,106 @@ impl Desktop {
             .any(|(key, ..)| tracked(key))
     }
 
-    fn install_status(
-        &mut self,
-        ui: &mut Ui,
-        tools: &mut Tools,
-        id: &str,
-        key: &str,
-        package: &str,
-    ) -> bool {
-        let pages = &mut self.session.inside;
-        if pages.added(id).iter().any(|p| p == package) {
-            let app = pages
-                .apps(id)
-                .known()
-                .unwrap_or_default()
-                .iter()
-                .find(|a| a.package.as_deref() == Some(package));
-            if let Some(a) = app
-                && tools.button(
+    fn install_row(&mut self, ui: &mut Ui, r: &mut Rect, vm: &str, item: Install<'_>) {
+        let w = self.words;
+        let Install {
+            key,
+            package,
+            name,
+            about,
+            button,
+            shelf,
+            snap,
+        } = item;
+        let line = r.with_h(grid::PICTURE_ROW);
+        r.y += grid::PICTURE_ROW;
+        let status = format!("app:{key}");
+        if inside::visible(ui, line) {
+            let cells = inside::columns(ui, line, w);
+            ui.p.fill(line.with_h(1.), ui.theme.line);
+            ui.p.icon(Icon::Win.id(), cells.icon, ui.theme.ink2);
+            let title = button.with("title");
+            program_label(ui, cells, title, name, about, &format!("{name}\n{about}"));
+            if self.session.inside.added(vm).iter().any(|p| p == package) {
+                ui.caption(
+                    cells.state,
+                    w.t("apps.installed"),
+                    ui.style(),
+                    ui.theme.muted,
+                );
+                if let Some(app) = self
+                    .session
+                    .inside
+                    .apps(vm)
+                    .known()
+                    .unwrap_or_default()
+                    .iter()
+                    .find(|a| a.package.as_deref() == Some(package))
+                    && look::button(
+                        ui,
+                        Id::of(("open-added", vm, key)),
+                        cells.button,
+                        w.t("word.open"),
+                        Kind::Soft,
+                        true,
+                    )
+                {
+                    self.open_app(vm, app.id.clone());
+                }
+            } else if let Some(progress) = self.session.inside.installing(vm, Some(&status)) {
+                meter(
                     ui,
-                    Id::of(("open-added", id, key)),
-                    self.words.t("word.open"),
+                    cells
+                        .state
+                        .with_w(cells.state.w + cells.button.w)
+                        .center_v(30.),
+                    &progress,
+                );
+            } else if let Some((key, step)) = self.session.inside.busy(vm, &status) {
+                let mut at = cells.state;
+                work::spinner(ui, at.cut_left(20.));
+                ui.caption(at, &inside::progress(w, step), ui.style(), ui.theme.muted);
+                if self.session.inside.checking_packages(key)
+                    && look::button(
+                        ui,
+                        button.with("cancel"),
+                        cells.button,
+                        w.of(label::CANCEL),
+                        Kind::Soft,
+                        true,
+                    )
+                {
+                    self.session.inside.cancel_package_check();
+                }
+            } else {
+                if snap {
+                    ui.caption(cells.state, w.t("apps_snap"), ui.style(), ui.theme.muted);
+                } else {
+                    self.row_failure(ui, cells.state, vm, &status, button.with("error"));
+                }
+                if look::button(
+                    ui,
+                    button,
+                    cells.button,
+                    w.t("guest.install"),
                     Kind::Soft,
-                    true,
-                )
-            {
-                let name = a.id.clone();
-                self.open_app(id, name);
+                    !snap,
+                ) {
+                    self.session.inside.package_plan(
+                        vm,
+                        if shelf {
+                            Act::Shelf {
+                                key: key.into(),
+                                language: w.lang.tag().into(),
+                            }
+                        } else {
+                            Act::Install(package.into())
+                        },
+                    );
+                }
             }
-            ui.label(
-                Rect::new(tools.right - 85., tools.middle - 14., 85., 28.),
-                self.words.t("apps.installed"),
-                ui.style(),
-                ui.theme.muted,
-            );
-            tools.right -= 92.;
-            return true;
         }
-        if let Some(line) = pages.installing(id, Some(&format!("app:{key}"))) {
-            meter(
-                ui,
-                Rect::new(tools.right - 175., tools.middle - 15., 175., 30.),
-                &line,
-            );
-            tools.right -= 187.;
-            return true;
-        }
-        false
+        self.open_row_error(ui, r, vm, &status);
     }
 
     pub(super) fn programs(
@@ -127,135 +206,163 @@ impl Desktop {
         };
         let family = data.family;
         let count = data.rows.len();
-        if !manage {
-            let key = if cfg!(target_os = "macos") {
-                "apps.system_mac"
-            } else if cfg!(windows) {
-                "apps.system_windows"
-            } else {
-                "apps.system_linux"
-            };
-            ui.label(r.with_h(28.), w.t(key), ui.style(), ui.theme.muted);
-            r.y += 40.;
-            self.tiles(ui, r, id, count);
-        } else {
-            match shelf {
-                Shelf::Installed | Shelf::Running => {
-                    let mut empty = true;
-                    for i in 0..count {
-                        let Some(app) = self
-                            .session
-                            .inside
-                            .programs(id, shelf)
-                            .known()
-                            .and_then(|p| p.rows.get(i))
-                        else {
-                            break;
-                        };
-                        if shelf == Shelf::Running && app.runs.is_none() {
-                            continue;
-                        }
-                        empty = false;
-                        if inside::visible(ui, r.with_h(52.)) {
-                            self.app_row(ui, r, id, &app.clone());
-                        } else {
-                            r.y += 52.;
-                            let name = format!("app:{}", app.id);
-                            if self.session.inside.error(id, &name).is_some() {
-                                self.row_error(ui, r, id, &name);
-                            }
-                        }
+        match shelf {
+            Shelf::Installed | Shelf::Running => {
+                let mut empty = true;
+                for i in 0..count {
+                    let Some(app) = self
+                        .session
+                        .inside
+                        .programs(id, shelf)
+                        .known()
+                        .and_then(|p| p.rows.get(i))
+                    else {
+                        break;
+                    };
+                    if shelf == Shelf::Running && app.runs.is_none() {
+                        continue;
                     }
-                    if empty {
-                        let text = w.t(if shelf == Shelf::Running {
-                            "apps.none_running"
-                        } else {
-                            "apps.empty"
-                        });
-                        ui.label(r.with_h(38.), text, ui.style(), ui.theme.muted);
-                        r.y += 38.;
+                    empty = false;
+                    if inside::visible(ui, r.with_h(grid::PICTURE_ROW)) {
+                        self.app_row(ui, r, id, &app.clone());
+                    } else {
+                        r.y += grid::PICTURE_ROW;
+                        let name = format!("app:{}", app.id);
+                        if self.session.inside.error(id, &name).is_some() {
+                            self.open_row_error(ui, r, id, &name);
+                        }
                     }
                 }
-                Shelf::Updates => {
-                    let Some(updates) = data.updates.as_ref() else {
-                        return;
+                if empty {
+                    let text = w.t(if shelf == Shelf::Running {
+                        "apps.none_running"
+                    } else {
+                        "apps.empty"
+                    });
+                    ui.caption(r.with_h(38.), text, ui.style(), ui.theme.muted);
+                    r.y += 38.;
+                    if !manage {
+                        let text = w.t("apps.add");
+                        let width = look::button_width(ui, text);
+                        if look::button(
+                            ui,
+                            Id::of(("add-apps", id)),
+                            r.with_h(30.).with_w(width),
+                            text,
+                            Kind::Soft,
+                            true,
+                        ) {
+                            self.nav.apps(Shelf::Add);
+                            self.nav.narrow_to(Some(id));
+                            ui.repaint();
+                        }
+                        r.y += 42.;
+                    }
+                }
+            }
+            Shelf::Updates => {
+                let Some(updates) = data.updates.as_ref() else {
+                    return;
+                };
+                let len = updates.len();
+                if updates.is_empty() {
+                    ui.label(
+                        r.with_h(38.),
+                        w.t("apps.no_updates"),
+                        ui.style(),
+                        ui.theme.muted,
+                    );
+                    r.y += 38.;
+                }
+                for i in 0..len {
+                    if !inside::visible(ui, r.with_h(grid::PICTURE_ROW)) {
+                        r.y += grid::PICTURE_ROW;
+                        continue;
+                    }
+                    let Some(package) = self
+                        .session
+                        .inside
+                        .updates(id)
+                        .known()
+                        .and_then(|rows| rows.get(i))
+                        .cloned()
+                    else {
+                        break;
                     };
-                    let len = updates.len();
-                    if updates.is_empty() {
-                        ui.label(
-                            r.with_h(38.),
-                            w.t("apps.no_updates"),
+                    let row = r.with_h(grid::PICTURE_ROW);
+                    let cells = inside::columns(ui, row, self.words);
+                    ui.p.fill(row.with_h(1.), ui.theme.line);
+                    let rows = self.session.inside.apps(id).known().unwrap_or_default();
+                    if let Some(app) = rows
+                        .iter()
+                        .find(|a| a.package.as_deref() == Some(&package.name))
+                    {
+                        self.app_mark(ui, cells.icon, app);
+                    } else {
+                        ui.p.icon(Icon::Win.id(), cells.icon, ui.theme.ink2);
+                    }
+                    let (name, versions) = package.update_label(rows);
+                    let key = Id::of(("update", id, &package.name));
+                    program_label(
+                        ui,
+                        cells.with_detail(),
+                        key.with("label"),
+                        name,
+                        &versions,
+                        &format!("{name}\n{versions}"),
+                    );
+                    let target = format!("app:{}", package.name);
+                    if let Some(line) = self.session.inside.installing(id, Some(&target)) {
+                        meter(
+                            ui,
+                            cells
+                                .state
+                                .with_w(cells.state.w + cells.button.w)
+                                .center_v(30.),
+                            &line,
+                        );
+                    } else if let Some((job, step)) = self.session.inside.busy(id, &target)
+                        && self.session.inside.checking_packages(job)
+                    {
+                        ui.caption(
+                            cells.state,
+                            &inside::progress(w, step),
                             ui.style(),
                             ui.theme.muted,
                         );
-                    } else {
-                        let mut tools = Tools {
-                            right: r.right(),
-                            middle: r.y + 16.,
-                        };
-                        if tools.button(
+                        if look::button(
                             ui,
-                            Id::of(("update-all", id)),
-                            w.t("apps.update_all"),
-                            Kind::Strong,
+                            key.with("cancel"),
+                            cells.button,
+                            w.of(label::CANCEL),
+                            Kind::Soft,
                             true,
                         ) {
-                            self.session.inside.plan(id, Act::Update(None));
+                            self.session.inside.cancel_package_check();
                         }
-                    }
-                    r.y += 38.;
-                    for i in 0..len {
-                        if !inside::visible(ui, r.with_h(48.)) {
-                            r.y += 48.;
-                            continue;
-                        }
-                        let Some(package) = self
-                            .session
-                            .inside
-                            .updates(id)
-                            .known()
-                            .and_then(|rows| rows.get(i))
-                            .cloned()
-                        else {
-                            break;
-                        };
-                        let mut tools = Tools {
-                            right: r.right(),
-                            middle: r.y + 24.,
-                        };
-                        if let Some(line) = self
-                            .session
-                            .inside
-                            .installing(id, Some(&format!("app:{}", package.name)))
-                        {
-                            meter(
-                                ui,
-                                Rect::new(tools.right - 175., tools.middle - 15., 175., 30.),
-                                &line,
-                            );
-                            tools.right -= 187.;
-                        } else if tools.button(
+                    } else {
+                        self.row_failure(ui, cells.state, id, &target, key.with("error"));
+                        if look::button(
                             ui,
-                            Id::of(("update", id, &package.name)),
+                            key,
+                            cells.button,
                             w.t("command.update.name"),
                             Kind::Soft,
                             true,
                         ) {
                             self.session
                                 .inside
-                                .plan(id, Act::Update(Some(package.name.clone())));
+                                .package_plan(id, Act::Update(Some(package.name.clone())));
                         }
-                        let (name, versions) = package
-                            .update_label(self.session.inside.apps(id).known().unwrap_or_default());
-                        pair(ui, r.with_h(48.).with_w(tools.right - r.x), name, &versions);
-                        r.y += 48.;
                     }
+                    r.y += grid::PICTURE_ROW;
+                    self.open_row_error(ui, r, id, &target);
                 }
-                Shelf::Add => {
-                    self.app_search(ui, r, id);
-                    if !self.guest.results.contains_key(id) {
-                        self.install_list(ui, r, id, family);
-                    }
+            }
+            Shelf::Add => {
+                self.app_search(ui, r, id);
+                if !self.guest.results.contains_key(id) {
+                    self.install_list(ui, r, id, family);
                 }
             }
         }
@@ -303,93 +410,6 @@ impl Desktop {
         ui.p.icon(icon.id(), at, ui.theme.ink2);
     }
 
-    fn tiles(&mut self, ui: &mut Ui, r: &mut Rect, id: &str, len: usize) {
-        let w = self.words;
-        let t = ui.theme;
-        let count = (r.w / 94.).floor().max(1.) as usize;
-        if len == 0 {
-            ui.label(r.with_h(32.), w.t("apps.empty"), ui.style(), t.muted);
-            r.y += 36.;
-            let text = w.t("apps.add");
-            let button = r.with_h(30.).with_w(look::button_width(ui, text));
-            if look::button(ui, Id::of(("add-apps", id)), button, text, Kind::Soft, true) {
-                self.nav.apps(Shelf::Add);
-                self.nav.narrow_to(Some(id));
-                ui.repaint();
-            }
-            r.y += 42.;
-        }
-        for start in (0..len).step_by(count) {
-            let Some(rows) = self.session.inside.apps(id).known() else {
-                break;
-            };
-            let Some(chunk) = rows.get(start..(start + count).min(rows.len())) else {
-                break;
-            };
-            let errors = chunk
-                .iter()
-                .map(|a| format!("app:{}", a.id))
-                .filter(|name| self.session.inside.error(id, name).is_some())
-                .collect::<Vec<_>>();
-            let mut launch = None;
-            if inside::visible(ui, r.with_h(88.)) {
-                for (i, app) in chunk.iter().enumerate() {
-                    let tile = Rect::new(r.x + i as f32 * 94., r.y, 92., 88.);
-                    let key = Id::of(("launch", id, &app.id));
-                    let busy = self
-                        .session
-                        .inside
-                        .busy(id, &format!("app:{}", app.id))
-                        .is_some();
-                    let square = tile.with_h(52.).center(52., 52.);
-                    ui.p.bordered(
-                        square,
-                        12.,
-                        if ui.hovered(key) { t.hover } else { t.sunken },
-                        1.,
-                        t.line,
-                    );
-                    self.app_mark(ui, square.center(32., 32.), app);
-                    if app.runs.is_some() {
-                        sidebar::dot(
-                            ui,
-                            Rect::new(square.right() - 5., square.bottom() - 5., 8., 8.),
-                            self.dark(ui),
-                        );
-                    }
-                    let style = ui.style().with_size(12.);
-                    let mut ink = t.ink;
-                    let name = if let Some(text) = self.touched(id, Section::Apps, Some(&app.id)) {
-                        ink = chat::coral(self.dark(ui));
-                        ui.p.bordered(tile, 8., podbag_ui::Color::TRANSPARENT, 2., ink);
-                        cut(ui, &text, tile.w - 2., style)
-                    } else if busy {
-                        w.t("apps.opening").into()
-                    } else {
-                        cut(ui, &app.name, tile.w - 2., style)
-                    };
-                    let text = ui.text(&name, style);
-                    ui.p.draw_text(
-                        &text,
-                        tile.x + (tile.w - text.width) / 2.,
-                        tile.y + 58.,
-                        ink,
-                    );
-                    if !busy && sidebar::hit(ui, key, tile, &app.name) {
-                        launch = Some(app.id.clone());
-                    }
-                }
-            }
-            if let Some(app) = launch {
-                self.open_app(id, app);
-            }
-            r.y += 92.;
-            for name in errors {
-                self.row_error(ui, r, id, &name);
-            }
-        }
-    }
-
     fn open_app(&mut self, vm: &str, name: String) {
         if self
             .session
@@ -407,43 +427,94 @@ impl Desktop {
     fn app_row(&mut self, ui: &mut Ui, r: &mut Rect, id: &str, app: &App) {
         let w = self.words;
         let key = Id::of(("program", id, &app.id));
-        let mut row = r.with_h(52.);
+        let row = r.with_h(grid::PICTURE_ROW);
+        r.y += grid::PICTURE_ROW;
         ui.p.fill(row.with_h(1.), ui.theme.line);
-        let outline = row.pad(-6., 1.);
-        self.app_mark(ui, row.cut_left(28.).center_v(28.), app);
-        row.cut_left(10.);
-        if let Some(package) = &app.package
-            && let Some(line) = self
-                .session
-                .inside
-                .installing(id, Some(&format!("app:{package}")))
+        let cells = inside::columns(ui, row, self.words);
+        self.app_mark(ui, cells.icon, app);
+        let name = format!("app:{}", app.id);
+        let package = app.package.as_ref().map(|p| format!("app:{p}"));
+        let busy = self.session.inside.busy(id, &name).is_some();
+        let running = app.runs.is_some();
+        let where_open = w.t(if cfg!(target_os = "macos") {
+            "apps.system_mac"
+        } else if cfg!(windows) {
+            "apps.system_windows"
+        } else {
+            "apps.system_linux"
+        });
+        let mut tip = vec![app.name.clone()];
+        let version = app.version.as_deref().unwrap_or_default();
+        if !version.is_empty() {
+            tip.push(version.to_owned());
+        }
+        if let Some(package) = &app.package {
+            tip.push(package.clone());
+        }
+        if let Some(bytes) = app.bytes {
+            tip.push(size(w, bytes));
+        }
+        if let Some(run) = &app.runs {
+            tip.push(size(w, run.memory));
+        }
+        if app.in_launcher {
+            tip.push(w.t("apps.in_launcher").to_owned());
+        }
+        if app.update.is_some() {
+            tip.push(w.t("apps.update_available").to_owned());
+        }
+        tip.push(where_open.to_string());
+        let title = Id::of(("launch", id, &app.id));
+        program_label(ui, cells, title, &app.name, version, &tip.join("\n"));
+        if let Some(progress) = package
+            .as_ref()
+            .and_then(|p| self.session.inside.installing(id, Some(p)))
         {
-            meter(ui, row.cut_right(175.).center_v(30.), &line);
-            pair(ui, row, &app.name, "");
-            r.y += 52.;
+            meter(
+                ui,
+                cells
+                    .state
+                    .with_w(cells.state.w + cells.button.w)
+                    .center_v(30.),
+                &progress,
+            );
             return;
         }
-        let menu = row.cut_right(28.).center_v(28.);
-        let busy = self
-            .session
-            .inside
-            .busy(id, &format!("app:{}", app.id))
-            .is_some();
-        let mut tools = Tools {
-            right: menu.x - 6.,
-            middle: r.y + 26.,
-        };
-        let label = if busy {
-            "apps.opening"
-        } else if app.runs.is_some() && !app.is_terminal() {
-            "apps.window"
+        let failure = package
+            .as_deref()
+            .filter(|p| self.session.inside.error(id, p).is_some())
+            .unwrap_or(&name);
+        if !self.row_failure(ui, cells.state, id, failure, key.with("problem")) {
+            let mut at = cells.state;
+            if busy {
+                work::spinner(ui, at.cut_left(20.));
+                ui.caption(at, w.t("apps.opening"), ui.style(), ui.theme.muted);
+            } else if let Some(touch) = self.touched(id, Section::Apps, Some(&app.id)) {
+                work::spinner(ui, at.cut_left(20.));
+                ui.caption(at, &touch, ui.style(), ui.theme.ink2);
+            } else if running {
+                sidebar::dot(ui, at.cut_left(7.), self.dark(ui));
+            }
+        }
+        let launch_id = key.with("launch");
+        let tip = if running && !app.is_terminal() {
+            format!("{}\n{where_open}", w.t("apps.window"))
         } else {
-            "word.open"
+            where_open.into()
         };
-        if tools.button(ui, key.with("launch"), w.t(label), Kind::Soft, !busy) {
+        ui.tooltip(launch_id, cells.button, &tip);
+        if look::button(
+            ui,
+            launch_id,
+            cells.button,
+            w.t("word.open"),
+            Kind::Soft,
+            !busy,
+        ) || (!busy && sidebar::press(ui, title, cells.title()))
+        {
             self.open_app(id, app.id.clone());
         }
-        row.w = tools.right - row.x;
+        let menu = cells.end;
         let launcher = w.t(if cfg!(windows) {
             "apps.start_menu"
         } else if cfg!(target_os = "macos") {
@@ -452,36 +523,6 @@ impl Desktop {
             "apps.desktop_menu"
         });
         let launch = format!("{} · {launcher}", w.t("apps.launcher"));
-        if app.runs.is_some() {
-            sidebar::dot(ui, row.cut_left(14.), self.dark(ui));
-        }
-        let mut detail = app.version.clone().unwrap_or_default();
-        if let Some(bytes) = app.runs.as_ref().map(|run| run.memory).or(app.bytes) {
-            if !detail.is_empty() {
-                detail.push_str("  ·  ");
-            }
-            detail.push_str(&size(w, bytes));
-        }
-        if app.in_launcher {
-            if !detail.is_empty() {
-                detail.push_str("  ·  ");
-            }
-            detail.push_str(w.t("apps.in_launcher"));
-        }
-        if let Some(line) = self.touched(id, Section::Apps, Some(&app.id)) {
-            let ink = chat::coral(self.dark(ui));
-            ui.p.bordered(outline, 8., podbag_ui::Color::TRANSPARENT, 2., ink);
-            let mut labels = row.center_v(36.);
-            ui.label(
-                labels.cut_top(19.),
-                &app.name,
-                ui.style().weight(600),
-                ui.theme.ink,
-            );
-            ui.label(labels, &line, ui.style().with_size(12.), ink);
-        } else {
-            pair(ui, row, &app.name, &detail);
-        }
         let window = key.with("launch-window");
         let entries = [
             Entry::new(window, w.t("apps.open_window"), !busy),
@@ -526,14 +567,12 @@ impl Desktop {
             } else if choice == entries[2].id {
                 self.session.inside.plan(id, Act::Close(app.id.clone()));
             } else if let Some(package) = &app.package {
-                self.session.inside.plan(id, Act::Remove(package.clone()));
+                self.session
+                    .inside
+                    .package_plan(id, Act::Remove(package.clone()));
             }
         }
-        r.y += 52.;
-        self.row_error(ui, r, id, &format!("app:{}", app.id));
-        if let Some(package) = &app.package {
-            self.row_error(ui, r, id, &format!("app:{package}"));
-        }
+        self.open_row_error(ui, r, id, failure);
     }
 
     fn app_search(&mut self, ui: &mut Ui, r: &mut Rect, id: &str) {
@@ -585,40 +624,20 @@ impl Desktop {
             }
             for result in found {
                 let name = &result.package.name;
-                let mut tools = Tools {
-                    right: r.right(),
-                    middle: r.y + 24.,
-                };
-                let target = result.shelf.as_ref().map_or(name, |(key, _)| key);
-                if !self.install_status(ui, &mut tools, id, target, name)
-                    && tools.button(
-                        ui,
-                        key.with(name),
-                        w.t("guest.install"),
-                        Kind::Soft,
-                        !result.snap,
-                    )
-                {
-                    let act = match &result.shelf {
-                        Some((key, _)) => Act::Shelf {
-                            key: key.clone(),
-                            language: w.lang.tag().into(),
-                        },
-                        None => Act::Install(name.clone()),
-                    };
-                    self.session.inside.plan(id, act);
-                }
-                pair(
+                self.install_row(
                     ui,
-                    r.with_h(48.).with_w(tools.right - r.x),
-                    result.shelf.as_ref().map_or(name, |(_, title)| title),
-                    if result.snap {
-                        w.t("apps_snap")
-                    } else {
-                        &result.about
+                    r,
+                    id,
+                    Install {
+                        key: result.shelf.as_ref().map_or(name, |(k, _)| k),
+                        package: name,
+                        name: result.shelf.as_ref().map_or(name, |(_, title)| title),
+                        about: &result.about,
+                        button: key.with(name),
+                        shelf: result.shelf.is_some(),
+                        snap: result.snap,
                     },
                 );
-                r.y += 48.;
             }
         }
     }
@@ -631,48 +650,20 @@ impl Desktop {
         let rows = self.session.inside.apps(id).known().unwrap_or_default();
         let available = choices(shelf, rows, family, w, self.session.inside.added(id));
         for (key, package, title, kind) in available {
-            if !inside::visible(ui, r.with_h(48.)) {
-                r.y += 48.;
-                self.row_error(ui, r, id, &format!("app:{key}"));
-                continue;
-            }
-            let mut row = r.with_h(48.);
-            ui.p.fill(row.with_h(1.), ui.theme.line);
-            let mut tools = Tools {
-                right: row.right(),
-                middle: row.y + 24.,
-            };
-            if !self.install_status(ui, &mut tools, id, &key, &package) {
-                let busy = self.session.inside.busy(id, &format!("app:{key}"));
-                let label = busy.map_or_else(
-                    || w.t("guest.install").into(),
-                    |(_, step)| inside::progress(w, step),
-                );
-                if tools.button(
-                    ui,
-                    Id::of(("install", id, &package)),
-                    &label,
-                    Kind::Soft,
-                    busy.is_none(),
-                ) {
-                    self.session.inside.plan(
-                        id,
-                        Act::Shelf {
-                            key: key.clone(),
-                            language: w.lang.tag().into(),
-                        },
-                    );
-                }
-            }
-            ui.p.icon(
-                Icon::Win.id(),
-                row.cut_left(24.).center_v(24.),
-                ui.theme.ink2,
+            self.install_row(
+                ui,
+                r,
+                id,
+                Install {
+                    key: &key,
+                    package: &package,
+                    name: &title,
+                    about: kind,
+                    button: Id::of(("install", id, &package)),
+                    shelf: true,
+                    snap: false,
+                },
             );
-            row.cut_left(12.);
-            pair(ui, row.with_w(tools.right - row.x), &title, kind);
-            r.y += 48.;
-            self.row_error(ui, r, id, &format!("app:{key}"));
         }
     }
 }

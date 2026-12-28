@@ -52,13 +52,16 @@
 
 - **Wystarczy wybrać.** Firecrab dobierze nazwę, liczbę procesorów i ilość pamięci. Wpisz kilka liter, a zobaczysz pasujące obrazy wraz z ikonami.
 - **Prawdziwy Linux.** Każda piaskownica to mały komputer z własnym jądrem. Gdy jedna przestanie działać, pozostałe pracują dalej.
+- **Zmiany możesz wprowadzić później.** Zmień nazwę piaskownicy, liczbę procesorów, ilość pamięci, rozmiar dysku, sieci i porty. Możesz też wybrać ikonę.
 - **Tak samo na Macu, w Windows i w Linuksie.** Ta sama aplikacja, te same polecenia i ten sam Linux. Aplikacje dla systemów Windows i Linux są jeszcze w wersji zapoznawczej.
 - **Aplikacje dla systemu Linux w zwykłych oknach.** Kliknij aplikację w piaskownicy, a otworzy się w osobnym oknie na ekranie.
+- **Terminale w aplikacji.** Otwórz piaskownicę w karcie. Nie potrzebujesz osobnej aplikacji terminala.
 - **Kontenery jednym kliknięciem.** Obrazy z Docker Hub działają bez zmian. Po uruchomieniu kontenera otwórz jego adres na localhost.
-- **AI pracuje w piaskownicy.** Powierz zadanie agentowi Codex lub Claude. Możesz pozwolić na sterowanie ekranem, zezwolić tylko na podgląd lub zablokować dostęp.
+- **AI pracuje w piaskownicy.** Wybierz dostawcę, np. Codex, Claude, Cursor lub GitHub Copilot. Zaloguj się i wybierz model na czacie. Gdy agent pracuje, możesz korzystać z tej samej piaskownicy. Ty decydujesz, co agent może robić.
+- **Klucze SSH.** Utwórz w aplikacji klucz do [połączenia z piaskownicą](public-docs/guides/ssh-keys.md) lub do połączenia piaskownicy z GitHubem.
+- **Aktualizacje w aplikacji.** Firecrab powiadomi cię o nowej wersji i zainstaluje ją, gdy wybierzesz „Zaktualizuj”. Każdą nową funkcję przedstawia krótki film.
 - **Twoje pliki zostają poza piaskownicą.** Piaskownica nie ma dostępu do zdjęć, dokumentów ani haseł. Nawet po jej usunięciu wszystko zostaje na miejscu.
 - **Okno, terminal lub przeglądarka.** Do tych samych piaskownic masz dostęp z każdego z tych miejsc. Gdy łączysz się z serwerem przez SSH, użyj interfejsu w terminalu.
-- Użyj [klucza SSH](public-docs/guides/ssh-keys.md), aby połączyć się z uruchomioną lokalną piaskownicą.
 - **Połączenia na diagramach.** Animacje w aplikacji pokazują, jak łączą się ze sobą sieci i pamięć masowa.
 
 W aplikacji możesz też zarządzać harmonogramami, sieciami i woluminami. Krótki film pokazuje, jak korzystać z każdego polecenia. Aplikacja obsługuje 18 języków.
@@ -130,6 +133,8 @@ Szczegóły znajdziesz w [opisie architektury](public-docs/reference/architectur
 - Aplikacje dla systemów Linux i Windows są jeszcze w wersji zapoznawczej. W tym wydaniu nie testowaliśmy aplikacji dla systemu Windows ani okna w Linuksie na fizycznych komputerach.
 - Nie można jeszcze współdzielić folderu między komputerem a piaskownicą.
 - Aplikacje dla systemu Linux otwierają się w osobnych oknach. Nie można otworzyć aplikacji wymagających X11.
+- W systemie Alpine nie można uruchomić agentów Antigravity, Cursor i Kimi.
+- Niektórzy agenci AI czytają pliki lub wykonują polecenia bez pytania. W sekcji „Uprawnienia” aplikacja oznacza te czynności kropką.
 - `firecrab shell` działa tylko w systemie macOS i tworzy wyłącznie piaskownice z Ubuntu.
 
 [Wszystkie znane ograniczenia](https://firecrab.dev/en/docs/known-limits)

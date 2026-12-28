@@ -9,10 +9,32 @@ pub(super) struct Check {
     requests: std::collections::VecDeque<Request>,
 }
 
+pub enum After {
+    Stop,
+    Restart(super::edit::Wish),
+    Command(Line),
+    Delete,
+}
+
+impl After {
+    fn line(&self) -> Option<&Line> {
+        if let Self::Command(line) = self {
+            Some(line)
+        } else {
+            None
+        }
+    }
+
+    fn restart(&self) -> bool {
+        matches!(self, Self::Restart(_)) || self.line().is_some_and(Line::restarts_vm)
+    }
+}
+
 struct Request {
     number: u64,
     targets: Vec<Vm>,
-    line: Option<Line>,
+    after: After,
+    question: Option<(String, String)>,
     writers: Vec<String>,
     #[cfg(feature = "window")]
     from_tray: bool,
@@ -20,13 +42,20 @@ struct Request {
 
 impl Request {
     fn service(&self) -> Option<&Line> {
-        self.line
-            .as_ref()
+        self.after
+            .line()
             .filter(|line| line.path.starts_with("service "))
     }
 }
 
 impl Check {
+    pub(super) fn probing(&self) -> usize {
+        self.requests
+            .iter()
+            .filter(|r| r.question.is_none())
+            .count()
+    }
+
     pub(super) fn busy(&self, id: &str) -> bool {
         self.requests
             .iter()
@@ -43,7 +72,16 @@ fn working(shell: &dyn Shell, vm: &Vm, until: Instant) -> bool {
         "\nworking >/dev/null || alive \"$root/working\"\n"
     );
     shell
-        .run(&vm.into(), script, &[], Limit { time, bytes: 1024 })
+        .run(
+            &vm.into(),
+            script,
+            &[],
+            Limit {
+                time,
+                bytes: 1024,
+                ..Limit::READ
+            },
+        )
         .is_ok_and(|out| out.code == 0)
 }
 
@@ -82,17 +120,17 @@ impl Session {
             .filter(|vm| {
                 line.path.starts_with("service ")
                     || line
-                        .args
-                        .last()
+                        .vm
+                        .as_ref()
                         .is_some_and(|id| *id == vm.id || *id == vm.name)
             })
             .cloned()
             .collect()
     }
 
-    fn enqueue_stop(&mut self, targets: Vec<Vm>, line: Option<Line>) -> Result<u64, &'static str> {
+    fn enqueue_stop(&mut self, targets: Vec<Vm>, after: After) -> Result<u64, &'static str> {
         let busy = self.words.t("command.busy");
-        if let Some(line) = &line {
+        if let Some(line) = after.line() {
             if !self.commands.can_run(&line.path) {
                 return Err(busy);
             }
@@ -101,7 +139,8 @@ impl Session {
         let request = Request {
             number: self.stop_check.number + 1,
             targets,
-            line,
+            after,
+            question: None,
             writers: Vec::new(),
             #[cfg(feature = "window")]
             from_tray: false,
@@ -114,7 +153,7 @@ impl Session {
         {
             return Err(busy);
         }
-        if let Some(line) = &request.line {
+        if let Some(line) = request.after.line() {
             self.commands.opening.push(line.path.clone());
         }
         self.stop_check.number = request.number;
@@ -125,9 +164,9 @@ impl Session {
     pub(super) fn check_stop(
         &mut self,
         targets: Vec<Vm>,
-        line: Option<Line>,
+        after: After,
     ) -> Result<Vec<News>, &'static str> {
-        let number = self.enqueue_stop(targets.clone(), line)?;
+        let number = self.enqueue_stop(targets.clone(), after)?;
         let Some(access) = self.host.guests().access() else {
             return Ok(self.checked_stop(number, Vec::new()));
         };
@@ -160,7 +199,7 @@ impl Session {
             return false;
         };
         request.from_tray = true;
-        !request.writers.is_empty()
+        request.question.is_some()
     }
 
     #[cfg(feature = "window")]
@@ -169,13 +208,13 @@ impl Session {
             .requests
             .iter_mut()
             .skip(1)
-            .any(|r| !r.writers.is_empty() && std::mem::take(&mut r.from_tray))
+            .any(|r| r.question.is_some() && std::mem::take(&mut r.from_tray))
     }
 
     #[cfg(feature = "window")]
     pub(crate) fn current_stop(&self) -> Option<(u64, bool)> {
         let request = self.stop_check.requests.front()?;
-        (!request.writers.is_empty()).then_some((request.number, request.from_tray))
+        (request.question.is_some()).then_some((request.number, request.from_tray))
     }
 
     pub(super) fn checked_stop(&mut self, number: u64, active: Vec<String>) -> Vec<News> {
@@ -183,7 +222,7 @@ impl Session {
             .stop_check
             .requests
             .iter()
-            .position(|r| r.number == number && r.writers.is_empty())
+            .position(|r| r.number == number && r.question.is_none())
         else {
             return Vec::new();
         };
@@ -192,26 +231,66 @@ impl Session {
 
     pub(crate) fn stop_prompt(&self) -> Option<(u64, String, String)> {
         let request = self.stop_check.requests.front()?;
-        if request.writers.is_empty() {
-            return None;
+        let (title, text) = request.question.clone()?;
+        Some((request.number, title, text))
+    }
+
+    pub(crate) fn stop_label(&self) -> &'static str {
+        if self
+            .stop_check
+            .requests
+            .front()
+            .is_some_and(|r| r.after.restart())
+        {
+            self.words.t("containers.restart")
+        } else {
+            self.words.of(crate::words::label::TURN_OFF)
         }
-        let names = request
-            .targets
-            .iter()
-            .filter(|vm| request.writers.contains(&vm.id))
-            .map(|vm| vm.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
+    }
+
+    fn stop_details(&self, request: &Request) -> Option<(String, String)> {
+        let restart = request.after.restart();
         let warning = request.targets.iter().any(|vm| {
             self.save_warning(vm)
-                || self.needs_save(vm) && request.line.as_ref().is_some_and(|line| !line.save_files)
+                || self.needs_save(vm) && request.after.line().is_some_and(|line| !line.save_files)
         });
-        let (title, mut text) = self.package_question(&names, warning);
-        if let Some(line) = &request.line {
+        let mut question = if !request.writers.is_empty() {
+            let names = request
+                .targets
+                .iter()
+                .filter(|vm| request.writers.contains(&vm.id))
+                .map(|vm| vm.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(self.package_question(&names, warning))
+        } else {
+            None
+        };
+        if restart && let Some(vm) = request.targets.first() {
+            let extra = self.restart_question(&vm.id);
+            let save = warning && matches!(request.after, After::Restart(_)) && question.is_none();
+            if extra.is_some() || save {
+                let (_, text) = question.get_or_insert_with(|| {
+                    (self.words.t("containers.restart").into(), String::new())
+                });
+                if save {
+                    text.push_str(self.words.of(crate::words::label::STOP_WARNING));
+                }
+                if let Some(extra) = extra {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(&extra);
+                }
+            }
+        }
+        if let Some((_, text)) = &mut question
+            && let Some(line) = request.after.line()
+        {
             text.push('\n');
             text.push_str(&line.shown());
         }
-        Some((request.number, title, text))
+        question
     }
 
     pub(crate) fn answer_stop(&mut self, number: u64, yes: bool) -> Vec<News> {
@@ -219,7 +298,7 @@ impl Session {
             .stop_check
             .requests
             .front()
-            .is_none_or(|r| r.number != number || r.writers.is_empty())
+            .is_none_or(|r| r.number != number || r.question.is_none())
         {
             return Vec::new();
         }
@@ -230,7 +309,7 @@ impl Session {
         let Some(mut request) = self.stop_check.requests.remove(index) else {
             return Vec::new();
         };
-        if let Some(line) = &request.line {
+        if let Some(line) = request.after.line() {
             self.commands.opening.retain(|p| *p != line.path);
         }
         let Some(active) = active else {
@@ -255,26 +334,41 @@ impl Session {
                 writers.push(vm.id.clone());
             }
         }
-        if writers.iter().any(|id| !request.writers.contains(id)) {
-            if !request.writers.is_empty() {
+        let new_writer = writers.iter().any(|id| !request.writers.contains(id));
+        request.writers = writers;
+        if (request.question.is_none() || new_writer)
+            && let Some(question) = self.stop_details(&request)
+        {
+            if request.question.is_some() {
                 // A late answer to the first question must not approve the new one.
                 self.stop_check.number += 1;
                 request.number = self.stop_check.number;
             }
-            request.writers = writers;
-            if let Some(line) = &request.line {
+            request.question = Some(question);
+            if let Some(line) = request.after.line() {
                 self.commands.opening.push(line.path.clone());
             }
             self.stop_check.requests.insert(index, request);
             return Vec::new();
         }
-        if let Some(line) = request.line {
+        if let After::Command(line) = request.after {
             return self.run_checked(line);
         }
         let Some(vm) = request.targets.first() else {
             return Vec::new();
         };
-        self.begin_action(Action::Stop(vm.id.clone()), false)
+        match request.after {
+            After::Restart(wish) => {
+                if !self.unsaved.remove(&vm.id) && self.needs_save(vm) && self.can_save(vm) {
+                    self.save_files(request.targets, After::Restart(wish))
+                } else {
+                    self.apply_edit(&vm.id, wish, true)
+                }
+            }
+            After::Delete => self.stop_and_delete(vm.clone()),
+            After::Stop => self.begin_action(Action::Stop(vm.id.clone()), false),
+            After::Command(_) => unreachable!(),
+        }
     }
 
     pub(crate) fn confirmed_stop(&mut self, id: &str) -> Vec<News> {
@@ -293,7 +387,7 @@ impl Session {
         line: Option<Line>,
     ) -> Result<u64, &'static str> {
         let vm = self.vm(id).unwrap().clone();
-        self.enqueue_stop(vec![vm], line)
+        self.enqueue_stop(vec![vm], line.map_or(After::Stop, After::Command))
     }
 
     pub(crate) fn foreign_write(&mut self, id: &str, line: Option<Line>) {
@@ -384,10 +478,12 @@ mod tests {
             .filter(|v| v.state == VmState::Running);
         let a = running.next().unwrap().clone();
         let b = running.next().unwrap().clone();
-        let one = session.enqueue_stop(vec![a.clone()], None).unwrap();
-        let two = session.enqueue_stop(vec![b.clone()], None).unwrap();
+        let one = session.enqueue_stop(vec![a.clone()], After::Stop).unwrap();
+        let two = session.enqueue_stop(vec![b.clone()], After::Stop).unwrap();
         assert_eq!(
-            session.enqueue_stop(vec![a.clone()], None).unwrap_err(),
+            session
+                .enqueue_stop(vec![a.clone()], After::Stop)
+                .unwrap_err(),
             session.words.t("command.busy")
         );
         let _ = session.checked_stop(two, vec![b.id]);
@@ -436,7 +532,7 @@ mod tests {
                 );
                 let _ = session.refresh();
                 let vm = session.vm("1").unwrap().clone();
-                let number = session.enqueue_stop(vec![vm], None).unwrap();
+                let number = session.enqueue_stop(vec![vm], After::Stop).unwrap();
                 if answer.is_some() {
                     let _ = session.checked_stop(number, vec!["1".into()]);
                 }
@@ -483,7 +579,7 @@ mod tests {
         );
         let line = form.line();
         let number = session
-            .enqueue_stop(session.stop_targets(&line), Some(line))
+            .enqueue_stop(session.stop_targets(&line), After::Command(line))
             .unwrap();
         let mut next = session.snapshot().unwrap().clone();
         next.vms[1].state = VmState::Running;
@@ -540,4 +636,107 @@ mod tests {
         ));
         assert_eq!(shell.0.load(Ordering::Relaxed), 2);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn restart_command_probes_and_saves_only_its_positional_sandbox() {
+    use crate::{commands::Form, host::Host, mock::Mock, session::Jobs, words::Words};
+    for save in [false, true] {
+        let mut mock = Mock::sample();
+        mock.state
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .abilities
+            .orderly_stop = false;
+        mock.save_result = save.then_some(Ok(()));
+        let mut form = Form::new(mock.catalog().unwrap().command("vm update").unwrap());
+        form.set("<VM>", "dev");
+        form.set("--cpu", "2");
+        assert!(!form.line().stops_here() && !form.line().save_files);
+        assert!(!form.warning(Words::EN).unwrap_or_default().contains("sync"));
+        form.flag("--restart", true);
+        let mut line = form.line();
+        assert!(line.stops_here());
+        assert_eq!(
+            form.warning(Words::EN).unwrap_or_default().contains("sync"),
+            !save
+        );
+        assert_eq!(line.save_files, save);
+        let last = line.args.len() - 1;
+        line.args[2..=last].rotate_right(1);
+        let mut s = Session::new(std::sync::Arc::new(mock.clone()), Jobs::Inline, Words::EN);
+        let _ = s.refresh();
+        assert_eq!(
+            s.stop_targets(&line)
+                .iter()
+                .map(|v| v.id.as_str())
+                .collect::<Vec<_>>(),
+            ["1"]
+        );
+        let _ = s.run(line);
+        assert_eq!(mock.lines().len(), 1);
+        assert_eq!(mock.saves.lock().unwrap().len(), usize::from(save));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn applying_service_resources_checks_every_live_sandbox_but_saving_does_not() {
+    use crate::{commands::Form, host::Host, mock::Mock};
+    let mut mock = Mock::sample();
+    mock.state
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .abilities
+        .orderly_stop = false;
+    mock.save_result = Some(Ok(()));
+    let mut form = Form::new(mock.catalog().unwrap().command("service resorce").unwrap());
+    assert!(!form.line().stops_here() && !form.line().save_files);
+    form.flag("--apply", true);
+    assert!(form.line().stops_here());
+    assert!(form.line().save_files);
+}
+
+#[cfg(test)]
+#[test]
+fn a_foreign_writer_and_running_containers_share_one_restart_question() {
+    use crate::{
+        mock::Mock,
+        nav::Tab,
+        session::{
+            Jobs,
+            inside::{Look, What},
+        },
+        words::Words,
+    };
+    let mut s = Session::new(std::sync::Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let _ = s.refresh();
+    let vm = s.vm("1").unwrap().clone();
+    let mut draft = s.draft(&vm);
+    draft.cpu = 2;
+    let _ = s.save_edit(draft);
+    let vm = s.vm("1").unwrap().clone();
+    s.inside.frame(
+        Instant::now(),
+        &[Look {
+            vm: "1",
+            what: What::Podbag(Tab::Containers),
+        }],
+    );
+    let number = s
+        .enqueue_stop(vec![vm], After::Restart(s.edits.pending["1"].clone()))
+        .unwrap();
+    let _ = s.checked_stop(number, vec!["1".into()]);
+    let (_, title, text) = s.stop_prompt().unwrap();
+    assert!(title.contains("dev"));
+    assert!(text.contains(Words::EN.t("sandbox.breakage")));
+    assert_eq!(text.matches("Active containers").count(), 1);
+    let _ = s.answer_stop(number, true);
+    assert!(s.stop_prompt().is_none());
+    assert_eq!(s.vm("1").unwrap().cpu, 2);
 }

@@ -1568,7 +1568,7 @@ fn ssh_keys_work_from_the_sidebar_with_keys_and_clicks() {
         key(&mut app, Enter),
         Some(Effect::CopyOutput("ssh dev.firecrab".into()))
     );
-    keys(&mut app, &[Down, Down, Down, Enter]);
+    keys(&mut app, &[Down, Enter]);
     assert!(
         matches!(key(&mut app, Enter), Some(Effect::CopyOutput(k)) if k.starts_with("ssh-ed25519 "))
     );

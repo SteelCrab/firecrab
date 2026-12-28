@@ -7,7 +7,7 @@
 .change-icon:not(.big):is(:hover,:focus-visible,[aria-expanded=true]) { background: var(--hover); }
 .change-icon.big { position: relative; width: 112px; height: 112px; }
 .change-icon i { position: absolute; bottom: -2px; right: -2px; display: none; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #45433b; color: #fff; }
-.change-icon:is(:hover,:focus-visible,[aria-expanded=true]) i, .editing .change-icon i { display: grid; }
+.change-icon:is(:hover,:focus,[aria-expanded=true]) i, .editing .change-icon i { display: grid; }
 .icon-palette {
   position: fixed; inset: auto; margin: 0; padding: 8px; width: min(304px,100vw - 20px); max-width: none;
   max-height: calc(100vh - 20px); border: 0; border-radius: 10px; background: var(--raised);

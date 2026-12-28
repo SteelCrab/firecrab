@@ -45,7 +45,6 @@ impl Output {
         let mut copied = false;
         let words = session.words;
         let t = look::screen(dark);
-        let window = std::mem::replace(&mut ui.theme, t);
         let line = form.line();
         let run = session
             .commands
@@ -66,22 +65,25 @@ impl Output {
         } else {
             "command.show_line"
         });
-        let toggle_width = look::button_width(ui, toggle);
-        let compact = run.is_none()
-            && area.w > toggle_width + look::button_width(ui, form.run_label(words, false)) + 80.;
-        let space = if compact {
-            look::button_width(ui, form.run_label(words, false)) + 8.
-        } else {
-            0.
-        };
-        let preview = show.then(|| preview(ui, &shown, area.w - 40., mono));
-        let typed = area.with_h(50. + preview.as_ref().map_or(0., |p| p.height + 12.));
-        let mut y = typed.bottom();
+        let terminal = run.is_some_and(|r| {
+            !r.failed_to_start()
+                && r.terminal
+                    .is_some_and(|id| session.terminals.row(id).is_some())
+        });
+        let preview = (*show && !terminal).then(|| preview(ui, &shown, area.w - 58., mono));
+        let typed = area.with_h(40.);
+        let mut y = typed.bottom() + preview.as_ref().map_or(0., |p| p.height + 26.);
         let removed = run.is_some_and(|run| run.output.removed);
         if removed {
             y += 24.;
         }
-        let mut output = Rect::new(area.x + 20., y + 15., area.w - 40., 0.);
+        let content_top = y;
+        let mut output = Rect::new(
+            area.x + 14.,
+            y + if preview.is_some() { 0. } else { 12. },
+            area.w - 28.,
+            0.,
+        );
         if !text.is_empty() {
             let room = area.bottom() - output.y - 16. - 53.;
             let cap = (ui.bounds().h * 0.42).max(300.) - 31.;
@@ -111,61 +113,22 @@ impl Output {
             form.run_label(words, end.is_some())
         };
         let width = look::button_width(ui, button).min(area.w - 56.);
-        let room = area.w - width - if text.is_empty() { 44. } else { 80. };
-        let note =
-            ui.p.layout_wrapped(&status, ui.style().line_height(19.), room);
-        let footer = if compact {
-            typed.with_h(50.)
-        } else {
-            Rect::new(area.x, y, area.w, 53_f32.max(note.height + 24.))
-        };
-        let height = footer.bottom().max(typed.bottom()) - area.y;
-        ui.p.rounded(area.with_h(height), 10., t.page);
-        let at = Rect::new(typed.x + 12., typed.y + 11., toggle_width, 28.);
-        if look::button(ui, Id::of("command-line"), at, toggle, Kind::Soft, true) {
-            *show = !*show;
-        }
-        if let Some(preview) = preview {
-            ui.p.draw_text(&preview, typed.x + 20., typed.y + 50., t.ink);
-            ui.label(
-                Rect::new(typed.x + 20., typed.y + 50., 14., 20.),
-                "$",
-                mono,
-                t.muted,
-            );
-        }
-        let copy = Rect::new(typed.right() - 38. - space, typed.y + 11., 28., 28.);
-        if look::icon_button(
-            ui,
-            Id::of("copy-line"),
-            copy,
-            Icon::Copy,
-            words.of(label::COPY),
-            false,
-            true,
-        ) {
-            ui.p.clipboard().write(shown);
-            copied = true;
-        }
-        if removed {
-            let at = Rect::new(typed.x + 20., typed.bottom(), typed.w - 40., 24.);
-            ui.label(at, words.of(label::OUTPUT_REMOVED), ui.style(), t.amber);
+        let mut row = typed;
+        let at = row.cut_right(width).center_v(28.);
+        if !terminal {
+            let toggle_width = look::button_width(ui, toggle);
+            let link = row.cut_left(toggle_width).center_v(28.).translate(-12., 0.);
+            if look::button(ui, Id::of("command-line"), link, toggle, Kind::Quiet, true) {
+                *show = !*show;
+                ui.repaint();
+            }
         }
         if !text.is_empty() {
-            ui.p.fill(Rect::new(typed.x, typed.bottom(), typed.w, 1.), t.line);
-            self.paint(ui, output, if failed { ERROR } else { t.ink2 });
-        }
-        if !compact {
-            ui.p.fill(footer.with_h(1.), t.line);
-        }
-        let mut row = footer.inset(20., 1., 12., 0.).center_v(28.);
-        let at = row.cut_right(width);
-        if !text.is_empty() {
-            row.cut_right(8.);
+            row.cut_right(6.);
             if look::icon_button(
                 ui,
                 Id::of("copy-result"),
-                row.cut_right(28.),
+                row.cut_right(28.).center_v(28.),
                 Icon::Copy,
                 words.of(label::COPY_RESULT),
                 false,
@@ -175,12 +138,53 @@ impl Output {
                 copied = true;
             }
         }
-        ui.p.draw_text(
-            &note,
-            row.x,
-            row.center_v(note.height).y,
-            if failed { ERROR } else { t.muted },
-        );
+        let ink = if failed { ui.theme.red } else { ui.theme.muted };
+        let id = Id::of("command-status");
+        if !status.is_empty() && row.w > 12. {
+            ui.p.hitbox(row, id, CursorIcon::Default);
+            ui.tooltip(id, row, &status);
+            ui.label(
+                row.inset(2., 0., 6., 0.),
+                &status,
+                ui.style().with_size(12.),
+                ink,
+            );
+        }
+        let height = y - area.y;
+        if y > typed.bottom() {
+            let window = std::mem::replace(&mut ui.theme, t);
+            ui.p.rounded(
+                Rect::new(area.x, typed.bottom(), area.w, y - typed.bottom()),
+                10.,
+                t.page,
+            );
+            if let Some(preview) = preview {
+                let top = typed.bottom() + 13.;
+                ui.p.draw_text(&preview, area.x + 14., top, t.ink);
+                ui.label(Rect::new(area.x + 14., top, 14., 20.), "$", mono, t.muted);
+                let copy = Rect::new(area.right() - 38., top - 4., 28., 28.);
+                if look::icon_button(
+                    ui,
+                    Id::of("copy-line"),
+                    copy,
+                    Icon::Copy,
+                    words.of(label::COPY),
+                    false,
+                    true,
+                ) {
+                    ui.p.clipboard().write(shown);
+                    copied = true;
+                }
+            }
+            if removed {
+                let at = Rect::new(area.x + 14., content_top - 24., area.w - 28., 24.);
+                ui.label(at, words.of(label::OUTPUT_REMOVED), ui.style(), t.amber);
+            }
+            if !text.is_empty() {
+                self.paint(ui, output, if failed { ERROR } else { t.ink2 });
+            }
+            ui.theme = window;
+        }
         let kind = if running {
             Kind::Soft
         } else if form.warning(words).is_some() {
@@ -197,7 +201,6 @@ impl Output {
                     .all(|f| !f.loading && f.problem.is_none()));
         let id = if fallback { "command-window" } else { "run" };
         let clicked = look::button(ui, Id::of(id), at, button, kind, enabled);
-        ui.theme = window;
         (height, clicked, copied)
     }
 

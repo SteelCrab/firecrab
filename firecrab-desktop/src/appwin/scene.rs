@@ -96,6 +96,7 @@ pub(super) struct Top {
     pub field: super::text::Field,
     pub initial: Initial,
     pub title: String,
+    pub guest_title: String,
     pub parent: Option<u32>,
     pub natural: Size,
     pub bounds: Bounds,
@@ -200,6 +201,12 @@ pub(super) struct Scene {
 }
 
 impl Scene {
+    pub fn rename(&mut self, app: &str, name: &str) {
+        for top in self.windows.values_mut() {
+            top.title = title(&top.guest_title, app, name);
+        }
+    }
+
     pub fn new(started: Instant) -> Self {
         Self {
             windows: BTreeMap::new(),
@@ -384,6 +391,17 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_rebuilds_every_top_title_including_the_fallback() {
+        let mut scene = Scene::new(Instant::now());
+        scene.windows.entry(1).or_default().guest_title = "a — dev".into();
+        scene.windows.entry(2).or_default();
+        scene.rename("Files", "dev");
+        scene.rename("Files", "work");
+        assert_eq!(scene.windows[&1].title, "a — dev — work");
+        assert_eq!(scene.windows[&2].title, "Files — work");
+    }
 
     #[test]
     fn a_title_cannot_change_the_direction_of_the_sandbox_name() {

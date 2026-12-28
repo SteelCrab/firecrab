@@ -66,7 +66,7 @@ fn chip(
         ui.p.icon(Icon::Shield.id(), icon, ui.theme.ink2);
     }
     inner.cut_left(6.);
-    ui.label(inner, text, style, ui.theme.ink2);
+    ui.caption(inner, text, style, ui.theme.ink2);
     let clicked = sidebar::hit(ui, id, at, if ui.popup_open(id) { "" } else { tip });
     Popup {
         id,
@@ -159,6 +159,10 @@ fn row(ui: &mut Ui, at: Rect, id: Id, selected: bool, lit: bool, enabled: bool) 
     false
 }
 
+fn menu_icon(line: &mut Rect) -> Rect {
+    line.cut_left(grid::FIRST).center(14., 14.)
+}
+
 fn divider(ui: &mut Ui, r: &mut Rect) {
     ui.p.fill(r.cut_top(9.).pad(3., 4.), ui.theme.line);
 }
@@ -186,12 +190,18 @@ impl Picker {
         );
         area.cut_left(12.);
         let name = view::active_model(ctx.models, draft.model.as_deref(), ctx.running_model, w);
-        let tip = format!("{} · {name}", view::provider(draft.provider));
+        let provider = draft.provider.title(w);
+        let tip = [Some(provider), Some(name.as_str()), draft.effort.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
         let agent = chip(
             ui,
             &mut area,
             Id::of("chat-model"),
-            &name,
+            if name.is_empty() { provider } else { &name },
             &tip,
             Some((draft.provider, ctx.mark_name(draft.model.as_deref()))),
             dark,
@@ -242,7 +252,7 @@ impl Picker {
         let meanings = choices::PRESETS.map(|p| view::preset(Some(p), w));
         let small = ui.style().with_size(11.5).line_height(16.);
         let heights =
-            meanings.map(|(_, tip)| ui.p.layout_wrapped(tip, small, W - 73.).height + 27.);
+            meanings.map(|(_, tip)| ui.p.layout_wrapped(tip, small, W - 93.).height + 27.);
         let height = heights.iter().sum::<f32>() + 43.;
         let reveal = std::mem::take(&mut self.reveal).then(|| {
             let top = heights[..self.cursor].iter().sum::<f32>();
@@ -259,11 +269,10 @@ impl Picker {
                     app.tell(|d| d.set_rights(&ctx.vm.id, p.rights()));
                     popup.close(ui);
                 }
-                let mut inner = at.inset(7., 4., 25., 4.);
+                let mut inner = at.inset(0., 4., 25., 4.);
                 let icon = [Icon::Eye, Icon::Hand, Icon::Shield, Icon::Bolt][i];
-                ui.p.icon(icon.id(), inner.cut_left(16.).center_v(16.), t.ink2);
-                inner.cut_left(8.);
-                ui.label(
+                ui.p.icon(icon.id(), menu_icon(&mut inner), t.ink2);
+                ui.caption(
                     inner.cut_top(19.),
                     label,
                     ui.style().weight(if selected { 600 } else { 500 }),
@@ -285,10 +294,8 @@ impl Picker {
                 app.nav.manage("ai.scope");
                 ui.focus(None);
             }
-            r.cut_left(7.);
-            ui.p.icon(Icon::Sliders.id(), r.cut_left(16.).center_v(16.), t.ink2);
-            r.cut_left(8.);
-            ui.label(r, w.t("ai.scope.custom"), ui.style(), t.ink);
+            ui.p.icon(Icon::Sliders.id(), menu_icon(&mut r), t.ink2);
+            ui.caption(r, w.t("ai.scope.custom"), ui.style(), t.ink);
         });
     }
 
@@ -346,10 +353,10 @@ impl Picker {
             let all = query.is_empty() || label.to_lowercase().contains(&query);
             if all && models.is_empty() {
                 rows.push((height, Line::Header(p, label)));
-                height += 29.;
+                height += grid::HEAD;
                 rows.push((height, Line::Retry(p, positions.len())));
                 positions.push(height);
-                height += 31.;
+                height += grid::ROW;
                 continue;
             }
             let selected = Model::selected(models, draft.model.as_deref());
@@ -363,12 +370,12 @@ impl Picker {
             {
                 if count == 0 {
                     rows.push((height, Line::Header(p, label.clone())));
-                    height += 29.;
+                    height += grid::HEAD;
                 }
                 if count == 8 && query.is_empty() && !self.expanded.contains(&p) {
                     rows.push((height, Line::More(p, positions.len())));
                     positions.push(height);
-                    height += 31.;
+                    height += grid::ROW;
                     break;
                 }
                 let chosen =
@@ -381,17 +388,17 @@ impl Picker {
                     Line::Model(p, m, positions.len(), chosen, count == 0),
                 ));
                 positions.push(height);
-                height += 31.;
+                height += grid::ROW;
                 if chosen && !m.efforts.is_empty() {
                     rows.push((height, Line::Levels(&m.efforts)));
-                    height += 35.;
+                    height += grid::ROW;
                 }
             }
         }
         self.initial = false;
         positions.push(height);
         rows.push((height, Line::Add(positions.len() - 1)));
-        height += 35.;
+        height += grid::ROW;
         if ctx.running {
             height += 26.;
         }
@@ -403,7 +410,7 @@ impl Picker {
         self.cursor = self.cursor.min(positions.len() - 1);
         let reveal = std::mem::take(&mut self.reveal).then(|| {
             let y = positions[self.cursor];
-            (y, y + 31.)
+            (y, y + grid::ROW)
         });
         let mut chosen = None;
         popup.show(ui, &mut self.scroll, height, reveal, |ui, area| {
@@ -419,25 +426,24 @@ impl Picker {
                 ui.popup_hitbox(input.id);
             }
             for (offset, line) in rows {
-                let mut at = area.translate(0., offset).with_h(31.);
+                let h = if matches!(line, Line::Header(..)) {
+                    grid::HEAD
+                } else {
+                    grid::ROW
+                };
+                let mut at = area.translate(0., offset).with_h(h);
                 if ui.p.current_clip().intersect(&at).h <= 0. {
                     continue;
                 }
                 let style = ui.style().with_size(12.);
                 match line {
                     Line::Header(p, label) => {
-                        at.cut_left(7.);
-                        model_mark(
-                            ui,
-                            at.cut_left(15.).center_v(15.),
-                            p,
-                            "",
-                            popup.dark,
-                            t.ink2,
-                        );
-                        at.cut_left(7.);
+                        model_mark(ui, menu_icon(&mut at), p, "", popup.dark, t.ink2);
                         let s = cut(ui, &label, at.w, style.weight(600));
-                        ui.label(at, &s, style.weight(600), t.muted);
+                        if s != label {
+                            ui.tooltip(popup.id.with(("account", p)), at, &label);
+                        }
+                        ui.caption(at, &s, style.weight(600), t.muted);
                     }
                     Line::Model(p, m, i, selected, first) => {
                         let id = if first {
@@ -455,21 +461,20 @@ impl Picker {
                                 if selected { draft.effort.clone() } else { None },
                             ));
                         }
+                        let rect = at;
+                        at.cut_left(grid::FIRST);
+                        let label = if m.standard && selected {
+                            view::model_name(std::slice::from_ref(m), None, w)
+                        } else {
+                            m.name.clone()
+                        };
+                        let name = cut(ui, &label, at.w - 26., ui.style());
                         if ctx.chat.is_some() && draft.provider != p {
-                            ui.tooltip(id, at, w.t("ai.opens_new"));
+                            ui.tooltip(id, rect, w.t("ai.opens_new"));
+                        } else if name != label {
+                            ui.tooltip(id, rect, &label);
                         }
-                        at.cut_left(16.);
-                        model_mark(
-                            ui,
-                            at.cut_left(14.).center_v(14.),
-                            p,
-                            &m.name,
-                            popup.dark,
-                            t.ink,
-                        );
-                        at.cut_left(7.);
-                        let name = cut(ui, &m.name, at.w - 26., ui.style());
-                        ui.label(
+                        ui.caption(
                             at,
                             &name,
                             ui.style(),
@@ -522,12 +527,13 @@ impl Picker {
                             });
                             ui.repaint();
                         }
-                        let mut at = at.pad(8., 0.);
+                        at.cut_left(grid::FIRST);
+                        at.cut_right(6.);
                         let retry = w.t("word.try_again");
                         let button = at.cut_right(ui.text(retry, style).width + 5.);
                         let reason = cut(ui, w.t("ai.models_failed"), at.w - 4., style);
-                        ui.label(at, &reason, style, t.muted);
-                        ui.label(button, retry, style.weight(600), t.accent);
+                        ui.caption(at, &reason, style, t.muted);
+                        ui.caption(button, retry, style.weight(600), t.accent);
                     }
                     Line::More(p, i) => {
                         if row(
@@ -542,7 +548,8 @@ impl Picker {
                             self.expanded.insert(p);
                             ui.repaint();
                         }
-                        ui.label(at.pad(16., 0.), w.t("window.show_all"), style, t.ink2);
+                        at.cut_left(grid::FIRST);
+                        ui.caption(at, w.t("window.show_all"), style, t.ink2);
                     }
                     Line::Add(i) => {
                         let id = popup.id.with("add");
@@ -551,15 +558,13 @@ impl Picker {
                             app.nav.manage("ai.accounts");
                             ui.focus(None);
                         }
-                        at.cut_left(7.);
-                        ui.p.icon(Icon::Plus.id(), at.cut_left(16.).center_v(16.), t.ink2);
-                        at.cut_left(7.);
-                        ui.label(at, w.t("ai.add_provider"), style.weight(500), t.ink);
+                        ui.p.icon(Icon::Plus.id(), menu_icon(&mut at), t.ink2);
+                        ui.caption(at, w.t("ai.add_provider"), style.weight(500), t.ink);
                     }
                 }
             }
             if ctx.running {
-                ui.label(
+                ui.caption(
                     area.translate(0., height - 26.).with_h(26.).pad(6., 0.),
                     w.t("ai.model.busy"),
                     ui.style().with_size(11.5),

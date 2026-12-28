@@ -124,7 +124,6 @@ pub enum WindowEvent {
 
 enum Dialog {
     DeleteSshKey(String),
-    Restart(String, String),
     RemoveScreen(String, Option<crate::words::Text>),
     StopChats,
     Details(String, ScrollState),
@@ -502,6 +501,9 @@ impl Desktop {
         {
             self.terminal_opened();
         }
+        if matches!(&message, Msg::Update(event) if event.error.as_deref() == Some("changed")) {
+            self.newest_edition();
+        }
         let chat = matches!(message, Msg::Ai(_) | Msg::Panel(_) | Msg::Update(_));
         let catalog = matches!(&message, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Catalog(..)));
         let news = self.session.apply(message);
@@ -580,7 +582,6 @@ impl Desktop {
                 .session
                 .vm(vm)
                 .is_none_or(|v| v.state != VmState::Running),
-            Some(Dialog::Restart(id, _)) => !self.session.pending_edit(id),
             Some(Dialog::Stop(id)) => !self.can_stop(id),
             Some(Dialog::DeleteSshKey(vm)) => self.session.ssh.github(vm).is_none(),
             Some(Dialog::Delete(request)) => {
@@ -989,9 +990,7 @@ impl Desktop {
         self.paint_screen(ui, column(screen), &vm);
         let mut scroll = std::mem::take(&mut self.main);
         scroll_view(ui, Id::of("main"), area, &mut scroll, |ui, area| {
-            let mut row = column(area);
-            self.ssh_overview(ui, &mut row, &vm.id);
-            let height = row.y - area.y + self.paint_folders(ui, row, &vm);
+            let height = self.paint_folders(ui, column(area), &vm);
             // Avoid scrolling just for the padding below the last row.
             if height > area.h {
                 height + 14.
@@ -1011,7 +1010,8 @@ impl Desktop {
             if !self.hidden {
                 self.last_stop_prompt = Some(number);
             }
-            let (yes, cancel) = self.guarded_stop(ui, id, &heading, &text);
+            let (yes, cancel) =
+                self.guarded_stop(ui, id, &heading, &text, self.session.stop_label());
             if yes || cancel {
                 let news = self.session.answer_stop(number, yes);
                 self.hear(news);
@@ -1046,7 +1046,6 @@ impl Desktop {
             Dialog::Language => self.language_dialog(ui),
             Dialog::New(form) => self.new_dialog(ui, form),
             Dialog::Run(question) => self.run_dialog(ui, question),
-            Dialog::Restart(id, question) => self.restart_dialog(ui, id, question),
             Dialog::Stop(id) => self.stop_dialog(ui, id),
             Dialog::Delete(request) => self.delete_dialog(ui, request),
             Dialog::Connect { vm, name, folder } => self.connect_dialog(ui, vm, name, folder),
@@ -1115,7 +1114,14 @@ impl Desktop {
         self.stop_ready.take_if(|ready| *ready <= now).is_some()
     }
 
-    fn guarded_stop(&mut self, ui: &mut Ui, id: Id, heading: &str, text: &str) -> (bool, bool) {
+    fn guarded_stop(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        heading: &str,
+        text: &str,
+        action: &str,
+    ) -> (bool, bool) {
         if self.stop_painted != Some(id) {
             self.stop_painted = Some(id);
             self.stop_ready = Some(ui.now() + std::time::Duration::from_millis(700));
@@ -1129,7 +1135,7 @@ impl Desktop {
                 ui,
                 r,
                 y,
-                (self.words.of(label::TURN_OFF), Kind::Strong),
+                (action, Kind::Strong),
                 self.stop_ready.is_none(),
                 [id.with("confirm"), id.with("cancel")],
             )
@@ -1142,7 +1148,8 @@ impl Desktop {
             return None;
         }
         let key = Id::of("stop-dialog").with(self.stop_number);
-        let (yes, cancel) = self.guarded_stop(ui, key, &heading, &text);
+        let (yes, cancel) =
+            self.guarded_stop(ui, key, &heading, &text, self.words.of(label::TURN_OFF));
         if yes {
             let news = self.session.confirmed_stop(&id);
             self.hear(news);
@@ -1374,6 +1381,7 @@ impl UiApp for Desktop {
             self.chats.screen.finish(desk);
         }
         self.inside_news(ui);
+        self.session.publish_work();
         let raised = look::raised(dark);
         let window = std::mem::replace(&mut ui.theme, raised);
         if self.quitting {

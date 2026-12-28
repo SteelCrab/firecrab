@@ -23,6 +23,19 @@ const MANAGE: &[(&str, Icon)] = &[
     ("update", Icon::Up),
 ];
 
+pub(super) fn destination_icon(page: &str) -> Icon {
+    let key = match page {
+        "containers" => "container",
+        "apps" => "app",
+        _ => page,
+    };
+    PINNED
+        .iter()
+        .chain(MANAGE)
+        .find(|(name, _)| *name == key)
+        .map_or(Icon::Prompt, |&(_, icon)| icon)
+}
+
 pub(super) struct Bar {
     wish: Sidebar,
     grab: Option<(f32, f32, Sidebar)>,
@@ -238,11 +251,29 @@ impl Desktop {
                     caption(ui, &mut list, self.words.t("sidebar.ai"));
                 }
                 self.agent_links(ui, &mut list, narrow);
+                let open = self.preferences.manage_more;
+                let has_more = self.session.commands.catalog().is_some();
                 if !narrow {
                     list.y += 8.;
-                    caption(ui, &mut list, self.words.t("sidebar.manage"));
+                    let mut title = list.with_h(30.);
+                    if open && has_more {
+                        let id = Id::of("manage-more");
+                        let label = self.words.t("scene.card.fold");
+                        let style = ui.style().with_size(11.5);
+                        let width = (ui.text(label, style).width.ceil() + 16.).min(title.w * 0.55);
+                        title.cut_right(10.);
+                        let at = title.cut_right(width);
+                        let ink = highlight(ui, id, at, false, self.dark(ui));
+                        let short = cut(ui, label, at.w - 15., style);
+                        ui.caption(at.pad(7., 0.), &short, style, ink);
+                        if hit(ui, id, at, label) {
+                            self.save(menu::Preference::ManageMore(false));
+                            ui.repaint();
+                        }
+                    }
+                    caption(ui, &mut title, self.words.t("sidebar.manage"));
+                    list.y += 30.;
                 }
-                let open = self.preferences.manage_more;
                 let current = self.nav.origin().unwrap_or_else(|| self.nav.page());
                 let extra = MANAGE
                     .iter()
@@ -253,8 +284,12 @@ impl Desktop {
                     .copied()
                     .collect::<Vec<_>>();
                 let mut items = PINNED.to_vec();
-                if self.session.commands.catalog().is_some() {
-                    items.push(("more", if open { Icon::Down } else { Icon::Right }));
+                if has_more {
+                    if !open {
+                        items.push(("more", Icon::Right));
+                    } else if narrow {
+                        items.insert(0, ("more", Icon::Down));
+                    }
                     items.extend(extra);
                 }
                 for (key, icon) in items {
@@ -302,11 +337,12 @@ impl Desktop {
                     };
                     ui.p.icon(icon.id(), mark, ink);
                     if key == "update" && self.session.has_update() {
-                        ui.p.rounded(
-                            Rect::new(row.x + row.w - 10., row.y + 6., 6., 6.),
-                            3.,
-                            ui.theme.red,
-                        );
+                        let dot = if narrow {
+                            Rect::new(row.right() - 10., row.y + 6., 6., 6.)
+                        } else {
+                            inner.cut_right(6.).center_v(6.)
+                        };
+                        ui.p.rounded(dot, 3., ui.theme.red);
                     }
                     if !narrow {
                         inner.cut_left(9.);
@@ -387,7 +423,13 @@ impl Desktop {
 
     fn sandbox_list(&mut self, ui: &mut Ui, list: &mut Rect) {
         let t = ui.theme;
-        let mut cap = caption(ui, list, self.words.t("group.sandbox.name"));
+        let mut cap = list.with_h(30.);
+        caption(
+            ui,
+            &mut cap.inset(0., 0., 30., 0.),
+            self.words.t("group.sandbox.name"),
+        );
+        list.y += 30.;
         if self.session.snapshot().is_none() {
             return;
         }
@@ -501,12 +543,10 @@ impl Desktop {
 fn caption(ui: &mut Ui, list: &mut Rect, text: &str) -> Rect {
     let row = list.with_h(30.);
     list.y += 30.;
-    ui.caption(
-        row.inset(20., 5., 40., 0.),
-        text,
-        ui.style().with_size(11.5),
-        ui.theme.muted,
-    );
+    let style = ui.style().with_size(11.5);
+    let at = row.inset(20., 0., 10., 0.);
+    let name = cut(ui, text, at.w, style);
+    ui.caption(at, &name, style, ui.theme.muted);
     row
 }
 

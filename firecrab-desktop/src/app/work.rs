@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ai::{self, ChatId, Step, What, view};
+use crate::look::grid::Caption;
 use std::time::{Duration, Instant};
 
 pub(super) fn spinner(ui: &mut Ui, at: Rect) {
@@ -44,8 +45,7 @@ pub(super) fn step_row(
         ui.p.rounded(at, 6., ui.theme.hover);
     }
     let clicked = sidebar::hit(ui, id, at, &row.tooltip);
-    at = at.pad(4., 0.);
-    let mark = at.cut_left(21.).center(15., 15.);
+    let mark = at.cut_left(21.).with_w(15.).center_v(15.);
     if step.state.active() {
         spinner(ui, mark);
     } else {
@@ -76,13 +76,6 @@ pub(super) fn step_row(
         );
     }
     let style = ui.style().with_size(12.);
-    if selected {
-        ui.p.icon(
-            Icon::Up.id(),
-            at.cut_right(18.).center(14., 14.),
-            ui.theme.muted,
-        );
-    }
     if !row.status.is_empty() {
         let width = (ui.text(&row.status, style).width.ceil() + 3.).min(at.w * 0.45);
         let color = if matches!(step.state, ai::StepState::Failed | ai::StepState::Refused) {
@@ -90,7 +83,7 @@ pub(super) fn step_row(
         } else {
             ui.theme.muted
         };
-        ui.label(at.cut_right(width), &row.status, style, color);
+        ui.caption(at.cut_right(width), &row.status, style, color);
         at.cut_right(4.);
     }
     let title = if row.command {
@@ -105,11 +98,11 @@ pub(super) fn step_row(
     };
     let label = cut(ui, &row.title, at.w - spare, title);
     let width = (ui.text(&label, title).width.ceil() + 2.).min(at.w);
-    ui.label(at.cut_left(width), &label, title, ui.theme.ink);
+    ui.caption(at.cut_left(width), &label, title, ui.theme.ink);
     if !row.detail.is_empty() {
         at.cut_left(5.);
         let text = cut(ui, &row.detail, at.w, style);
-        ui.label(at, &text, style, ui.theme.muted);
+        ui.caption(at, &text, style, ui.theme.muted);
     }
     clicked
 }
@@ -212,7 +205,7 @@ impl Desktop {
             self.chats.repair = self
                 .session
                 .inside
-                .plan(&vm.id, crate::guest::apps::Act::Repair);
+                .package_plan(&vm.id, crate::guest::apps::Act::Repair);
         }
     }
 
@@ -222,7 +215,7 @@ impl Desktop {
             return;
         }
         let head = self.selected_chat(&vm.id).cloned();
-        let mut r = area.pad(13., 7.);
+        let mut r = area.pad(INSET, 8.);
         let bar = r.cut_top(28.);
         r.cut_top(8.);
         self.work_screen(ui, vm, head.as_ref(), bar, &mut r);

@@ -138,3 +138,11 @@ dialog.new { --wide: 500px; padding: 20px 22px; }
 .side-more span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .side-more [aria-expanded=true] svg { transform: rotate(180deg); }
 .strip .side-more { display: block; margin-inline: 0; }
+.side-manage > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-manage .side-more { margin: 0; max-width: 60%; }
+.side-manage .side-row { padding-inline: 7px; gap: 4px; font: inherit; }
+.side-manage .side-row svg { display: none; }
+.strip .side-manage:has(.side-more:not([hidden])) { display: block; padding: 0; height: auto; }
+.strip .side-manage .side-row svg { display: block; }
+.strip .side-manage > span { display: none; }
+.strip .side-manage .side-more { max-width: none; }

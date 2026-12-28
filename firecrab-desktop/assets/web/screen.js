@@ -43,7 +43,7 @@ export function removeScreen(vm) {
   }
   const error = element('p', 'error')
   attr(error, 'role', 'alert')
-  const row = element('div', 'screen-remove', element('p', '', label('ai.screen.kept')),
+  const row = element('div', 'screen-remove',
     element('div', '', element('p', '', label('ai.screen.signout')), remove), error)
   row.update = data => {
     visible(row, data.screenInstalled)
@@ -390,8 +390,6 @@ function openingLabel(data) {
 }
 
 function emptyScreen(event, focus, find, redraw) {
-  const title = element('strong', '', label('ai.screen.empty'))
-  const help = element('p', '', label('ai.screen.empty_help'))
   const field = addressField()
   const open = button(label('word.open'), () => submit(), 'button strong')
   const row = element('div', 'screen-address', field, open)
@@ -404,7 +402,7 @@ function emptyScreen(event, focus, find, redraw) {
   const grid = element('div', 'screen-apps', globe, tiles)
   attr(waiting, 'role', 'status')
   attr(reason, 'role', 'status')
-  const node = element('div', 'screen-empty', title, help, row, reason, grid, waiting)
+  const node = element('div', 'screen-empty', row, reason, grid, waiting)
   node.dir = document.documentElement.dir || 'ltr'
   node.inert = true
   for (const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'contextmenu']) {
@@ -537,8 +535,6 @@ function emptyScreen(event, focus, find, redraw) {
       if (!shown && initial) field.value = ''
       const loading = pending || data.opening && !added
       open.disabled = Boolean(data.opening)
-      visible(title, !loading && !data.windows)
-      visible(help, !loading && !data.windows)
       visible(row, !loading)
       visible(waiting, loading)
       if (loading) {
@@ -621,11 +617,12 @@ function windowStrip(event) {
   }
   node.addEventListener('scroll', edges, { passive: true })
   function chip(id) {
-    const mark = appIcon()
+    const mark = appIcon(() => stepIcon(id === -1 ? 'Screen' : 'App'))
+    const plus = element('span', 'screen-plus', icon('plus', 16))
     const name = element('span')
     const dot = element('i', 'screen-used')
     const show = button(mark, (_, __, clicks) => { if (free && clicks < 2) event({ type: 'window', id, close: false }) })
-    show.append(name, dot)
+    show.append(plus, name, dot)
     const close = iconButton('close', '', (_, __, clicks) => { if (free && clicks < 2) event({ type: 'window', id, close: true }) })
     const row = element('div', 'screen-window', show, close)
     row.update = ({ window, app }) => {
@@ -634,9 +631,10 @@ function windowStrip(event) {
       attr(show, 'aria-label', window.used ? title + ' · ' + label('ai.screen.used', { agent:window.used }) : title)
       row.classList.toggle('opening', Boolean(window.opening))
       visible(mark, !window.opening && !window.newTab)
+      visible(plus, !window.opening && window.newTab)
       text(name, title)
       show.title = title
-      if (!window.newTab) mark.update(app ?? { name: window.app })
+      if (!window.newTab) mark.update(app ?? { id, name: window.app })
       row.classList.toggle('focused', window.focused)
       row.classList.toggle('free', free)
       attr(show, 'aria-current', window.focused)
@@ -741,22 +739,26 @@ export function screenView(context, focus) {
   const release = keyboard(input, cancel, event)
   const who = element('span')
   const buttons = element('div', 'screen-status-actions')
-  const statusLine = element('div', 'screen-status', element('i'), who, buttons)
+  const dot = element('i')
+  const statusLine = element('div', 'screen-status', dot, who, buttons)
   attr(who, 'role', 'status')
-  const trust = element('div', 'screen-trust', element('p', '', label('ai.screen.trust')))
   const focused = () => showing && document.activeElement === input
   function notice() {
     const keys = focused() && document.hasFocus()
-    visible(trust, keys && head && allows(vm, 'Command'))
-    visible(statusLine, showing)
-    if (!showing) return
-    const agent = current.holder === 'Agent'
-    const name = current.agent ?? label('ai.agent')
-    const line = keys ? label('ai.screen.keys') : agent ? label('ai.screen.together', { agent: name }) : label('ai.screen.click')
-    text(who, line)
-    who.title = line
-    statusLine.dataset.tone = keys ? 'Keys' : agent ? 'Now' : 'Quiet'
     const id = head?.running && !head.following ? head.id : null
+    const agent = current?.holder === 'Agent'
+    const active = keys || agent
+    visible(statusLine, showing && (active || id))
+    frame.title = showing && !active ? label('ai.screen.click') : ''
+    if (!showing) return
+    visible(dot, active)
+    visible(who, active)
+    const name = current.agent ?? label('ai.agent')
+    text(who, keys ? label('ai.screen.keys') : agent ? label('ai.screen.together', { agent: name }) : '')
+    who.title = label(keys ? 'ai.screen.release' : 'ai.screen.share')
+    dot.title = keys && head && allows(vm, 'Command') ? label('ai.screen.trust') : who.title
+    attr(dot, 'aria-label', dot.title)
+    statusLine.dataset.tone = keys ? 'Keys' : 'Now'
     if (buttons.chat !== id) {
       buttons.chat = id
       buttons.replaceChildren()
@@ -790,7 +792,7 @@ export function screenView(context, focus) {
   })
   const bar = element('div', 'screen-bar', strip, plus, menu)
   frame.classList.add('menu-room')
-  const node = element('div', 'screen-view', element('div', 'screen-stage', frame), info, statusLine, trust, cancel)
+  const node = element('div', 'screen-view', element('div', 'screen-stage', frame), info, statusLine, cancel)
   let installed = []
   function offer() {
     const live = current?.kind === 'on'

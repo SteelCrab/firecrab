@@ -21,13 +21,32 @@ pub struct Place {
 pub struct Limit {
     pub time: Duration,
     pub bytes: usize,
+    /// Keep an approved write running even if SSH goes away.
+    pub cancel_on_disconnect: bool,
 }
 
 impl Limit {
     pub const READ: Self = Self {
         time: Duration::from_secs(10),
         bytes: 8 * 1024 * 1024,
+        cancel_on_disconnect: true,
     };
+    pub const PACKAGES: Self = Self {
+        time: Duration::from_secs(90),
+        ..Self::READ
+    };
+
+    pub const fn write(time: Duration, bytes: usize) -> Self {
+        Self {
+            time,
+            bytes,
+            cancel_on_disconnect: false,
+        }
+    }
+
+    pub(super) fn script(self, script: &str) -> Result<String, Lack> {
+        remote_script(script, self.cancel_on_disconnect, Some(self.time))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +131,7 @@ pub struct Line {
 
 pub trait Shell: Send + Sync {
     /// Runs sh -s -- args as root. Only the transport quotes remote arguments.
-    /// Access cancels reads (up to Limit::READ.time) on disconnect. Longer writes finish.
+    /// Access cancels reads on disconnect. Approved writes finish independently.
     fn run(&self, vm: &Place, script: &str, args: &[&str], limit: Limit) -> Result<Output, Lack>;
     fn follow(
         &self,
@@ -582,6 +601,18 @@ mod tests {
         ["sh", "dash", "bash"]
             .into_iter()
             .filter(|name| Command::new(name).arg("-c").arg(":").status().is_ok())
+    }
+
+    #[test]
+    fn package_checks_are_cancellable_and_short_writes_survive_disconnect() {
+        assert_eq!(Limit::PACKAGES.time, Duration::from_secs(90));
+        assert_eq!(Limit::PACKAGES.bytes, Limit::READ.bytes);
+        let read = Limit::PACKAGES.script("true").unwrap();
+        let write = Limit::write(Duration::from_secs(1), 4096)
+            .script("true")
+            .unwrap();
+        assert!(!read.contains("drain()"));
+        assert!(write.contains("drain()"));
     }
 
     #[test]

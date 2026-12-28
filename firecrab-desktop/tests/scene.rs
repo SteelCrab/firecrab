@@ -102,6 +102,8 @@ mod window {
         type Message = ();
         fn ui(&mut self, ui: &mut Ui) {
             self.0
+                .title_button(ui, &mut ui.bounds().with_h(38.), Words::EN);
+            self.0
                 .draw(ui, ui.bounds(), Words::EN, ui.p.system_dark(), true);
         }
         fn message(&mut self, _: (), _: &mut Cx) {}
@@ -242,6 +244,8 @@ mod window {
     impl UiApp for Guide {
         type Message = ();
         fn ui(&mut self, ui: &mut Ui) {
+            self.card
+                .title_button(ui, &mut ui.bounds().with_h(38.), self.words);
             self.height = self
                 .card
                 .draw(ui, ui.bounds(), self.words, ui.p.system_dark(), true);
@@ -367,9 +371,11 @@ mod window {
                 600.,
             );
             h.click_id(Id::of(("film-control", Words::EN.t("scene.card.fold"))));
-            assert_eq!(h.view().app.height, 38.);
-            assert_eq!(h.hitbox(Id::of(("film-open", "network"))).unwrap().w, width);
-            assert!(h.shows(&format!("▶  {}", Words::EN.t("scene.card.structure"))));
+            assert_eq!(h.view().app.height, 0.);
+            let open = h.hitbox(Id::of(("film-open", "network"))).unwrap();
+            assert_eq!(open.w, 28.);
+            assert_eq!(open.right(), width - 4.);
+            assert!(!h.shows(&format!("▶  {}", Words::EN.t("scene.card.structure"))));
             h.click_id(Id::of(("film-open", "network")));
             assert!(!h.view().app.card.folded);
         }

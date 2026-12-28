@@ -171,7 +171,8 @@ impl History {
                 if !group.hidden {
                     height += 28.;
                     if self.selected == Some(i) {
-                        height += super::detail::Detail::height(ui, width - 30., step, w) + 6.;
+                        height +=
+                            super::detail::Detail::height(ui, width - 2. * EDGE, step, w) + 6.;
                     }
                 }
                 self.heights[i] = height;
@@ -206,7 +207,7 @@ impl History {
         let mut follow = false;
         scroll_view(ui, id, area, &mut scroll, |ui, r| {
             follow = area.y - r.y + area.h >= before - 1.;
-            let mut at = r.pad(15., 10.);
+            let mut at = r.pad(EDGE, 10.);
             let start = at.y;
             let first = self
                 .offsets
@@ -311,9 +312,13 @@ impl History {
                             let mut line = at.with_h(28.);
                             let label = view::earlier(group.earlier, w);
                             let clicked = sidebar::press(ui, key.with("earlier"), line);
-                            let arrow = if expanded { Icon::Up } else { Icon::Down };
-                            ui.p.icon(arrow.id(), line.cut_left(24.).center(14., 14.), t.muted);
-                            ui.label(line, &label, style.with_size(12.), t.muted);
+                            let arrow = if expanded { Icon::Down } else { Icon::Right };
+                            ui.p.icon(
+                                arrow.id(),
+                                line.cut_left(21.).with_w(15.).center_v(15.),
+                                t.muted,
+                            );
+                            ui.caption(line, &label, style.with_size(12.), t.muted);
                             if clicked {
                                 if expanded {
                                     self.expanded.remove(&i);

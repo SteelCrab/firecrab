@@ -214,6 +214,7 @@ fn the_ninth_command_waits_for_room_and_quit_stops_every_worker() {
     }
     assert_eq!(session.commands.runs.len(), 8);
     assert_eq!(session.unfinished(), Some(KO.unfinished("끄기")));
+    assert!(session.update_work().is_some());
     assert!(!session.commands.can_run("vm start"));
     session.stop("vm stop");
     while session.commands.run("vm stop").unwrap().running() {
@@ -231,6 +232,7 @@ fn the_ninth_command_waits_for_room_and_quit_stops_every_worker() {
         Exit::Stopped
     );
     assert_eq!(session.unfinished(), None);
+    assert!(session.update_work().is_none());
     assert!(session.commands.can_run("vm start"));
     drop(session);
     assert_eq!(mock.lines().len(), 8);

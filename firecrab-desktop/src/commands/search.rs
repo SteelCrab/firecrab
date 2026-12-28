@@ -16,6 +16,10 @@ pub struct Hit {
     pub about: String,
 }
 
+pub(crate) fn starts_group(hits: &[Hit], i: usize) -> bool {
+    i == 0 || std::mem::discriminant(&hits[i - 1].target) != std::mem::discriminant(&hits[i].target)
+}
+
 const PAGES: &[(&str, &str, &[&str])] = &[
     (
         "ai.all",
@@ -77,13 +81,16 @@ fn score(query: &str, text: &str) -> Option<u8> {
 }
 
 impl Catalog {
-    fn command_hit(&self, w: Words, command: &super::Command) -> Hit {
+    fn command_hit(w: Words, command: &super::Command, recent: bool) -> Hit {
         Hit {
             target: Target::Command(command.path.clone()),
             name: command.name(w).into(),
-            kind: self
-                .group(command.group)
-                .map_or("", |g| w.of(g.name))
+            kind: w
+                .t(if recent {
+                    "search.recent"
+                } else {
+                    "command.title"
+                })
                 .into(),
             about: command.about(w).into(),
         }
@@ -97,9 +104,23 @@ impl Catalog {
                 recent
                     .iter()
                     .filter_map(|path| self.command(path))
-                    .map(|cmd| self.command_hit(w, cmd)),
+                    .map(|cmd| Self::command_hit(w, cmd, true)),
             );
         }
+        // The best match keeps Enter. Its section comes first, with the
+        // search rank preserved inside each section.
+        let mut groups = Vec::new();
+        for hit in &hits {
+            let group = std::mem::discriminant(&hit.target);
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+        hits.sort_by_key(|hit| {
+            groups
+                .iter()
+                .position(|g| *g == std::mem::discriminant(&hit.target))
+        });
         hits
     }
 
@@ -155,7 +176,7 @@ impl Catalog {
                 Hit {
                     target: Target::Page("commands"),
                     name: w.of(crate::words::label::ALL_COMMANDS).into(),
-                    kind: String::new(),
+                    kind: w.t("search.page").into(),
                     about: String::new(),
                 },
             ));
@@ -173,7 +194,7 @@ impl Catalog {
             .filter_map(|s| score(&query, s))
             .min()
             .unwrap_or(3);
-            rows.push((rank, self.command_hit(w, command)));
+            rows.push((rank, Self::command_hit(w, command, false)));
         }
         rows.sort_by_key(|(rank, _)| *rank);
         rows.into_iter().map(|(_, hit)| hit).collect()

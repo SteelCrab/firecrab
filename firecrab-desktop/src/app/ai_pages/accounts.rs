@@ -1,4 +1,5 @@
 use super::*;
+use crate::look::grid;
 use ai::{Agent, SignIn};
 
 #[derive(Default)]
@@ -40,27 +41,46 @@ fn choice(ui: &mut Ui, at: Rect, id: Id, labels: [&str; 2], second: &mut bool) {
 impl Desktop {
     pub(super) fn accounts(&mut self, ui: &mut Ui, r: &mut Rect) {
         let w = self.words;
-        let t = ui.theme;
         let Some(vm) = self.session.chosen().cloned() else {
             text(ui, r, w.t("containers.none"));
             return;
         };
+        let off: Vec<_> = self
+            .session
+            .snapshot()
+            .into_iter()
+            .flat_map(|s| &s.vms)
+            .filter(|v| v.state.can_start())
+            .cloned()
+            .collect();
+        self.account_list(ui, r, &vm);
+        if !off.is_empty() {
+            self.off_group(ui, r, &off.iter().collect::<Vec<_>>(), vm.state.can_start());
+        }
+    }
+
+    fn account_list(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm) {
+        let w = self.words;
+        let t = ui.theme;
         let Some(desk) = self.session.ai.as_mut() else {
             return;
         };
-        let on = vm.state == VmState::Running;
+        if vm.state != VmState::Running {
+            if let View::Ready(rows) = desk.account_rows(&vm.id)
+                && let Some(agent) = rows
+                    .iter()
+                    .filter(|a| !matches!(a.state, Availability::Missing))
+                    .max_by_key(|a| a.known)
+            {
+                quiet(ui, r, &view::offline(agent, w));
+            }
+            return;
+        }
         let rows = match desk.accounts(&vm.id) {
             View::Ready(rows) => rows,
             View::Failed(_) => {
                 if flat_action(ui, Id::of("refresh-accounts"), *r, w.t("word.try_again")) {
                     self.tell(|d| d.refresh_agents(&vm.id))
-                }
-                r.y += 36.;
-                return;
-            }
-            View::Off | View::Loading if !on => {
-                if flat_action(ui, Id::of("start-account-vm"), *r, w.t(label::TURN_ON)) {
-                    self.act(Action::Start(vm.id))
                 }
                 r.y += 36.;
                 return;
@@ -79,13 +99,18 @@ impl Desktop {
             .unwrap_or_default();
         let more = form.more;
         let dark = self.dark(ui);
-        let table = *r;
+        let mut groups = std::collections::HashSet::new();
+        let action = look::button_width(ui, w.t("ai.add"));
         let mut count = 0;
         for a in &rows {
             let p = a.provider;
             let connected = matches!(a.state, Availability::Ready(_));
             if filter.is_empty() {
-                if !connected && !more && !Provider::ALL[..10].contains(&p.first()) {
+                if !connected
+                    && !more
+                    && !Provider::ALL[..10].contains(&p.first())
+                    && self.chats.pages.form.open.as_ref() != Some(&(vm.id.clone(), p))
+                {
                     continue;
                 }
             } else if !p.title(w).to_lowercase().contains(&filter)
@@ -101,29 +126,41 @@ impl Desktop {
             let key = Id::of(("account", &vm.id, p));
             let pair = (vm.id.clone(), p);
             let opened = self.chats.pages.form.open.as_ref() == Some(&pair);
-            let mut row = r.with_h(56.);
-            r.y += 56.;
             if count != 0 {
-                ui.p.fill(row.with_h(1.), t.line)
+                ui.p.fill(r.with_h(1.), t.line);
             }
             count += 1;
+            if connected && groups.insert(p.first()) {
+                let title = grid::Row::new(r.with_h(grid::PICTURE_ROW), action);
+                Icon::model(p, "").paint(ui.p, title.icon, dark, t.ink);
+                ui.caption(title.title(), p.title(w), ui.style().weight(600), t.ink);
+                if look::icon_button(
+                    ui,
+                    Id::of(("setup", &vm.id, p)).with("another"),
+                    title.end,
+                    Icon::Plus,
+                    w.t("ai.another"),
+                    false,
+                    true,
+                ) && let Some(provider) =
+                    self.session.ai.as_mut().and_then(|d| d.another(&vm.id, p))
+                {
+                    self.chats.pages.form.toggle(&vm.id, provider);
+                    self.chats.pages.form.more = true;
+                    ui.repaint();
+                }
+                r.y += grid::PICTURE_ROW;
+                ui.p.fill(r.with_h(1.), t.line);
+            }
+            let row = r.with_h(grid::PICTURE_ROW);
+            let cells = grid::Row::new(row, action);
+            r.y += row.h;
             if ui.hovered(key) {
-                ui.p.rounded(row.pad(3., 3.), 7., t.hover)
+                ui.p.rounded(row.pad(0., 3.), 7., t.hover)
             }
-            if sidebar::press(ui, key, row) {
-                self.chats.pages.form.toggle(&vm.id, p);
-                ui.repaint();
-            }
-            row = row.pad(12., 0.);
-            Icon::model(p, "").paint(ui.p, row.cut_left(28.).center_v(28.), dark, t.ink);
-            row.cut_left(10.);
-            ui.p.icon(
-                if opened { Icon::Up } else { Icon::Down }.id(),
-                row.cut_right(21.).center(14., 14.),
-                t.muted,
-            );
-            row.cut_right(6.);
             let supported = a.state != Availability::Unsupported;
+            let mut toggle =
+                sidebar::hit(ui, key, row.with_w(row.w - grid::LAST), w.t("word.details"));
             if !connected {
                 let busy = self
                     .session
@@ -131,16 +168,15 @@ impl Desktop {
                     .as_ref()
                     .is_some_and(|d| d.busy_signing_in(&vm.id, p) || d.preparing(&vm.id, p))
                     || matches!(self.chats.setup.get(&pair), Some(Setup::Login(..)));
-                let at = row
-                    .cut_right(look::button_width(ui, w.t("ai.add")).max(72.))
-                    .center_v(29.);
-                if look::button(
+                let at = cells.end;
+                if look::icon_button(
                     ui,
                     key.with("add"),
                     at,
+                    Icon::Plus,
                     w.t("ai.add"),
-                    Kind::Soft,
-                    on && supported && !busy,
+                    false,
+                    supported && !busy,
                 ) {
                     if !opened {
                         self.chats.pages.form.toggle(&vm.id, p);
@@ -165,62 +201,90 @@ impl Desktop {
                 } else if p.entry().sign_in == SignIn::DeviceOrKey {
                     ui.tooltip(key.with("add"), at, w.t("ai.code_key"));
                 }
-                row.cut_right(8.);
+                Icon::model(p, "").paint(ui.p, cells.icon, dark, t.ink);
+                let title = p.title(w);
+                let style = ui.style().weight(600);
+                let value = cut(ui, title, cells.title().w - 6., style);
+                ui.caption(cells.title(), &value, style, t.ink);
+                if value != title {
+                    ui.tooltip(key.with("name"), cells.title(), title);
+                }
+                let hint = if a.state == Availability::Unchecked {
+                    w.t("ai.accounts.unchecked")
+                } else {
+                    p.entry().sign_in.label(w)
+                };
+                let color = if a.state == Availability::Unchecked {
+                    t.red
+                } else {
+                    t.muted
+                };
+                if busy {
+                    work::spinner(ui, cells.state.with_w(24.).center_v(24.));
+                } else {
+                    ui.caption(
+                        cells.state.with_w(cells.button.right() - cells.state.x),
+                        hint,
+                        ui.style().with_size(12.),
+                        color,
+                    );
+                }
             } else {
-                self.account_limits(ui, &mut row, &vm, p);
-            }
-            let style = ui.style().weight(600);
-            let narrow = row.w < 310.;
-            let name = if narrow {
-                row.with_h(23.).translate(0., 6.)
-            } else {
-                row.cut_left(176.)
-            };
-            let name_text = cut(ui, p.title(w), name.w - 4., style);
-            ui.label(name, &name_text, style, t.ink);
-            let hint = if !on {
-                ai::view::offline(a, w)
-            } else if a.state == Availability::Unchecked {
-                w.t("ai.accounts.unchecked").to_owned()
-            } else if connected
-                && !opened
-                && self
-                    .session
-                    .ai
-                    .as_ref()
-                    .is_some_and(|d| d.models_failed(&vm.id, p))
-            {
-                w.t("ai.models_failed").into()
-            } else if connected {
-                a.email.clone().unwrap_or_else(|| {
-                    if rows
-                        .iter()
-                        .filter(|a| a.provider.first() == p.first())
-                        .count()
-                        > 1
-                    {
+                let numbered = rows
+                    .iter()
+                    .filter(|a| a.provider.first() == p.first())
+                    .count()
+                    > 1;
+                let name = a.email.clone().unwrap_or_else(|| {
+                    if numbered {
                         format!("#{}", p.number())
                     } else {
-                        String::new()
+                        vm.short_name()
                     }
-                })
-            } else {
-                p.entry().sign_in.label(w).into()
-            };
-            let at = if narrow {
-                row.translate(0., 27.).with_h(22.)
-            } else {
-                row
-            };
-            let style = ui.style().with_size(12.);
-            let label = cut(ui, &hint, at.w, style);
-            ui.label(at, &label, style, t.muted);
-            if hint != label {
-                ui.tooltip(key.with("hint"), at, &hint)
+                });
+                let style = ui.style();
+                let value = cut(ui, &name, cells.title().w - 8., style);
+                ui.caption(cells.title(), &value, style, t.ink);
+                if value != name {
+                    ui.tooltip(key.with("name"), cells.title(), &name);
+                }
+                let at = cells.state.with_w(cells.button.right() - cells.state.x);
+                if !opened
+                    && self
+                        .session
+                        .ai
+                        .as_ref()
+                        .is_some_and(|d| d.models_failed(&vm.id, p))
+                {
+                    let failure = w.t("ai.models_failed");
+                    let style = ui.style().with_size(12.);
+                    let short = cut(ui, failure, at.w, style);
+                    ui.caption(at, &short, style, t.red);
+                    ui.tooltip(key.with("failure"), at, failure);
+                } else {
+                    self.account_limits(ui, at, vm, p);
+                }
+                let details = key.with("details");
+                if look::menu(
+                    ui,
+                    key.with("more"),
+                    cells.end,
+                    (Icon::More, w.of(label::MORE)),
+                    &[look::Entry::new(details, w.t("word.details"), true)],
+                    self.appearance,
+                    &mut self.menu,
+                ) == Some(details)
+                {
+                    toggle = true;
+                }
             }
-            if opened && on {
-                let mut detail = r.inset(50., 0., 13., 0.);
-                self.open_account(ui, &mut detail, &vm, a);
+            if supported && toggle {
+                self.chats.pages.form.toggle(&vm.id, p);
+                ui.repaint();
+            }
+            if opened {
+                let mut detail = r.inset(grid::FIRST, 0., 0., 0.);
+                self.open_account(ui, &mut detail, vm, a);
                 r.y = detail.y + 12.;
             }
         }
@@ -231,19 +295,18 @@ impl Desktop {
                 self.chats.pages.form.more = !more;
                 ui.repaint();
             }
-            row = row.pad(15., 0.);
+
             ui.p.icon(
                 if more { Icon::Up } else { Icon::Down }.id(),
                 row.cut_right(17.).center_v(15.),
                 t.muted,
             );
-            ui.label(row, w.t("ai.more_providers"), ui.style(), t.muted);
+            ui.caption(row, w.t("ai.more_providers"), ui.style(), t.muted);
             r.y += 44.;
         } else if count == 0 {
             r.y += 10.;
             quiet(ui, r, w.t("command.not_found"));
         }
-        frame(ui, table, r.y);
     }
 
     fn open_account(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, a: &Agent) {
@@ -366,7 +429,17 @@ impl Desktop {
             return;
         }
         match a.state {
-            Availability::Ready(_) => {
+            Availability::Ready(ref version) => {
+                let usage = self
+                    .session
+                    .ai
+                    .as_ref()
+                    .and_then(|desk| desk.account_usage(&vm.id, p));
+                let detail = view::account_details(version, usage, w);
+                if !detail.is_empty() {
+                    quiet(ui, r, &detail);
+                    row = r.with_h(32.);
+                }
                 if self
                     .session
                     .ai
@@ -438,13 +511,6 @@ impl Desktop {
                     true,
                 ) {
                     self.account_action(&vm.id, p, AccountAction::Logout);
-                }
-                if flat_action(ui, key.with("another"), row, w.t("ai.another"))
-                    && let Some(provider) =
-                        self.session.ai.as_mut().and_then(|d| d.another(&vm.id, p))
-                {
-                    self.chats.pages.form.toggle(&vm.id, provider);
-                    self.chats.pages.form.more = true;
                 }
                 r.y += 34.;
             }
@@ -629,39 +695,44 @@ impl Desktop {
         r.y += 36.;
     }
 
-    fn account_limits(&self, ui: &mut Ui, r: &mut Rect, vm: &Vm, p: Provider) {
-        if r.w < 226. {
-            return;
-        }
-        let Some(d) = self.session.ai.as_ref() else {
+    fn account_limits(&self, ui: &mut Ui, at: Rect, vm: &Vm, p: Provider) {
+        let Some(usage) = self
+            .session
+            .ai
+            .as_ref()
+            .and_then(|d| d.account_usage(&vm.id, p))
+        else {
             return;
         };
-        let Some(usage) = d.account_usage(&vm.id, p) else {
-            return;
-        };
-        let mut at = r.cut_right(130.).center_v(36.);
-        for g in view::gauges(usage, SystemTime::now(), self.words)
-            .into_iter()
-            .filter(|g| g.percent.is_some())
-            .take(2)
-        {
-            let mut line = at.cut_top(18.);
-            let bar = line.cut_left(64.).center_v(4.);
-            ui.p.rounded(bar, 2., ui.theme.line);
+        let gauges = view::account_limits(usage, self.words);
+        let gap = 16.;
+        let width = (at.w - gap) / 2.;
+        for (i, g) in gauges.iter().take(2).enumerate() {
+            let line = at
+                .with_w(width)
+                .translate((width + gap) * i as f32, 0.)
+                .center_v(28.);
+            let style = ui.style().with_size(11.);
             let ink = tone(ui, self.dark(ui), g.tone);
+            let mut text = line.with_h(18.);
+            let pct = ui.text(&g.value, style).width.ceil();
+            let value = text.cut_right(pct);
+            let title = cut(ui, &g.label, (text.w - 3.).max(1.), style);
+            ui.caption(text, &title, style, ui.theme.muted);
+            ui.caption(value, &g.value, style, ink);
+            let bar = line.with_h(4.).translate(0., 22.);
+            ui.p.rounded(bar, 2., ui.theme.line);
             ui.p.rounded(
-                bar.with_w(64. * (g.percent.unwrap_or_default() as f32 / 100.).clamp(0., 1.)),
+                bar.with_w(bar.w * (g.percent.unwrap_or_default() as f32 / 100.).clamp(0., 1.)),
                 2.,
                 ink,
             );
-            line.cut_left(8.);
-            ui.label(line, &g.value, ui.style().with_size(11.5), ink);
-            let hint = if let Some(reset) = g.reset {
+            let hint = if let Some(reset) = &g.reset {
                 format!("{} · {reset}", g.label)
             } else {
                 g.label.clone()
             };
-            ui.tooltip(Id::of(("limit", &vm.id, p, &g.label)), bar, &hint);
+            ui.tooltip(Id::of(("limit", &vm.id, p, i)), line, &hint);
         }
     }
 }

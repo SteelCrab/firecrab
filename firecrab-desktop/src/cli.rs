@@ -567,7 +567,16 @@ impl Host for Cli {
     fn save_files(&self, vm: &Vm, time: Duration) -> Result<(), crate::guest::Lack> {
         use crate::guest::shell::{Lack, Limit, Shell};
         let access = self.guests().access().ok_or(Lack::Elsewhere)?;
-        let output = access.run(&vm.into(), "sync", &[], Limit { time, bytes: 4096 })?;
+        let output = access.run(
+            &vm.into(),
+            "sync",
+            &[],
+            Limit {
+                time,
+                bytes: 4096,
+                ..Limit::READ
+            },
+        )?;
         if output.code == 0 {
             Ok(())
         } else {

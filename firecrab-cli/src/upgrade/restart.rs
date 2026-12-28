@@ -162,8 +162,7 @@ fn launch(path: &Path) -> Command {
     let mut cmd = Command::new(path);
     cmd.env_remove("FIRECRAB_INSTALLER_SOURCE")
         .env_remove("FIRECRAB_UPDATE_RECEIPT")
-        .env_remove("FIRECRAB_UPDATE_FAILED")
-        .env_remove("FIRECRAB_UPDATE_PLACE");
+        .env_remove("FIRECRAB_UPDATE_FAILED");
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -178,11 +177,10 @@ pub fn restore(path: &Path, reason: Failure) -> Result<(), Failure> {
     Err(reason)
 }
 
-pub fn open(path: &Path, version: &str, desktop: &Desktop) -> Result<(), Failure> {
+pub fn open(path: &Path, version: &str) -> Result<(), Failure> {
     verify_launch(
         path,
         version,
-        desktop,
         &cache()?,
         Duration::from_secs(30),
         cfg!(target_os = "macos"),
@@ -192,7 +190,6 @@ pub fn open(path: &Path, version: &str, desktop: &Desktop) -> Result<(), Failure
 pub(super) fn verify_launch(
     path: &Path,
     version: &str,
-    desktop: &Desktop,
     folder: &Path,
     limit: Duration,
     rollback: bool,
@@ -201,10 +198,6 @@ pub(super) fn verify_launch(
     let receipt = folder.join(&id);
     let mut child = launch(path)
         .env("FIRECRAB_UPDATE_RECEIPT", id)
-        .env(
-            "FIRECRAB_UPDATE_PLACE",
-            desktop.destination.as_deref().unwrap_or_default(),
-        )
         .spawn()
         .map_err(|_| "open")?;
     let start = Instant::now();

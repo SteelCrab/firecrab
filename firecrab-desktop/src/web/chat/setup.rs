@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -197,9 +197,13 @@ impl Setup {
                 }
                 row["modelsReady"] = matches!(choices, View::Ready(_)).into();
                 if let View::Ready(models) = choices {
-                    row["defaultModel"] = view::model_name(&models, None, words).into();
+                    row["defaultModel"] = view::active_model(&models, None, None, words).into();
                     row["models"]=Value::Array(models.into_iter().map(|model|
                         json!({"id":model.id,"name":view::detail(&model.name),"standard":model.standard,"efforts":model.efforts})).collect());
+                }
+                let usage = desk.account_usage(&vm.id, provider);
+                if let Some(Availability::Ready(version)) = agent.map(|a| &a.state) {
+                    row["details"] = view::account_details(version, usage, words).into();
                 }
                 row["gauges"] = limits(desk, &vm.id, provider, words);
             }
@@ -312,11 +316,10 @@ fn limits(desk: &Desk, vm: &str, provider: Provider, words: Words) -> Value {
     let Some(usage) = usage else {
         return json!([]);
     };
-    let gauges = view::gauges(usage, SystemTime::now(), words);
+    let gauges = view::account_limits(usage, words);
     Value::Array(
         gauges
             .into_iter()
-            .filter(|g| g.percent.is_some() || g.reset.is_some())
             .map(|g| {
                 json!({
                     "label":g.label, "value":g.value, "percent":g.percent,
@@ -331,6 +334,7 @@ fn limits(desk: &Desk, vm: &str, provider: Provider, words: Words) -> Value {
 mod tests {
     use super::*;
     use crate::mock::{Mock, vm};
+    use std::time::SystemTime;
 
     #[test]
     fn only_an_active_sign_in_can_receive_an_address_and_cancel_clears_it() {

@@ -49,6 +49,7 @@ struct View {
 
 struct App {
     args: Args,
+    name_file: Option<(std::path::PathBuf, Instant)>,
     icon: Option<Icon>,
     link: Link,
     proxy: EventLoopProxy<Wake>,
@@ -149,6 +150,7 @@ fn start_app(args: Args, start: Instant) -> Result {
     };
     let clipboard = text::Clipboard::new(link.writer.clone(), counter, proxy.clone())?;
     let mut app = App {
+        name_file: std::env::var_os("FC_WINDOW_NAME").map(|p| (p.into(), start)),
         keys: keys::Keys::new(args.terminal),
         args,
         icon,
@@ -207,6 +209,7 @@ impl App {
                 return Ok(());
             }
         };
+        let before = self.scene.windows.len();
         match packet {
             Guest::Hello { .. } => self.monitor(events, None)?,
             Guest::Window {
@@ -218,10 +221,10 @@ impl App {
                 max,
                 ..
             } => {
-                let title = scene::title(&title, &self.args.app, &self.args.sandbox);
                 let top = self.scene.windows.entry(id).or_default();
                 let changed = top.frame != frame;
-                top.title = title;
+                top.title = scene::title(&title, &self.args.app, &self.args.sandbox);
+                top.guest_title = title;
                 top.parent = parent;
                 top.frame = frame;
                 let bounds = Bounds { min, max };
@@ -293,6 +296,10 @@ impl App {
                 self.finish(events, Some(Report::Ended { code, lines }))
             }
             Guest::Show { .. } | Guest::Rect { .. } => return Err(Failure::Broken),
+        }
+        let count = self.scene.windows.len();
+        if count != before {
+            report(Report::Windows { count });
         }
         Ok(())
     }
@@ -371,7 +378,27 @@ impl App {
                 }
             }
         }
-        let deadline = deadline.into_iter().chain(self.quit_until).min();
+        if let Some((path, next)) = &mut self.name_file
+            && now >= *next
+        {
+            *next = now + std::time::Duration::from_secs(1);
+            if let Some(name) = crate::guest::apps::read_name(path)
+                && name != self.args.sandbox
+            {
+                self.args.sandbox = name;
+                self.scene.rename(&self.args.app, &self.args.sandbox);
+                for (id, top) in &self.scene.windows {
+                    if let Some(view) = self.views.get(id) {
+                        view.window.set_title(&top.title);
+                    }
+                }
+            }
+        }
+        let deadline = deadline
+            .into_iter()
+            .chain(self.quit_until)
+            .chain(self.name_file.as_ref().map(|(_, at)| *at))
+            .min();
         #[cfg(all(debug_assertions, target_os = "macos"))]
         let deadline = deadline.into_iter().chain(self.preview_end).min();
         #[cfg(all(debug_assertions, target_os = "macos"))]

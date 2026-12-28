@@ -528,7 +528,7 @@ fn returning_from_a_command_keeps_the_management_page_and_sandbox_filter() {
 }
 
 #[test]
-fn summaries_show_units_only_on_values_and_fields_keep_their_own_units() {
+fn only_raw_fields_keep_the_unit_in_the_label() {
     for (ko, ram, disk) in [(false, "Memory", "Disk"), (true, "메모리", "디스크")] {
         let page = Page::start(Mock::sample(), Store::sample(), ko);
         page.catalog();
@@ -539,6 +539,16 @@ fn summaries_show_units_only_on_values_and_fields_keep_their_own_units() {
         let fields = form["fields"].as_array().unwrap();
         assert!(fields.iter().any(|f| f["label"] == format!("{ram} (MiB)")));
         assert!(fields.iter().any(|f| f["label"] == format!("{disk} (GB)")));
+        let volume = page.command("form", json!({"path":"volume create"})).json();
+        let size = volume["asked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "--size")
+            .unwrap();
+        assert_eq!(size["label"], if ko { "크기" } else { "Size" });
+        assert_eq!(size["unit"], "GB");
+        assert_eq!(size["items"][0]["name"], "10 GB");
     }
 }
 

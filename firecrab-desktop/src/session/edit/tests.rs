@@ -187,7 +187,7 @@ fn reading_an_undo_from_another_session_clears_only_finished_errors() {
         .insert("1".into(), "network is not attached".into());
     s.edits.errors.insert("2".into(), "busy".into());
     s.edits.working.insert("2".into(), Instant::now());
-    Store::at(file).remember_edit("1", None);
+    Store::at(file).remember_edit("1", None).unwrap();
     let _ = s.sync_edits();
     assert!(!s.pending_edit("1"));
     assert_eq!(s.edit_error("1"), None);
@@ -231,4 +231,71 @@ fn saving_before_the_next_refresh_keeps_another_sessions_wish() {
     let reopened = setup(&mock, Store::at(file));
     let draft = reopened.draft(reopened.vm("1").unwrap());
     assert_eq!((draft.cpu, draft.ram), (2, 2048));
+}
+
+#[test]
+fn restart_checks_packages_and_containers_together_before_applying_the_change() {
+    use crate::{
+        nav::Tab,
+        session::inside::{Look, What},
+    };
+    let mock = Mock::sample();
+    let mut s = setup(&mock, Store::sample());
+    let mut d = s.draft(s.vm("1").unwrap());
+    d.cpu = 2;
+    let _ = s.save_edit(d);
+    s.inside.frame(
+        Instant::now(),
+        &[Look {
+            vm: "1",
+            what: What::Podbag(Tab::Containers),
+        }],
+    );
+    let _ = s.restart_edit("1");
+    let (number, _, text) = s.stop_prompt().unwrap();
+    assert!(text.contains("Active containers"));
+    assert!(s.is_busy("1"));
+    let _ = s.restart_edit("1");
+    let _ = s.answer_stop(number, false);
+    assert_eq!(s.vm("1").unwrap().cpu, 4);
+    assert!(s.pending_edit("1"));
+    assert!(!s.is_busy("1"));
+    let _ = s.restart_edit("1");
+    let _ = s.answer_stop(s.stop_prompt().unwrap().0, true);
+    assert!(s.stop_prompt().is_none());
+    assert_eq!(s.vm("1").unwrap().cpu, 2);
+    assert!(mock.asked().is_empty());
+}
+
+#[test]
+fn one_shared_wish_is_written_once_even_when_a_second_session_observes_the_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let mock = Mock::sample();
+    let mut first = setup(&mock, Store::at(file.clone()));
+    let mut second = setup(&mock, Store::at(file.clone()));
+    let mut d = first.draft(first.vm("1").unwrap());
+    d.cpu = 2;
+    let _ = first.save_edit(d);
+    let _ = second.refresh();
+    let mut stopped = second.snapshot().unwrap().clone();
+    stopped.vms[0].state = VmState::Stopped;
+    let (send, rx) = std::sync::mpsc::channel();
+    first.jobs = Jobs::Threads {
+        send: Arc::new(move |msg| send.send(msg).unwrap()),
+        refresh: std::sync::mpsc::channel().0,
+    };
+    let _ = first.restart_edit("1");
+    let reply = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let _ = second.apply(Msg::Snapshot(Ok(stopped)));
+    assert!(second.is_busy("1"));
+    assert!(second.editing_status(second.vm("1").unwrap()).is_some());
+    second.undo_edit("1");
+    assert!(Store::at(file.clone()).edits().contains_key("1"));
+    let _ = first.apply(reply);
+    let _ = second.refresh();
+    assert!(!second.pending_edit("1"));
+    assert!(!second.is_busy("1"));
+    assert_eq!(second.vm("1").unwrap().cpu, 2);
+    assert!(Store::at(file).edits().is_empty());
 }

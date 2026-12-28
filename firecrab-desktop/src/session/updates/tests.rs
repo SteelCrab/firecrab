@@ -47,12 +47,12 @@ fn later_keeps_the_dot_until_three_days_or_another_release() {
 fn a_cancelled_wait_never_installs_and_cancel_stops_at_the_service() {
     let (_, mut s) = sample();
     s.check_update(true);
-    s.start_update(true, Some("chat"));
+    s.start_update(true);
     assert!(s.updates.waiting);
     s.cancel_update();
     s.update_tick(now());
     assert!(!s.updates.running());
-    s.start_update(false, None);
+    s.start_update(false);
     assert!(s.updates.cancellable());
     s.update_event(Event {
         step: "service".into(),
@@ -76,10 +76,9 @@ fn the_check_is_shared_for_an_hour_and_a_clock_change_expires_it() {
 }
 
 #[test]
-fn cancelling_before_the_child_starts_clears_the_requested_page() {
+fn cancelling_before_the_child_starts_clears_the_step_without_an_error() {
     let (_, mut s) = sample();
     s.check_update(true);
-    s.updates.destination = Some("apps".into());
     s.updates.step = Some(0);
     s.cancel_update();
     s.update_event(Event {
@@ -88,7 +87,6 @@ fn cancelling_before_the_child_starts_clears_the_requested_page() {
         error: Some("cancelled".into()),
         ..Default::default()
     });
-    assert!(s.updates.destination.is_none());
     assert!(!s.updates.running());
     assert!(s.updates.failure.is_none());
 }
@@ -236,8 +234,7 @@ fn replace_a_real_legacy_command_from_the_application() {
     let result = run(
         &host,
         CURRENT,
-        None,
-        true,
+        Target::Window,
         u.method,
         Default::default(),
         &|e| events.borrow_mut().push(e.event),
@@ -291,8 +288,8 @@ fn bootstrap_requires_one_checksum_and_one_size_for_the_matching_release() {
 }
 
 #[test]
-fn terminal_and_web_use_no_desktop_arguments_even_with_a_requested_destination() {
-    let cmd = installer(Path::new("firecrab"), CURRENT, Some("chat"), false);
+fn terminal_and_web_use_no_desktop_arguments() {
+    let cmd = installer(Path::new("firecrab"), CURRENT, Target::Service);
     let args = cmd
         .get_args()
         .filter_map(|s| s.to_str())
@@ -301,9 +298,12 @@ fn terminal_and_web_use_no_desktop_arguments_even_with_a_requested_destination()
     for arg in ["--app", "--wait-for", "--desktop-path", "--destination"] {
         assert!(!args.contains(&arg), "{arg}");
     }
-    let cmd = installer(Path::new("firecrab"), CURRENT, Some("chat"), true);
+    let cmd = installer(Path::new("firecrab"), CURRENT, Target::Window);
     assert!(cmd.get_args().any(|s| s == "--app"));
     assert!(cmd.get_args().any(|s| s == "--wait-for"));
+    let cmd = installer(Path::new("firecrab"), CURRENT, Target::App);
+    assert!(cmd.get_args().any(|s| s == "--app"));
+    assert!(!cmd.get_args().any(|s| s == "--wait-for"));
 }
 
 #[test]
@@ -351,8 +351,7 @@ fn legacy_install_passes_only_the_old_apply_options() {
     run(
         &host,
         CURRENT,
-        Some("chat"),
-        true,
+        Target::Window,
         Method::ServiceOnly,
         Default::default(),
         &|e| events.borrow_mut().push(e.event),
@@ -415,18 +414,18 @@ fn the_app_step_on_the_terminal_and_web_does_not_promise_a_restart() {
 #[test]
 fn the_update_line_reports_both_kinds_of_work_and_the_current_step() {
     assert_eq!(
-        work(Words::EN, (2, 1), false).as_deref(),
+        work(Words::EN, (2, 1, 0), false).as_deref(),
         Some("2 terminals and 1 AI task will end")
     );
     assert_eq!(
-        work(Words::EN, (2, 0), true).as_deref(),
+        work(Words::EN, (2, 0, 0), true).as_deref(),
         Some("Waiting for 2 terminals")
     );
     assert_eq!(
-        work(Words::KO, (2, 1), false).as_deref(),
+        work(Words::KO, (2, 1, 0), false).as_deref(),
         Some("터미널 2개와 AI 작업 1개 종료 예정")
     );
-    assert_eq!(work(Words::EN, (0, 0), true), None);
+    assert_eq!(work(Words::EN, (0, 0, 0), true), None);
     let mut u = Updates::new();
     u.latest = Some("0.5.3".into());
     u.current = "0.5.2".into();
@@ -441,4 +440,328 @@ fn the_update_line_reports_both_kinds_of_work_and_the_current_step() {
     u.step = Some(1);
     assert_eq!(u.status(Words::EN), "Checking");
     assert!(u.progress().unwrap() >= 0.25);
+}
+
+#[test]
+fn a_terminal_opened_during_install_is_visible_until_it_closes() {
+    let (_, mut s) = sample();
+    s.updates.window = true;
+    s.check_update(true);
+    for step in 0..=2 {
+        s.updates.step = Some(step);
+        assert!(s.update_work().is_none());
+        let (id, _terminal) = s
+            .terminals
+            .command("test", crate::terminals::Size { rows: 24, cols: 80 })
+            .unwrap();
+        assert_eq!(s.update_work().as_deref(), Some("1 terminal will end"));
+        s.terminals.close(id);
+        assert!(s.update_work().is_none());
+    }
+}
+
+#[test]
+fn changed_rechecks_the_release_immediately_and_replaces_stale_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, mut s) = sample();
+    s.updates.folder = Some(dir.path().into());
+    s.check_update(true);
+    s.updates.latest = Some("0.5.1".into());
+    s.updates.step = Some(0);
+    let file = dir.path().join("release.json");
+    std::fs::write(&file, "stale").unwrap();
+    s.update_event(Event {
+        event: "failure".into(),
+        error: Some("changed".into()),
+        ..Default::default()
+    });
+    assert_eq!(host.update_reads.load(Ordering::SeqCst), 2);
+    assert!(s.updates.failure.is_none());
+    assert_eq!(s.updates.latest.as_deref(), Some("0.5.3"));
+    assert_eq!(s.updates.editions[0].version, "0.5.3");
+    assert!(!s.updates.editions[0].features.is_empty());
+    assert!(!s.updates.running());
+    assert_ne!(std::fs::read_to_string(file).unwrap(), "stale");
+}
+
+#[test]
+fn the_installer_has_no_post_install_destination() {
+    let cmd = installer(Path::new("firecrab"), "0.5.3", Target::Window);
+    assert!(!cmd.get_args().any(|a| a == "--destination"));
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn applying_the_app_from_either_run_button_uses_the_updater_and_warns_about_work() {
+    for terminal in [false, true] {
+        for busy in [false, true] {
+            let (host, mut s) = sample();
+            s.updates.window = true;
+            let mut form =
+                crate::commands::Form::new(host.catalog().unwrap().command("update").unwrap());
+            form.flag("--apply", true);
+            let mut line = form.line();
+            line.args.push("--app".into());
+            line.terminal = terminal;
+            if busy {
+                s.busy
+                    .insert("1".into(), super::super::Action::Stop("1".into()));
+            }
+            let _ = s.run(line);
+            assert!(s.commands.run("update").is_none());
+            assert!(host.lines().is_empty());
+            assert_eq!(s.updates.running(), !busy);
+            assert_eq!(s.update_work().is_some(), busy);
+            assert_eq!(s.updates.latest.as_deref(), Some("0.5.3"));
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn check_dry_run_and_service_only_update_do_not_replace_the_app() {
+    for args in [
+        "--app",
+        "--check --app",
+        "--apply --dry-run --app",
+        "--apply",
+    ] {
+        let (host, mut s) = sample();
+        s.updates.window = true;
+        let mut line =
+            crate::commands::Form::new(host.catalog().unwrap().command("update").unwrap()).line();
+        line.args.extend(args.split_whitespace().map(str::to_owned));
+        let _ = s.run(line);
+        assert!(!s.updates.running());
+        assert!(s.commands.run("update").is_some_and(|run| !run.running()));
+    }
+}
+
+#[test]
+fn two_faces_share_work_once_and_wait_only_for_tasks_and_terminals() {
+    use crate::{session::Action, settings::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let (host, mut window) = sample();
+    window.restore_selection(&Store::at(file.clone()));
+    window.updates.window = true;
+    window.check_update(true);
+    let mut page = Session::new(host.clone().for_browser(Words::EN), Jobs::Inline, Words::EN);
+    page.restore_selection(&Store::at(file));
+    let _ = page.refresh();
+    page.inside.address("1", "db", 5432, false);
+    page.busy.insert("1".into(), Action::Stop("1".into()));
+    page.edits
+        .working
+        .insert("2".into(), std::time::Instant::now());
+    let (key, _terminal) = page
+        .terminals
+        .command("test", crate::terminals::Size { rows: 24, cols: 80 })
+        .unwrap();
+    assert!(page.unfinished().is_some());
+    let work = window.update_work().unwrap();
+    assert!(
+        work.contains("1 terminal") && work.contains("3 other tasks"),
+        "{work}"
+    );
+    assert!(window.unfinished().unwrap().contains("3 other tasks"));
+    window.start_update(true);
+    window.update_tick(now());
+    assert!(window.updates.waiting);
+    page.terminals.close(key);
+    window.update_tick(now());
+    assert!(window.updates.waiting);
+    page.busy.clear();
+    page.edits.working.clear();
+    assert!(page.unfinished().is_some());
+    window.update_tick(now());
+    assert_eq!(window.updates.step, Some(0));
+    assert_eq!(
+        window.update_work().as_deref(),
+        Some("1 other task will end")
+    );
+}
+
+#[test]
+fn power_changes_block_the_service_until_the_last_action_finishes() {
+    let (_host, mut s) = sample();
+    let dir = tempfile::tempdir().unwrap();
+    s.host
+        .guests()
+        .work
+        .test_cache
+        .set(dir.path().into())
+        .unwrap();
+    let path = dir.path().join("power.lock");
+    let service = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    s.busy
+        .insert("1".into(), super::super::Action::Start("1".into()));
+    s.edits
+        .working
+        .insert("2".into(), std::time::Instant::now());
+    let _ = s.unfinished();
+    assert!(matches!(
+        service.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    s.busy.clear();
+    let _ = s.unfinished();
+    assert!(matches!(
+        service.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    s.edits.working.clear();
+    let _ = s.unfinished();
+    service.try_lock().unwrap();
+}
+
+#[test]
+fn an_automatic_read_never_holds_an_update_or_asks_at_quit_but_a_change_does() {
+    use crate::commands::{Form, Kind};
+    let (host, mut session) = sample();
+    let catalog = host.catalog().unwrap();
+    let read = Form::new(catalog.command("vm list").unwrap()).line();
+    assert_eq!(read.kind, Kind::Read);
+    let _ = session.run(read);
+    session.commands.runs.get_mut("vm list").unwrap().end = None;
+    let counts = session.work_counts();
+    assert_eq!(counts.tasks, 0);
+    assert!(!counts.waiting());
+    assert!(session.update_work().is_none());
+    assert!(session.unfinished().is_none());
+
+    let change = Form::new(catalog.command("volume create").unwrap()).line();
+    assert_eq!(change.kind, Kind::Change);
+    let _ = session.run(change);
+    session.commands.runs.get_mut("volume create").unwrap().end = None;
+    let counts = session.work_counts();
+    assert_eq!(counts.tasks, 1);
+    assert!(counts.waiting());
+    assert!(session.update_work().is_some());
+    assert!(session.unfinished().is_some());
+}
+
+#[test]
+fn a_browser_turn_sign_in_install_and_command_are_visible_until_the_face_leaves() {
+    use crate::ai::Provider;
+    let (host, mut window) = sample();
+    window.updates.window = true;
+    let mut page = Session::new(host.clone().for_browser(Words::EN), Jobs::Inline, Words::EN);
+    let _ = page.refresh();
+    let mut desk = Mock::chats(Words::EN);
+    let turns = desk.quit().len() as u64;
+    assert!(turns > 0);
+    let _ = desk.prepare("1", Provider::Claude);
+    let _ = desk.login("1", Provider::Codex);
+    page.attach_ai(desk);
+    let line =
+        crate::commands::Form::new(host.catalog().unwrap().command("vm list").unwrap()).line();
+    let _ = page.run(line);
+    page.commands.runs.get_mut("vm list").unwrap().end = None;
+    page.publish_work();
+    let counts = window.work_counts();
+    assert_eq!(counts.turns, turns);
+    assert_eq!(counts.tasks, 2);
+    let line =
+        crate::commands::Form::new(host.catalog().unwrap().command("volume create").unwrap())
+            .line();
+    let _ = page.run(line);
+    page.commands.runs.get_mut("volume create").unwrap().end = None;
+    page.publish_work();
+    assert_eq!(window.work_counts().tasks, 3);
+    drop(page);
+    assert!(window.update_work().is_none());
+    assert!(window.unfinished().is_none());
+}
+
+#[cfg(all(target_os = "macos", feature = "window"))]
+#[test]
+fn a_plain_apply_in_a_terminal_survives_a_service_outage_and_finishes() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("firecrab");
+    std::fs::write(
+        &path,
+        "#!/bin/sh\n[ \"$*\" = 'update --apply' ] || exit 5\nsleep 0.1\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut host = Mock::interactive();
+    host.program = Some(path);
+    let mut line =
+        crate::commands::Form::new(host.catalog().unwrap().command("update").unwrap()).line();
+    line.args = vec!["update".into(), "--apply".into()];
+    line.terminal = true;
+    let mut s = Session::new(Arc::new(host), Jobs::Inline, Words::EN);
+    s.updates.window = true;
+    let _ = s.refresh();
+    let _ = s.run(line);
+    let _ = s.apply(Msg::Snapshot(Err(crate::host::Trouble::ServiceOff)));
+    assert_eq!(s.work_counts().tasks, 0);
+    let limit = Instant::now() + Duration::from_secs(5);
+    while s.commands.run("update").unwrap().running() && Instant::now() < limit {
+        if let Some(reply) = s.inline_reply() {
+            let _ = s.apply(reply);
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(
+        s.commands
+            .run("update")
+            .unwrap()
+            .end
+            .as_ref()
+            .unwrap()
+            .exit
+            .success()
+    );
+    assert!(!s.updates.running() && !s.updates.close);
+}
+
+#[test]
+fn checking_only_service_and_command_does_not_warn_about_ssh_connections() {
+    let (_, mut s) = sample();
+    s.updates.window = true;
+    s.inside.address("1", "db", 5432, false);
+    let report = json!({"versions":{"app":"0.5.3","service":"0.5.2","command":"0.5.2"},
+        "sizes":{"firecrab-host.tar.gz":10},"total":10});
+    s.updates
+        .checked("0.5.2", Some("0.5.3"), &report, Words::EN);
+    assert!(s.update_work().is_none());
+    assert!(s.unfinished().is_some());
+}
+
+#[test]
+fn a_pending_power_probe_blocks_the_installer_until_cancelled() {
+    let (_, mut s) = sample();
+    let dir = tempfile::tempdir().unwrap();
+    s.host
+        .guests()
+        .work
+        .test_cache
+        .set(dir.path().into())
+        .unwrap();
+    let request = s.pending_probe("1", None).unwrap();
+    let _ = s.unfinished();
+    let f = File::options()
+        .read(true)
+        .write(true)
+        .open(dir.path().join("power.lock"))
+        .unwrap();
+    assert!(matches!(
+        f.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    let _ = s.checked_stop(request, vec!["1".into()]);
+    let _ = s.answer_stop(request, false);
+    let _ = s.unfinished();
+    f.try_lock().unwrap();
 }

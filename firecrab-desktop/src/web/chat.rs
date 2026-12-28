@@ -218,6 +218,7 @@ fn summary(head: &Head, shown: Option<&Shown>, vm: &str, revision: u64, w: Words
     };
     let priority = head.phase.running() || head.asks > 0;
     let mut value = json!({"id":head.chat,"vm":head.vm,"provider":head.provider,"title":row.title,
+        "activity":format!("{:?}",view::activity(head,shown)),
         "line":row.line,"tone":format!("{:?}",row.tone),"phase":phase,"running":head.phase.running(),
         "priority":priority,"asks":head.asks,"folder":head.folder,"model":head.model,"modelName":head.model.as_deref().map(|id|view::model_name(&[],Some(id),w)),"effort":head.effort,"revision":revision,
         "questions":[],"last":[],"count":0,"waiting":[],"loaded":shown.is_some()});

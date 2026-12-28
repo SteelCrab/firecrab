@@ -139,6 +139,56 @@ mod pipes {
     }
 
     #[test]
+    fn only_a_matching_id_sends_the_new_title_to_the_window_process() {
+        use crate::{
+            host::VmState,
+            mock::Mock,
+            session::{Jobs, Session},
+            words::Words,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let display = Display::new(dir.path().into()).unwrap();
+        let vm = Place {
+            id: "rename-id".into(),
+            name: "dev".into(),
+            ..Default::default()
+        };
+        let args = display.args(&vm, &App::default(), "en", None, None);
+        let viewer = shell(
+            r#"echo 'fc: {"event":"shown"}' >&2
+for n in $(seq 1 100); do
+    if [ -f "$FC_WINDOW_NAME" ]; then
+        [ "$(cat "$FC_WINDOW_NAME")" = work ] && exit 0
+        exit 2
+    fi
+    sleep 0.02
+done
+exit 1"#,
+        );
+        let start = Host::Start {
+            version: VERSION,
+            dir: "/run/firecrab/apps/testing".into(),
+            script: "echo test".into(),
+            user: None,
+        };
+        let mut win = display
+            .bridge(&Local("cat >/dev/null"), &vm, viewer, &args, start)
+            .unwrap();
+        assert!(win.started(Duration::from_secs(3)).unwrap().is_none());
+        let mut s = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+        let _ = s.refresh();
+        let mut snap = s.snapshot().unwrap().clone();
+        snap.vms.push(crate::mock::vm(
+            "rename-id",
+            "work",
+            "ubuntu",
+            VmState::Running,
+        ));
+        let _ = s.apply(crate::session::Msg::Snapshot(Ok(snap)));
+        assert!(win.started(Duration::from_secs(5)).unwrap().is_some());
+    }
+
+    #[test]
     fn a_crashed_viewer_is_an_error_even_when_ssh_succeeds() {
         for shown in [false, true] {
             let begin = if shown {
@@ -336,4 +386,35 @@ fn launch_the_nested_app_when_packaged_and_the_sibling_in_a_checkout() {
     std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
     std::fs::write(&helper, []).unwrap();
     assert_eq!(program_at(&exe), helper);
+}
+
+#[test]
+fn only_bounded_top_window_counts_reach_the_update_and_quit_questions() {
+    let mut log = Vec::new();
+    Report::Windows { count: 2 }.write(&mut log).unwrap();
+    Report::Windows {
+        count: fc_wire::MAX_WINDOWS + 1,
+    }
+    .write(&mut log)
+    .unwrap();
+    let (send, _) = mpsc::channel();
+    let control = Control::default();
+    read_reports(&log[..], &send, PathBuf::new(), &control, &mut vec![]).unwrap();
+    assert_eq!(control.count.load(Ordering::Relaxed), 2);
+}
+
+#[cfg(feature = "window")]
+#[test]
+fn the_viewer_rejects_invalid_or_oversized_title_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("name");
+    for name in [
+        "dev".into(),
+        "x".repeat(63),
+        "x".repeat(64),
+        "new\nname".into(),
+    ] {
+        std::fs::write(&path, &name).unwrap();
+        assert_eq!(read_name(&path).is_some(), crate::host::valid_name(&name));
+    }
 }

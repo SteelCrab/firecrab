@@ -127,7 +127,6 @@ impl Screen {
         ui.p.bordered(area.expand(2.), 10., t.page, 1., t.line);
         let title = ui.style().with_size(16.).weight(600);
         let inside = area.pad(16., 0.);
-        let label = w.t("ai.screen.empty");
         self.sheet.caption = None;
         if windows.opening && windows.count == 0 {
             let text = if let Some(host) = windows.host.as_deref() {
@@ -147,19 +146,11 @@ impl Screen {
         let apps = if windows.list.is_some() { apps } else { &[] };
         let button = w.t("word.open");
         let width = look::button_width(ui, button);
-        let help = w.t("ai.screen.empty_help");
         let style = ui.style().with_size(13.).line_height(18.);
-        let detail = ui.p.layout_wrapped(help, style, inside.w);
         let narrow = ui.bounds().w <= 500. || inside.w < 320. + width + 8.;
-        let top = if windows.count == 0 {
-            24. + 5. + detail.height + 16.
-        } else {
-            0.
-        };
         let line = if narrow { 68. } else { 30. };
         let cols = (((inside.w + 4.) / 88.).floor() as usize).max(1);
-        let total = top
-            + line
+        let total = line
             + if apps.is_empty() {
                 44.
             } else {
@@ -168,13 +159,6 @@ impl Screen {
         let start = ((inside.h - total) / 2.).max(4.);
         let mut body = inside;
         body.cut_top(start);
-        if windows.count == 0 {
-            centered(ui, body.cut_top(24.), label, title, t.ink);
-            body.cut_top(5.);
-            let at = body.cut_top(detail.height).center_h(detail.width);
-            ui.p.draw_text(&detail, at.x, at.y, t.muted);
-            body.cut_top(16.);
-        }
         let (input, at) = if narrow {
             let field = body.cut_top(30.);
             body.cut_top(8.);

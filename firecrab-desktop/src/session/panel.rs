@@ -95,6 +95,10 @@ impl Session {
                 if again {
                     self.panel.version = None;
                     self.check_update(true);
+                } else if std::mem::take(&mut self.updates.from_command)
+                    && self.update_work().is_none()
+                {
+                    self.start_update(false);
                 }
             }
             Reply::Service {

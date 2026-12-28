@@ -60,6 +60,15 @@ impl Session {
         let Some(vm) = self.vm(&request.id).cloned() else {
             return Vec::new();
         };
+        if self.writing_packages(&request.id) {
+            // The delete confirmation already included this package warning.
+            return self.stop_and_delete(vm);
+        }
+        self.check_stop(vec![vm], super::stopping::After::Delete)
+            .unwrap_or_else(|text| vec![News::Said(text.into(), true)])
+    }
+
+    pub(super) fn stop_and_delete(&mut self, vm: Vm) -> Vec<News> {
         let save = self.needs_save(&vm) && self.can_save(&vm);
         let words = self.words;
         let key = vm.id.clone();

@@ -33,6 +33,7 @@ const SHORT: Duration = Duration::from_secs(3);
 const PROBE: Limit = Limit {
     time: Duration::from_secs(10),
     bytes: 4096,
+    ..Limit::READ
 };
 
 /// Nothing once the program of the terminal is gone: its device may be another's by then.
@@ -641,6 +642,7 @@ fn resizes(shared: &Shared, shell: &dyn Shell, vm: &Place, id: &str, mut sent: S
         let limit = Limit {
             time: Duration::from_secs(5),
             bytes: 4096,
+            ..Limit::READ
         };
         match shell.run(vm, RESIZE, &[id, &rows, &cols], limit) {
             Ok(out) if out.code == 0 => sent = size,

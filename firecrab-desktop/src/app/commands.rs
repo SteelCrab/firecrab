@@ -214,6 +214,25 @@ impl Desktop {
         }
     }
 
+    pub(super) fn save_command_guide(&mut self) {
+        if let Some(key) = self
+            .commands
+            .film
+            .as_mut()
+            .and_then(|card| card.take_seen())
+        {
+            self.save(crate::app::menu::Preference::Watched(key));
+        }
+        if let Some((key, folded)) = self
+            .commands
+            .film
+            .as_mut()
+            .and_then(|card| card.take_fold())
+        {
+            self.save(crate::app::menu::Preference::Fold(key, folded));
+        }
+    }
+
     fn start_film(&mut self, form: &Form) {
         self.commands.player = Some(super::film::Player::new(
             &form.command,
@@ -303,11 +322,11 @@ impl Desktop {
         let mut side = if search_page && !self.commands.all {
             area.cut_top(14.);
             body = column(area);
-            let mut search = body.cut_top(42.);
+            let mut search = body.cut_top(42.).inset(-8., 0., 0., 0.);
             if look::icon_button(
                 ui,
                 Id::of("close-search"),
-                search.cut_left(30.).with_h(30.),
+                search.cut_left(28.).with_h(30.).center_v(28.),
                 Icon::Left,
                 self.words.of(label::BACK),
                 false,
@@ -317,7 +336,7 @@ impl Desktop {
                 ui.repaint();
                 return;
             }
-            search.cut_left(8.);
+            search.cut_left(6.);
             search
         } else if search_page && area.w >= 640. {
             area.cut_top(14.);
@@ -480,6 +499,7 @@ impl Desktop {
 
     fn start_line(&mut self, ui: &mut Ui, line: Line) {
         let path = line.path.clone();
+        let app_update = line.app_update();
         let terminal = line.outside_update();
         let news = match self.session.try_run(line) {
             Ok(news) => news,
@@ -490,6 +510,11 @@ impl Desktop {
         };
         ui.focus(None);
         ui.clear_selection();
+        if app_update {
+            self.open_group("update");
+            ui.repaint();
+            return;
+        }
         if let Some(form) = &self.session.commands.form {
             self.commands.started.insert(path, form.clone());
         }
@@ -711,17 +736,19 @@ fn problem(
     )
 }
 
-fn heading(ui: &mut Ui, mut row: Rect, label: &str, path: Option<&str>) {
+fn heading(ui: &mut Ui, row: Rect, label: &str, path: Option<&str>, about: &str) {
+    use crate::look::grid::Caption;
     let style = ui.style().with_size(17.).weight(600).line_height(26.);
-    let width = ui.text(label, style).width.ceil() + 1.;
-    let code = ui.style().mono().with_size(12.).line_height(18.);
-    let text = path
-        .map(|path| format!("firecrab {path}"))
-        .unwrap_or_default();
-    let room = row.w - ui.text(&text, code).width.min(row.w * 0.55) - 10.;
-    ui.label(row.cut_left(width.min(room)), label, style, ui.theme.ink);
-    row.cut_left(10.);
-    ui.label(row, &text, code, ui.theme.muted);
+    ui.caption(row, label, style, ui.theme.ink);
+    if !about.is_empty() {
+        let id = Id::of("command-heading");
+        let tip = path.map_or_else(
+            || about.to_owned(),
+            |path| format!("firecrab {path}\n{about}"),
+        );
+        ui.p.hitbox(row, id, podbag_ui::CursorIcon::Default);
+        ui.tooltip(id, row, &tip);
+    }
 }
 
 fn elsewhere(ui: &mut Ui, r: Rect, words: Words, target: Option<crate::commands::Choice>) -> f32 {

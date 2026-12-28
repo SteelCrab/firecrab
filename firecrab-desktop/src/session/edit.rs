@@ -225,7 +225,8 @@ pub enum Reply {
     Limits(Option<Resources>),
     Saved {
         id: String,
-        written: Wish,
+        claim: Option<crate::settings::Claim>,
+        written: bool,
         restart: bool,
         result: Result<Vec<String>, String>,
     },
@@ -303,20 +304,33 @@ impl Session {
         })
     }
 
-    pub(super) fn remember_edit(&mut self, id: &str, wish: Wish) {
+    pub(super) fn remember_edit(&mut self, id: &str, wish: Wish) -> bool {
         self.edits.warnings.remove(id);
         let value = (wish != Wish::default()).then_some(wish);
         if self.edits.pending.get(id) == value.as_ref() {
-            return;
+            return true;
         }
         if let Some(store) = &mut self.settings {
-            store.remember_edit(id, value.clone());
+            match store.remember_edit(id, value.clone()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.read_edits();
+                    return false;
+                }
+                Err(_) => {
+                    self.edits
+                        .errors
+                        .insert(id.into(), self.words.t("settings.save_failed").into());
+                    return false;
+                }
+            }
         }
         if let Some(wish) = value {
             self.edits.pending.insert(id.into(), wish);
         } else {
             self.edits.pending.remove(id);
         }
+        true
     }
 
     pub fn undo_edit(&mut self, id: &str) {
@@ -345,7 +359,9 @@ impl Session {
         let off = vm.state.can_start();
         let name = (draft.opened.name != draft.name && vm.name != draft.name).then_some(draft.name);
         self.edits.errors.remove(&draft.id);
-        self.remember_edit(&draft.id, wish.clone());
+        if !self.remember_edit(&draft.id, wish.clone()) {
+            return Vec::new();
+        }
         let change = Change {
             name,
             wish: if off { wish } else { Wish::default() },
@@ -360,9 +376,6 @@ impl Session {
 
     pub fn restart_question(&self, id: &str) -> Option<String> {
         use crate::guest::podbag::State;
-        if self.writing_packages(id) {
-            return self.stop_question(id).map(|(_, text)| text);
-        }
         let containers = self
             .inside
             .containers(id)
@@ -395,12 +408,25 @@ impl Session {
         if vm.state.moving() || self.is_busy(id) || self.network_missing(vm) {
             return Vec::new();
         }
+        if vm.state.can_start() {
+            return self.apply_edit(id, wish, false);
+        }
+        self.check_stop(vec![vm.clone()], super::stopping::After::Restart(wish))
+            .unwrap_or_else(|text| vec![News::Said(text.into(), true)])
+    }
+
+    pub(super) fn apply_edit(&mut self, id: &str, wish: Wish, restart: bool) -> Vec<News> {
+        if self.edits.pending.get(id) != Some(&wish)
+            || self.is_busy(id)
+            || self.vm(id).is_none_or(|vm| self.network_missing(vm))
+        {
+            return Vec::new();
+        }
         self.write_edit(
             id,
             Change {
-                name: None,
                 wish,
-                restart: !vm.state.can_start(),
+                restart,
                 ..Default::default()
             },
         )
@@ -408,13 +434,33 @@ impl Session {
 
     fn write_edit(&mut self, id: &str, change: Change) -> Vec<News> {
         self.edits.errors.remove(id);
+        let claim = if change.wish != Wish::default()
+            && let Some(store) = &mut self.settings
+        {
+            match store.claim_edit(id, &change.wish) {
+                Ok(Some(claim)) => Some(claim),
+                Ok(None) => {
+                    self.read_edits();
+                    return Vec::new();
+                }
+                Err(_) => {
+                    self.edits
+                        .errors
+                        .insert(id.into(), self.words.t("settings.save_failed").into());
+                    return Vec::new();
+                }
+            }
+        } else {
+            None
+        };
         self.edits.working.insert(id.into(), Instant::now());
         let id = id.to_owned();
         self.job(move |host| {
-            let result = host.update_vm(&id, &change);
+            let result = super::try_job(|| host.update_vm(&id, &change)).flatten();
             Msg::Edit(Reply::Saved {
                 id,
-                written: change.wish,
+                claim,
+                written: change.wish != Wish::default(),
                 restart: change.restart,
                 result,
             })
@@ -426,7 +472,13 @@ impl Session {
     }
 
     pub fn editing_status(&self, vm: &Vm) -> Option<String> {
-        let since = self.edits.working.get(&vm.id)?;
+        let Some(since) = self.edits.working.get(&vm.id) else {
+            return self
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.applying(&vm.id))
+                .then(|| self.words.t("edit.saving").into());
+        };
         let state = if vm.state.moving() {
             self.words.vm_state(vm.state)
         } else {
@@ -447,19 +499,34 @@ impl Session {
             }
             Reply::Saved {
                 id,
+                claim,
                 written,
                 restart,
                 result,
             } => {
                 self.edits.working.remove(&id);
+                if let (Some(claim), Some(store)) = (claim, &mut self.settings) {
+                    match store.finish_edit(&id, claim, result.is_err()) {
+                        Ok(true) => self.read_edits(),
+                        Ok(false) => {
+                            self.read_edits();
+                            return self.refresh();
+                        }
+                        Err(_) => {
+                            self.edits
+                                .errors
+                                .insert(id, self.words.t("settings.save_failed").into());
+                            return self.refresh();
+                        }
+                    }
+                } else if written && self.settings.is_none() && result.is_ok() {
+                    self.edits.pending.remove(&id);
+                }
                 match result {
                     Ok(warnings) => {
                         // The stop can fall between two snapshots.
                         if restart && let Some(page) = self.ports.get_mut(&id) {
                             page.reset_scan();
-                        }
-                        if self.edits.pending.get(&id) == Some(&written) {
-                            self.remember_edit(&id, Wish::default());
                         }
                         if !warnings.is_empty() {
                             self.edits.warnings.insert(id, warnings.into());
@@ -476,11 +543,23 @@ impl Session {
         }
     }
 
-    fn read_edits(&mut self) {
-        if let Some(store) = &mut self.settings
-            && store.refresh()
-        {
-            self.edits.pending.clone_from(store.edits());
+    pub(super) fn read_edits(&mut self) {
+        if let Some(store) = &mut self.settings {
+            store.refresh();
+            let previous = std::mem::take(&mut self.edits.pending);
+            for (id, entry) in store.edits() {
+                self.edits.pending.insert(id.clone(), entry.wish.clone());
+                if entry.failed {
+                    self.edits
+                        .errors
+                        .entry(id.clone())
+                        .or_insert_with(|| self.words.t("guest.failed_details").into());
+                } else if !self.edits.working.contains_key(id)
+                    && (previous.get(id) != Some(&entry.wish) || store.applying(id))
+                {
+                    self.edits.errors.remove(id);
+                }
+            }
         }
     }
 

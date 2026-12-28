@@ -52,13 +52,16 @@
 
 - **Il suffit de choisir.** Firecrab s’occupe du nom, du processeur et de la mémoire. Tapez quelques lettres pour voir les images correspondantes et leurs icônes.
 - **Un vrai Linux.** Chaque bac à sable est un petit ordinateur avec son propre noyau. Si l’un tombe en panne, les autres continuent de fonctionner.
+- **Réglages modifiables après la création.** Changez le nom du bac à sable, le nombre de processeurs, la mémoire, la taille du disque, les réseaux ou les ports. Vous pouvez aussi choisir une icône.
 - **Les mêmes repères sur Mac, Windows et Linux.** Vous retrouvez la même app, les mêmes commandes et le même Linux. Les apps pour Windows et Linux sont encore en version préliminaire.
 - **Des apps Linux dans des fenêtres ordinaires.** Cliquez sur une app dans le bac à sable. Elle s’ouvre dans sa propre fenêtre sur votre écran.
+- **Des terminaux dans l’app.** Ouvrez un bac à sable dans un onglet. Pas besoin d’une autre app de terminal.
 - **Des conteneurs en un clic.** Les images de Docker Hub s’utilisent telles quelles. Une fois le conteneur lancé, ouvrez son adresse sur localhost.
-- **L’IA travaille dans le bac à sable.** Confiez une tâche à Codex ou à Claude. Vous pouvez autoriser le contrôle de l’écran, limiter l’accès à la consultation ou le bloquer.
+- **L’IA travaille dans le bac à sable.** Connectez-vous à Codex, Claude, Cursor, GitHub Copilot ou à un autre fournisseur. Choisissez un modèle dans la discussion. Pendant que l’agent travaille, vous pouvez aussi utiliser ce bac à sable. Vous décidez de ce qu’il peut faire.
+- **Clés SSH.** Créez une clé dans l’app pour [vous connecter à un bac à sable](public-docs/guides/ssh-keys.md) ou pour vous connecter à GitHub depuis le bac à sable.
+- **Mises à jour dans l’app.** Firecrab vous signale la nouvelle version et l’installe quand vous choisissez « Mettre à jour ». Une courte vidéo présente chaque nouvelle fonctionnalité.
 - **Vos fichiers restent à l’extérieur.** Le bac à sable n’a accès ni à vos photos, ni à vos documents, ni à vos mots de passe. Tout reste en place quand vous le supprimez.
 - **Fenêtre, terminal ou navigateur.** Retrouvez les mêmes bacs à sable dans l’interface qui vous convient. Si vous vous connectez à un serveur en SSH, utilisez l’interface du terminal.
-- Connectez-vous à un bac à sable local en cours d’exécution avec une [clé SSH](public-docs/guides/ssh-keys.md).
 - **Les connexions en images.** Des animations dans l’app vous montrent les liens entre les réseaux et le stockage.
 
 L’app permet aussi de planifier des tâches et de gérer des réseaux et des volumes. Une courte vidéo explique chaque commande. L’app est disponible en 18 langues.
@@ -130,6 +133,8 @@ Le [guide d’architecture](public-docs/reference/architecture.md) explique le f
 - Les apps pour Linux et Windows sont encore en version préliminaire. Pour cette version, nous n’avons testé ni l’app Windows ni la fenêtre Linux sur des machines physiques.
 - Vous ne pouvez pas encore partager de dossier entre votre ordinateur et un bac à sable.
 - Chaque application Linux s’ouvre dans sa propre fenêtre. Les applications qui nécessitent X11 ne s’ouvrent pas.
+- Les agents d’Antigravity, de Cursor et de Kimi ne peuvent pas s’exécuter sous Alpine.
+- Certains agents d’IA lisent des fichiers ou exécutent des commandes sans demander votre accord. Dans « Autorisations », l’app signale ces actions par un point.
 - `firecrab shell` fonctionne uniquement sous macOS et ne crée que des bacs à sable Ubuntu.
 
 [Voir toutes les limites connues](https://firecrab.dev/en/docs/known-limits)

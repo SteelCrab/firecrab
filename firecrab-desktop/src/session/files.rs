@@ -1,3 +1,4 @@
+use super::stopping::After;
 use super::{Msg, News, Session, Vm, VmState, try_job};
 use crate::commands::Line;
 use crate::host::Action;
@@ -14,33 +15,25 @@ impl Session {
     }
 
     pub(super) fn save_before_command(&mut self, line: Line) -> Vec<News> {
-        let Some(snapshot) = self.snapshot() else {
+        if self.snapshot().is_none() {
             return self.after_command_save(line, false);
-        };
-        let targets: Vec<_> = snapshot
-            .vms
-            .iter()
-            .filter(|vm| {
-                line.path != "vm stop"
-                    || line
-                        .args
-                        .last()
-                        .is_some_and(|id| *id == vm.id || *id == vm.name)
-            })
+        }
+        let targets: Vec<_> = self
+            .stop_targets(&line)
+            .into_iter()
             .filter(|vm| self.needs_save(vm))
-            .cloned()
             .collect();
+        let service = line.path.starts_with("service ");
         if targets.is_empty() {
-            let service = line.path != "vm stop";
             return self.after_command_save(line, service);
         }
-        if line.path == "vm stop" && targets.iter().any(|vm| self.is_busy(&vm.id)) {
+        if !service && targets.iter().any(|vm| self.is_busy(&vm.id)) {
             return self.after_command_save(line, false);
         }
-        self.save_files(targets, Some(line))
+        self.save_files(targets, After::Command(line))
     }
 
-    pub(super) fn save_files(&mut self, vms: Vec<Vm>, line: Option<Line>) -> Vec<News> {
+    pub(super) fn save_files(&mut self, vms: Vec<Vm>, after: After) -> Vec<News> {
         self.saving.extend(vms.iter().map(|vm| vm.id.clone()));
         self.job(move |host| {
             let mut saved = true;
@@ -54,16 +47,11 @@ impl Session {
                     Ok(Ok(()))
                 );
             }
-            Msg::FilesSaved { vms, line, saved }
+            Msg::FilesSaved { vms, after, saved }
         })
     }
 
-    pub(super) fn after_save(
-        &mut self,
-        vms: Vec<Vm>,
-        line: Option<Line>,
-        saved: bool,
-    ) -> Vec<News> {
+    pub(super) fn after_save(&mut self, vms: Vec<Vm>, after: After, saved: bool) -> Vec<News> {
         for vm in &vms {
             self.saving.remove(&vm.id);
         }
@@ -72,8 +60,8 @@ impl Session {
                 vm.name == old.name && vm.state == old.state && vm.ipv4 == old.ipv4
             })
         });
-        if let Some(line) = line {
-            let covered = line.path == "vm stop"
+        if let After::Command(line) = after {
+            let covered = !line.path.starts_with("service ")
                 || self.snapshot().is_some_and(|s| {
                     s.vms
                         .iter()
@@ -87,9 +75,14 @@ impl Session {
         };
         if !saved {
             self.unsaved.insert(vm.id.clone());
-            self.tray_stop = Some(vm.id.clone());
+            if matches!(after, After::Stop) {
+                self.tray_stop = Some(vm.id.clone());
+            }
             let (title, warning) = self.words.stop(&vm.name);
             return vec![News::Said(format!("{title} {warning}"), true)];
+        }
+        if let After::Restart(wish) = after {
+            return self.apply_edit(&vm.id, wish, true);
         }
         self.begin_action(Action::Stop(vm.id.clone()), true)
     }

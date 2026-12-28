@@ -313,10 +313,13 @@ impl Tui {
             .map_or(c.draft.effort.as_deref(), |a| a.effort.as_deref())
             .unwrap_or_default();
         let left = button(s, 1, s.h - 1, preset, DIM, Act::Switch(Page::Scope));
-        let agent = middle(
-            &format!("{chip} · {} {}", model, view::detail(effort)),
-            s.w.saturating_sub(left + 2),
-        );
+        let effort = view::detail(effort);
+        let label = [chip, model.as_str(), effort.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let agent = middle(&label, s.w.saturating_sub(left + 2));
         button(s, left, s.h - 1, &agent, BOLD, Act::Model);
         let active = shown.is_some_and(|a| a.phase.running());
         if let (Some(h), Some(shown)) = (head.as_ref(), shown)
@@ -508,17 +511,29 @@ impl Tui {
         for vm in &snapshot.vms {
             if let Some(h) = d.chats(&vm.id).iter().find(|h| h.asks > 0) {
                 let text = self.words.fill("ai.notice.ask", &[("vm", &vm.name)]);
-                let y = if self.bar.width <= 5 && self.nav.page() == &crate::nav::Page::Sandbox {
-                    s.h - 2
+                let y = s.h - 2;
+                let width = s.w.saturating_sub(2).min(48);
+                let x = s.w - width - 1;
+                let question = d
+                    .shown(&h.chat)
+                    .and_then(|shown| shown.asks().next())
+                    .map(|ask| view::card(ask, &vm.name, self.words).title);
+                let label = format!(
+                    "{} · {}",
+                    question.as_deref().unwrap_or(&text),
+                    self.words.t("word.open")
+                );
+                let label = if question.is_some() {
+                    format!("{} · {label}", vm.short_name())
                 } else {
-                    1
+                    label
                 };
-                s.put(0, y, &" ".repeat(s.w), NORMAL);
+                s.put(x, y, &" ".repeat(width), NORMAL);
                 button(
                     s,
-                    2,
+                    x,
                     y,
-                    &middle(&text, s.w - 4),
+                    &middle(&label, width.saturating_sub(2)),
                     s.colors.attention(),
                     Act::Select(vm.id.clone(), h.chat.clone()),
                 );

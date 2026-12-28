@@ -70,10 +70,12 @@ test('the sandbox restores the chosen container, detail tab and scroll position'
   let context, scroll, frame
   const area = { scrollY: 0, scrollTo(x, y) { this.scrollY = y }, addEventListener(key, fn) { scroll = fn } }
   const inside = vm.runInNewContext(src.slice(src.indexOf('export function inside(')).replace('export ', '') + '\ninside', {
-    element: () => ({ replaceChildren() {}, classList: { toggle() {} } }),
+    controlWidth: () => '72px',
+    element: () => ({ style: { setProperty() {} }, replaceChildren() {}, querySelectorAll: () => [], classList: { toggle() {} } }),
+    events: () => [], noticesFor() {},
     offGroup: () => ({update() {}}), clearPasswords() {}, hear() {}, visible() {}, attr() {},
     state: { vms, inside: { vms: { a: {containers: {state:'known', rows: items}}, b: { containers: {state:'known', rows: items}} } } },
-    rows: (node, vms, key, row) => row(vms[0].id), sandboxGroup: (id, ctx) => { context = ctx },
+    rows: (node, vms, key, row) => vms.forEach(vm => row(key(vm))), sandboxGroup: (id, ctx) => { context = ctx },
     window: area, requestAnimationFrame: fn => { frame = fn },
   })({ look() {} })
   inside.show('sandbox', 'a', 'containers')
@@ -125,7 +127,7 @@ test('a container being made uses the same six columns until its real row arrive
   })
   const containers = vm.runInNewContext(code + '\ncontainers', {
     element: dom, icon() {}, button: () => dom('button'), attr() {}, visible() {}, passwords() {},
-    enginePanel: () => ({ update() {} }), t: key => key,
+    enginePanel: () => ({ update() {} }), t: key => key === 'cell.failed' ? 'Failed' : key,
     text(node, value) { node.text = value },
     personal(node, key, original, size, on) { node.children.unshift({ key, original, size, on }) },
     containerRow: () => ({ update(item) { this.name = item.name } }),
@@ -149,7 +151,7 @@ test('a container being made uses the same six columns until its real row arrive
   assert.deepEqual(pending.children[0], { key: 'container:1/api', original: 'logo:nginx', size: 28, on: false })
   assert.deepEqual(pending.children.slice(1).map(n => n.text), ['api', 'nginx:1', 'Creating', undefined, undefined])
   assert.match(pending.children[3].style, /\bcontainer-status\b/)
-  assert.deepEqual(pending.children.slice(4).map(n => n.style), ['guest-primary', 'menu-at'])
+  assert.deepEqual(pending.children.slice(4).map(n => n.style), ['guest-primary row-action', 'menu-at row-end'])
   item.error = 'Failed'
   page.update({}, data)
   assert.equal(list.children[0].children[3].text, 'Failed')
@@ -173,4 +175,32 @@ test('a container in a chat uses the same icon key and running state as the cont
     ['container:3/web', 'line:box', 18, false],
     ['container:3/web', 'line:box', 18, true],
   ])
+})
+
+test('leaving or replacing a package check discards replies even before their request returns', async () => {
+  const src = fs.readFileSync('assets/web/guest-actions.js', 'utf8')
+  const code = src.slice(src.indexOf('const waiting ='), src.indexOf("document.addEventListener('close'")).replace(/export /g, '')
+  const state = { vms: [{ id: 'a' }], inside: { events: [], serial: 0 } }
+  const shown = [], cancelled = []
+  const listeners = {}
+  const document = { querySelector() {}, addEventListener(name, fn) { listeners[name] = fn } }
+  let release, count = 0
+  const request = async (_, { task }) => {
+    if (task.kind === 'cancel') { cancelled.push(task.id); return }
+    if (++count === 1) return new Promise(resolve => { release = () => resolve({ id: 1 }) })
+    return { id: count }
+  }
+  const actions = vm.runInNewContext(code + '\n({ task, hear })', {
+    state, document, request, confirm: entry => shown.push(entry.id), failure: assert.fail,
+  })
+  const first = actions.task('a', {kind: 'shelf', key: 'terminal'})
+  const next = actions.task('a', {kind: 'install', name: 'draw'})
+  release()
+  await Promise.all([first, next])
+  listeners.keydown?.({key:'Escape'})
+  await actions.task('a', {kind: 'upgrade'})
+  state.inside.events = [1, 2, 3].map(id => ({ vm:'a', id, ticket:id, type:'plan' }))
+  actions.hear()
+  assert.deepEqual(shown, [3])
+  assert.deepEqual(cancelled.sort(), [1, 2])
 })

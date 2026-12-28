@@ -52,13 +52,16 @@
 
 - **Solo tienes que elegir.** Firecrab se encarga del nombre, la CPU y la memoria. Escribe unas letras y verás las imágenes que coincidan, cada una con su icono.
 - **Linux de verdad.** Cada sandbox es un pequeño ordenador con su propio núcleo. Si uno falla, los demás siguen funcionando.
+- **Puedes hacer cambios después.** Edita el nombre, la CPU, la memoria, el disco, las redes y los puertos del sandbox. También puedes elegir un icono.
 - **Igual en Mac, Windows y Linux.** Usas la misma aplicación, los mismos comandos y el mismo Linux. Las aplicaciones para Windows y Linux aún son versiones preliminares.
 - **Aplicaciones de Linux en ventanas normales.** Haz clic en una aplicación del sandbox y se abrirá en su propia ventana.
+- **Terminales en la aplicación.** Abre un sandbox en una pestaña. No necesitas otra aplicación de terminal.
 - **Contenedores con un clic.** Puedes usar las imágenes de Docker Hub tal cual. Cuando arranque el contenedor, abre su dirección de localhost.
-- **La IA trabaja en el sandbox.** Encarga una tarea a Codex o Claude. Puedes permitir el control de la pantalla, limitar el acceso a la vista o bloquearlo.
+- **La IA trabaja en el sandbox.** Inicia sesión en Codex, Claude, Cursor, GitHub Copilot u otro proveedor. Elige un modelo en el chat. El agente y tú podéis usar el mismo sandbox a la vez. Tú decides qué puede hacer el agente.
+- **Claves SSH.** Crea una clave en la aplicación para [conectarte a un sandbox](public-docs/guides/ssh-keys.md) o para conectarte a GitHub desde el sandbox.
+- **Actualizaciones en la aplicación.** Firecrab te avisa si hay una versión nueva y la instala cuando eliges «Actualizar». Cada función nueva se explica en un vídeo corto.
 - **Tus archivos se quedan fuera.** El sandbox no tiene acceso a tus fotos, documentos ni contraseñas. Aunque borres el sandbox, todo sigue en su sitio.
 - **Ventana, terminal o navegador.** Accede a los mismos sandboxes desde donde te resulte más cómodo. Si te conectas a un servidor por SSH, usa la interfaz del terminal.
-- Conéctate a un sandbox local en ejecución con una [clave SSH](public-docs/guides/ssh-keys.md).
 - **Conexiones a la vista.** Las animaciones de la aplicación te muestran cómo se conectan las redes y el almacenamiento.
 
 También puedes programar tareas y gestionar redes y volúmenes. Cada comando tiene un vídeo corto que explica cómo usarlo. La aplicación está disponible en 18 idiomas.
@@ -130,6 +133,8 @@ Encontrarás más detalles en la [guía de arquitectura](public-docs/reference/a
 - Las aplicaciones para Linux y Windows aún son versiones preliminares. En esta versión no hemos probado la aplicación de Windows ni la ventana de Linux en equipos físicos.
 - Aún no puedes compartir una carpeta entre tu ordenador y un sandbox.
 - Cada aplicación de Linux se abre en su propia ventana. Las que necesitan X11 no se pueden abrir.
+- Los agentes de Antigravity, Cursor y Kimi no pueden ejecutarse en Alpine.
+- Algunos agentes de IA leen archivos o ejecutan comandos sin preguntar. En «Permisos», la aplicación marca estas acciones con un punto.
 - `firecrab shell` solo funciona en macOS y solo crea sandboxes de Ubuntu.
 
 [Ver todas las limitaciones conocidas](https://firecrab.dev/en/docs/known-limits)

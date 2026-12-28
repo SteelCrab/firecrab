@@ -396,6 +396,7 @@ while test ! -f "$0.go"; do sleep 0.05; done"#,
     assert_eq!(session.commands.runs.len(), 2);
     assert!(!session.commands.can_run("vm list"));
     assert!(session.unfinished().is_none());
+    assert!(session.update_work().is_none());
     for _ in 0..2 {
         let _ = session.apply(rx.recv_timeout(Duration::from_secs(10)).unwrap());
     }

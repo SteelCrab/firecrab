@@ -16,7 +16,6 @@ type Object = Map<String, Value>;
 #[derive(Clone)]
 pub(super) enum Change {
     IgnorePort(String, u16),
-    Edit(String, Option<crate::session::edit::Wish>),
     Tip,
     Sandbox(String),
     Language(Choice),
@@ -204,15 +203,56 @@ pub(super) fn icons(file: &Path, edit: crate::identity::Edit) -> io::Result<()> 
     save(file, Change::Icons(edit))
 }
 
-fn save(file: &Path, change: Change) -> io::Result<()> {
-    let folder = file.parent().ok_or(io::ErrorKind::InvalidInput)?;
+fn lock_settings(folder: &Path) -> io::Result<fs::File> {
     fs::create_dir_all(folder)?;
     #[cfg(unix)]
-    let _lock = {
-        let dir = fs::File::open(folder)?;
-        dir.lock()?;
-        dir
+    let lock = fs::File::open(folder)?;
+    #[cfg(windows)]
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(folder.join("settings.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+// Compare and replace under the same interprocess lock used by all other preferences.
+pub(super) fn replace_edit(
+    file: &Path,
+    id: &str,
+    before: Option<&super::edits::Entry>,
+    after: Option<&super::edits::Entry>,
+) -> io::Result<bool> {
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock_settings(file.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let mut data = match fs::read(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Object::new(),
+        Err(e) => return Err(e),
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
     };
+    let mut edits = nested(&mut data, "edits");
+    let current = edits
+        .get(id)
+        .map(super::edits::Entry::deserialize)
+        .transpose()?;
+    if current.as_ref() != before {
+        return Ok(false);
+    }
+    if let Some(entry) = after {
+        edits.insert(id.into(), json!(entry));
+    } else {
+        edits.remove(id);
+    }
+    data.insert("edits".into(), edits.into());
+    write(file, &data, false)?;
+    Ok(true)
+}
+
+fn save(file: &Path, change: Change) -> io::Result<()> {
+    let folder = file.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let _lock = lock_settings(folder)?;
     let auto = matches!(
         change,
         Change::Tip | Change::Sandbox(_) | Change::Icons(crate::identity::Edit::Forget(_))
@@ -257,14 +297,6 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
             ignored.insert(id, json!(ports));
             data.insert("ignoredPorts".into(), ignored.into());
         }
-        Change::Edit(id, wish) => {
-            let mut edits = nested(&mut data, "edits");
-            match wish {
-                Some(wish) => edits.insert(id, json!(wish)),
-                None => edits.remove(&id),
-            };
-            data.insert("edits".into(), edits.into());
-        }
         Change::Sandbox(id) => {
             data.insert("lastSandbox".into(), id.into());
         }
@@ -302,6 +334,14 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
         }
         Change::Preferences(before, after) => preferences(&mut data, before, after),
     }
+    write(file, &data, backup)?;
+    for old in unused {
+        crate::identity::Picture::remove(folder, &old);
+    }
+    Ok(())
+}
+
+fn write(file: &Path, data: &Object, backup: bool) -> io::Result<()> {
     let unique = getrandom::u64().map_err(|_| io::ErrorKind::Other)?;
     let next = file.with_extension(format!("{}.{unique:x}.tmp", std::process::id()));
     let mut out = OpenOptions::new()
@@ -318,10 +358,6 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
     })();
     if result.is_err() {
         let _ = fs::remove_file(next);
-    } else {
-        for old in unused {
-            crate::identity::Picture::remove(folder, &old);
-        }
     }
     result
 }

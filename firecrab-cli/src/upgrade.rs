@@ -33,8 +33,6 @@ pub struct Desktop {
     #[arg(long, hide = true, requires = "apply")]
     from_ui: bool,
     #[arg(long, hide = true, requires = "apply")]
-    destination: Option<String>,
-    #[arg(long, hide = true, requires = "apply")]
     wait_for: Option<u32>,
     #[arg(long, hide = true, requires = "apply")]
     expected: Option<String>,
@@ -378,6 +376,41 @@ fn install_service(dir: &Path, host: &str, tag: &str, sums: &str) -> Result<(), 
     service(cmd)
 }
 
+// A shared lock lasts for each face's in-flight power actions. Stay in
+// Checking until they finish, the user cancels, or the deadline expires.
+fn wait_for_power(
+    cache: &Path,
+    limit: std::time::Duration,
+    mut proceed: impl FnMut() -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    use std::time::{Duration, Instant};
+    let path = cache.join("power.lock");
+    if path.is_symlink() {
+        return Err("folder");
+    }
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| "folder")?;
+    let start = Instant::now();
+    loop {
+        proceed()?;
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(fs::TryLockError::WouldBlock) => (),
+            Err(_) => return Err("folder"),
+        }
+        let left = limit.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
 fn execute(
     plan: &Plan,
     base: &str,
@@ -444,6 +477,7 @@ fn execute(
     }
     proceed()?;
     if plan.host.is_some() {
+        wait_for_power(&cache, std::time::Duration::from_secs(120), proceed)?;
         events.start("service");
     }
     #[cfg(not(target_os = "linux"))]
@@ -487,7 +521,7 @@ fn execute(
         if let Err(e) = change.swap() {
             return restart::restore(exe, e);
         }
-        if let Err(e) = restart::open(exe, latest, desktop) {
+        if let Err(e) = restart::open(exe, latest) {
             return match change.rollback() {
                 Ok(()) => restart::restore(exe, e),
                 Err(original) => restart::restore(&original, "restore"),
@@ -506,7 +540,7 @@ fn execute(
     #[cfg(not(target_os = "macos"))]
     if plan.app.is_some() {
         let exe = path.ok_or("download")?;
-        match restart::open(exe, latest, desktop) {
+        match restart::open(exe, latest) {
             Ok(()) => (),
             Err("timeout") => return Err("timeout"),
             Err(e) => return restart::restore(exe, e),

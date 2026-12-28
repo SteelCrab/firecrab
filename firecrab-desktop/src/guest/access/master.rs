@@ -71,7 +71,16 @@ fn close(dir: &Path, ssh: Command, boot: SystemTime) {
                 "exit",
                 "localhost",
             ]);
-            let _ = collect(&mut cmd, "", Limit { time, bytes: 4096 }, true);
+            let _ = collect(
+                &mut cmd,
+                "",
+                Limit {
+                    time,
+                    bytes: 4096,
+                    ..Limit::READ
+                },
+                true,
+            );
         }
         if old_socket() {
             let _ = fs::remove_file(entry.path());

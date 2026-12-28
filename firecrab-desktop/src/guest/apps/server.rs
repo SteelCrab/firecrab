@@ -53,10 +53,7 @@ mv -fT "$new" "$dir/fc-window"
 
 impl Apps<'_> {
     pub(super) fn install_window(&self, text: &str) -> Result<(), Problem> {
-        let limit = Limit {
-            time: Duration::from_secs(30),
-            bytes: 8192,
-        };
+        let limit = Limit::write(Duration::from_secs(30), 8192);
         let mut fields = text.split_ascii_whitespace();
         let arch = fields.next().ok_or(Problem::WindowInstall)?;
         if arch == "no-dbus" {

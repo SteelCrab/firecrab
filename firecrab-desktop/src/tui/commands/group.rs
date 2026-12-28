@@ -73,7 +73,7 @@ impl Tui {
             let y = self.destination(s, 4, key, &At::default(), s.top() + 1);
             let card = self.session.panel(key);
             let y = card.map_or(y, |card| super::panel::draw(s, y, &card));
-            top = self.scene_card(s, key, y, s.h.saturating_sub(y + 8));
+            top = self.scene_card(s, key, s.top(), y, s.h.saturating_sub(y + 8));
         }
         let Some(catalog) = self.session.commands.catalog() else {
             return;
@@ -139,13 +139,18 @@ impl Tui {
                     Hit::Key(ratatui::crossterm::event::KeyCode::Left),
                 );
             }
-            let end = s.heading(x, title(group), group.path());
+            let end = s.heading(x, title(group));
             if let Some(cmd) = primary(group) {
                 let name = cmd.name(w);
-                if end + name.width() + 4 <= s.w {
-                    let left = s.w - name.width() - 4;
+                let edge = if self.scene.as_ref().is_some_and(|c| c.folded) {
+                    s.w - 6
+                } else {
+                    s.w
+                };
+                if end + name.width() + 4 <= edge {
+                    let left = edge - name.width() - 4;
                     s.put(left, s.top(), &format!(" {name} "), REVERSE);
-                    s.hit(left, s.top(), s.w, Hit::Command(Target::Create));
+                    s.hit(left, s.top(), edge, Hit::Command(Target::Create));
                 }
             }
             self.group_list(s, group, x, top + usize::from(s.h >= 16), list);
@@ -370,13 +375,7 @@ impl Tui {
                 let Some(command) = group.commands.get(index - rows - usize::from(rows > 0)) else {
                     break;
                 };
-                let code = group
-                    .path()
-                    .and_then(|root| command.display_path().strip_prefix(root))
-                    .map(str::trim)
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or_else(|| command.display_path());
-                s.command_row(x, y, command.name(w), code, selected == Some(index));
+                s.command_row(x, y, command.name(w), selected == Some(index));
                 s.hit(x - 2, y, s.w, Hit::Command(Target::Row(index)));
             }
         }

@@ -588,7 +588,7 @@ fn a_linux_service_command_keeps_the_password_prompt_in_place() {
     let page = screen(&mut app);
     let y = page
         .lines()
-        .position(|l| l.contains("Start the service") && l.ends_with("Service"))
+        .position(|l| l.contains("Start the service") && !l.ends_with("Service"))
         .unwrap();
     click(&mut app, 10, y as u16);
     let Some(Effect::Command(line)) = key(&mut app, Enter) else {
@@ -722,13 +722,16 @@ fn demonstrations_keep_text_keys_in_the_current_field() {
     );
     find(&mut app, "image inspect");
     let page = screen(&mut app);
-    let title = "How to use it";
+    let title = "▷";
     let (y, line) = page
         .lines()
         .enumerate()
         .find(|(_, l)| l.contains(title))
         .unwrap();
-    assert!(line.contains("▶") || line.contains("← →"), "{page}");
+    assert!(
+        line.contains("Look up an image") && !page.contains("How to use it"),
+        "{page}"
+    );
     let x = line[..line.find(title).unwrap()].width();
     click(&mut app, x as u16, y as u16);
     let open = screen(&mut app);
@@ -821,15 +824,16 @@ fn the_first_available_template_is_ready_and_a_missing_name_keeps_run_off() {
     key(&mut app, F(7));
     let page = text(&draw(&mut app, 130, 32));
     assert!(page.contains("--template ubuntu-26.04"), "{page}");
+    assert!(page.contains("Options "));
+    key(&mut app, Down);
+    let page = text(&draw(&mut app, 130, 32));
     assert!(
         page.contains("Memory 4 GB") && !page.contains("(MiB) 4 GB"),
         "{page}"
     );
     keys(
         &mut app,
-        &[
-            Down, Enter, Down, Backspace, Backspace, Backspace, Backspace,
-        ],
+        &[Enter, Down, Backspace, Backspace, Backspace, Backspace],
     );
     let missing = screen(&mut app);
     assert!(

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -70,12 +70,12 @@ pub(super) fn query(
     vm: &Place,
     parts: &[(&str, &str)],
     args: &[&str],
-    time: Duration,
+    limit: Limit,
 ) -> Result<Answer, Problem> {
     if !vm.on {
         return Err(Problem::Off);
     }
-    if time.is_zero() {
+    if limit.time.is_zero() {
         return Err(Problem::NoAnswer);
     }
     let word = nonce()?;
@@ -85,15 +85,7 @@ pub(super) fn query(
     for (name, cmd) in parts {
         script.push_str(&format!("printf '{word} BEGIN {name}\\n'\n(\n{cmd}\n) 2>&1\nprintf '\\n{word} END {name} %s\\n' \"$?\"\n"));
     }
-    let output = shell.run(
-        vm,
-        &script,
-        args,
-        Limit {
-            time,
-            ..Limit::READ
-        },
-    )?;
+    let output = shell.run(vm, &script, args, limit)?;
     if output.code != 0 {
         return Err(Problem::Program(last_lines(&String::from_utf8_lossy(
             &output.err,
@@ -125,7 +117,7 @@ pub struct Apps<'s> {
     pub(super) shell: &'s dyn Shell,
     pub(super) vm: Place,
     pub(super) family: Family,
-    pub(super) orders: Mutex<()>,
+    pub(super) orders: super::act::Orders,
     reading: Mutex<()>,
     finding: Mutex<()>,
     updating: Mutex<Option<super::Job>>,
@@ -139,7 +131,7 @@ pub struct Apps<'s> {
 
 impl<'s> Apps<'s> {
     pub fn connect(shell: &'s dyn Shell, vm: Place) -> Result<Self, Problem> {
-        let answer = query(shell, &vm, &[("family", DETECT)], &[], Limit::READ.time)?;
+        let answer = query(shell, &vm, &[("family", DETECT)], &[], Limit::READ)?;
         let family = match answer.get("family")?.trim() {
             "apt" => Family::Apt,
             "pacman" => Family::Pacman,
@@ -157,7 +149,7 @@ impl<'s> Apps<'s> {
             reading: Mutex::default(),
             finding: Mutex::default(),
             updating: Mutex::default(),
-            orders: Mutex::default(),
+            orders: Default::default(),
             updates: Mutex::default(),
             icons: Mutex::default(),
             needs_root: Arc::default(),
@@ -175,7 +167,7 @@ impl<'s> Apps<'s> {
     }
 
     pub(super) fn ask(&self, parts: &[(&str, &str)], args: &[&str]) -> Result<Answer, Problem> {
-        query(self.shell, &self.vm, parts, args, Limit::READ.time)
+        query(self.shell, &self.vm, parts, args, Limit::READ)
     }
 
     pub(super) fn ask_until(
@@ -189,7 +181,10 @@ impl<'s> Apps<'s> {
             &self.vm,
             parts,
             args,
-            Limit::READ.time.saturating_sub(start.elapsed()),
+            Limit {
+                time: Limit::PACKAGES.time.saturating_sub(start.elapsed()),
+                ..Limit::PACKAGES
+            },
         )
     }
 
@@ -274,7 +269,10 @@ impl<'s> Apps<'s> {
             &self.vm,
             &[("icons", &script)],
             names,
-            Limit::READ.time.saturating_sub(start.elapsed()),
+            Limit {
+                time: Limit::READ.time.saturating_sub(start.elapsed()),
+                ..Limit::READ
+            },
         )?;
         for (name, b64) in answer
             .get("icons")?
@@ -392,7 +390,11 @@ impl Family {
     fn search(self) -> &'static str {
         match self {
             Self::Apt => {
-                r#"apt-cache search --names-only -- "$1" | awk 'NR<=100 && $1 ~ /^[a-z0-9][a-z0-9+.-]*$/ {print $1}' | xargs -r apt-cache show --no-all-versions"#
+                concat!(
+                    apt_read!("apt-cache search", r#"--names-only -- "$1""#),
+                    " | awk 'NR<=100 && $1 ~ /^[a-z0-9][a-z0-9+.-]*$/ {print $1}' | xargs -r ",
+                    apt_read!("apt-cache show", "--no-all-versions")
+                )
             }
             Self::Dnf4 => {
                 r#"dnf -q -C --setopt=exit_on_lock=True repoquery --whatprovides 'application()' --latest-limit 1 --qf '%{name}	%{evr}	%{installsize}	%{summary}'"#
@@ -410,7 +412,10 @@ impl Family {
     fn check_updates(self) -> &'static str {
         match self {
             Self::Apt => {
-                "apt-get -s -y -o Debug::NoLocking=1 -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade"
+                apt_read!(
+                    "apt-get -s -y -o Debug::NoLocking=1",
+                    "-o APT::Get::Always-Include-Phased-Updates=true dist-upgrade"
+                )
             }
             Self::Dnf4 => r#"dnf -q -C --setopt=exit_on_lock=True check-update || [ "$?" = 100 ]"#,
             Self::Dnf5 => r#"dnf5 -q --cacheonly check-upgrade || [ "$?" = 100 ]"#,

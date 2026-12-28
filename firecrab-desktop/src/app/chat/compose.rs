@@ -123,19 +123,17 @@ impl Desktop {
             ui.label(column(area), &lack.message(w), ui.style(), ui.theme.muted);
             return;
         }
+        let mut reveal = false;
         let mut scroll = std::mem::take(&mut draft.scroll);
         scroll_view(ui, Id::of("new-chat-page"), area, &mut scroll, |ui, r| {
             let mut at = column(r).center(560_f32.min(r.w - 46.), r.h);
             at.y += (r.h - 465.).max(0.) * 0.4 + 10.;
+            let mut heading = at.with_h(48.);
+            reveal = self.guide_title(ui, &mut heading, "ai.new_chat");
             let title = w.fill("ai.new_title", &[("vm", &vm.short_name())]);
             let style = ui.style().weight(600).with_size(19.);
-            let width = ui.text(&title, style).width.ceil().min(at.w);
-            ui.label(
-                at.with_h(48.).center(width, 48.),
-                &title,
-                style,
-                ui.theme.ink,
-            );
+            let width = ui.text(&title, style).width.ceil().min(heading.w);
+            ui.label(heading.center(width, 48.), &title, style, ui.theme.ink);
             at.y += 54.;
             let height = draft.height(ui);
             self.composer(ui, at.with_h(height), vm, &mut draft, None, false);
@@ -232,8 +230,12 @@ impl Desktop {
             }
             at.y += 22.;
             self.ai_guide(ui, &mut at, "ai.new_chat");
-            at.y - r.y + 18.
+            at.y - r.y + self.guide_tail()
         });
+        if reveal {
+            scroll.to_bottom();
+            ui.repaint();
+        }
         draft.scroll = scroll;
         self.chats.drafts.insert(key, draft);
     }

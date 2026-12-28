@@ -5,6 +5,7 @@ import { podbagMark } from './icons.js'
 import { edge } from './edge.js'
 import { updateCard } from './updater.js'
 import { commandPage } from './commands.js'
+import { cancelCheck } from './guest-actions.js'
 import { inside, count } from './inside.js'
 import { sshPage } from './ssh.js'
 import { scene } from './scenes.js'
@@ -23,7 +24,7 @@ const signs = {
   image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
   network: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
   volume: 'M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0',
-  pool: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  pool: 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
   schedule: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
   host: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h.1M7 17h.1',
   service: 'M3 7h11m4 0h3M16 4v6M3 17h3m4 0h11M8 14v6',
@@ -31,10 +32,14 @@ const signs = {
   update: 'M12 20V4M6 10l6-6 6 6',
 }
 
+function destination(page) {
+  return Object.keys(pages).find(key => pages[key] === page) ?? (page === 'ai.scope' ? 'ai/ctl' : page)
+}
+
 export function sign(key) {
   if (key === 'containers') return podbagMark(15, true)
   const node = svg('svg', { width: 15, height: 15, viewBox: '0 0 24 24', 'aria-hidden': true })
-  node.append(svg('path', { d: signs[key], 'stroke-width': 1.6 }))
+  node.append(svg('path', { d: signs[key] ?? signs[destination(key)], 'stroke-width': 1.6 }))
   return node
 }
 
@@ -361,6 +366,7 @@ export function chatContainer(vm) {
 }
 function look(fields, force = false) {
   if (!force && JSON.stringify(fields) === JSON.stringify(looking)) return
+  if (looking && ['vm', 'page', 'tab'].some(key => fields[key] !== looking[key])) cancelCheck()
   looking = fields
   const extra = chatVM && fields.page === 'sandbox' && fields.vm === chatVM
   const body = document.hidden ? {} : extra ? { ...fields, chatContainer:true } : fields
@@ -405,10 +411,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const more = button(sign('more'), (_, node) => act('manageMore', { open: !state.manageMore }, node), 'side-row')
   more.append(moreLabel)
   const toggleGroups = element('div', 'side-more', more)
+  const management = element('div', 'side-caption side-manage', element('span', '', t['sidebar.manage']))
   const extra = element('div', 'side-groups')
   const aiGroup = element('div', 'side-groups side-ai')
   const scroll = element('div', 'side-scroll', heading, vms, all, creating,
-    element('div', 'side-caption', t['sidebar.ai']), aiGroup, element('div', 'side-caption', t['sidebar.manage']), groups, toggleGroups, extra)
+    element('div', 'side-caption', t['sidebar.ai']), aiGroup, management, groups, toggleGroups, extra)
   function fade() {
     scroll.classList.toggle('above', scroll.scrollTop > 0)
     scroll.classList.toggle('below', scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1)
@@ -433,7 +440,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   main.before(head.node)
   const guest = inside({ manage, scene, look, section: choose, signal })
   const term = terminalPage({
-    render,
+    render, update: () => manage('update'),
     go: vm => choose(vm, 'terminal'),
     where: () => ({ active, section, vm: shown }),
     back: there => there.active === 'sandbox' ? choose(there.vm, there.section) : manage(there.active),
@@ -554,7 +561,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     if (vm) return choose(vm)
     if (page === 'sandbox.new') return newSandbox(true)
     if (page === 'ai.new_chat') return manage('ai/new')
-    manage(Object.keys(pages).find(key => pages[key] === page) ?? (page === 'ai.scope' ? 'ai/ctl' : page))
+    manage(destination(page))
   }
 
   function manage(key) {
@@ -644,6 +651,9 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     const others = []
     const current = commands?.current ?? active
     visible(toggleGroups, Boolean(catalog))
+    enabled(more, Boolean(catalog))
+    if (state.manageMore && toggleGroups.parentNode !== management) management.append(toggleGroups)
+    if (!state.manageMore && toggleGroups.parentNode === management) groups.after(toggleGroups)
     attr(more, 'aria-expanded', Boolean(state.manageMore))
     more.title = t[state.manageMore ? 'scene.card.fold' : 'word.more']
     text(moreLabel, more.title)

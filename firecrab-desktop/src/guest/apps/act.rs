@@ -1,8 +1,9 @@
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-use super::super::shell::{End, Line, Stop, nonce};
+use super::super::shell::{End, Limit, Line, Stop, nonce};
 use super::desktop::{LEDGER, Ledger};
 use super::lists::activity;
 use super::query::{last_lines, query};
@@ -11,9 +12,11 @@ use super::{Act, Apps, Changes, Family, Plan, Problem, check, prepare, valid_id}
 const INIT: &str = include_str!("init.sh");
 const FREE: &str = "df -Pk / | awk 'END {print $4}'";
 const AUDIT: &str = "dpkg --audit";
-const BASELINE: &str = "apt-get -s -y -o Debug::NoLocking=1 autoremove";
-const EXACT: &str =
-    r#"apt-get -s -y -o Debug::NoLocking=1 -o APT::Get::AutomaticRemove=false remove "$@""#;
+const BASELINE: &str = apt_read!("apt-get -s -y -o Debug::NoLocking=1", "autoremove");
+const EXACT: &str = apt_read!(
+    "apt-get -s -y -o Debug::NoLocking=1",
+    r#"-o APT::Get::AutomaticRemove=false remove "$@""#
+);
 const EMPTY: &str = ":";
 
 struct Preview {
@@ -39,23 +42,38 @@ impl Family {
         };
         Ok(match (self, operation) {
             (Apt, "remove") => (
-                r#"apt-get -s -y -o Debug::NoLocking=1 -o 'APT::NeverAutoRemove::=^(@keep@)$' remove --autoremove "$@""#,
+                apt_read!(
+                    "apt-get -s -y -o Debug::NoLocking=1",
+                    r#"-o 'APT::NeverAutoRemove::=^(@keep@)$' remove --autoremove "$@""#
+                ),
                 r#"apt_run -o APT::Get::AutomaticRemove=false remove "$@""#,
             ),
             (Apt, "update") if matches!(act, Update(None)) => (
-                "apt-get -s -y -o Debug::NoLocking=1 --no-remove -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade",
+                apt_read!(
+                    "apt-get -s -y -o Debug::NoLocking=1",
+                    "--no-remove -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade"
+                ),
                 "apt_run --no-remove -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade",
             ),
             (Apt, "update") => (
-                r#"apt-get -s -y -o Debug::NoLocking=1 --no-remove install --only-upgrade "$@""#,
+                apt_read!(
+                    "apt-get -s -y -o Debug::NoLocking=1",
+                    r#"--no-remove install --only-upgrade "$@""#
+                ),
                 r#"apt_run --no-remove install --only-upgrade "$@""#,
             ),
             (Apt, "shelf") => (
-                r#"apt-get -s -y -o Debug::NoLocking=1 --no-remove --no-install-recommends install "$@" $(firecrab_apt_session "$@")"#,
+                apt_read!(
+                    "apt-get -s -y -o Debug::NoLocking=1",
+                    r#"--no-remove --no-install-recommends install "$@" $(firecrab_apt_session "$@")"#
+                ),
                 r#"apt_run --no-remove --no-install-recommends install "$@" $(firecrab_apt_session "$@")"#,
             ),
             (Apt, _) => (
-                r#"apt-get -s -y -o Debug::NoLocking=1 --no-remove install "$@" $(firecrab_apt_session "$@")"#,
+                apt_read!(
+                    "apt-get -s -y -o Debug::NoLocking=1",
+                    r#"--no-remove install "$@" $(firecrab_apt_session "$@")"#
+                ),
                 r#"apt_run --no-remove install "$@" $(firecrab_apt_session "$@")"#,
             ),
             (Dnf4, "remove") => (
@@ -90,24 +108,29 @@ impl Family {
                 r#"dnf5 --cacheonly --assumeno install "$@""#,
                 r#"dnf5 -y install "$@""#,
             ),
+            // ready() owns index refresh. Allow uncached packages in the solver
+            // and keep the existing indexes for the simulation (age in minutes).
             (Apk2 | Apk3, "remove") => (r#"apk --no-network -s -v del "$@""#, r#"apk del "$@""#),
             (Apk2, "update") if matches!(act, Update(Some(_))) => (
-                r#"apk --no-network -s -vv upgrade --no-self-upgrade "$@""#,
+                r#"apk --cache-max-age 525600 -s -vv upgrade --no-self-upgrade "$@""#,
                 r#"apk upgrade --no-self-upgrade "$@""#,
             ),
             (Apk3, "update") if matches!(act, Update(Some(_))) => (
-                r#"apk --no-network -s -vv upgrade --preupgrade=no "$@""#,
+                r#"apk --cache-max-age 525600 -s -vv upgrade --preupgrade=no "$@""#,
                 r#"apk upgrade --preupgrade=no "$@""#,
             ),
             (Apk2, "update") => (
-                r#"apk --no-network -s -vv upgrade --self-upgrade-only && printf '\n---\n' && apk --no-network -s -vv upgrade --no-self-upgrade"#,
+                r#"apk --cache-max-age 525600 -s -vv upgrade --self-upgrade-only && printf '\n---\n' && apk --cache-max-age 525600 -s -vv upgrade --no-self-upgrade"#,
                 "apk upgrade",
             ),
             (Apk3, "update") => (
-                r#"apk --no-network -s -vv upgrade --preupgrade-only && printf '\n---\n' && apk --no-network -s -vv upgrade --preupgrade=no"#,
+                r#"apk --cache-max-age 525600 -s -vv upgrade --preupgrade-only && printf '\n---\n' && apk --cache-max-age 525600 -s -vv upgrade --preupgrade=no"#,
                 "apk upgrade",
             ),
-            (Apk2 | Apk3, _) => (r#"apk --no-network -s -vv add "$@""#, r#"apk add "$@""#),
+            (Apk2 | Apk3, _) => (
+                r#"apk --cache-max-age 525600 -s -vv add "$@""#,
+                r#"apk add "$@""#,
+            ),
             (Zypper, "remove") => (
                 r#"zypper -n --no-refresh -x rm -u -D "$@""#,
                 r#"zypper -n rm -u "$@""#,
@@ -148,6 +171,51 @@ pub enum Status {
     Failed(Vec<String>),
 }
 
+#[derive(Default)]
+pub(super) struct Orders {
+    active: Mutex<Option<Order>>,
+    changed: Condvar,
+}
+
+enum Order {
+    Preview,
+    Submit,
+}
+
+struct Guard<'a>(&'a Orders);
+
+impl Drop for Guard<'_> {
+    fn drop(&mut self) {
+        *self.0.active.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.0.changed.notify_one();
+    }
+}
+
+impl Orders {
+    // Only one solver runs at a time. Never queue an approval behind another change.
+    fn enter(&self, order: Order, start: Instant) -> Result<Guard<'_>, Problem> {
+        let mut active = self.active.lock().map_err(|_| Problem::Busy)?;
+        if matches!(order, Order::Preview) {
+            let remaining = Limit::PACKAGES.time.saturating_sub(start.elapsed());
+            let (current, timeout) = self
+                .changed
+                .wait_timeout_while(active, remaining, |current| {
+                    matches!(current, Some(Order::Preview))
+                })
+                .map_err(|_| Problem::Busy)?;
+            if timeout.timed_out() {
+                return Err(Problem::NoAnswer);
+            }
+            active = current;
+        }
+        if active.is_some() {
+            return Err(Problem::Busy);
+        }
+        *active = Some(order);
+        Ok(Guard(self))
+    }
+}
+
 impl Apps<'_> {
     pub fn plan(&self, act: &Act) -> Result<Plan, Problem> {
         let plan = self.review(act)?;
@@ -158,12 +226,15 @@ impl Apps<'_> {
     }
 
     pub fn review(&self, act: &Act) -> Result<Plan, Problem> {
-        let _guard = self.orders.try_lock().map_err(|_| Problem::Busy)?;
-        Ok(self.preview(act)?.plan)
+        self.review_since(act, Instant::now())
     }
 
-    fn preview(&self, act: &Act) -> Result<Preview, Problem> {
-        let start = Instant::now();
+    pub(crate) fn review_since(&self, act: &Act, start: Instant) -> Result<Plan, Problem> {
+        let _guard = self.orders.enter(Order::Preview, start)?;
+        Ok(self.preview(act, start)?.plan)
+    }
+
+    fn preview(&self, act: &Act, start: Instant) -> Result<Preview, Problem> {
         let family = self.family;
         check(family, act)?;
         let (command, _) = family.commands(act)?;
@@ -278,7 +349,10 @@ impl Apps<'_> {
                 return Err(Problem::Invalid);
             }
             let info = self.ask_until(
-                &[("info", r#"apt-cache show --no-all-versions "$@""#)],
+                &[(
+                    "info",
+                    apt_read!("apt-cache show", r#"--no-all-versions "$@""#),
+                )],
                 &pkgs,
                 start,
             )?;
@@ -333,8 +407,9 @@ impl Apps<'_> {
 
     /// Submitting work and observing it are independent. A failed connection never cancels a job.
     pub fn apply(&self, approved: &Plan, now: u64) -> Result<Job, Problem> {
-        let _guard = self.orders.try_lock().map_err(|_| Problem::Busy)?;
-        let current = self.preview(&approved.act)?;
+        let start = Instant::now();
+        let _guard = self.orders.enter(Order::Submit, start)?;
+        let current = self.preview(&approved.act, start)?;
         if current.plan.short() > 0 {
             return Err(Problem::NoSpace);
         }
@@ -443,7 +518,13 @@ impl Apps<'_> {
         let reply = if let Some(start) = read_start {
             self.ask_until(&parts, args, start)?
         } else {
-            query(self.shell, &self.vm, &parts, args, Duration::from_secs(20))?
+            query(
+                self.shell,
+                &self.vm,
+                &parts,
+                args,
+                Limit::write(Duration::from_secs(20), Limit::READ.bytes),
+            )?
         };
         match reply.get("job")?.trim() {
             "started" => {
@@ -528,5 +609,55 @@ done
             stop,
             line,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_check_wait_uses_the_same_deadline_and_never_queues_a_write() {
+        let orders = Orders::default();
+        let start = Instant::now();
+        let _first = orders.enter(Order::Preview, start).unwrap();
+        assert!(matches!(
+            orders.enter(Order::Preview, start - Limit::PACKAGES.time),
+            Err(Problem::NoAnswer)
+        ));
+        assert!(matches!(
+            orders.enter(Order::Submit, start),
+            Err(Problem::Busy)
+        ));
+    }
+
+    #[test]
+    fn apk_previews_use_the_local_indexes_without_requiring_cached_archives() {
+        use Family::{Apk2, Apk3};
+        for family in [Apk2, Apk3] {
+            let dry = |act| family.commands(&act).unwrap().0;
+            assert_eq!(
+                dry(Act::Install("foot".into())),
+                r#"apk --cache-max-age 525600 -s -vv add "$@""#
+            );
+            assert_eq!(
+                dry(Act::Remove("foot".into())),
+                r#"apk --no-network -s -v del "$@""#
+            );
+            let single = match family {
+                Apk2 => r#"apk --cache-max-age 525600 -s -vv upgrade --no-self-upgrade "$@""#,
+                _ => r#"apk --cache-max-age 525600 -s -vv upgrade --preupgrade=no "$@""#,
+            };
+            assert_eq!(dry(Act::Update(Some("foot".into()))), single);
+            let all = match family {
+                Apk2 => {
+                    r#"apk --cache-max-age 525600 -s -vv upgrade --self-upgrade-only && printf '\n---\n' && apk --cache-max-age 525600 -s -vv upgrade --no-self-upgrade"#
+                }
+                _ => {
+                    r#"apk --cache-max-age 525600 -s -vv upgrade --preupgrade-only && printf '\n---\n' && apk --cache-max-age 525600 -s -vv upgrade --preupgrade=no"#
+                }
+            };
+            assert_eq!(dry(Act::Update(None)), all);
+        }
     }
 }

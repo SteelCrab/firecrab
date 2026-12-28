@@ -66,7 +66,44 @@ pub struct Asked<'a> {
     pub of: &'a [String],
 }
 
-impl Asked<'_> {
+impl<'a> Asked<'a> {
+    /// The choice already includes its unit. Typed values keep their raw command unit.
+    pub fn unit(&self, words: Words) -> Option<String> {
+        if !self.other() {
+            return None;
+        }
+        match self.field.name.as_str() {
+            "--ram" => Some("MiB".into()),
+            "--disk" | "--size" => Some(words.amount("unit.gb", "").trim().into()),
+            _ => None,
+        }
+    }
+
+    pub fn label(&self, words: Words) -> &'a str {
+        if self.other() {
+            summary_label(self.field, words)
+        } else {
+            self.field.label(words)
+        }
+    }
+
+    pub fn chip(&self, value: &str, words: Words) -> String {
+        match (self.field.name.as_str(), value, value.parse::<u32>()) {
+            ("--action", "start", _) => words.of(label::TURN_ON).into(),
+            ("--action", "stop", _) => words.of(label::TURN_OFF).into(),
+            ("--keep", "mac", _) => words.t("conflict.here").into(),
+            ("--keep", "sandbox", _) => words.t("conflict.there").into(),
+            ("--ram", _, Ok(n)) => words.memory(n),
+            ("--size" | "--disk", _, Ok(n)) => words.gb(n),
+            _ => self
+                .field
+                .choices
+                .iter()
+                .find(|c| c.value == value)
+                .map_or_else(|| value.to_owned(), |c| c.name.clone()),
+        }
+    }
+
     /// Numeric chips also offer a custom value. A closed set, such as start/stop, cannot.
     pub fn other(&self) -> bool {
         self.control == Control::Chips && self.field.kind == Value::Number
@@ -221,7 +258,7 @@ pub fn fill(form: &mut Form, touched: &BTreeSet<String>, known: &Around) {
     }
 }
 
-/// The summary value carries the unit. Editors still need it on the field label.
+/// A short label when the value already carries the unit.
 pub fn summary_label(field: &Field, words: Words) -> &str {
     match field.name.as_str() {
         "--ram" => words.of(label::MEMORY),

@@ -10,24 +10,14 @@ use super::State;
 #[derive(Deserialize)]
 #[serde(tag = "page", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Destination {
-    Sandbox {
-        vm: String,
-        tab: Option<String>,
-    },
-    Manage {
-        key: String,
-    },
+    Sandbox { vm: String, tab: Option<String> },
+    Manage { key: String },
     Updates {},
-    Updater {
-        action: String,
-        place: Option<String>,
-    },
+    Updater { action: String },
     CheckUpdate {},
     RetryService {},
     Search {},
-    Command {
-        path: String,
-    },
+    Command { path: String },
     Back {},
 }
 
@@ -118,14 +108,12 @@ impl State {
                     .collect::<Vec<_>>();
                 return Ok(json!(editions));
             }
-            Destination::Updater { action, place } => {
+            Destination::Updater { action } => {
                 if action == "later" {
                     self.session.updates.later(crate::session::updates::now());
                 } else if matches!(nav.page(),Page::Manage(key) if key=="update") {
                     match action.as_str() {
-                        "install" | "wait" => self
-                            .session
-                            .start_update(action == "wait", place.as_deref()),
+                        "install" | "wait" => self.session.start_update(action == "wait"),
                         "cancel" => self.session.cancel_update(),
                         "on" | "off" => self.session.set_automatic(action == "on"),
                         _ => return Err(400),

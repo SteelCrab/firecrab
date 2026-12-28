@@ -4,6 +4,7 @@ use crate::words::{Text, Words};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub const CONFIG_LINE: &str = "Include ~/.firecrab/ssh/config";
 pub const ADD: &str = "https://github.com/settings/ssh/new";
 pub const SETTINGS: &str = "https://github.com/settings/keys";
 
@@ -132,7 +133,7 @@ impl Github {
                 )
             );
         }
-        crate::cells::middle(&self.public, 36)
+        w.t("ssh.unchecked").to_owned()
     }
     pub fn issue(&self) -> Option<Text> {
         match self.result.as_deref() {
@@ -163,7 +164,7 @@ impl Sandbox {
         self.github
             .as_ref()
             .map(|k| k.status(w))
-            .unwrap_or_else(|| w.t("ssh.none").into())
+            .unwrap_or_default()
     }
 }
 

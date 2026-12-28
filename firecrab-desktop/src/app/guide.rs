@@ -207,6 +207,7 @@ impl Desktop {
         row.cut_left(12.);
         let two = ui.text(text, style).width > row.w;
         let strip = area.cut_bottom(if two { 58. } else { 40. });
+        self.messages.tip_height = strip.h;
         ui.p.fill(strip, t.sunken);
         ui.p.fill(strip.with_h(1.), t.line);
         let at = |r: Rect| Rect::new(r.x, strip.y, r.w, strip.h);

@@ -31,9 +31,12 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 - Work beside an AI chat. Open apps and terminals in tabs and inspect each step.
 - Add accounts in a sandbox and choose a model from one list across providers.
-- Edit a sandbox’s name, CPU count, memory, disk, networks and ports on Overview.
+- Edit a sandbox on Overview or with `firecrab vm update`. Rename it and
+  publish ports while it runs. Apply CPU, memory, disk and network changes
+  together on restart.
+- Find servers in a local sandbox and open a port or a temporary connection
+  from Firecrab Desktop.
 - Manage this computer’s SSH keys and add a sandbox public key to GitHub.
-
 - Firecrab Desktop checks for updates and shows the download size. One action
   updates the service, the installed command and the app. You can wait for
   open terminals and other work to finish.
@@ -66,11 +69,6 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 ### Removed
 
 - Removed the default image package source. Import a sandbox image with `firecrab image import alpine:3.24`. Installed images, staged packages and configured mirrors still work.
-
-### Added
-
-- Edit a sandbox from Overview or with `firecrab vm update`. Rename it and publish ports while it runs. Apply CPU, memory, disk and address changes together on restart.
-- Find servers in a local sandbox and open a port or a temporary connection from Firecrab Desktop.
 
 ## [0.5.2] - 2026-12-28
 

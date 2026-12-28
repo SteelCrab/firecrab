@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 use std::process::Command;
-use std::sync::{Arc, mpsc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 use std::time::Duration;
 
 use crate::guest::access::Forward;
@@ -490,6 +494,7 @@ enum Phase {
 }
 
 struct Work {
+    checking_packages: bool,
     writes_packages: bool,
     shelf: Vec<apps::Found>,
     key: Key,
@@ -523,15 +528,45 @@ impl Tunnel {
     }
 }
 
+#[derive(PartialEq)]
+enum PackagePage {
+    Apps(crate::nav::Shelf, Option<String>),
+    Sandbox(String, crate::nav::Section),
+}
+
+impl crate::session::Session {
+    // A window and a terminal each have one current page. Browser tabs track their own requests.
+    pub(crate) fn package_page(&mut self, nav: &crate::nav::Nav) {
+        use crate::nav::Page;
+        let page = match nav.page() {
+            Page::Apps(shelf) => Some(PackagePage::Apps(*shelf, nav.filter().map(str::to_owned))),
+            Page::Sandbox => self
+                .chosen()
+                .map(|vm| PackagePage::Sandbox(vm.id.clone(), nav.section(&vm.id))),
+            _ => None,
+        };
+        if self.inside.actions.package_page != page {
+            self.inside.cancel_package_check();
+            self.inside.actions.package_page = page;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Actions {
+    package_page: Option<PackagePage>,
     work: Vec<Work>,
     pending: Vec<Pending>,
     errors: HashMap<Key, Fault>,
     added: HashMap<String, Vec<String>>,
     processes: HashMap<String, (String, super::Read<Vec<String>>)>,
     forwards: HashMap<(String, u16, bool), Arc<Tunnel>>,
-    windows: HashMap<Key, mpsc::Sender<()>>,
+    windows: HashMap<Key, Viewer>,
+}
+
+struct Viewer {
+    _close: mpsc::Sender<()>,
+    count: Arc<AtomicUsize>,
 }
 
 impl Actions {
@@ -649,6 +684,32 @@ impl Pages {
             .any(|w| w.key == *key && matches!(w.phase, Phase::Queued(_)))
     }
 
+    pub(crate) fn work_counts(&self) -> (usize, usize) {
+        let jobs = self
+            .actions
+            .work
+            .iter()
+            .filter(|w| {
+                !matches!(w.key.queue, Queue::Find | Queue::Processes)
+                    && !matches!(w.phase, Phase::Question(_))
+                    && !w.stop.asked()
+            })
+            .count();
+        let connections = self
+            .actions
+            .forwards
+            .values()
+            .filter(|f| f.port().is_some())
+            .count();
+        let windows = self
+            .actions
+            .windows
+            .values()
+            .map(|v| v.count.load(Ordering::Relaxed))
+            .sum::<usize>();
+        (jobs, connections + windows)
+    }
+
     pub(crate) fn writing_packages(&self, vm: &str) -> bool {
         self.activity(vm).is_some()
             || self.actions.work.iter().any(|work| {
@@ -689,13 +750,29 @@ impl Pages {
             .retain(|p| p.key != *key || p.error.is_none());
     }
 
+    pub(crate) fn checking_packages(&self, key: &Key) -> bool {
+        self.actions
+            .work
+            .iter()
+            .any(|w| w.key == *key && w.checking_packages)
+    }
+
+    pub(crate) fn cancel_package_check(&mut self) -> bool {
+        let Some(work) = self.actions.work.iter().find(|w| w.checking_packages) else {
+            return false;
+        };
+        self.stop(&work.key.clone());
+        true
+    }
+
     pub fn stop(&mut self, key: &Key) {
         self.actions.work.retain(|w| {
             if w.key != *key {
                 return true;
             }
             w.stop.ask();
-            matches!(w.phase, Phase::Running)
+            // A preview has no side effects to collect. Its serial rejects any late reply.
+            !w.checking_packages && matches!(w.phase, Phase::Running)
         });
         self.news
             .retain(|n| !matches!(n,News::Plan { key:k,.. } if k == key));
@@ -781,6 +858,12 @@ impl Pages {
         self.act(vm, act)
     }
 
+    // Only an interactive request supersedes the previous unapproved question.
+    pub(crate) fn package_plan(&mut self, vm: &str, act: App) -> Option<Key> {
+        self.cancel_package_check();
+        self.plan(vm, act)
+    }
+
     pub fn act(&mut self, vm: &str, act: impl Into<Act>) -> Option<Key> {
         let act = act.into();
         let name = act.key_name();
@@ -838,6 +921,7 @@ impl Pages {
             });
         }
         let preview = act.question().is_some();
+        let checking_packages = preview && matches!(act, Act::Apps(_)) && act.writes_packages();
         let follows = matches!(
             act,
             Act::Create(_) | Act::Podbag(Pod::Start(_) | Pod::Restart(_) | Pod::Create(_))
@@ -849,6 +933,7 @@ impl Pages {
             approved: None,
         }));
         self.actions.work.push(Work {
+            checking_packages,
             writes_packages: false,
             shelf,
             key: key.clone(),
@@ -898,6 +983,7 @@ impl Pages {
             return false;
         }
         work.question = None;
+        work.checking_packages = false;
         if let Phase::Question(mut request) = std::mem::replace(&mut work.phase, Phase::Running) {
             if let Some(Plan::Apps(plan)) = &request.approved {
                 let tx = self.send.clone();
@@ -1019,7 +1105,13 @@ impl Pages {
             return;
         };
         let (close, closed) = mpsc::channel();
-        self.actions.windows.insert(key.clone(), close);
+        self.actions.windows.insert(
+            key.clone(),
+            Viewer {
+                _close: close,
+                count: window.count.clone(),
+            },
+        );
         let tx = self.send.clone();
         let words = self.words;
         std::thread::spawn(move || {
@@ -1046,7 +1138,10 @@ impl Pages {
                     }
                 }
                 if let Some(tx) = &tx {
-                    send(tx, Message::WindowStarted(key.clone(), window.key()));
+                    send(
+                        tx,
+                        Message::WindowStarted(key.clone(), window.key(), window.count.clone()),
+                    );
                 }
                 while let Err(mpsc::RecvTimeoutError::Timeout) =
                     closed.recv_timeout(Duration::from_secs(1))
@@ -1064,8 +1159,15 @@ impl Pages {
         });
     }
 
-    pub(super) fn window_started(&mut self, key: Key, notice: &'static str) {
-        if self.actions.windows.contains_key(&key) {
+    pub(super) fn window_started(
+        &mut self,
+        key: Key,
+        notice: &'static str,
+        count: Arc<AtomicUsize>,
+    ) {
+        if let Some(viewer) = self.actions.windows.get_mut(&key) {
+            // A fallback launch may have replaced the first viewer.
+            viewer.count = count;
             self.changed(&key.vm, key.queue);
             self.news.push(News::Done {
                 key,
@@ -1348,6 +1450,25 @@ impl Pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_package_check_retires_the_first_and_ignores_its_late_answer() {
+        let mut pages = super::super::tests::sample();
+        let old = pages.plan("1", App::Install("foot".into())).unwrap();
+        let next = pages
+            .package_plan("1", App::Install("foot".into()))
+            .unwrap();
+        assert_ne!(old, next);
+        pages.finish(ResultOfAct {
+            key: old.clone(),
+            output: Err(Lack::Timeout.into()),
+        });
+        assert!(pages.question(&old).is_none());
+        assert!(pages.question(&next).is_some());
+        assert!(matches!(&pages.news()[..], [News::Plan { key, .. }] if key == &next));
+        assert!(pages.go(&next));
+        assert!(!pages.cancel_package_check());
+    }
 
     #[test]
     fn finding_a_job_in_progress_waits_then_reopens_the_question() {

@@ -21,12 +21,10 @@ impl Desktop {
         } else {
             rgb(0xf4f0f9)
         };
-        ui.p.rounded(panel, 10., fill);
-        let mut line = panel;
-        line.cut_left(16.);
-        crate::icons::podbag(ui.p, line.cut_left(34.).center_v(34.), 1.);
-        line.cut_left(14.);
-        let menu = line.cut_right(32.).cut_right(28.).center_v(28.);
+        ui.p.rounded(panel.pad(-10., 0.), 10., fill);
+        let cells = inside::columns(ui, panel, w);
+        crate::icons::podbag(ui.p, cells.icon, 1.);
+        let menu = cells.end;
         let busy = self.session.inside.busy(id, "@engine");
         let free = busy.is_none() && !self.session.is_busy(id);
         let version = match lack {
@@ -46,16 +44,20 @@ impl Desktop {
             }
         });
         let mut prepare = false;
+        let mut name = cells.title();
         if let Some((_, step)) = busy {
-            let text = progress(w, step);
-            let width = ui.text(&text, ui.style()).width.ceil().min(line.w * 0.55);
-            ui.label(line.cut_right(width), &text, ui.style(), t.muted);
+            let mut state = cells.state.with_w(cells.state.w + cells.button.w);
+            work::spinner(ui, state.cut_left(20.));
+            ui.caption(state, &progress(w, step), ui.style(), t.muted);
         } else if let (Some(lack), Some(action)) = (lack, action) {
-            let width = look::button_width(ui, w.t(action)).max(72.);
+            let width = look::button_width(ui, w.t(action)).clamp(72., 104.);
             prepare = look::button(
                 ui,
                 Id::of(("lack", id, lack.prepare_label())),
-                line.cut_right(width).center_v(30.),
+                cells
+                    .button
+                    .with_w(width)
+                    .translate(cells.button.w - width, 0.),
                 w.t(action),
                 Kind::Soft,
                 free,
@@ -63,9 +65,10 @@ impl Desktop {
         }
         let style = ui.style().with_size(14.).weight(600);
         let width = ui.text("podbag", style).width.ceil() + 9.;
-        ui.label(line.cut_left(width), "podbag", style, t.ink);
+        ui.caption(name.cut_left(width), "podbag", style, t.ink);
         if let Some(version) = version {
-            ui.label(line, version, ui.style(), t.muted);
+            let shown = cut(ui, version, name.w, ui.style());
+            ui.caption(name, &shown, ui.style(), t.muted);
         }
         let entries = [
             Entry::new(
@@ -109,7 +112,8 @@ impl Desktop {
             ui.repaint();
         }
         r.y += 82.;
-        self.row_error(ui, r, id, "@engine");
+        self.row_failure(ui, cells.state, id, "@engine", key.with("problem"));
+        self.open_row_error(ui, r, id, "@engine");
     }
 
     pub(in crate::app) fn engine_version(&self, ui: &mut Ui, mut r: Rect, vm: &Vm) {

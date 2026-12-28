@@ -1,6 +1,7 @@
-import { act, attr, button, copy, element, icon, newSandbox, state, words } from './app.js'
+import { act, attr, button, copy, element, icon, iconButton, mark, menuButton, newSandbox, state, words } from './app.js'
 import { action, label, providerMark } from './ai.js'
 import { openTerminal } from './terminal.js'
+import { offGroup } from './inside.js'
 
 function arrow(open) {
   const mark = icon('right', 15)
@@ -44,11 +45,15 @@ export function accounts(context) {
   const note = element('span', 'provider-lock', lock)
   note.title = label('ai.sandbox_keys')
   attr(note, 'aria-label', note.title)
-  const list = element('div', 'provider-list')
-  const top = element('div', 'provider-top', note, query, vmPicker)
-  const node = element('div', 'ai-accounts', top, list)
+  const list = element('div', 'provider-list list-rows')
+  const off = offGroup()
+  const picker = element('label', 'scope-picker', vmPicker)
+  const top = element('div', 'provider-top', note, query, picker)
+  const node = element('div', 'ai-accounts', top, list, off)
   let vm, selected, all = false, asked, resume, last, china = false, api = false, disposed = false
   let error, secret, checked, nextCheck = 0
+  const refills = []
+  const hint = gauge => [gauge.label, gauge.reset].filter(Boolean).join(' · ')
   function clear() {
     if (secret) secret.value = ''
     secret = null
@@ -131,7 +136,8 @@ export function accounts(context) {
       const chips = element('div', 'provider-chips')
       for (const model of a.models.slice(0, 8)) chips.append(element('span', '', model.name))
       box.append(chips)
-      add(task('ai.another', 'another'), task('ai.logout', 'logout'))
+      if (a.details) add(element('small', '', a.details))
+      add(task('ai.logout', 'logout'))
     } else if (a.state === 'Off') {
       add(button(words.TURN_ON, (_, control) => act('start', { vm }, control), 'button'))
     } else if (a.state === 'Failed') {
@@ -162,7 +168,9 @@ export function accounts(context) {
       clear()
       vm = (vms.find(v => v.on) ?? vms[0])?.id
     }
-    if (vm && (checked !== vm || Date.now() >= nextCheck)) {
+    const chosen = vms.find(v => v.id === vm)
+    if (chosen) mark(picker, chosen, 16)
+    if (chosen?.on && (checked !== vm || Date.now() >= nextCheck)) {
       checked = vm
       nextCheck = Date.now() + 600000
       action({ op: 'refreshAccounts', vm })
@@ -171,41 +179,83 @@ export function accounts(context) {
     const filter = query.value.toLowerCase().trim()
     const stamp = JSON.stringify([vms.map(v => [v.id, v.name, v.on]), vm, selected, all, filter, china, api, error, rows],
       (key, value) => key === 'reset' || key === 'took' ? undefined : value)
-    if (last === stamp) return
+    if (last === stamp) {
+      for (const { row, index, limit } of refills) limit.title = hint(rows[row].gauges[index])
+      return
+    }
+    refills.length = 0
     last = stamp
     const focused = secret && document.activeElement === secret
     const selection = focused && [secret.selectionStart, secret.selectionEnd, secret.selectionDirection]
     vmPicker.replaceChildren(...vms.map(v => new Option(v.name, v.id, false, vm === v.id)))
+    off.update(vms.filter(v => v.off), Boolean(chosen?.off))
     top.hidden = !vm
     if (!vm) {
       list.replaceChildren(button(words.NEW, key => newSandbox(key), 'button'))
       return
     }
-    const items = []
+    if (!chosen.on) {
+      clear()
+      const last = rows.find(a => a.state === 'Off' && a.label)?.label
+      list.replaceChildren(...(last ? [element('small', '', last)] : []))
+      return
+    }
+    const items = [], groups = new Set()
     for (const a of rows) {
       const added = a.state === 'Ready'
       if (!filter && a.extra && !added && !all && a.provider !== selected) continue
       if (filter && ![a.name, a.email].join(' ').toLowerCase().includes(filter)) continue
-      const title = element('bdi', '', a.name)
       const open = a.provider === selected
-      const sub = added ? (!open && a.modelsFailed) || a.email || (rows.some(b => b.id === a.id && b !== a) ? '#' + a.number : '') : a.how
-      const line = button(providerMark(a.mark, 28), () => select(open ? null : a.provider), 'provider-line')
+      const toggle = () => select(open ? null : a.provider)
+      const group = a.id ?? a.provider
+      if (added && !groups.has(group)) {
+        groups.add(group)
+        const plus = iconButton('plus', label('ai.another'), async (_, control) => {
+          const result = await action({ op: 'another', vm, provider: a.provider }, control)
+          if (!disposed && result?.provider) {
+            all = true
+            select(result.provider)
+          }
+        })
+        plus.classList.add('row-end')
+        items.push(element('header', 'list-row with-picture provider-title',
+          element('span', 'row-icon', providerMark(a.mark, 28)), element('bdi', 'row-title', a.name), plus))
+      }
+      const badge = element('span', 'row-icon')
+      if (!added) badge.append(providerMark(a.mark, 28))
+      const name = added ? a.email || (rows.some(b => b.id === a.id && b !== a) ? '#' + a.number : chosen.name) : a.name
+      const line = button(badge, toggle, 'provider-line')
+      const title = element('bdi', '', name)
+      title.title = name
+      line.append(title)
       attr(line, 'aria-expanded', open)
-      const gauges = element('span', 'provider-limits')
-      for (const gauge of a.gauges.filter(g => g.percent != null).slice(0, 2)) {
-        const meter = element('progress')
-        meter.max = 100
-        meter.value = gauge.percent
-        meter.title = gauge.label
-        gauges.append(element('span', '', meter, gauge.value))
+      const status = element('span', 'row-state provider-limits')
+      let last
+      if (added) {
+        for (const gauge of a.gauges.filter(g => g.percent != null).slice(0, 2)) {
+          const meter = element('progress')
+          meter.max = 100
+          meter.value = gauge.percent
+          const limit = element('span', '', element('small', '', gauge.label), gauge.value, meter)
+          limit.title = hint(gauge)
+          refills.push({ row: rows.indexOf(a), index: a.gauges.indexOf(gauge), limit })
+          status.append(limit)
+        }
+        if (a.modelsFailed && !open) status.replaceChildren(element('small', 'provider-error', a.modelsFailed))
+        last = menuButton(false, () => [{ id: 'details', label: label('word.details'), run: toggle }])
+        last.classList.add('row-end')
+      } else {
+        status.append(busy(a) ? element('i', 'provider-ring') : element('small', '', a.state === 'Failed' ? a.label : a.how))
+        last = iconButton('plus', label('ai.add'), toggle)
+        last.classList.add('row-end')
+        last.disabled = busy(a)
+        if (a.state === 'Unsupported') {
+          line.disabled = last.disabled = true
+          line.title = last.title = label('ai.unsupported')
+        }
       }
-      line.append(title, element('small', '', sub), gauges,
-        element('span', added || busy(a) ? '' : 'provider-add', added || busy(a) ? '' : label('ai.add')), arrow(open))
-      if (a.state === 'Unsupported') {
-        line.disabled = true
-        line.title = label('ai.unsupported')
-      }
-      const section = element('section', 'provider-entry', line)
+      const bar = element('div', 'list-row with-picture', line, status, last)
+      const section = element('section', 'provider-entry', bar)
       if (open) {
         const detail = expanded(a)
         if (secret && !detail.contains(secret)) clear()
@@ -223,6 +273,7 @@ export function accounts(context) {
       attr(more, 'aria-expanded', all)
       items.push(more)
     }
+    if (!items.length && filter) items.push(element('p', '', label('command.not_found')))
     list.replaceChildren(...items)
     if (focused && secret && list.contains(secret)) {
       secret.focus({ preventScroll: true })

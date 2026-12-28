@@ -52,13 +52,16 @@
 
 - **Seçmeniz yeterli.** Firecrab adı, CPU sayısını ve bellek miktarını sizin için belirler. Birkaç harf yazınca eşleşen imajlar simgeleriyle birlikte görünür.
 - **Gerçek bir Linux.** Her korumalı alan, kendi çekirdeği olan küçük bir bilgisayardır. Biri bozulsa bile diğerleri çalışmaya devam eder.
+- **Daha sonra değiştirebilirsiniz.** Korumalı alanın adını, CPU sayısını, bellek miktarını, disk boyutunu, ağlarını ve bağlantı noktalarını düzenleyin. Bir simge de seçebilirsiniz.
 - **Mac, Windows ve Linux’ta her şey aynı.** Aynı uygulamayı, aynı komutları ve aynı Linux’u kullanırsınız. Windows ve Linux uygulamaları henüz önizleme aşamasında.
 - **Linux uygulamaları kendi pencerelerinde açılır.** Korumalı alanda bir uygulamaya tıklayın. Ekranınızda normal bir pencere açılır.
+- **Terminaller uygulamanın içinde.** Korumalı alanı bir sekmede açın. Başka bir terminal uygulamasına gerek yok.
 - **Kapsayıcıları tek tıkla başlatın.** Docker Hub’daki imajları değiştirmeden kullanın. Kapsayıcı başlayınca localhost adresini açın.
-- **Yapay zekâ korumalı alanda çalışır.** Codex veya Claude’a bir görev verin. Ekranı denetlemeye veya yalnızca görüntülemeye izin verebilir ya da erişimi engelleyebilirsiniz.
+- **Yapay zekâ korumalı alanda çalışır.** Codex, Claude, Cursor, GitHub Copilot veya başka bir sağlayıcıda oturum açın. Sohbette bir model seçin. Aracı çalışırken siz de aynı korumalı alanı kullanabilirsiniz. Aracının neler yapabileceğine siz karar verirsiniz.
+- **SSH anahtarları.** [Korumalı alana bağlanmak](public-docs/guides/ssh-keys.md) veya korumalı alandan GitHub’a bağlanmak için uygulamada bir anahtar oluşturun.
+- **Uygulama içinden güncelleme.** Firecrab yeni sürümü size bildirir. “Güncelle” seçeneğine tıkladığınızda yeni sürümü kurar. Her yeni özelliği kısa bir videoyla tanıtır.
 - **Dosyalarınız dışarıda kalır.** Korumalı alan fotoğraflarınızı, belgelerinizi ve parolalarınızı göremez. Korumalı alanı silseniz de hepsi yerinde kalır.
 - **Pencere, terminal veya tarayıcı.** Aynı korumalı alanlara istediğiniz arayüzden erişin. Bir sunucuya SSH ile bağlandığınızda terminal arayüzünü kullanın.
-- Çalışan yerel bir korumalı alana [SSH anahtarı](public-docs/guides/ssh-keys.md) ile bağlanın.
 - **Bağlantıları bir bakışta görün.** Uygulamadaki animasyonlar ağlarla depolama alanlarının nasıl bağlandığını gösterir.
 
 Uygulamada görevleri zamanlayabilir, ağları ve birimleri yönetebilirsiniz. Her komutun nasıl kullanıldığını gösteren kısa bir video da var. Uygulama 18 dili destekler.
@@ -130,6 +133,8 @@ Ayrıntıları [mimari kılavuzunda](public-docs/reference/architecture.md) bula
 - Linux ve Windows uygulamaları henüz önizleme aşamasında. Bu sürümde Windows uygulamasını ve Linux’taki pencereyi fiziksel bilgisayarlarda test etmedik.
 - Bilgisayarınızla korumalı alan arasında henüz klasör paylaşamazsınız.
 - Linux uygulamaları kendi pencerelerinde açılır. X11 gerektiren uygulamalar açılamaz.
+- Antigravity, Cursor ve Kimi aracıları Alpine üzerinde çalışmaz.
+- Bazı yapay zekâ aracıları izin istemeden dosya okur veya komut çalıştırır. Uygulama bu işlemleri “İzinler” bölümünde bir noktayla işaretler.
 - `firecrab shell` yalnızca macOS’ta çalışır ve yalnızca Ubuntu korumalı alanları oluşturur.
 
 [Tüm sınırlamaları görün](https://firecrab.dev/en/docs/known-limits)

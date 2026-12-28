@@ -445,6 +445,13 @@ impl Screens {
         }
     }
 
+    pub(super) fn package_jobs(&self) -> usize {
+        self.setups
+            .keys()
+            .filter(|id| self.writing_packages(id))
+            .count()
+    }
+
     pub(crate) fn writing_packages(&self, vm: &str) -> bool {
         self.setups
             .get(vm)

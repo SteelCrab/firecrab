@@ -253,18 +253,41 @@ fn the_control_range_in_the_window_follows_folder_support_without_reopening() {
     }
 }
 
+fn selected_preset(h: &Window, vm: &str, i: usize) {
+    let at = h.hitbox(Id::of(("preset", vm, i))).unwrap();
+    assert!(
+        h.scene()
+            .layers
+            .iter()
+            .flat_map(|l| &l.quads)
+            .any(|q| q.rect.x == at.x
+                && q.rect.y == at.y
+                && (q.rect.w - at.w).abs() < 0.01
+                && q.radius == 5.
+                && q.border == 0.
+                && q.blur == 0.
+                && q.color == firecrab_desktop::look::window(false).surface)
+    );
+}
+
 #[test]
 fn the_permissions_table_changes_for_one_sandbox_at_a_time() {
     let (_, mut h) = in_language(Mock::sample(), false);
     h.resize(1220., 1060.);
     h.click_id(Id::of(("ai", "ai.scope")));
     h.click_id(Id::of(("preset", "1", 2usize)));
-    assert!(h.shows(ai::view::preset(Some(ai::Preset::Approve), Words::EN).1));
+    selected_preset(&h, "1", 2);
     h.click_id(Id::of(("rule", "1", ai::Reach::Container, 2usize)));
-    assert!(h.shows(ai::view::preset(None, Words::EN).1));
+    assert!(h.shows(ai::view::preset(None, Words::EN).0));
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of(("ai", "ai.scope")));
-    assert!(h.shows(ai::view::preset(Some(ai::Preset::Ask), Words::EN).1));
+    selected_preset(&h, "2", 1);
+    let at = h.hitbox(Id::of(("preset", "2", 1usize))).unwrap();
+    show_tip(
+        &mut h,
+        Point::new(at.x + 10., at.y + 8.),
+        Words::EN.t("ai.preset.ask"),
+    );
 }
 
 #[test]
@@ -490,7 +513,7 @@ fn permissions_apply_from_the_chip_and_only_the_last_row_leaves_the_chat() {
     assert!(h.hitbox(Id::of("chat-close")).is_some());
     h.click_id(chip);
     h.click_id(chip.with("custom"));
-    assert!(h.shows(Words::EN.t("ai.preset.look")));
+    selected_preset(&h, "1", 0);
     assert!(h.hitbox(Id::of("chat-close")).is_none());
 }
 
@@ -508,19 +531,44 @@ fn a_busy_agent_explains_why_the_model_cannot_change() {
 }
 
 #[test]
-fn the_permission_rows_are_one_table_with_the_rules_below_it() {
+fn permission_rows_align_and_explain_each_rule_on_demand() {
     let (_, mut h) = in_language(Mock::sample(), false);
-    h.resize(1100., 1300.);
+    h.resize(735., 1000.);
     h.click_id(Id::of(("ai", "ai.scope")));
-    let lines = h.texts();
-    let position = |key| lines.iter().position(|s| s == Words::EN.t(key)).unwrap();
-    assert!(position("ai.rules.scope") > position("ai.mean.sandbox"));
+    assert!(h.shows(Words::EN.t("ai.screen.password")));
+    assert!(!h.shows(Words::EN.t("ai.screen.kept")));
     assert!(!h.shows(Words::EN.t("ai.scope_now")));
-    let choice = |i: usize| {
-        h.hitbox(Id::of(("rule", "1", ai::Reach::Screen, i)))
-            .unwrap()
-    };
-    assert_eq!(choice(0).right(), choice(1).x);
+    let choice = |reach, i: usize| h.hitbox(Id::of(("rule", "1", reach, i))).unwrap();
+    assert_eq!(
+        choice(ai::Reach::Screen, 0).right(),
+        choice(ai::Reach::Screen, 1).x
+    );
+    for i in 0..3 {
+        let x = choice(ai::Reach::Command, i).x;
+        for reach in ai::Reach::ALL.into_iter().skip(1) {
+            assert_eq!(choice(reach, i).x, x);
+        }
+    }
+    let labels = ai::Reach::ALL.map(|reach| ai::view::reach(reach, Words::EN).0);
+    let xs = h
+        .scene()
+        .layers
+        .iter()
+        .flat_map(|l| &l.texts)
+        .filter(|t| {
+            t.y > choice(ai::Reach::Screen, 0).y - 4.
+                && t.y < choice(ai::Reach::Sandbox, 0).bottom()
+        })
+        .filter(|t| t.x > 70. && labels.contains(&t.layout.text()))
+        .map(|t| t.x)
+        .collect::<Vec<_>>();
+    assert_eq!(xs.len(), labels.len());
+    assert!(xs.iter().all(|x| *x == xs[0]));
+    h.click_id(Id::of("screen-info"));
+    assert!(h.shows(Words::EN.t("ai.screen.kept")));
+    h.click_id(Id::of("permissions-info"));
+    assert!(h.shows(Words::EN.t("ai.rules.scope")));
+    assert!(h.shows(Words::EN.t("ai.rules.read")));
 }
 
 #[test]
@@ -551,11 +599,14 @@ fn the_question_banner_names_the_sandbox_and_reserves_room_for_its_dot() {
     let active = h.hitbox(tab).unwrap();
     events(&mut h, vec![gate("printf hello")]);
     let banner = h.hitbox(Id::of(("chat-banner", id(), "check"))).unwrap();
-    assert_eq!(banner.h, 36.);
+    assert_eq!(banner.w, 320.);
+    assert_eq!(banner.right(), 735. - 16.);
+    assert_eq!(banner.bottom(), 760. - 16.);
     assert!(h.texts().iter().any(|s| s == Words::EN.t("word.open")));
     assert!(h.texts().iter().filter(|s| *s == "dev").count() >= 3);
     assert_eq!(h.hitbox(tab), Some(active));
     h.click(Point::new(banner.right() - 18., banner.y + 16.));
+    assert!(h.hitbox(Id::of(("chat-banner", id(), "check"))).is_none());
     assert!(h.hitbox(allow()).is_some());
 }
 
@@ -579,6 +630,7 @@ fn starting_a_chat_leaves_the_right_page_in_place_and_steps_expand_inline() {
             3 => ai::StepState::Refused,
             _ => ai::StepState::Done,
         };
+        s.took = Some(std::time::Duration::from_secs(2));
         s.output.text = format!("result {i}");
         rows.push(Event::Step(s));
     }
@@ -596,6 +648,15 @@ fn starting_a_chat_leaves_the_right_page_in_place_and_steps_expand_inline() {
     h.click_id(step(0));
     assert_eq!(h.hitbox(step(0)).unwrap().y, y);
     assert!(h.shows("result 0"));
+    let times = h
+        .scene()
+        .layers
+        .iter()
+        .flat_map(|l| &l.texts)
+        .filter(|line| line.layout.text() == "2 s")
+        .map(|line| line.x)
+        .collect::<Vec<_>>();
+    assert!(times.len() > 1 && times.iter().all(|x| *x == times[0]));
     h.click_id(step(1));
     assert!(!h.shows("result 0"));
     assert!(h.shows("result 1"));
@@ -623,28 +684,30 @@ fn two_thousand_steps_only_lay_out_visible_rows_when_expanded() {
 }
 
 #[test]
-fn codex_and_its_gpt_model_show_the_same_knot() {
+fn codex_keeps_the_knot_on_the_group_and_chip_only() {
     let (_, mut h) = in_language(Mock::sample(), false);
     let chip = Id::of("chat-model");
     let codex = chip.with(Provider::Codex);
-    let mark = |h: &Window, id| {
-        let at = h.hitbox(id).unwrap();
-        let icon = h
-            .scene()
-            .layers
-            .iter()
-            .flat_map(|l| &l.icons)
-            .filter(|i| at.contains(Point::new(i.rect.x, i.rect.y)))
-            .min_by(|a, b| a.rect.x.total_cmp(&b.rect.x))
-            .unwrap();
-        (icon.icon, icon.rect.w)
-    };
     h.press_key(KeyPress::shortcut('j'));
     h.click_id(chip);
     h.click_id(codex);
-    let knot = mark(&h, codex).0;
-    assert_eq!(mark(&h, chip), (knot, 16.));
-    assert_eq!(mark(&h, codex), (knot, 14.));
+    let choice = h.hitbox(codex).unwrap();
+    let button = h.hitbox(chip).unwrap();
+    let icons = || h.scene().layers.iter().flat_map(|l| &l.icons);
+    let knot = icons()
+        .find(|i| button.contains(Point::new(i.rect.x, i.rect.y)))
+        .unwrap()
+        .icon;
+    assert!(icons().any(|i| i.icon == knot
+        && i.rect.w == 14.
+        && i.rect.y < choice.y
+        && i.rect.y >= choice.y - 32.
+        && i.rect.x > choice.x
+        && i.rect.x < choice.x + 44.));
+    assert!(
+        !icons()
+            .any(|i| choice.contains(Point::new(i.rect.x, i.rect.y)) && i.rect.x < choice.x + 44.)
+    );
 }
 
 #[test]
@@ -654,6 +717,23 @@ fn models_and_effort_can_be_chosen_without_leaving_the_popup() {
     let chip = Id::of("chat-model");
     h.click_id(chip);
     assert!(h.shows("Default · Opus 5.6"));
+    let menu = h.hitbox(chip.with("menu")).unwrap();
+    let names = h
+        .scene()
+        .layers
+        .iter()
+        .flat_map(|l| &l.texts)
+        .filter(|t| t.y >= menu.y && t.y < menu.bottom() && t.x >= menu.x && t.x < menu.right())
+        .filter(|t| {
+            matches!(
+                t.layout.text(),
+                "Claude" | "Codex" | "Default · Opus 5.6" | "Add provider"
+            )
+        })
+        .map(|t| t.x)
+        .collect::<Vec<_>>();
+    assert_eq!(names.len(), 4);
+    assert!(names.iter().all(|x| *x == names[0]));
     assert!(
         h.hitbox(chip.with((Provider::Claude, None::<String>, "high")))
             .is_some()
@@ -695,7 +775,7 @@ fn a_narrow_window_keeps_the_highlighted_permission_in_view() {
     let custom = h.hitbox(chip.with("custom")).unwrap();
     assert!(custom.h >= 33.);
     h.press_key(KeyPress::named(NamedKey::Enter));
-    assert!(h.shows(Words::EN.t("ai.preset.ask")));
+    selected_preset(&h, "1", 1);
 }
 
 #[test]
@@ -762,7 +842,8 @@ fn the_model_chip_tracks_the_agent_when_it_reports_its_model_late() {
             effort: Some("high".into()),
         }],
     );
-    assert!(h.shows(&format!("{} · Opus 5.6", Words::EN.t("ai.default"))));
+    assert!(h.shows("Opus 5.6"));
+    assert!(!h.shows("Default · Opus 5.6"));
     assert!(h.shows("keep this"));
     h.click_id(Id::of("chat-model"));
     assert!(h.shows("high"));
@@ -816,13 +897,22 @@ fn a_narrow_account_keeps_the_limit_and_leaves_the_reset_in_the_tooltip() {
     h.click_id(Id::of(("ai", "ai.accounts")));
     assert!(h.shows(&gauge.value));
     assert!(!h.shows(&gauge.reset.unwrap()));
-    assert!(
-        h.scene()
-            .layers
-            .iter()
-            .flat_map(|l| &l.quads)
-            .any(|q| q.rect.w == 64. && q.rect.h == 4.)
-    );
+    let number = h
+        .scene()
+        .layers
+        .iter()
+        .flat_map(|l| &l.texts)
+        .find(|text| text.layout.text() == gauge.value)
+        .unwrap();
+    let end = number.x + number.layout.width.ceil();
+    let bar = h
+        .scene()
+        .layers
+        .iter()
+        .flat_map(|l| &l.quads)
+        .find(|q| q.rect.h == 4. && (q.rect.right() - end).abs() < 1.)
+        .unwrap();
+    assert!(bar.rect.w >= 64. && bar.rect.y > number.y);
 }
 
 #[test]
@@ -1004,7 +1094,13 @@ fn the_sidebar_shows_busy_chats_before_the_newest_and_opens_the_rest() {
     assert!(h.hitbox(row(1)).unwrap().y < h.hitbox(row(5)).unwrap().y);
     assert!(h.hitbox(row(4)).is_some());
     assert!(h.hitbox(row(3)).is_none());
-    assert!(h.shows("대화 2개"));
+    assert!(h.shows("+2"));
+    assert_eq!(h.hitbox(row(1)).unwrap().h, 28.);
+    assert_eq!(h.hitbox(row(1)).unwrap().x, h.hitbox(row(4)).unwrap().x);
+    assert_eq!(
+        h.hitbox(row(1)).unwrap().x,
+        h.hitbox(Id::of(("more-chats", "1"))).unwrap().x
+    );
     h.click_id(Id::of(("more-chats", "1")));
     assert!(h.shows("Conversation 3"));
 }
@@ -1031,4 +1127,18 @@ fn short_command_details_fit_all_four_lines() {
     h.click_id(Id::of(("work-step", id(), "short")));
     let log = h.hitbox(Id::of(("work-log", "short"))).unwrap();
     assert!(log.h >= 4. * 19., "{}", log.h);
+}
+
+#[test]
+fn sidebar_activity_distinguishes_starting_waiting_and_failure() {
+    use ai::view::{Tone, activity};
+    let mut head = history(Shown::default()).head;
+    assert_eq!(activity(&head, None), Tone::Quiet);
+    head.phase = ai::Phase::Starting;
+    assert_eq!(activity(&head, None), Tone::Now);
+    head.asks = 1;
+    assert_eq!(activity(&head, None), Tone::Warn);
+    head.asks = 0;
+    head.phase = ai::Phase::Ended(ai::EndOf::Failed(String::new()));
+    assert_eq!(activity(&head, None), Tone::Bad);
 }

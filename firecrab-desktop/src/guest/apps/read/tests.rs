@@ -156,3 +156,14 @@ fn arch_names_installed_packages_that_may_be_removed_before_any_upgrade() {
         assert!(Family::Pacman.plan_install(&rows, "other\n").is_ok());
     }
 }
+
+#[test]
+fn apk_preview_of_foot_before_any_archives_have_been_downloaded() {
+    let output = include_str!("../../../../tests/data/apk3-foot.txt");
+    let plan = Family::Apk3.plan_install(output, "").unwrap();
+    assert_eq!(plan.packages.len(), 24);
+    assert!(plan.goes.is_empty());
+    assert_eq!(plan.download, Some(6649 * 1024));
+    let foot = plan.packages.iter().find(|p| p.name == "foot").unwrap();
+    assert_eq!(foot.version, "1.28.0-r0");
+}

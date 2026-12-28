@@ -1244,6 +1244,28 @@ impl Desk {
         }
         draw
     }
+    pub(crate) fn setup_count(&self, terminals: &crate::terminals::Terminals) -> usize {
+        let jobs = self
+            .tasks
+            .iter()
+            .filter(|((_, task), job)| {
+                !job.finished()
+                    && matches!(
+                        task,
+                        setup::Task::Prepare(_) | setup::Task::Login(_) | setup::Task::Logout(_)
+                    )
+            })
+            .count();
+        // The terminal already represents an interactive sign-in while it is open.
+        let logins = self
+            .logins
+            .keys()
+            .filter(|(vm, p)| !terminals.signing_in(vm, *p))
+            .count();
+        let screens = self.screens.package_jobs();
+        jobs + logins + screens + self.examples.len()
+    }
+
     pub fn quit(&self) -> Vec<ChatId> {
         self.open
             .iter()

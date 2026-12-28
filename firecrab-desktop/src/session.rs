@@ -29,6 +29,7 @@ pub mod ssh;
 mod starting;
 mod stopping;
 pub mod updates;
+mod work;
 pub use commands::{CommandNews, CommandState, Reply, Run, Shutdown};
 
 /// Between two looks at the sandboxes, so changes from elsewhere show too.
@@ -89,7 +90,7 @@ pub enum Msg {
     },
     FilesSaved {
         vms: Vec<Vm>,
-        line: Option<crate::commands::Line>,
+        after: stopping::After,
         saved: bool,
     },
     Downloaded,
@@ -205,6 +206,7 @@ pub fn key_of(action: &Action) -> String {
 }
 
 pub struct Session {
+    work: Arc<std::sync::Mutex<work::Face>>,
     pub ssh: ssh::State,
     networks: networks::Networks,
     ports: HashMap<String, ports::Page>,
@@ -342,6 +344,7 @@ impl Session {
             Jobs::Inline => Arc::new(|| {}),
         };
         Self {
+            work: hub.work.join(),
             ssh: ssh::State::default(),
             terminals: crate::terminals::Terminals::join(&hub.terminals, source, wake),
             inside: inside::Pages::new(host.guests(), &jobs, words),
@@ -392,6 +395,13 @@ impl Session {
         self.state()?.as_ref().ok()
     }
 
+    // The capability check is shared with the old-service fallback in the CLI.
+    // Updating this computer cannot make a remote sandbox local.
+    pub(crate) fn terminal_needs_update(&self) -> bool {
+        self.snapshot().is_some_and(|s| !s.abilities.orderly_stop)
+            && !self.host.guests().elsewhere()
+    }
+
     pub fn vm(&self, id: &str) -> Option<&Vm> {
         self.snapshot()?.vms.iter().find(|vm| vm.id == id)
     }
@@ -409,7 +419,7 @@ impl Session {
         self.updates.restore(store.data_folder());
         self.selected = store.last_sandbox();
         self.settings = Some(store.clone());
-        self.edits.pending.clone_from(store.edits());
+        self.read_edits();
     }
 
     pub fn choose(&mut self, vm: String) {
@@ -447,6 +457,7 @@ impl Session {
             || self.saving.contains(key)
             || self.stop_check.busy(key)
             || self.edits.working.contains_key(key)
+            || self.settings.as_ref().is_some_and(|s| s.applying(key))
             || self.port_busy(key)
             || self.networks.creating.as_deref() == Some(key)
     }
@@ -541,6 +552,7 @@ impl Session {
     // ----- Work -----
 
     fn job(&mut self, work: impl FnOnce(&dyn Host) -> Msg + Send + 'static) -> Vec<News> {
+        self.publish_work();
         match &self.jobs {
             Jobs::Threads { send, .. } => {
                 let (host, send) = (self.host.clone(), send.clone());
@@ -594,7 +606,7 @@ impl Session {
                 return Vec::new();
             }
             return self
-                .check_stop(vec![vm.clone()], None)
+                .check_stop(vec![vm.clone()], stopping::After::Stop)
                 .unwrap_or_else(|text| vec![News::Said(text.into(), true)]);
         }
         self.begin_action(action, false)
@@ -633,7 +645,7 @@ impl Session {
             && self.needs_save(vm)
             && self.can_save(vm)
         {
-            return self.save_files(vec![vm.clone()], None);
+            return self.save_files(vec![vm.clone()], stopping::After::Stop);
         }
         let mut progress = None;
         if let Action::Create(new) = &action
@@ -697,6 +709,12 @@ impl Session {
 
     #[must_use]
     pub fn apply(&mut self, message: Msg) -> Vec<News> {
+        let news = self.receive(message);
+        self.publish_work();
+        news
+    }
+
+    fn receive(&mut self, message: Msg) -> Vec<News> {
         if matches!(message, Msg::Snapshot(_) | Msg::Refreshed(..)) {
             self.update_tick(updates::now());
         }
@@ -752,7 +770,7 @@ impl Session {
             }
             Msg::Choices(..) => Vec::new(),
             Msg::CheckedStop { number, active } => self.checked_stop(number, active),
-            Msg::FilesSaved { vms, line, saved } => self.after_save(vms, line, saved),
+            Msg::FilesSaved { vms, after, saved } => self.after_save(vms, after, saved),
             Msg::Downloaded => {
                 self.downloading = None;
                 Vec::new()
@@ -867,6 +885,7 @@ impl Session {
         });
         if let Ok(snapshot) = &state {
             self.terminals.rename(&snapshot.vms);
+            crate::guest::apps::rename(&snapshot.vms);
             self.sync_ports(&snapshot.vms);
             self.inside.sync(&snapshot.vms);
             for vm in self.terminals.sandboxes() {
@@ -1141,7 +1160,7 @@ mod tests {
     }
 
     #[test]
-    fn a_creation_takes_priority_over_a_running_command_when_quitting() {
+    fn a_creation_and_a_running_command_both_count_when_quitting() {
         let host = Arc::new(Mock::sample());
         let catalog = host.catalog().unwrap();
         let (mut session, _asked, _replies) = threaded(host);
@@ -1154,7 +1173,10 @@ mod tests {
         let _ = session.act(download());
         assert_eq!(
             session.unfinished(),
-            Some(session.words.unfinished_sandbox("dev"))
+            Some(format!(
+                "{}\n1 other task will end",
+                session.words.unfinished_sandbox("dev")
+            ))
         );
     }
 

@@ -381,3 +381,46 @@ fn a_different_host_keeps_the_previous_container_and_scroll_position() {
     assert_eq!(saved.name, "db");
     assert_eq!(saved.offset, 4);
 }
+
+#[test]
+fn terminal_apps_offer_the_sandbox_shell_first_and_the_linux_window_second() {
+    let mut app = open();
+    app.nav.apps(Shelf::Installed);
+    draw(&mut app);
+    let at = app
+        .guest
+        .rows
+        .iter()
+        .position(|row| row.name == "xterm")
+        .unwrap();
+    let row = &app.guest.rows[at];
+    assert!(
+        row.actions
+            .starts_with(&[("word.open", Do::Shell), ("apps.open_window", Do::App)])
+    );
+    let id = row.vm.clone();
+    app.guest.at = at;
+    assert!(matches!(app.guest_key(Enter), Some(Effect::Shell{vm,folder:None,..}) if vm == id));
+}
+
+#[test]
+fn leaving_a_package_check_does_not_open_a_late_sheet() {
+    for next in [Some("2"), None] {
+        let mut app = open();
+        app.nav.apps(Shelf::Add);
+        draw(&mut app);
+        let key = app
+            .session
+            .inside
+            .plan("1", apps::Act::Install("foot".into()))
+            .unwrap();
+        if let Some(vm) = next {
+            app.nav.narrow_to(Some(vm));
+        } else {
+            app.guest_key(Esc);
+        }
+        draw(&mut app);
+        assert!(app.session.inside.question(&key).is_none());
+        assert!(plan(&app).is_none());
+    }
+}

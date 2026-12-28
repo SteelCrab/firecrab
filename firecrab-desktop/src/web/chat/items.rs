@@ -221,6 +221,24 @@ mod tests {
     use crate::ai::{AskState, Choice, Reach, Said};
 
     #[test]
+    fn the_step_and_its_row_share_the_localized_duration() {
+        let mut command = Step::new(
+            "run",
+            What::Command {
+                line: "ls".into(),
+                folder: "/".into(),
+            },
+        );
+        command.state = crate::ai::StepState::Done;
+        command.took = Some(std::time::Duration::from_secs(2));
+        for (words, expected) in [(Words::EN, "2 s"), (Words::KO, "2초")] {
+            let value = step(&command, words, true);
+            assert_eq!(value["took"], expected);
+            assert_eq!(value["row"]["status"], expected);
+        }
+    }
+
+    #[test]
     fn a_screen_step_links_to_the_window_it_showed_without_sending_typed_text() {
         use crate::ai::screen::tool;
         let shown = Step::new("show", tool("windows", &json!({"show":17}), &Value::Null));

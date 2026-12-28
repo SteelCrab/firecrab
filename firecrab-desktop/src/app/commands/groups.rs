@@ -9,7 +9,7 @@ use podbag_ui::widgets::scroll::scroll_view;
 use podbag_ui::{CursorIcon, FocusKind, Id, NamedKey, Rect};
 
 const STEP: f32 = 30.;
-const ROW: f32 = 40.;
+const ROW: f32 = crate::look::grid::ROW;
 
 fn group_id(group: &Group) -> Id {
     Id::of(("group", group.key))
@@ -175,9 +175,7 @@ impl Desktop {
             {
                 return;
             }
-            if let Some(target) =
-                page.results(ui, area, &hits, words, dark, (self.hints.icons(), vms))
-            {
+            if let Some(target) = page.results(ui, area, &hits, words, (self.hints.icons(), vms)) {
                 self.visit(ui, target);
             }
             return;
@@ -193,7 +191,18 @@ impl Desktop {
             ui.repaint();
             return;
         }
-        if let Some(form) = group_header(ui, &mut area, group, words) {
+        let mut row = area.cut_top(STEP);
+        if management {
+            crate::app::scene::title(
+                ui,
+                &mut row,
+                group.key,
+                words,
+                &self.preferences,
+                &mut self.commands.film,
+            );
+        }
+        if let Some(form) = group_header(ui, row, group, words) {
             self.open_form(ui, form);
             return;
         }
@@ -232,15 +241,8 @@ impl Desktop {
                         at.y += height;
                         press = button;
                     }
-                    at.y += crate::app::scene::card(
-                        ui,
-                        at,
-                        group.key,
-                        words,
-                        &self.preferences,
-                        &mut self.commands.film,
-                        visible,
-                    );
+                    at.y +=
+                        crate::app::scene::card(ui, at, words, &mut self.commands.film, visible);
                 }
                 if let Some(path) = group.list() {
                     at.y += 10.;
@@ -310,13 +312,7 @@ impl Desktop {
                     at.y += 10.;
                 }
                 for command in &group.commands {
-                    let code = group
-                        .path()
-                        .and_then(|root| command.display_path().strip_prefix(root))
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| command.display_path());
-                    if action(ui, at.with_h(ROW), command, words, code, false, dark) {
+                    if action(ui, at.with_h(ROW), command, words) {
                         chosen = Some(Form::new(command));
                     }
                     at.y += ROW;
@@ -344,22 +340,7 @@ impl Desktop {
             }
             chosen = button.form(catalog);
         }
-        if let Some(key) = self
-            .commands
-            .film
-            .as_mut()
-            .and_then(|card| card.take_seen())
-        {
-            self.save(crate::app::menu::Preference::Watched(key));
-        }
-        if let Some((key, folded)) = self
-            .commands
-            .film
-            .as_mut()
-            .and_then(|card| card.take_fold())
-        {
-            self.save(crate::app::menu::Preference::Fold(key, folded));
-        }
+        self.save_command_guide();
         if let Some(action) = response {
             self.respond(ui, action);
         }
@@ -371,8 +352,7 @@ impl Desktop {
     }
 }
 
-fn group_header(ui: &mut Ui, area: &mut Rect, group: &Group, words: Words) -> Option<Form> {
-    let mut row = area.cut_top(STEP);
+fn group_header(ui: &mut Ui, mut row: Rect, group: &Group, words: Words) -> Option<Form> {
     if let Some(cmd) = group.commands.iter().find(|cmd| {
         matches!(
             cmd.path.split_whitespace().next_back(),
@@ -398,16 +378,7 @@ fn group_header(ui: &mut Ui, area: &mut Rect, group: &Group, words: Words) -> Op
     } else {
         words.of(group.name)
     };
-    heading(ui, row, name, group.path());
-    let h = ui.paragraph(
-        area.x,
-        area.y,
-        area.w,
-        words.of(group.about),
-        ui.style().line_height(20.),
-        ui.theme.ink2,
-    );
-    area.cut_top(h);
+    heading(ui, row, name, group.path(), words.of(group.about));
     None
 }
 
@@ -415,58 +386,21 @@ fn command_id(command: &Command) -> Id {
     Id::of(("command", &command.path))
 }
 
-fn action(
-    ui: &mut Ui,
-    row: Rect,
-    cmd: &Command,
-    words: Words,
-    path: &str,
-    selected: bool,
-    dark: bool,
-) -> bool {
+fn action(ui: &mut Ui, row: Rect, cmd: &Command, words: Words) -> bool {
+    use crate::look::grid::Caption;
     let id = command_id(cmd);
-    let t = ui.theme;
     ui.p.hitbox(row, id, CursorIcon::Pointer);
     ui.focusable(id, FocusKind::Activate, row.pad(4., 4.), 4.);
     if row.intersect(&ui.p.current_clip()).h > 0. {
-        if ui.hovered(id) || selected {
-            ui.p.rounded(row, 7., t.hover);
+        if ui.hovered(id) {
+            ui.p.rounded(row, 7., ui.theme.hover);
         }
-        ui.p.fill(row.with_h(1.), t.line);
-        let mut area = row.pad(2., 0.);
-        let mono = ui.style().with_size(12.).mono().line_height(18.);
-        let width = (ui.text(path, mono).width.ceil() + 1.).min(area.w * 0.45);
-        let code = area.cut_right(width);
-        area.cut_right(14.);
-        let name = area.cut_left(if ui.bounds().w >= 640. { 168. } else { area.w });
-        let style = ui.style().weight(500);
-        let baseline = look::baseline(ui, name, cmd.name(words), style);
-        look::line(
-            ui,
-            (name.x, baseline),
-            name.w,
-            cmd.name(words),
-            style,
-            t.ink,
-        );
-        area.cut_left(14.);
-        if area.w > 0. {
-            look::line(
-                ui,
-                (area.x, baseline),
-                area.w,
-                cmd.about(words),
-                ui.style().with_size(12.5),
-                t.muted,
-            );
-        }
-        look::line(
-            ui,
-            (code.x, baseline),
-            code.w,
-            path,
-            mono,
-            look::faint(dark),
+        ui.p.fill(row.with_h(1.), ui.theme.line);
+        ui.caption(row, cmd.name(words), ui.style().weight(500), ui.theme.ink);
+        ui.tooltip(
+            id,
+            row,
+            &format!("firecrab {}\n{}", cmd.display_path(), cmd.about(words)),
         );
     }
     ui.clicked(id)

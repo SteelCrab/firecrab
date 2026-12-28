@@ -106,6 +106,7 @@ struct Terminal {
     id: Key,
     vm: Option<String>,
     sandbox: String,
+    login_sandbox: String,
     kind: Kind,
     shared: Arc<Shared>,
 }
@@ -120,10 +121,23 @@ impl Terminal {
         }
         let title = match &self.kind {
             Kind::Command(path) => path.clone(),
-            Kind::Shell => inner.title.clone().unwrap_or_else(|| match &inner.account {
-                Some(account) => format!("{account}@{}", self.sandbox),
-                None => self.sandbox.clone(),
-            }),
+            Kind::Shell => match (&inner.title, &inner.account) {
+                // Bash keeps reporting the name it was given at login. Replace
+                // only its own user@host prefix, preserving custom OSC titles.
+                (Some(title), Some(user)) if self.sandbox != self.login_sandbox => {
+                    let prefix = format!("{user}@{}: ", self.login_sandbox);
+                    match title.strip_prefix(&prefix) {
+                        Some(dir) => format!("{user}@{}: {dir}", self.sandbox)
+                            .chars()
+                            .take(40)
+                            .collect(),
+                        None => title.clone(),
+                    }
+                }
+                (Some(title), _) => title.clone(),
+                (None, Some(user)) => format!("{user}@{}", self.sandbox),
+                (None, None) => self.sandbox.clone(),
+            },
             Kind::Folder(path) => crate::guest::shell::clean(
                 &path
                     .file_name()
@@ -341,6 +355,7 @@ impl Terminals {
             id,
             vm: Some(vm.id.clone()),
             sandbox: vm.name.clone(),
+            login_sandbox: vm.name.clone(),
             kind,
             shared,
         });
@@ -401,6 +416,7 @@ impl Terminals {
             id,
             vm: None,
             sandbox: String::new(),
+            login_sandbox: String::new(),
             kind,
             shared: shared.clone(),
         });
@@ -596,6 +612,14 @@ impl Terminals {
     /// The sandbox stopped: its terminals end with it.
     pub fn sandbox_off(&mut self, vm: &str) {
         self.end(|t| t.vm.as_deref() == Some(vm));
+    }
+
+    pub(crate) fn signing_in(&self, vm: &str, provider: Provider) -> bool {
+        self.list().iter().any(|t| {
+            t.vm.as_deref() == Some(vm)
+                && t.kind == Kind::SignIn(provider)
+                && t.shared.lock().state.open()
+        })
     }
 
     /// Terminals whose program still runs, for the question before quitting.

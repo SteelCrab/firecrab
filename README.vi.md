@@ -52,13 +52,16 @@
 
 - **Chỉ cần chọn.** Firecrab đặt sẵn tên, số CPU và dung lượng bộ nhớ. Gõ vài chữ để xem các image phù hợp kèm biểu tượng.
 - **Linux thực thụ.** Mỗi sandbox là một máy tính nhỏ có nhân hệ điều hành riêng. Một sandbox gặp sự cố thì các sandbox khác vẫn chạy bình thường.
+- **Có thể sửa sau.** Đổi tên, số CPU, dung lượng bộ nhớ, dung lượng đĩa, mạng và cổng của sandbox. Bạn cũng có thể chọn biểu tượng cho sandbox.
 - **Dùng như nhau trên Mac, Windows và Linux.** Cùng một ứng dụng, cùng bộ lệnh và cùng một bản Linux. Ứng dụng cho Windows và Linux hiện vẫn là bản xem trước.
 - **Ứng dụng Linux mở trong cửa sổ riêng.** Nhấp vào ứng dụng trong sandbox, ứng dụng sẽ mở ra ngay trên màn hình.
+- **Terminal ngay trong ứng dụng.** Mở sandbox trong một thẻ. Không cần ứng dụng terminal riêng.
 - **Một lần nhấp để khởi động vùng chứa.** Có thể dùng ngay image từ Docker Hub mà không cần chỉnh sửa. Khi vùng chứa đã chạy, hãy mở địa chỉ localhost của vùng chứa đó.
-- **AI làm việc trong sandbox.** Giao việc cho Codex hoặc Claude. Bạn có thể cho phép điều khiển màn hình, chỉ cho phép xem hoặc chặn quyền truy cập.
+- **AI làm việc trong sandbox.** Đăng nhập bằng tài khoản của Codex, Claude, Cursor, GitHub Copilot hoặc nhà cung cấp khác. Chọn mô hình trong cuộc trò chuyện. Bạn vẫn có thể dùng sandbox đó khi tác nhân đang làm việc. Bạn quyết định tác nhân được phép làm gì.
+- **Khóa SSH.** Tạo khóa trong ứng dụng để [kết nối với sandbox](public-docs/guides/ssh-keys.md) hoặc để kết nối từ sandbox đến GitHub.
+- **Cập nhật trong ứng dụng.** Firecrab báo có phiên bản mới và cài đặt phiên bản đó khi bạn chọn “Cập nhật”. Mỗi tính năng mới đều có một video giới thiệu ngắn.
 - **Tệp vẫn ở bên ngoài.** Sandbox không thấy ảnh, tài liệu hay mật khẩu của bạn. Xóa sandbox thì mọi thứ vẫn còn nguyên.
 - **Cửa sổ, terminal hoặc trình duyệt.** Dù chọn giao diện nào, bạn cũng thấy cùng một nhóm sandbox. Khi kết nối với máy chủ qua SSH, hãy dùng giao diện trong terminal.
-- Dùng [khóa SSH](public-docs/guides/ssh-keys.md) để kết nối với sandbox cục bộ đang chạy.
 - **Xem các kết nối.** Hình động trong ứng dụng cho thấy mạng và hệ thống lưu trữ kết nối với nhau ra sao.
 
 Ứng dụng còn cho phép đặt lịch, quản lý mạng và ổ đĩa. Mỗi lệnh đều có video ngắn hướng dẫn sử dụng. Ứng dụng hỗ trợ 18 ngôn ngữ.
@@ -130,6 +133,8 @@ Xem chi tiết trong [tài liệu kiến trúc](public-docs/reference/architectu
 - Ứng dụng cho Linux và Windows hiện vẫn là bản xem trước. Ở phiên bản này, ứng dụng cho Windows và cửa sổ của bản Linux chưa được thử nghiệm trên máy tính thật.
 - Hiện chưa thể dùng chung thư mục giữa máy tính và sandbox.
 - Mỗi ứng dụng Linux mở trong một cửa sổ riêng. Các ứng dụng cần X11 không mở được.
+- Không thể chạy tác nhân của Antigravity, Cursor và Kimi trên Alpine.
+- Một số tác nhân AI đọc tệp hoặc chạy lệnh mà không hỏi trước. Trong mục “Quyền” của ứng dụng, các thao tác này có dấu chấm bên cạnh.
 - `firecrab shell` chỉ chạy trên macOS và chỉ tạo sandbox Ubuntu.
 
 [Xem tất cả các giới hạn đã biết](https://firecrab.dev/en/docs/known-limits)

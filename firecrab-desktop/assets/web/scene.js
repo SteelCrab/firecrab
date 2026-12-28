@@ -154,7 +154,7 @@ export const Film = (() => {
       if(el.getComputedTextLength()>v.room)el.textContent=''
     }
   }
-  function card(root,scenes,words,{open=true,use=false,seen=()=>{},fold=()=>{}}={}) {
+  function card(root,scenes,words,{open=true,use=false,seen=()=>{},fold=()=>{},trigger}={}) {
     const calm=matchMedia('(prefers-reduced-motion: reduce)')
     const events=new AbortController(),signal=events.signal
     const key='scene.'+scenes[0].key.split('/').at(-1)
@@ -229,18 +229,22 @@ export const Film = (() => {
       paint(announce)
     }
     function toggle(){
-      const focused=root.contains(document.activeElement)
+      const focused=root.contains(document.activeElement) || document.activeElement===trigger
       open=!open
       fold(key,!open)
       const target=build()
       if(focused)target.focus({preventScroll:true})
+      if(open)root.scrollIntoView({block:'nearest'})
     }
     function build(){
       cancel()
       root.replaceChildren()
-      root.classList.toggle('folded',!open)
       const name=txt(scenes.length>1?'both':'structure')
-      if(!open)return button(root,name,'▶  '+name,toggle)
+      trigger.hidden=open
+      trigger.title=name
+      trigger.setAttribute('aria-label',name)
+      root.hidden=!open
+      if(!open)return trigger
       svg=make(root,'svg',{viewBox:'0 0 600 290',role:'img'})
       const list=element(root,'ol','')
       foot=element(root,'div','film-foot')
@@ -303,6 +307,7 @@ export const Film = (() => {
       }
       refresh()
     }
+    trigger.addEventListener('click',toggle,{signal})
     const size=new ResizeObserver(resize)
     root.replaceChildren()
     resize()

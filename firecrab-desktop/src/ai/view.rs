@@ -254,15 +254,12 @@ pub fn active_model(
     running: Option<&str>,
     words: Words,
 ) -> String {
-    let Some(id) = running else {
-        return model_name(models, choice, words);
-    };
-    let name = model_name(models, Some(id), words);
-    if choice.is_none() {
-        format!("{} · {name}", words.t("ai.default"))
-    } else {
-        name
+    if let Some(id) = running.or(choice) {
+        return model_name(models, Some(id), words);
     }
+    Model::selected(models, None)
+        .map(|m| detail(&m.name))
+        .unwrap_or_default()
 }
 
 pub fn model_name(models: &[Model], id: Option<&str>, words: Words) -> String {
@@ -923,6 +920,23 @@ fn last_note(shown: &Shown) -> Option<&Note> {
         })
 }
 
+/// Compact marks for a conversation in the sidebar. The full line remains
+/// available in the tooltip and the conversation list.
+pub fn activity(head: &Head, shown: Option<&Shown>) -> Tone {
+    let phase = shown.map_or(&head.phase, |s| &s.phase);
+    if head.asks > 0 || matches!(phase, Phase::Asking) {
+        Tone::Warn
+    } else if phase.running() {
+        Tone::Now
+    } else if matches!(phase, Phase::Ended(EndOf::Failed(_) | EndOf::Lost))
+        || matches!(shown.and_then(last_note), Some(Note::Exited(Some(n))) if *n != 0)
+    {
+        Tone::Bad
+    } else {
+        Tone::Quiet
+    }
+}
+
 pub fn row(head: &Head, shown: Option<&Shown>, words: Words) -> Row {
     let title = shown
         .and_then(|s| s.title.as_deref())
@@ -1147,6 +1161,29 @@ fn reset_time(stamp: u64, now: SystemTime, words: Words) -> Option<String> {
     OffsetDateTime::from_unix_timestamp(stamp.try_into().ok()?).ok()?;
     let seconds = now.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
     (stamp > seconds).then(|| elapsed((stamp - seconds).max(60), words))
+}
+
+pub(crate) fn account_details(version: &str, usage: Option<&Usage>, w: Words) -> String {
+    let mut details = Vec::new();
+    if !version.is_empty() {
+        details.push(format!("{} {version}", w.t("column.image list.VERSION")));
+    }
+    if let Some(usage) = usage {
+        details.extend(
+            gauges(usage, SystemTime::now(), w)
+                .into_iter()
+                .filter(|g| g.percent.is_none() && g.reset.is_none() && !g.value.is_empty())
+                .map(|g| format!("{} {}", g.label, g.value)),
+        );
+    }
+    details.join(" · ")
+}
+
+pub(crate) fn account_limits(usage: &Usage, w: Words) -> Vec<Gauge> {
+    let mut rows = gauges(usage, SystemTime::now(), w);
+    rows.retain(|g| g.percent.is_some() || g.reset.is_some());
+    rows.sort_by_key(|g| g.label != w.t("ai.gauge.week"));
+    rows
 }
 
 pub fn gauges(usage: &Usage, now: SystemTime, words: Words) -> Vec<Gauge> {

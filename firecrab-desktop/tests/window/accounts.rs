@@ -47,8 +47,8 @@ fn the_ten_main_providers_use_one_grid_and_the_remaining_eight_expand_together()
         if i < 10 {
             let at = row(&h, p).unwrap();
             assert_eq!(at.x, first.x);
-            assert_eq!(at.h, 56.);
-            assert_eq!(at.y - first.y, 56. * i as f32);
+            assert_eq!(at.h, 52.);
+            assert_eq!(at.y - first.y, 52. * (i + usize::from(i > 0)) as f32);
         } else {
             assert!(row(&h, p).is_none());
         }
@@ -100,6 +100,18 @@ fn new_accounts_show_above_the_uninstalled_programs_and_stay_separate() {
     let row = |p| h.hitbox(Id::of(("account", "1", p))).unwrap();
     assert!(row(p).y < row(q).y && row(q).y < row(Provider::Codex).y);
     assert!(h.shows("#1") && h.shows("#2"));
+    let add = h.hitbox(Id::of(("setup", "1", p)).with("another")).unwrap();
+    for provider in [p, q] {
+        let more = Id::of(("account", "1", provider)).with("more");
+        let menu = h.hitbox(more).unwrap();
+        assert_eq!(menu.x, add.x);
+        assert_eq!(row(provider).x, row(Provider::Codex).x);
+    }
+    let second = Id::of(("account", "1", q));
+    h.click_id(second.with("more"));
+    h.click_id(second.with("details"));
+    assert!(h.hitbox(Id::of(("setup", "1", q)).with("logout")).is_some());
+    assert!(h.hitbox(Id::of(("setup", "1", p)).with("logout")).is_none());
 }
 
 #[test]

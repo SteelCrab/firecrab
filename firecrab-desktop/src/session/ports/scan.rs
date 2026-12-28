@@ -138,6 +138,7 @@ pub(super) fn scan(
         let limit = Limit {
             time: Duration::from_secs(3),
             bytes: 128 * 1024,
+            ..Limit::READ
         };
         let out = guests
             .access()?

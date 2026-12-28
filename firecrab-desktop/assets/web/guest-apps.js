@@ -1,5 +1,5 @@
 import { act, attr, button, element, input, menuButton, rows, state, svg, text, visible, words } from './app.js'
-import { busy, events, info, issue, meter, size, t, task, twoLines, unavailable } from './guest-actions.js'
+import { busy, cancelCheck, checkingPackages, events, info, issue, meter, rowIssue, size, t, task, unavailable } from './guest-actions.js'
 import { touching } from './ai.js'
 
 function launcher() {
@@ -40,81 +40,76 @@ function fallback(item) {
   return element('span', 'guest-sign ' + type, node)
 }
 
-export function appIcon() {
+export function appIcon(placeholder = fallback) {
   const box = element('span', 'guest-icon')
   let old
   box.update = item => {
     const key = item.icon || item.package || item.id || item.name
     if (old === key) return
     old = key
-    if (!/^\/icon\/[\w-]{22}$/.test(item.icon)) return box.replaceChildren(fallback(item))
+    if (!/^\/icon\/[\w-]{22}$/.test(item.icon)) return box.replaceChildren(placeholder(item))
     const image = new Image()
     image.alt = ''
-    image.addEventListener('error', () => image.replaceWith(fallback(item)))
+    image.addEventListener('error', () => image.replaceWith(placeholder(item)))
     image.src = item.icon
     box.replaceChildren(image)
   }
   return box
 }
 
-function openButton(vm, tile) {
-  let id
-  const label = element('span')
+function program(vm) {
   const image = appIcon()
-  const node = button(tile ? image : '', (_, control, clicks) => {
-    if (clicks < 2) task(vm, { kind: 'launch', name: id })
-  }, tile ? 'guest-tile' : 'button')
-  node.append(label)
-  node.update = item => {
-    id = item.id
-    const opening = busy(vm, 'app:' + id)
-    node.disabled = Boolean(opening)
-    const action = item.runs && !item.terminal ? t('apps.window') : t('word.open')
-    text(label, opening ? t('apps.opening') : tile ? item.name : action)
-    if (tile) {
-      image.update(item)
-      image.classList.toggle('running', Boolean(item.runs))
-    }
-    node.title = [item.name, item.about, where()].filter(Boolean).join('\n')
-    attr(node, 'aria-label', [item.name, opening ? t('apps.opening') : action, where()].join(' · '))
+  image.classList.add('row-icon')
+  const name = element('span', 'row-name')
+  const version = element('span', 'row-detail')
+  const line = element('span')
+  const bar = meter()
+  const status = element('span', 'row-state', line, bar)
+  const error = rowIssue(vm, status, appError)
+  const node = element('div', 'guest-app list-row with-picture', image, name, version, status, error.show)
+  const render = (item, label, detail, state, progress, failure) => {
+    image.update(item)
+    text(name, label)
+    text(version, detail || '')
+    info(line, state || '')
+    bar.update(progress)
+    error.update(failure)
+    if (!error.more.parentNode) node.append(error.more)
   }
-  return node
+  return { node, name, status, render }
 }
 
 function install(vm) {
-  const label = twoLines()
-  const image = appIcon()
-  const amount = element('span', 'guest-size')
+  const { node, name, render } = program(vm)
   let item
-  const bar = meter()
-  label.append(bar)
   const add = button(t('guest.install'), (_, node, clicks) => {
+    if (checkingPackages(busy(vm, 'app:' + (item.key ?? item.package)))) return cancelCheck()
     if (item.added) {
       if (item.desktop && clicks < 2) task(vm, { kind: 'launch', name: item.desktop })
       return
     }
     if (clicks < 2) task(vm, item.key ? { kind: 'shelf', key: item.key } : { kind: 'install', name: item.package })
   }, 'button')
-  const row = element('div', 'guest-row guest-install', image, label, amount, add)
-  row.update = value => {
+  add.classList.add('row-action')
+  node.append(add)
+  node.update = value => {
     item = value
-    image.update(item)
     const note = item.snap ? t('apps_snap') : item.hasWindow === false ? t('apps_no_window') : ''
     const progress = busy(vm, 'app:' + (item.key ?? item.package))
-    bar.update(progress?.install)
-    const detail = item.added ? t('apps.installed') : progress?.text || [item.about, note].filter(Boolean).join(' · ')
-    label.update(item.name, detail)
-    info(amount, size(item.bytes))
-    visible(amount, item.bytes && !progress && !item.added)
-    add.disabled = Boolean(item.snap || progress || (item.added && !item.desktop))
-    visible(add, !progress && (!item.added || item.desktop))
-    text(add, item.added ? t('word.open') : t('guest.install'))
+    const status = item.added ? t('apps.installed') : progress?.text || note
+    const failed = events(vm).find(e => e.type === 'failed' && e.busyName === 'app:' + (item.key ?? item.package))
+    render(item, item.name, item.about, status, progress?.install, failed)
+    name.title = [item.name, item.about, note, size(item.bytes)].filter(Boolean).join('\n')
+    const cancel = checkingPackages(progress)
+    add.disabled = !cancel && Boolean(item.snap || progress || (item.added && !item.desktop))
+    visible(add, cancel || (!progress && (!item.added || item.desktop)))
+    text(add, cancel ? t('word.cancel') : item.added ? t('word.open') : t('guest.install'))
   }
-  return row
+  return node
 }
 
 function addApps(vm) {
-  const list = element('div', 'guest-cards')
+  const list = element('div', 'guest-cards list-rows')
   const entry = input('')
   entry.placeholder = t('apps.find')
   attr(entry, 'aria-label', entry.placeholder)
@@ -184,38 +179,14 @@ export function appError(vm, item) {
   return node
 }
 
-// A notice that the work finished, or a failure, below its app.
-function problems(vm, list, items) {
-  const failed = events(vm).filter(e => (e.type === 'failed' || e.notice) &&
-    items.some(item => e.busyName === 'app:' + item.id))
-  rows(list, failed, e => e.id, () => {
-    const row = element('div')
-    row.update = entry => {
-      if (row.firstChild) return
-      if (!entry.notice) return row.append(appError(vm, entry))
-      const notice = issue(vm, { ...entry, text: entry.notice })
-      attr(notice, 'role', 'status')
-      notice.classList.add('guest-muted')
-      row.append(notice)
-    }
-    return row
-  })
-}
-
-function appRow(vm, tab) {
+function appRow(vm) {
   let item
-  const tile = tab === 'apps'
-  const running = tab === 'running'
-  const launch = openButton(vm, tile)
-  const label = twoLines()
-  const image = appIcon()
-  const bar = meter()
-  label.append(bar)
-  const status = element('span', 'guest-status')
-  const bytes = element('span', 'guest-size')
+  const { node, name, status, render } = program(vm)
+  const launch = button(t('word.open'), (_, control, clicks) => {
+    if (clicks < 2) task(vm, { kind: 'launch', name: item.id })
+  }, 'button row-action')
   const action = kind => task(vm, { kind, name: item.id })
   const pin = () => task(vm, { kind: 'launcher', name: item.id, put: !item.inLauncher })
-  const close = button(words.TURN_OFF, () => action('close'), 'button')
   const menu = menuButton(false, () => [
     ...item.terminal ? [{ id: 'launchWindow', label: t('apps.open_window'),
       disabled: Boolean(busy(vm, 'app:' + item.id)), run: () => action('launchWindow') }] : [],
@@ -226,73 +197,66 @@ function appRow(vm, tab) {
     { id: 'uninstall', label: t('guest.uninstall'), disabled: !item.package, separate: true,
       run: () => task(vm, { kind: 'uninstall', name: item.package }) },
   ])
-  const row = element('div', 'guest-row guest-app', image, label, status, bytes, launch, close, menu)
-  const errors = element('div')
-  const node = element('div', '', tile ? launch : row, errors)
+  menu.classList.add('row-end')
+  name.addEventListener('click', () => launch.click())
+  node.append(launch, menu)
   node.update = value => {
     item = value
-    launch.update(item)
+    const verb = item.runs && !item.terminal ? t('apps.window') : t('word.open')
+    const opening = busy(vm, 'app:' + item.id)
+    const progress = item.package && busy(vm, 'app:' + item.package)?.install
     const taskLabel = touching(vm, 'App', item.id)
+    const failed = events(vm).find(e => e.type === 'failed' &&
+      (e.busyName === 'app:' + item.id || (item.package && e.busyName === 'app:' + item.package)))
+    const since = item.runs?.since ? new Date(item.runs.since * 1000)
+      .toLocaleTimeString(words.lang, { hour: '2-digit', minute: '2-digit' }) : ''
+    const working = progress || opening || taskLabel
+    const state = progress?.text || taskLabel || (opening ? t('apps.opening') : '')
+    render(item, item.name, item.version, state, progress, failed)
+    name.title = [item.name, item.about, item.package, item.version, item.launcherNote, since,
+      size(item.bytes), size(item.runs?.memory), item.update && t('apps.update_available'), where()].filter(Boolean).join('\n')
     node.classList.toggle('agent-touch', Boolean(taskLabel))
     status.classList.toggle('agent-touch-label', Boolean(taskLabel))
-    if (tile) {
-      if (taskLabel) {
-        text(status, taskLabel)
-        node.append(status)
-      } else status.remove()
-    }
-    if (!tile) {
-      image.update(item)
-      const version = [item.package, item.version].filter(Boolean).join(' ')
-      const since = running && item.runs.since ? new Date(item.runs.since * 1000)
-        .toLocaleTimeString(words.lang, { hour: '2-digit', minute: '2-digit' }) : ''
-      const progress = item.package && busy(vm, 'app:' + item.package)?.install
-      bar.update(progress)
-      const detail = progress?.text || since || version || item.about
-      label.update(item.name, [detail, item.launcherNote].filter(Boolean).join(' · '))
-      status.classList.toggle('running', Boolean(item.runs))
-      info(status, taskLabel || (item.runs ? t('state.running') : item.update ? t('apps.update_available') : ''))
-      info(bytes, size(running ? item.runs.memory : item.bytes))
-      attr(menu.firstChild, 'aria-label', t('word.more_for', { item: item.name }))
-      visible(close, running)
-      close.disabled = Boolean(busy(vm, 'app:' + item.id))
-    }
-    if (!tile) problems(vm, errors, [item])
+    status.classList.toggle('app-running', Boolean(!working && item.runs))
+    status.classList.toggle('working', Boolean(working))
+    status.title = state || (item.runs ? t('state.running') : '')
+    attr(menu.firstChild, 'aria-label', t('word.more_for', { item: item.name }))
+    launch.disabled = Boolean(opening || progress)
+    launch.title = [item.name, verb, where()].join(' · ')
+    attr(launch, 'aria-label', launch.title)
   }
   return node
 }
 
 function upgrade(vm) {
-  const label = twoLines()
-  const bar = meter()
-  label.append(bar)
-  const image = appIcon()
-  const bytes = element('span', 'guest-size')
-  let name
-  const update = button(t('command.update.name'), () => task(vm, { kind: 'upgrade', name }), 'button strong')
-  const node = element('div', 'guest-row', image, label, bytes, update)
+  const { node, name, render } = program(vm)
+  let target
+  const update = button(t('command.update.name'), () => {
+    if (checkingPackages(busy(vm, 'app:' + target))) return cancelCheck()
+    task(vm, { kind: 'upgrade', name: target })
+  }, 'button row-action')
+  node.classList.add('with-detail')
+  node.append(update)
   node.update = item => {
-    name = item.name
-    const app = state.inside.vms[vm].apps.rows?.find(row => row.package === name)
-    image.update(app ?? item)
-    const progress = busy(vm, 'app:' + name)?.install
-    bar.update(progress)
-    label.update(item.title, progress?.text || item.versions)
-    info(bytes, item.bytes != null ? t('containers.download', { size: size(item.bytes) }) : '')
-    update.disabled = Boolean(busy(vm, 'app:' + name) || busy(vm, 'app:@packages'))
+    target = item.name
+    const app = state.inside.vms[vm].apps.rows?.find(row => row.package === target)
+    const job = busy(vm, 'app:' + target)
+    const progress = job?.install
+    const failed = events(vm).find(e => e.type === 'failed' && e.busyName === 'app:' + target)
+    render(app ?? item, item.title, item.versions, job?.text, progress, failed)
+    name.title = [item.title, item.versions, item.bytes != null && t('containers.download', { size: size(item.bytes) })].filter(Boolean).join('\n')
+    text(update, checkingPackages(job) ? t('word.cancel') : t('command.update.name'))
+    update.disabled = !checkingPackages(job) && Boolean(job || busy(vm, 'app:@packages'))
   }
   return node
 }
 
 export function programs(vm, tab, context) {
   const node = element('div', 'guest-programs')
-  const tiles = tab === 'apps'
+  const sandbox = tab === 'apps'
   const updates = tab === 'updates'
   const empty = element('div', 'guest-empty')
-  const list = element('div', tiles ? 'guest-tiles' : '')
-  // The errors of the tiles go below them, so a long sentence does not break the grid.
-  const below = element('div')
-  const all = button(t('apps.update_all'), () => task(vm, { kind: 'upgrade' }), 'button')
+  const list = element('div', 'list-rows')
   if (tab === 'add') {
     const add = addApps(vm)
     node.append(add)
@@ -301,20 +265,15 @@ export function programs(vm, tab, context) {
   }
   const key = updates ? 'apps.no_updates' : tab === 'running' ? 'apps.none_running' : 'apps.empty'
   empty.append(element('p', '', t(key)))
-  if (tab === 'installed' || tiles) {
-    empty.append(button(t('apps.add'), () => tiles ? context.addApps(vm) : context.switch('add'), 'button'))
+  if (sandbox) {
+    empty.append(button(t('apps.add'), () => context.addApps(vm), 'button'))
   }
-  if (tiles) node.append(element('p', 'guest-platform', where()))
-  if (updates) node.append(all)
-  node.append(empty, list, below)
+  node.append(empty, list)
   node.update = (sandbox, data) => {
     let items = updates ? data.updates.rows : data.apps.rows
     if (tab === 'running') items = items.filter(item => item.runs)
     visible(empty, !items.length)
-    visible(all, items.length)
-    all.disabled = Boolean(busy(vm, 'app:@packages'))
-    rows(list, items, row => updates ? row.name : row.id, () => updates ? upgrade(vm) : appRow(vm, tab))
-    if (tiles) problems(vm, below, items)
+    rows(list, items, row => updates ? row.name : row.id, () => updates ? upgrade(vm) : appRow(vm))
   }
   return node
 }

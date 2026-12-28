@@ -214,8 +214,18 @@ pub struct Command {
 
 impl Command {
     pub(crate) fn configure(&mut self, abilities: crate::host::Abilities, save_files: bool) {
-        if self.path == "vm stop"
-            || self.macos && matches!(self.path.as_str(), "service stop" | "service restart")
+        if matches!(self.path.as_str(), "vm stop" | "vm restart" | "vm update")
+            || self.macos
+                && matches!(
+                    self.path.as_str(),
+                    "service stop"
+                        | "service restart"
+                        | "service repair"
+                        | "service reinstall"
+                        | "service uninstall"
+                        | "service resorce"
+                        | "service resource"
+                )
         {
             self.extra_warning = (!abilities.orderly_stop).then_some(label::STOP_WARNING);
             self.save_files = !abilities.orderly_stop && save_files;

@@ -56,6 +56,7 @@ pub struct Guests {
     boots: Mutex<HashMap<String, Weak<Connection>>>,
     /// The window and the browser of one app show the same terminals.
     pub(crate) terminals: crate::terminals::Hub,
+    pub(crate) work: crate::session::work::Process,
 }
 
 impl Guests {
@@ -74,6 +75,7 @@ impl Guests {
             busy: Mutex::default(),
             boots: Mutex::default(),
             terminals: Default::default(),
+            work: Default::default(),
         })
     }
 
@@ -86,6 +88,7 @@ impl Guests {
             busy: Mutex::default(),
             boots: Mutex::default(),
             terminals: Default::default(),
+            work: Default::default(),
         })
     }
 
@@ -224,7 +227,7 @@ impl Guests {
             Source::Sample { .. } => Ok(None),
         }
     }
-    pub(super) fn elsewhere(&self) -> bool {
+    pub(crate) fn elsewhere(&self) -> bool {
         matches!(self.local_access(), Err(Lack::Elsewhere))
     }
 

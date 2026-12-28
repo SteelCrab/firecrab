@@ -86,28 +86,10 @@ impl Card {
     ) -> f32 {
         let ai = self.player.scene.key.contains('/');
         let background = ink("sunken", dark, ai);
-        let key = self.player.scene.key;
         self.layout = self.layout.at(area.w);
         if self.folded {
             self.pause();
-            let r = area.with_h(38.);
-            ui.p.rounded(r, 9., background);
-            let name = words.t(if self.other.is_some() {
-                "scene.card.both"
-            } else {
-                "scene.card.structure"
-            });
-            let id = Id::of(("film-open", key));
-            ui.label(
-                r.pad(14., 0.),
-                &format!("▶  {name}"),
-                ui.style(),
-                ui.theme.ink,
-            );
-            if button(ui, id, r, name) {
-                self.toggle_fold(ui)
-            }
-            return 38.;
+            return 0.;
         }
         let inner = area.pad(12., 10.);
         let mut controls = inner.with_h(38.);
@@ -211,6 +193,29 @@ impl Card {
         self.fold_changed = true;
         self.pause();
         ui.repaint();
+    }
+
+    /// A collapsed guide leaves only its play control in the page title.
+    pub fn title_button(&mut self, ui: &mut Ui, head: &mut Rect, words: Words) {
+        if !self.folded {
+            return;
+        }
+        let label = if self.other.is_some() {
+            "scene.card.both"
+        } else {
+            "scene.card.structure"
+        };
+        if crate::look::icon_button(
+            ui,
+            Id::of(("film-open", self.player.scene.key)),
+            head.cut_right(36.).center(28., 28.),
+            crate::icons::Icon::Play,
+            words.t(label),
+            false,
+            true,
+        ) {
+            self.toggle_fold(ui);
+        }
     }
 
     pub fn take_fold(&mut self) -> Option<(String, bool)> {
@@ -354,22 +359,33 @@ fn control(ui: &mut Ui, line: &mut Rect, label: &str, title: &str, active: bool)
     button(ui, id, r, title)
 }
 
-pub fn card(
+pub(super) fn title(
     ui: &mut Ui,
-    area: Rect,
+    head: &mut Rect,
     key: &str,
     words: Words,
     settings: &Settings,
     state: &mut Option<Card>,
-    visible: bool,
-) -> f32 {
+) {
     if state.as_ref().is_none_or(|s| s.player.scene.key != key) {
         *state = Scene::ready(key).map(|scene| Card::new(scene, None, settings));
     }
+    if let Some(card) = state {
+        card.title_button(ui, head, words);
+    }
+}
+
+pub(super) fn card(
+    ui: &mut Ui,
+    area: Rect,
+    words: Words,
+    state: &mut Option<Card>,
+    visible: bool,
+) -> f32 {
+    let Some(film) = state else { return 0. };
     let dark = ui.theme.page == ink("page", true, false);
-    state
-        .as_mut()
-        .map_or(0., |film| film.draw(ui, area, words, dark, visible) + 8.)
+    let height = film.draw(ui, area, words, dark, visible);
+    if height > 0. { height + 8. } else { 0. }
 }
 
 pub(super) fn news_frame(ui: &mut Ui, area: Rect, film: &crate::news::Film, time: f64, dark: bool) {

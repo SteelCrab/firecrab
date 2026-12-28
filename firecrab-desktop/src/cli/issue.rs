@@ -36,6 +36,10 @@ pub struct Issue {
 }
 
 pub(crate) fn explain(raw: &str, words: Words, vm: Option<&Vm>) -> Issue {
+    explain_service(raw, words, vm, false)
+}
+
+fn explain_service(raw: &str, words: Words, vm: Option<&Vm>, named_in_title: bool) -> Issue {
     let raw = raw.trim();
     let parsed = super::service_error(raw);
     let (status, error) = parsed
@@ -44,7 +48,19 @@ pub(crate) fn explain(raw: &str, words: Words, vm: Option<&Vm>) -> Issue {
         .unwrap_or((0, &serde_json::Value::Null));
     let code = error["code"].as_str().unwrap_or_default();
     let reason = error["message"].as_str().unwrap_or(raw);
-    let name = vm.map_or_else(|| words.t("scene.all.sandbox"), |vm| vm.name.as_str());
+    let sandbox = words.t("scene.all.sandbox");
+    let subject;
+    let name = match vm {
+        Some(vm) if !named_in_title => {
+            if words.lang.tag() == "ko" {
+                subject = format!("{} {sandbox}", vm.name);
+                &subject
+            } else {
+                vm.name.as_str()
+            }
+        }
+        _ => sandbox,
+    };
     let mut repair = None;
     let text = if crate::host::older_service(raw) {
         repair = Some(Repair::Update);
@@ -188,8 +204,15 @@ impl Session {
         {
             startup
         } else {
-            explain(raw, self.words, vm)
+            explain_service(raw, self.words, vm, true)
         };
+        if let Some(reason) = issue
+            .text
+            .strip_prefix(name)
+            .and_then(|text| text.strip_prefix(" · "))
+        {
+            issue.text = reason.to_owned();
+        }
         issue.title = Some(
             self.words
                 .fill("notice.failed", &[("name", name), ("action", label)]),
@@ -323,5 +346,32 @@ fn a_failed_start_keeps_the_original_detail_in_the_action_notice() {
     let error = startup.clone().into_error();
     let issue = session.action_issue(&Action::Start("1".into()), &error);
     assert_eq!(issue.details.as_deref(), Some(raw));
-    assert_eq!(issue.text, startup.text);
+    assert_eq!(issue.title.as_deref(), Some("dev · Turn on failed"));
+    assert_eq!(issue.text, startup.text.strip_prefix("dev · ").unwrap());
+}
+
+#[test]
+fn only_the_notice_title_names_the_sandbox_but_a_standalone_reason_agrees_in_korean() {
+    use crate::session::Jobs;
+    let mut session = Session::new(
+        std::sync::Arc::new(crate::mock::Mock::sample()),
+        Jobs::Inline,
+        Words::KO,
+    );
+    let _ = session.refresh();
+    let vm = session.vm("1").unwrap();
+    let raw = "VM must be stopped";
+    let issued = session.action_issue(&Action::Stop(vm.id.clone()), raw);
+    assert!(issued.title.unwrap().contains(&vm.name));
+    assert_eq!(issued.text, "먼저 샌드박스를 끄세요.");
+    assert_eq!(
+        explain(raw, Words::KO, Some(vm)).text,
+        "먼저 dev 샌드박스를 끄세요."
+    );
+    let raw = r#"HTTP 400: {"error":{"code":"invalid_state","fields":{"state":"starting"}}}"#;
+    assert!(
+        explain(raw, Words::KO, Some(vm))
+            .text
+            .starts_with("dev 샌드박스는")
+    );
 }

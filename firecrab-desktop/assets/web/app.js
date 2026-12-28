@@ -1,4 +1,3 @@
-import { sshOverview } from './ssh.js'
 import { changeButton, personal, refreshIcons } from './icons.js'
 import { networkSection } from './networks.js'
 import { portSection } from './ports.js'
@@ -68,6 +67,7 @@ function svg(tag, attributes) {
 }
 
 const lines = {
+  key: 'M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3',
   prompt: 'M5 7.5l5 4.5-5 4.5M12.5 17H19',
   copy: 'M8.5 8.5V6.2c0-1 .7-1.7 1.7-1.7h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7h-2.3M6.2 8.5h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7H6.2c-1 0-1.7-.7-1.7-1.7v-7.6c0-1 .7-1.7 1.7-1.7z',
   plus: 'M12 5.5v13M5.5 12h13',
@@ -502,7 +502,7 @@ function language(byKey) {
 // ----- Tabs and the chosen sandbox -----
 
 let tablist, tabs, appButton, name, making, add, tip, side
-let screen, sshLine, reasons, networks, ports, folders, current, noticeButton
+let screen, reasons, networks, ports, folders, current, noticeButton
 
 function visible(node, show) {
   if (node.hidden === Boolean(show)) node.hidden = !show
@@ -578,6 +578,9 @@ function tabFor(id) {
 }
 
 const tabResize = new ResizeObserver(reveal)
+const tipSize = new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--tip-height', (tip?.offsetHeight ?? 0) + 'px')
+})
 
 function setup() {
   name = element('p', 'name', 'Firecrab')
@@ -605,13 +608,14 @@ function setup() {
   add = iconButton('plus', words.NEW, byKey => newSandbox(byKey))
   tabs = element('div', 'tabs', tablist, making, add)
   screen = makeScreen()
-  sshLine = sshOverview()
   reasons = element('section', 'notices')
   main.style.setProperty('--control', controlWidth())
   networks = networkSection()
   ports = portSection()
   folders = makeFolders()
+  tipSize.disconnect()
   tip = makeTip()
+  tipSize.observe(tip)
   main.after(tip)
   side = sidebar({ bar, menu: appButton, main, select, render, previous: side })
 }
@@ -629,6 +633,8 @@ function makeScreen() {
       items.push({ id: 'stop', label: words.TURN_OFF, disabled: !vm.can.stop,
         run: byKey => vm.stopQuestion ? stopSandbox(vm, byKey) : act('stop', { vm: vm.id }) })
     }
+    const ssh = state.ssh?.vms.find(item => item.id === vm.id)?.command
+    if (ssh) items.push({ id: 'ssh', label: words.text['ssh.copy_command'], run: () => copy(ssh) })
     items.push({ id: 'icon', label: words.text['icon.change'], run: () => badge.click() })
     items.push({ id: 'delete', label: vm.off ? words.DELETE_SANDBOX : words.STOP_DELETE_MENU,
       disabled: !vm.can.delete && !vm.can.stopAndDelete, run: byKey => deleteSandbox(vm, byKey) })
@@ -919,7 +925,7 @@ function render() {
       main.className = ''
       main.id = 'sandbox'
       attr(main, 'role', 'tabpanel')
-      main.replaceChildren(screen, sshLine, networks, ports, folders)
+      main.replaceChildren(screen, networks, ports, folders)
     }
     if (changed) {
       closeMenu()
@@ -927,7 +933,6 @@ function render() {
       if (main.contains(focused)) focusPage()
     } else edges()
     screen.update(vm)
-    sshLine.update(vm)
     showReasons(vm.notices, vm.startupIssue)
     networks.update(vm)
     ports.update(vm)
@@ -1141,7 +1146,7 @@ function dialog(byKey, cls, title, contents, confirm, run, update) {
 function confirmStop([number, title, explanation]) {
   const current = () => state.stopPrompt?.[0] === number
   let approved = false
-  dialog(false, 'stop', title, [element('p', '', explanation)], words.TURN_OFF, node => {
+  dialog(false, 'stop', title, [element('p', '', explanation)], state.stopLabel, node => {
     approved = true
     node.close()
   }, current)

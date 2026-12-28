@@ -212,10 +212,16 @@ impl Tui {
         }
         if self.bar.width > 0 {
             links.extend(super::chat::Page::ALL.map(Link::Ai));
-            links.extend([Link::Containers, Link::Apps, Link::Group("ssh")]);
-            if let Some(c) = self.session.commands.catalog() {
+            let open = self.hints.store().get().manage_more;
+            let catalog = self.session.commands.catalog();
+            if open && catalog.is_some() {
                 links.push(Link::ManageMore);
-                let open = self.hints.store().get().manage_more;
+            }
+            links.extend([Link::Containers, Link::Apps, Link::Group("ssh")]);
+            if let Some(c) = catalog {
+                if !open {
+                    links.push(Link::ManageMore);
+                }
                 for key in [
                     "image", "network", "volume", "pool", "schedule", "host", "service", "check",
                     "update",
@@ -282,7 +288,12 @@ impl Tui {
                 self.hints
                     .store_mut()
                     .change(|s| s.manage_more = !s.manage_more);
-                self.bar.focus = Some(Link::ManageMore);
+                // The heading moves up. Keep Down aimed at the first new item.
+                self.bar.focus = Some(if self.hints.store().get().manage_more {
+                    Link::Group("ssh")
+                } else {
+                    Link::ManageMore
+                });
             }
             Link::Ai(page) => self.open_ai_page(page),
             Link::Menu => self.show(Dialog::Menu(0)),
@@ -477,13 +488,13 @@ impl Tui {
             rows.push(None)
         }
         for link in &links[1..links.len() - 1] {
-            if !narrow && matches!(link, Link::Containers | Link::Ai(super::chat::Page::All)) {
+            if !narrow
+                && (matches!(link, Link::Ai(super::chat::Page::All))
+                    || (*link == Link::Containers && rows.last() != Some(&Some(&Link::ManageMore))))
+            {
                 rows.push(None)
             }
             rows.push(Some(link));
-            if matches!(link, Link::Chat(..)) {
-                rows.push(Some(link));
-            }
         }
         let room = s.h - 3;
         let mut offset = self.bar.offset.min(rows.len().saturating_sub(room));
@@ -516,8 +527,17 @@ impl Tui {
                 s.put(0, y, &" ".repeat(edge), REVERSE);
             }
             if let Link::Chat(vm, id) = link {
-                let second = i > 0 && rows[i - 1] == Some(link);
-                self.chat_link(s, vm, id, y, style, second);
+                self.chat_link(s, vm, id, y, style);
+            } else if let Link::More(_, text) = link {
+                s.fit(5, y, edge - 6, text, style);
+            } else if matches!(link, Link::ManageMore)
+                && self.hints.store().get().manage_more
+                && !narrow
+            {
+                let label = self.link_title(link);
+                let start = edge.saturating_sub(label.width() + 1).max(edge / 2);
+                s.fit(1, y, start - 2, w.t("sidebar.manage"), DIM);
+                s.fit(start, y, edge - start, label, style);
             } else if matches!(link, Link::Group("update")) && self.session.has_update() {
                 let style = s.colors.distro(Logo::Rocky).patch(style);
                 if narrow {

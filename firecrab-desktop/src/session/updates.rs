@@ -163,6 +163,13 @@ enum Method {
     ServiceOnly,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Service,
+    App,
+    Window,
+}
+
 pub(super) fn for_face(report: &mut Value, window: bool) {
     if !report["versions"].is_object() {
         return;
@@ -220,14 +227,19 @@ pub struct Updates {
     #[serde(skip)]
     pub(crate) window: bool,
     #[serde(skip)]
+    explicit_app: bool,
+    #[serde(skip)]
+    pub(super) from_command: bool,
+    #[serde(skip)]
     method: Method,
     #[serde(skip)]
     app_download: Option<String>,
+    #[serde(skip)]
+    app_current: bool,
     pub revision: u64,
     pub checked: bool,
     #[serde(skip)]
     pub editions: Vec<Edition>,
-    pub destination: Option<String>,
     #[serde(skip)]
     pub close: bool,
     #[serde(skip)]
@@ -268,14 +280,16 @@ impl Updates {
             download: false,
             command: false,
             window: false,
+            explicit_app: false,
+            from_command: false,
             method: Method::Normal,
             in_app: false,
             manual_command: None,
             app_download: None,
+            app_current: false,
             checked: false,
             revision: 0,
             editions: vec![],
-            destination: None,
             close: false,
             last_close: None,
             folder: None,
@@ -341,8 +355,26 @@ impl Updates {
         }
     }
 
+    fn target(&self) -> Target {
+        if self.window {
+            Target::Window
+        } else if self.explicit_app {
+            Target::App
+        } else {
+            Target::Service
+        }
+    }
+
+    pub(super) fn includes_app(&self) -> bool {
+        self.target() != Target::Service
+    }
+
     pub fn replacing_app(&self) -> bool {
-        self.method == Method::Normal && !self.download && self.app_download.is_none()
+        self.includes_app()
+            && !self.app_current
+            && self.method == Method::Normal
+            && !self.download
+            && self.app_download.is_none()
     }
     pub fn running(&self) -> bool {
         self.step.is_some() || self.waiting
@@ -421,6 +453,11 @@ impl Updates {
         self.manual_command =
             (self.method == Method::ServiceOnly && !self.command).then(bootstrap::hint);
         self.in_app = report["inApp"] == true;
+        self.app_current = report["sizes"].as_object().is_some_and(|sizes| {
+            !sizes
+                .keys()
+                .any(|name| name.starts_with("firecrab-desktop"))
+        });
         self.app_download = report["versions"]["app"]
             .as_str()
             .filter(|_| report["appDownload"] == true && latest.is_some())
@@ -467,7 +504,7 @@ impl Updates {
         })
     }
     pub fn step_key(&self, index: usize) -> &'static str {
-        if index == 3 && !self.window {
+        if index == 3 && !self.includes_app() {
             "update.in_app"
         } else if index == 3 && !self.replacing_app() {
             "command.update.name"
@@ -475,6 +512,14 @@ impl Updates {
             STEPS[index]
         }
     }
+    pub(crate) fn status_with_work(&self, w: Words, work: Option<&str>) -> String {
+        match work {
+            Some(line) if self.step.is_some() => format!("{} · {line}", self.status(w)),
+            Some(line) => line.into(),
+            None => self.status(w),
+        }
+    }
+
     pub fn status(&self, w: Words) -> String {
         if self.waiting {
             return w.t("update.waiting").into();
@@ -503,19 +548,20 @@ impl Updates {
     }
 }
 
-pub(crate) fn work(w: Words, (terminals, tasks): (u64, u64), waiting: bool) -> Option<String> {
-    let items = match (terminals, tasks) {
-        (0, 0) => return None,
-        (_, 0) => w.count("update.terminals", terminals),
-        (0, _) => w.count("update.tasks", tasks),
-        _ => w.fill(
-            "update.both",
-            &[
-                ("a", &w.count("update.terminals", terminals)),
-                ("b", &w.count("update.tasks", tasks)),
-            ],
-        ),
-    };
+pub(crate) fn work(
+    w: Words,
+    (terminals, tasks, other): (u64, u64, u64),
+    waiting: bool,
+) -> Option<String> {
+    let items = [
+        ("update.terminals", terminals),
+        ("update.tasks", tasks),
+        ("update.other_tasks", other),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(key, n)| w.count(key, n))
+    .reduce(|a, b| w.fill("update.both", &[("a", &a), ("b", &b)]))?;
     Some(w.fill(
         if waiting {
             "update.wait_for"
@@ -529,14 +575,28 @@ pub(crate) fn work(w: Words, (terminals, tasks): (u64, u64), waiting: bool) -> O
 impl Session {
     pub fn update_work(&self) -> Option<String> {
         let u = &self.updates;
-        if !u.replacing_app() || u.step.is_some() {
+        // Before a check, expose the process count to the browser as well.
+        // Once the plan is known only an app replacement will close sessions.
+        if (u.checked && !u.replacing_app()) || u.step.is_some_and(|step| step > 2) {
             return None;
         }
-        let count = work(self.words, self.work_counts(), u.waiting);
-        match (self.unfinished_command(), count) {
-            (Some(command), Some(count)) => Some(format!("{command} {count}")),
-            (command, count) => command.or(count),
+        let c = self.work_counts();
+        if u.waiting && c.lasting > 0 {
+            let pending = work(self.words, (c.terminals, c.turns, c.tasks), true);
+            let ends = work(self.words, (0, 0, c.lasting), false);
+            return Some(
+                pending
+                    .into_iter()
+                    .chain(ends)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            );
         }
+        work(
+            self.words,
+            (c.terminals, c.turns, c.tasks + c.lasting),
+            u.waiting,
+        )
     }
 
     pub fn set_automatic(&mut self, auto: bool) {
@@ -548,10 +608,10 @@ impl Session {
     }
 
     pub fn update_tick(&mut self, at: u64) -> bool {
-        if self.updates.waiting && self.unfinished().is_none() {
-            let place = self.updates.destination.take();
+        self.publish_work();
+        if self.updates.waiting && !self.work_counts().waiting() {
             self.updates.waiting = false;
-            self.start_update(false, place.as_deref());
+            self.start_update(false);
             return true;
         }
         if let Some(start) = self.updates.demo {
@@ -574,7 +634,20 @@ impl Session {
         false
     }
 
-    pub fn start_update(&mut self, wait: bool, place: Option<&str>) {
+    // A command worker would be stopped by the very app it is replacing.
+    // Check even with automatic checks off. If there is work, the Update
+    // page offers the same two choices as a direct visit.
+    pub(super) fn request_app_update(&mut self) {
+        if !self.updates.running() {
+            self.updates.explicit_app = true;
+            self.updates.from_command = true;
+            self.updates.latest = None;
+            self.updates.failure = None;
+            self.release_changed();
+        }
+    }
+
+    pub fn start_update(&mut self, wait: bool) {
         let u = &mut self.updates;
         let Some(latest) = u.latest.clone() else {
             return;
@@ -582,7 +655,6 @@ impl Session {
         if u.running() || u.download {
             return;
         }
-        u.destination = place.and_then(news::place).map(String::from);
         u.failure = None;
         u.waiting = wait;
         if wait {
@@ -599,24 +671,11 @@ impl Session {
             return;
         };
         u.input = Default::default();
-        let (send, host, input, place) = (
-            send.clone(),
-            self.host.clone(),
-            u.input.clone(),
-            u.destination.clone(),
-        );
-        let (window, method) = (u.window, u.method);
+        let (send, host, input) = (send.clone(), self.host.clone(), u.input.clone());
+        let (target, method) = (u.target(), u.method);
         std::thread::spawn(move || {
             let post = |event| send(Msg::Update(event));
-            if let Err(error) = run(
-                &*host,
-                &latest,
-                place.as_deref(),
-                window,
-                method,
-                input,
-                &post,
-            ) {
+            if let Err(error) = run(&*host, &latest, target, method, input, &post) {
                 post(Event {
                     event: "failure".into(),
                     error: Some(error.into()),
@@ -634,7 +693,6 @@ impl Session {
         if u.waiting || u.demo.take().is_some() {
             u.waiting = false;
             u.step = None;
-            u.destination = None;
         } else if let Ok(mut cancel) = u.input.lock() {
             cancel.send();
         }
@@ -644,6 +702,7 @@ impl Session {
         let u = &mut self.updates;
         u.demo = None;
         u.done = true;
+        u.explicit_app = false;
         u.step = None;
         u.manual = false;
         if let Some(app) = u.app_download.take() {
@@ -651,7 +710,6 @@ impl Session {
             u.download = true;
             u.total = 0;
             u.done = false;
-            u.destination = None;
         } else if u.method == Method::ServiceOnly && u.manual_command.is_some() {
             u.done = false;
             u.checked = false;
@@ -688,14 +746,27 @@ impl Session {
         {
             u.request_close(&dir.join(format!("close-{}", std::process::id())));
         }
-        if event.event == "download" && u.window {
+        if event.event == "download" && u.includes_app() {
             u.app_download = Some(CURRENT.into());
         }
         if event.event != "failure" {
             return;
         }
         u.close = false;
-        u.destination = None;
+        if event.error.as_deref() == Some("changed") {
+            if let Some(dir) = &u.folder {
+                let _ = fs::remove_file(dir.join("release.json"));
+            }
+            u.step = None;
+            u.demo = None;
+            u.failure = None;
+            u.latest = None;
+            u.remote = None;
+            u.checked = false;
+            u.editions.clear();
+            self.release_changed();
+            return;
+        }
         if u.method == Method::Bootstrap
             && !matches!(
                 event.error.as_deref(),
@@ -721,7 +792,7 @@ impl Session {
             Some("busy") => "update.busy",
             Some("service") => "update.service_failed",
             Some("denied") => "update.denied",
-            Some("invalid" | "missing" | "image" | "changed") => "update.invalid",
+            Some("invalid" | "missing" | "image") => "update.invalid",
             _ => "update.could_not",
         };
         u.failure = Some(format!(
@@ -768,7 +839,7 @@ fn legacy_service(path: &Path) -> Command {
     Command::new(path)
 }
 
-fn installer(path: &Path, version: &str, place: Option<&str>, window: bool) -> Command {
+fn installer(path: &Path, version: &str, target: Target) -> Command {
     let mut cmd = Command::new(path);
     cmd.args([
         "update",
@@ -778,13 +849,13 @@ fn installer(path: &Path, version: &str, place: Option<&str>, window: bool) -> C
         "--expected",
         version,
     ]);
-    if window {
-        cmd.args(["--app", "--wait-for", &std::process::id().to_string()]);
+    if target != Target::Service {
+        cmd.arg("--app");
+        if target == Target::Window {
+            cmd.args(["--wait-for", &std::process::id().to_string()]);
+        }
         if let Some(path) = desktop_path() {
             cmd.arg("--desktop-path").arg(path);
-        }
-        if let Some(place) = place {
-            cmd.args(["--destination", place]);
         }
     }
     cmd
@@ -793,8 +864,7 @@ fn installer(path: &Path, version: &str, place: Option<&str>, window: bool) -> C
 fn run(
     host: &dyn Host,
     version: &str,
-    place: Option<&str>,
-    window: bool,
+    target: Target,
     method: Method,
     input: Arc<Mutex<Cancel>>,
     send: &dyn Fn(Event),
@@ -812,6 +882,22 @@ fn run(
         return Err("cancelled");
     }
     let mut cmd = if method == Method::ServiceOnly {
+        // Older service-only commands predate the installer's power lock.
+        let guests = host.guests();
+        if guests.work.counts().power {
+            send(Event {
+                event: "step".into(),
+                step: "check".into(),
+                ..Default::default()
+            });
+            let start = std::time::Instant::now();
+            while guests.work.counts().power && start.elapsed().as_secs() < 120 {
+                if input.lock().map_or(true, |c| c.requested) {
+                    return Err("cancelled");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
         send(Event {
             event: "step".into(),
             step: "service".into(),
@@ -821,11 +907,11 @@ fn run(
         cmd.args(["update", "--apply", "--json"]);
         cmd
     } else if let Some(stage) = &stage {
-        let mut cmd = installer(&stage.exe, version, place, window);
+        let mut cmd = installer(&stage.exe, version, target);
         cmd.arg("--bootstrap");
         cmd
     } else {
-        installer(&path, version, place, window)
+        installer(&path, version, target)
     };
     #[cfg(unix)]
     {

@@ -230,8 +230,8 @@ update. See [CLI updates](../reference/cli.md#updates).
 Use the version row to read changes since 0.5.0. Dots mark newer versions.
 Select an animation to pause or resume it. With reduced motion, the final
 picture stays on screen. **Go there** opens the feature without starting
-work. **Update and go there** installs the update first. After a manual
-installation, choose **Look** on the one-time card to see the changes.
+work. After a manual installation, choose **Look** on the one-time card
+to see the changes.
 
 ## Close or remove the app
 

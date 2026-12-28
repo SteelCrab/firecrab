@@ -16,7 +16,7 @@
   display: flex; align-items: center; gap: 6px; height: 100%; padding-inline: 8px 10px; border-radius: inherit; font-size: 12.5px;
 }
 .screen-window > button:first-child span:not(.guest-icon) { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.screen-window .guest-icon { width: 16px; height: 16px; border-radius: 4px; }
+.screen-window .guest-icon, .screen-plus { width: 16px; height: 16px; background: none; display: grid; place-items: center; }
 .screen-window .icon { width: 20px; height: 20px; margin-inline: -6px 4px; visibility: hidden; }
 .screen-window .icon svg { width: 13px; height: 13px; }
 .screen-window.focused { color: var(--ink); background: var(--pressed); }
@@ -84,18 +84,14 @@
 .screen-globe span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .screen-apps .marked, .screen-globe:hover { background:var(--hover); }
 .screen-apps .keyed { outline:1px solid var(--ink); outline-offset:-1px; }
-.screen-trust, .screen-remove p { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.screen-trust { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 10px; }
-.screen-trust .icon { margin-inline-start: auto; width: 20px; height: 20px; flex: none; }
-.screen-trust .icon svg { width: 13px; height: 13px; }
+.screen-remove p { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .screen-info { text-align: center; padding: 18px; overflow-wrap: anywhere; }
 .screen-info .button { margin-top: 9px; }
 .screen-info.preparing::before { content: ""; display: inline-block; width: 13px; height: 13px; border: 1px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: screen-wait 1s linear infinite; }
 @keyframes screen-wait { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .screen-info.preparing::before { animation: none; } }
 .screen-view .screen-status[data-tone=Keys] i { background: var(--ink); }
-.screen-view .screen-status[data-tone=Quiet] i { background: var(--line); }
-.screen-remove { margin-block-start: 12px; margin-inline: 42px 14px; }
+.screen-remove { margin-inline-start: var(--first); }
 .screen-remove > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-block-start: 4px; }
 .screen-remove > div p { flex: 1 1 220px; }
 .screen-remove .button { background: transparent; box-shadow: none; font-size: 12px; min-height: 26px; padding: 3px 6px; }
@@ -112,7 +108,6 @@
 .screen-empty > * { flex:none; }
 .screen-empty:not(.shown) {pointer-events:none;}
 .screen-empty.shown { opacity: 1; visibility: visible; transition: none; }
-.screen-empty strong { font-size: 16px; font-weight: 600; }
 .screen-empty p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .screen-address { display: flex; gap: 8px; margin-top: 10px; width: min(100%, 406px); justify-content: center; }
 .screen-address input {

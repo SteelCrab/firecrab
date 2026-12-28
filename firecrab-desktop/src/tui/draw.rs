@@ -191,9 +191,7 @@ impl Tui {
                 s.h += 1;
                 let u = &self.session.updates;
                 let label = if u.running() {
-                    self.session
-                        .update_work()
-                        .unwrap_or_else(|| u.status(self.words))
+                    u.status_with_work(self.words, self.session.update_work().as_deref())
                 } else {
                     u.latest.as_ref().unwrap_or(&u.current).clone()
                 };
@@ -363,6 +361,9 @@ impl Tui {
         } else {
             Vec::new()
         };
+        if self.dialog.is_none() && self.session.ssh.command(&vm.id).is_some() {
+            actions.push(Button::new("z", self.words.t("ssh.copy_command")));
+        }
         if self.dialog.is_none() && self.session.snapshot().is_some_and(|s| s.vms.len() >= 2) {
             actions.push(Button::new("Tab", self.words.t("tui.hint.sandboxes")));
         }
@@ -410,8 +411,6 @@ impl Tui {
             }
             buttons = action_rows(&actions);
         }
-        let command = self.session.ssh.command(&vm.id);
-        let info = info + usize::from(command.is_some());
         // Prefer the folder rows to the optional Tab reminder on short screens.
         if info + buttons + folder_rows + usize::from(!notices.is_empty()) > s.h {
             actions.retain(|button| button.key != "Tab");
@@ -529,11 +528,6 @@ impl Tui {
             return;
         }
         let mut y = info.max(y) + gap();
-        if let Some(command) = command {
-            let row = y.saturating_sub(1);
-            let end = s.put(2, row, &format!("SSH   {command}"), NORMAL);
-            s.button(end + 2, row, &Button::new("z", self.words.t("word.copy")));
-        }
         s.buttons(2, y, s.w - 1, &actions);
         y += buttons;
         if lines > 0 {

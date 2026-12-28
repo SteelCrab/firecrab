@@ -4,6 +4,7 @@ mod accounts;
 
 use super::*;
 use crate::ai::{self, Availability, Head, Provider, View, view};
+use crate::look::grid::Caption;
 use crate::scene::Films;
 use crate::session::AccountAction;
 use chat::{Setup, choices, mark, right, tone};
@@ -15,6 +16,8 @@ pub(super) struct Pages {
     pub new: Option<scene::Card>,
     pub scope: Option<scene::Card>,
     scope_folders: bool,
+    scope_notes: bool,
+    screen_notes: bool,
     pub accounts: Option<scene::Card>,
     form: accounts::Form,
     scroll: ScrollState,
@@ -27,14 +30,22 @@ fn quiet(ui: &mut Ui, r: &mut Rect, text: &str) {
     r.y += look::paragraph(ui, (r.x, r.y), r.w, text, style, ui.theme.muted) + 7.;
 }
 
-fn frame(ui: &mut Ui, start: Rect, end: f32) {
+fn info(ui: &mut Ui, id: Id, at: Rect, tip: &str) -> bool {
+    let circle = at.with_w(15.).center_v(15.);
     ui.p.bordered(
-        start.with_h(end - start.y),
-        10.,
+        circle,
+        7.5,
         podbag_ui::Color::TRANSPARENT,
         1.,
-        ui.theme.line,
+        ui.theme.muted,
     );
+    ui.caption(
+        circle.center(4., 15.),
+        "i",
+        ui.style().with_size(11.).weight(600),
+        ui.theme.muted,
+    );
+    sidebar::hit(ui, id, circle.pad(-5., -5.), tip)
 }
 
 fn login_key(p: Provider) -> Text {
@@ -151,7 +162,7 @@ impl Desktop {
             }
             if !narrow {
                 line.cut_left(9.);
-                ui.label(
+                ui.caption(
                     line,
                     text,
                     ui.style().weight(if lit { 500 } else { 400 }),
@@ -168,12 +179,11 @@ impl Desktop {
         }
     }
 
-    pub(super) fn ai_guide(&mut self, ui: &mut Ui, r: &mut Rect, key: Text) {
+    fn guide_card(&mut self, key: Text) -> Option<&mut scene::Card> {
         let films = Films {
             accounts: self.session.film_accounts(),
             folder: self.session.snapshot().is_some_and(|s| s.abilities.folder),
         };
-        let dark = self.dark(ui);
         let pages = &mut self.chats.pages;
         if pages.scope_folders != films.folder {
             pages.scope = None;
@@ -200,9 +210,43 @@ impl Desktop {
                 card.folded = true;
             }
         }
-        let Some(card) = slot else { return };
+        slot.as_mut()
+    }
+
+    pub(super) fn guide_title(&mut self, ui: &mut Ui, head: &mut Rect, key: Text) -> bool {
+        let words = self.words;
+        if self.chats.lack.is_none()
+            && let Some(card) = self.guide_card(key)
+        {
+            let folded = card.folded;
+            card.title_button(ui, head, words);
+            return folded && !card.folded;
+        }
+        false
+    }
+
+    // Allow the last controls to scroll above the question card.
+    pub(super) fn guide_tail(&self) -> f32 {
+        if self.agent_page() != Some("ai.all")
+            && self.session.ai.as_ref().is_some_and(|d| d.waiting() != 0)
+        {
+            110.
+        } else {
+            18.
+        }
+    }
+
+    pub(super) fn ai_guide(&mut self, ui: &mut Ui, r: &mut Rect, key: Text) {
+        let dark = self.dark(ui);
+        let words = self.words;
         let visible = !self.hidden && !self.quitting && self.dialog.is_none();
-        r.y += card.draw(ui, *r, self.words, dark, visible) + 14.;
+        let Some(card) = self.guide_card(key) else {
+            return;
+        };
+        let height = card.draw(ui, *r, words, dark, visible);
+        if height > 0. {
+            r.y += height + 14.;
+        }
         let fold = card.take_fold();
         if let Some(key) = card.take_seen() {
             self.save(menu::Preference::Watched(key));
@@ -255,6 +299,7 @@ impl Desktop {
         if head.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
             head.cut_right(CAPTION * 3.);
         }
+        let reveal = self.guide_title(ui, &mut head, key);
         if key == "ai.all" {
             let ids = self
                 .session
@@ -299,7 +344,9 @@ impl Desktop {
                 &items,
                 i,
                 true,
-                |ui, i, line| self.sandbox_logo(ui, line.cut_left(23.).center(16., 16.), vms[i]),
+                |ui, i, line| {
+                    self.sandbox_logo(ui, line.cut_left(24.).with_w(16.).center_v(16.), vms[i])
+                },
             ) {
                 let vm = vms[pick].id.clone();
                 self.session.choose(vm);
@@ -316,27 +363,33 @@ impl Desktop {
                     ui.theme.ink,
                 )
             });
-            if text_field(
-                ui,
-                filter,
-                head.cut_right((head.w * 0.45).min(220.)).center_v(29.),
-                Some(Icon::Search.id()),
-                true,
-            ) {
+            let width = ui
+                .text(
+                    &look::isolate(w.t(key)),
+                    ui.style().with_size(14.).weight(600),
+                )
+                .width
+                .ceil()
+                + 1.;
+            let search = if head.w < width + 32. + 165. {
+                column(area.cut_top(38.)).center_v(29.)
+            } else {
+                head.cut_right((head.w - width - 32.).min(220.))
+                    .center_v(29.)
+            };
+            if text_field(ui, filter, search, Some(Icon::Search.id()), true) {
                 self.chats.pages.scroll.to_top();
                 ui.repaint();
             }
-            let width = ui
-                .text(w.t(key), ui.style().with_size(14.).weight(600))
-                .width;
             head.w = width.min((head.w - 32.).max(0.));
             let lock = head.translate(head.w + 8., 0.).with_w(18.).center_v(15.);
             if let Some(mark) = crate::marks::Mark::named("lock") {
                 mark.paint(ui.p, lock, self.dark(ui), ui.theme.muted);
             }
             ui.tooltip(Id::of("account-lock"), lock, w.t("ai.sandbox_keys"));
+            ui.tooltip(Id::of("account-title"), head, w.t("ai.sandbox_keys"));
         }
-        ui.label(
+        ui.caption(
             head,
             w.t(key),
             ui.style().with_size(14.).weight(600),
@@ -360,8 +413,12 @@ impl Desktop {
                 }
                 self.ai_guide(ui, &mut at, key);
             }
-            at.y - r.y + 18.
+            at.y - r.y + self.guide_tail()
         });
+        if reveal {
+            scroll.to_bottom();
+            ui.repaint();
+        }
         self.chats.pages.scroll = scroll;
     }
 
@@ -404,7 +461,7 @@ impl Desktop {
                     continue;
                 };
                 let mut head = body.with_h(34.);
-                mark(ui, head.cut_left(25.), h.provider, dark);
+                mark(ui, head.cut_left(24.).with_w(16.), h.provider, dark);
                 let open = right(
                     ui,
                     &mut head,
@@ -414,9 +471,9 @@ impl Desktop {
                     true,
                 );
                 let style = ui.style().weight(600);
-                self.sandbox_logo(ui, head.cut_left(23.).center(16., 16.), vm);
+                self.sandbox_logo(ui, head.cut_left(24.).with_w(16.).center_v(16.), vm);
                 let label = cut(ui, &vm.name, head.w, style);
-                ui.label(head, &label, style, ui.theme.ink);
+                ui.caption(head, &label, style, ui.theme.ink);
                 if label != vm.name {
                     ui.tooltip(Id::of(("ai-name", &vm.id)), head, &vm.name);
                 }
@@ -504,7 +561,6 @@ impl Desktop {
         let t = ui.theme;
         let old = d.rights(&vm.id);
         let mut rights = old;
-        quiet(ui, r, &w.fill("ai.change_scope", &[("vm", &vm.name)]));
         let presets = choices::PRESETS;
         let parts = std::array::from_fn::<_, 4, _>(|i| {
             (
@@ -515,21 +571,38 @@ impl Desktop {
         });
         let selected = presets.iter().position(|p| Some(*p) == old.preset());
         let width = choices::width(ui, &parts, selected).min(r.w);
-        if let Some(i) = choices::segments(
-            ui,
-            r.with_h(29.).with_w(width),
-            &parts,
-            selected,
-            choices::Mode::Bar,
-        ) {
+        let bar = r.with_h(29.).with_w(width);
+        if let Some(i) = choices::segments(ui, bar, &parts, selected, choices::Mode::Presets(w)) {
             rights = presets[i].rights();
         }
         r.y += 37.;
-        quiet(ui, r, view::preset(rights.preset(), w).1);
-        r.y += 5.;
-        let table = *r;
-        let small = ui.style().with_size(12.).line_height(17.);
+        if rights.preset().is_none() {
+            quiet(ui, r, view::preset(None, w).0);
+        }
+
+        let small = ui.style().with_size(12.).weight(500);
+        let rules = view::rules(ai::Reach::Command);
+        let labels = rules.map(|rule| view::rule_of(ai::Reach::Command, rule, w));
+        let cell = labels
+            .iter()
+            .map(|label| ui.text(label, small).width.ceil() + 18.)
+            .fold(60_f32, f32::max)
+            .min((r.w - 128.) / 3.);
+        let provider = self
+            .selected_chat(&vm.id)
+            .map(|h| h.provider)
+            .or_else(|| d.chats(&vm.id).first().map(|h| h.provider));
         for reach in ai::Reach::ALL {
+            let screen = reach == ai::Reach::Screen;
+            if reach == ai::Reach::Command {
+                let mut head = r.with_h(grid::HEAD).cut_right(3. * cell);
+                for label in labels {
+                    let at = head.cut_left(cell);
+                    let width = ui.text(label, small).width.ceil();
+                    ui.caption(at.center(width, at.h), label, small, t.muted);
+                }
+                r.y += grid::HEAD;
+            }
             let rules = view::rules(reach);
             let parts = std::array::from_fn::<_, 3, _>(|i| {
                 (
@@ -539,69 +612,84 @@ impl Desktop {
                 )
             });
             let selected = rules.iter().position(|rule| *rule == rights[reach]);
-            let width = choices::width(ui, &parts, selected).min(r.w * 0.48);
             let (label, meaning) = view::reach(reach, w);
-            let mut row = r.pad(14., 0.);
-            if reach != ai::Reach::Screen {
-                ui.p.fill(row.with_h(1.), t.line);
+            let mut line = r.with_h(grid::ROW);
+            if !screen {
+                ui.p.fill(line.with_h(1.), t.line);
             }
-            let mut details = row.cut_left(row.w - width);
-            let icon = details.cut_left(27.);
-            if let Some(provider) = self
-                .selected_chat(&vm.id)
-                .map(|h| h.provider)
-                .or_else(|| d.chats(&vm.id).first().map(|h| h.provider))
-                && provider.program().silent.contains(&reach)
+            r.y += grid::ROW;
+            let width = if screen {
+                choices::width(ui, &parts, selected)
+                    .max(3. * cell)
+                    .min(line.w - 128.)
+            } else {
+                3. * cell
+            };
+            let mut controls = line.cut_right(width);
+            let icon = line.cut_left(grid::FIRST).with_w(16.).center_v(16.);
+            ui.p.icon(reach_icon(reach).id(), icon, t.ink2);
+            let dot = line.cut_right(24.).center(7., 7.);
+            if let Some(p) = provider
+                && p.program().silent.contains(&reach)
             {
-                let hint = w.fill("ai.without_asking", &[("agent", provider.title(w))]);
-                let dot = details.cut_right(14.).with_h(36.).center(7., 7.);
-                ui.p.rounded(
-                    dot,
-                    3.5,
-                    if rights[reach] == ai::Rule::Block {
-                        t.amber
-                    } else {
-                        t.muted
-                    },
-                );
+                let hint = w.fill("ai.without_asking", &[("agent", p.title(w))]);
+                let color = if rights[reach] == ai::Rule::Block {
+                    t.amber
+                } else {
+                    t.muted
+                };
+                ui.p.rounded(dot, 3.5, color);
                 ui.tooltip(Id::of(("implicit", reach)), dot.pad(-6., -6.), &hint);
             }
-            details.cut_right(12.);
-            r.y += 9.;
-            ui.label(
-                details.translate(0., 8.).with_h(19.),
-                label,
-                ui.style().weight(500),
-                t.ink,
+            let style = ui.style().weight(500);
+            let name = cut(ui, label, line.w, style);
+            ui.caption(line, &name, style, t.ink);
+            ui.tooltip(
+                Id::of(("meaning", reach)),
+                line,
+                &format!("{label} · {meaning}"),
             );
-            r.y += 18.;
-            r.y += look::paragraph(ui, (details.x, r.y), details.w, meaning, small, t.muted) + 9.;
-            let height = r.y - row.y;
-            ui.p.icon(
-                reach_icon(reach).id(),
-                icon.with_h(height).with_w(16.).center_v(16.),
-                t.ink2,
-            );
+            if !screen {
+                for (i, (id, choice, _)) in parts.into_iter().enumerate() {
+                    let cell = controls.cut_left(cell);
+                    let radio = cell.center(14., 14.);
+                    if ui.hovered(id) {
+                        ui.p.rounded(cell.center(30., 30.), 15., t.hover);
+                    }
+                    ui.p.bordered(radio, 7., podbag_ui::Color::TRANSPARENT, 1., t.muted);
+                    if selected == Some(i) {
+                        ui.p.rounded(radio.center(8., 8.), 4., t.ink);
+                    }
+                    if sidebar::hit(ui, id, cell, &format!("{label} · {choice}")) {
+                        rights[reach] = rules[i];
+                    }
+                }
+                continue;
+            }
             if let Some(i) = choices::segments(
                 ui,
-                row.with_h(height).center_v(28.),
+                controls.center_v(28.),
                 &parts,
                 selected,
                 choices::Mode::Bar,
             ) {
                 rights[reach] = rules[i];
             }
-            if reach == ai::Reach::Screen {
-                let mut extra = r.pad(14., 0.);
-                if let Some(kept) = d.screens.kept(&vm.id, w) {
-                    quiet(ui, &mut extra, &kept);
-                }
-                quiet(ui, &mut extra, w.t(ai::screen::KEPT));
-                quiet(ui, &mut extra, w.t(ai::screen::SIGNOUT));
-                r.y = extra.y;
-                if !installed {
-                    continue;
-                }
+            let mut extra = *r;
+            let tip = extra.cut_left(grid::FIRST).with_h(19.);
+            if info(ui, Id::of("screen-info"), tip, w.t(ai::screen::KEPT)) {
+                self.chats.pages.screen_notes ^= true;
+            }
+            let note = if self.chats.pages.screen_notes {
+                ai::screen::KEPT
+            } else {
+                "ai.screen.password"
+            };
+            quiet(ui, &mut extra, w.t(note));
+            if let Some(kept) = d.screens.kept(&vm.id, w) {
+                quiet(ui, &mut extra, &kept);
+            }
+            if installed {
                 let removal = d.screens.removal(&vm.id, w);
                 let running = removal.as_ref().is_some_and(ai::screen::Removal::busy);
                 if let Some(message) = removal.as_ref().and_then(|state| state.message(w)) {
@@ -613,10 +701,21 @@ impl Desktop {
                     "screen.remove"
                 });
                 let width = look::button_width(ui, label).min(extra.w);
+                let mut warning = extra;
+                let mut remove = warning.cut_right(width).with_h(28.);
+                if warning.w < 240. {
+                    quiet(ui, &mut extra, w.t(ai::screen::SIGNOUT));
+                    remove.y = extra.y;
+                } else {
+                    warning.y += 4.;
+                    warning.cut_right(8.);
+                    quiet(ui, &mut warning, w.t(ai::screen::SIGNOUT));
+                    extra.y = warning.y;
+                }
                 if look::button(
                     ui,
                     Id::of(("screen-remove", &vm.id)),
-                    extra.with_h(27.).with_w(width),
+                    remove,
                     label,
                     Kind::Soft,
                     !running,
@@ -625,13 +724,27 @@ impl Desktop {
                     ui.focus(None);
                     ui.repaint();
                 }
-                r.y = extra.y + 36.;
+                extra.y = extra.y.max(remove.bottom() + 5.);
             }
+            r.y = extra.y;
         }
-        frame(ui, table, r.y);
-        r.y += 12.;
-        quiet(ui, r, w.t("ai.rules.scope"));
-        quiet(ui, r, w.t("ai.rules.read"));
+        r.y += 8.;
+        let mut notes = *r;
+        let tip = notes.cut_left(grid::FIRST).with_h(19.);
+        let rules = format!("{}\n{}", w.t("ai.rules.scope"), w.t("ai.rules.read"));
+        if info(ui, Id::of("permissions-info"), tip, &rules) {
+            self.chats.pages.scope_notes ^= true;
+        }
+        quiet(
+            ui,
+            &mut notes,
+            &w.fill("ai.change_scope", &[("vm", &vm.name)]),
+        );
+        if self.chats.pages.scope_notes {
+            quiet(ui, &mut notes, w.t("ai.rules.scope"));
+            quiet(ui, &mut notes, w.t("ai.rules.read"));
+        }
+        r.y = notes.y;
         if rights != old {
             let id = vm.id.clone();
             self.tell(|d| d.set_rights(&id, rights));

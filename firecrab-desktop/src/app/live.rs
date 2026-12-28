@@ -14,6 +14,7 @@ use crate::ai::{
     screen::{self, Need, Picture, Screens, View},
     view,
 };
+use crate::look::grid::Caption;
 use device::Device;
 use std::time::{Duration, Instant};
 pub(super) use strip::App;
@@ -40,7 +41,6 @@ fn enter(ui: &mut Ui, id: Id) -> bool {
 }
 
 struct Control {
-    holder: Holder,
     provider: Option<ai::Provider>,
     color: podbag_ui::Color,
 }
@@ -251,11 +251,7 @@ impl Screen {
         let compact = bar.w < 560.;
         let size = if !self.sheet.shown(&windows) && windows.count > 0 {
             let width = if compact { 48. } else { 175. };
-            Some(if w.lang.rtl() {
-                bar.cut_left(width + 8.).cut_left(width)
-            } else {
-                bar.cut_right(width + 8.).cut_right(width)
-            })
+            Some(bar.cut_right(width + 8.).cut_right(width))
         } else {
             None
         };
@@ -286,9 +282,7 @@ impl Screen {
             );
         }
         let trust = head.is_some() && self.focused(ui) && rights[Reach::Command] != Rule::Block;
-        let height = (r.h - if trust { 145. } else { 110. })
-            .max(60.)
-            .min((ui.bounds().h - 200.).max(60.));
+        let height = (r.h - 54.).max(60.).min((ui.bounds().h - 200.).max(60.));
         let area = if empty {
             r.with_h(height)
         } else {
@@ -305,7 +299,6 @@ impl Screen {
         self.painted = true;
         let color = if agent { coral } else { ui.theme.line };
         let control = Control {
-            holder,
             provider: self.agent,
             color,
         };
@@ -354,11 +347,15 @@ impl Screen {
                 );
                 line.w = row.w;
             }
-            self.status_line(ui, &mut line, &control, w);
+            if self.focused(ui) || holder == Holder::Agent {
+                self.status_line(ui, &mut line, &control, w, trust);
+            } else {
+                ui.tooltip(id.with("control"), area, w.t("ai.screen.click"));
+                if can_stop {
+                    line.cut_top(28.);
+                }
+            }
             r.cut_top(line.y - r.y);
-        }
-        if trust {
-            note(ui, r, w.t(screen::TRUST));
         }
         if self.device.paste > 0 {
             let mut line = r.cut_top(32.);
@@ -422,34 +419,35 @@ impl Screen {
         }
     }
 
-    fn status_line(&self, ui: &mut Ui, r: &mut Rect, control: &Control, w: Words) {
-        let (line, color) = if self.focused(ui) {
-            (w.t("ai.screen.keys").to_string(), ui.theme.ink)
-        } else if control.holder == Holder::Agent {
+    fn status_line(&self, ui: &mut Ui, r: &mut Rect, control: &Control, w: Words, trust: bool) {
+        let (line, tip, color) = if self.focused(ui) {
+            (
+                w.t("ai.screen.keys").to_string(),
+                w.t("ai.screen.release"),
+                ui.theme.ink,
+            )
+        } else {
             let name = control
                 .provider
                 .map(view::provider)
                 .unwrap_or_else(|| w.t("ai.agent"));
             (
                 w.fill("ai.screen.together", &[("agent", name)]),
+                w.t("ai.screen.share"),
                 control.color,
             )
-        } else {
-            (w.t("ai.screen.click").to_string(), ui.theme.line)
         };
-        let style = ui.style().with_size(13.);
-        let height = ui.p.layout_wrapped(&line, style, r.w - 14.).height;
-        let mut row = r.cut_top(height.max(28.));
-        ui.p.rounded(row.cut_left(6.).center_v(6.), 3., color);
-        row.cut_left(8.);
-        ui.paragraph(
-            row.x,
-            row.y + (row.h - height) / 2.,
-            row.w,
-            &line,
-            style,
-            ui.theme.ink,
+        let id = frame_id(&self.vm);
+        let mut row = r.cut_top(28.);
+        let dot = row.cut_left(14.);
+        ui.p.rounded(dot.with_w(6.).center_v(6.), 3., color);
+        ui.tooltip(
+            id.with("trust"),
+            dot,
+            if trust { w.t(screen::TRUST) } else { tip },
         );
+        ui.caption(row, &line, ui.style().with_size(13.), ui.theme.ink);
+        ui.tooltip(id.with("control"), row, tip);
     }
 
     fn size_menu(

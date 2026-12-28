@@ -127,10 +127,13 @@ function choose(opener) {
   popup.position = () => {
     if (!opener.getClientRects().length || opener.dataset.iconKey !== key) return popup.close()
     const rect = opener.getBoundingClientRect()
-    const below = rect.bottom + 6
+    const facts = opener.closest('.card-top')?.querySelector('.card-facts')
+    const clear = (facts?.getBoundingClientRect().bottom ?? rect.bottom) + 6
+    const below = clear + popup.offsetHeight <= innerHeight - 10 ? clear : rect.bottom + 6
     const above = rect.top - popup.offsetHeight - 6
     const right = innerWidth - popup.offsetWidth - 10
-    popup.style.left = Math.max(10, Math.min(rect.left, right)) + 'px'
+    const edge = words.dir === 'rtl' ? rect.right - popup.offsetWidth : rect.left
+    popup.style.left = Math.max(10, Math.min(edge, right)) + 'px'
     popup.style.top = (below + popup.offsetHeight <= innerHeight - 10 ? below : Math.max(10, above)) + 'px'
   }
   popup.addEventListener('keydown', event => {

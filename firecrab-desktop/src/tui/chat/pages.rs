@@ -46,11 +46,11 @@ impl Tui {
             .chosen()
             .filter(|_| matches!(page, Page::Scope | Page::Accounts))
         {
-            let name = crate::cells::shorten(&vm.name, s.w.saturating_sub(x + 7));
+            let name = crate::cells::shorten(&vm.name, s.w.saturating_sub(x + 13));
             button(s, x, y, &format!("f ‹ {name} ›"), DIM, Act::Sandboxes);
         }
         let top = y + if s.h < 16 { 1 } else { 2 };
-        let mut top = self.scene_card(s, page.route(), top, s.h.saturating_sub(top + 10));
+        let mut top = self.scene_card(s, page.route(), y, top, s.h.saturating_sub(top + 10));
         let mut rows = Rows::default();
         match page {
             Page::All => self.all_chats(s, &mut rows, &mut top),
@@ -275,6 +275,16 @@ impl Tui {
         }
         for reach in Reach::ALL {
             let (name, meaning) = view::reach(reach, w);
+            if reach == Reach::Command {
+                let titles = rows.next();
+                for (i, r) in view::rules(reach).into_iter().enumerate() {
+                    titles.put(
+                        start + i * rule,
+                        middle(view::rule_of(reach, r, w), rule - 1),
+                        DIM,
+                    );
+                }
+            }
             let line = rows.row("word.change", Act::Rules(reach), vec![], false);
             line.put(2, middle(name, start - 3), NORMAL);
             if self
@@ -293,12 +303,14 @@ impl Tui {
             }
             for (i, r) in view::rules(reach).into_iter().enumerate() {
                 let style = if rights[reach] == r { REVERSE } else { DIM };
-                line.button(
-                    start + i * rule,
-                    middle(view::rule_of(reach, r, w), rule - 1),
-                    style,
-                    Act::Rule(reach, r),
-                );
+                let label = if reach == Reach::Screen {
+                    middle(view::rule_of(reach, r, w), rule - 1)
+                } else if rights[reach] == r {
+                    " ● ".into()
+                } else {
+                    " ○ ".into()
+                };
+                line.button(start + i * rule, label, style, Act::Rule(reach, r));
             }
             let x = start + rule * 3 + 2;
             if s.w + s.left >= 100 && x + meaning.width() + 2 <= s.w {
@@ -308,10 +320,12 @@ impl Tui {
         if s.h > 24 {
             rows.next();
         }
+        rows.wrap(2, s.w - 4, w.t("ai.screen.password"));
         if let Some(kept) = d.screens.kept(&vm.id, w) {
             rows.wrap(2, s.w - 4, &kept);
         }
         if installed {
+            rows.wrap(2, s.w - 4, w.t(ai::screen::SIGNOUT));
             let removal = d.screens.removal(&vm.id, w);
             if let Some(message) = removal.as_ref().and_then(|state| state.message(w)) {
                 rows.wrap(2, s.w - 4, message);

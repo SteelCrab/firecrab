@@ -98,12 +98,9 @@ impl Apps<'_> {
             .checked_sub(start.elapsed())
             .ok_or(Problem::NoAnswer)?;
         let script = format!("export LC_ALL=C\n{PROCESSES}\n{CLOSE}");
-        let result = self.shell.run(
-            &self.vm,
-            &script,
-            &[id, request],
-            Limit { time, bytes: 8192 },
-        )?;
+        let result = self
+            .shell
+            .run(&self.vm, &script, &[id, request], Limit::write(time, 8192))?;
         if result.code != 0 {
             return Err(Problem::Program(
                 String::from_utf8_lossy(&result.err)

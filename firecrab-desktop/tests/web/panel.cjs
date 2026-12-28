@@ -28,7 +28,7 @@ function load(file, first, last, context) {
   const code = src.slice(src.indexOf('function ' + first + '('), src.indexOf('function ' + last + '(')).replace(/(async|export)\s*$/, '')
   const button = name => element('button', '', name)
   const attr = (node, key, value) => { node[key] = value }
-  return vm.runInNewContext(code + '\n' + first, { document, button, attr, element, ...context })
+  return vm.runInNewContext(code + '\n' + first, { document, button, attr, element, icon: name => name, sign: page => page, ...context })
 }
 
 test('checking again keeps the keyboard on the update card and the notes open', () => {
@@ -67,7 +67,11 @@ test('a new version is announced and the search icons are silent', () => {
   for (const hit of [{ page: 'apps' }, { vm: '1' }, { path: 'service resorce', display: 'service resource', groupName: 'Service' }]) {
     const list = actions([{ ...hit, name: 'Item' }])
     assert.equal(list.querySelector('b').querySelector('span')['aria-hidden'], true)
-    if (hit.path) assert.equal(list.querySelector('code').children[0], hit.groupName)
+    if (hit.page) assert.equal(list.querySelector('span').children[0], hit.page)
+    if (hit.path) {
+      assert.equal(list.querySelector('code'), undefined)
+      assert.equal(list.querySelector('button').title, 'firecrab service resource\nService')
+    }
   }
 })
 
@@ -107,9 +111,22 @@ test('the browser only requests the screen check once per running sandbox in sco
   assert.deepEqual(calls, ['dev', 'dev'])
 })
 
-test('all commands show a group name even for a raw catalog row', () => {
+test('the tooltip keeps the group and path even for a raw catalog row', () => {
   const commands = new Map([['vm list', { groupName: 'Sandboxes' }]])
   const actions = load('commands', 'actions', 'panel', { group: null, commands })
   const row = { name: 'List sandboxes', path: 'vm list', display: 'vm list' }
-  assert.equal(actions([row]).querySelector('code').children[0], 'Sandboxes')
+  assert.equal(actions([row]).querySelector('button').title, 'firecrab vm list\nSandboxes')
+})
+
+test('each search section has one heading and no repeated type on the right', () => {
+  const actions = load('commands', 'actions', 'panel', { group: null, state: { vms: [] } })
+  const list = actions([
+    { kind: 'Sandboxes', vm: 'one', name: 'One' },
+    { kind: 'Sandboxes', vm: 'two', name: 'Two' },
+    { kind: 'Screens', page: 'apps', name: 'Linux apps' },
+    { kind: 'Recent commands', path: 'vm list', groupName: 'Sandboxes', display: 'vm list', name: 'List' },
+  ], true)
+  assert.deepEqual(list.children.map(section => section['aria-label']), ['Sandboxes', 'Screens', 'Recent commands'])
+  assert.equal(list.children[0].children.length, 3)
+  assert.equal(list.querySelector('code'), undefined)
 })

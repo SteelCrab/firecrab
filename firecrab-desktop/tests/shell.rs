@@ -98,6 +98,7 @@ fn endless_and_oversized_reads_end_without_waiting_for_their_output() {
     let small = Limit {
         bytes: 16,
         time: Duration::from_millis(150),
+        ..Limit::READ
     };
     assert!(matches!(
         Local::default().run(&vm(), "while :; do :; done\n", &[], small),

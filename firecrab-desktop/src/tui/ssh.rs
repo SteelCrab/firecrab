@@ -1,6 +1,6 @@
 //! A keyboard row for every action, including each sandbox's copy command.
 use super::pictures::Picture;
-use super::screen::{BOLD, DIM, NORMAL, REVERSE, Screen, wrap};
+use super::screen::{BOLD, Columns, DIM, NORMAL, REVERSE, Screen, wrap};
 use super::{Effect, Hit, Tui};
 use crate::session::ssh::Act;
 use ratatui::crossterm::event::KeyCode;
@@ -11,6 +11,7 @@ pub(super) struct Page {
     selected: usize,
     deleting: Option<String>,
     usage: bool,
+    help: bool,
     previous: usize,
 }
 
@@ -55,7 +56,7 @@ impl Tui {
         self.session.ssh_act(Act::List);
     }
 
-    fn ssh_rows(&self) -> Rows {
+    fn ssh_rows(&self, width: usize) -> Rows {
         let w = self.words;
         let state = &self.session.ssh;
         let mut rows = Rows::default();
@@ -72,8 +73,18 @@ impl Tui {
             rows.choice(w.t("ssh.settings"), Choice::Settings);
             return rows;
         }
-        rows.label(w.t("ssh.into"), BOLD);
-        rows.label(w.t("ssh.private"), DIM);
+        let grid = Columns::dialog(width.saturating_sub(9), 15);
+        if self.ssh.help {
+            for key in [
+                "ssh.private",
+                "ssh.vscode",
+                "ssh.push",
+                "ssh.git",
+                "ssh.warning",
+            ] {
+                rows.label(w.t(key), DIM);
+            }
+        }
         if let Some(issue) = state.issue("list") {
             rows.choice(w.t(issue), Choice::Request(Act::List));
         }
@@ -89,7 +100,12 @@ impl Tui {
         }
         for key in &state.data.keys {
             let mark = if key.on { "[x]" } else { "[ ]" };
-            let line = format!("{mark} {}   {}", key.name, key.detail(w));
+            let kind = if key.problem.is_some() {
+                w.t("cell.failed")
+            } else {
+                &key.kind
+            };
+            let line = grid.line(&key.name, kind, mark);
             if key.usable() {
                 rows.choice(line, Choice::Request(key.switch()));
             } else {
@@ -97,6 +113,15 @@ impl Tui {
             }
             if let Some(issue) = state.issue(&key.path) {
                 rows.label(w.t(issue), BOLD);
+                if issue == "ssh.config" {
+                    let line = crate::session::ssh::CONFIG_LINE;
+                    rows.choice(
+                        format!("{}  {line}", w.t("word.copy")),
+                        Choice::Copy(line.into()),
+                    );
+                }
+            } else if key.problem.is_some() || self.ssh.help {
+                rows.label(&key.detail(w), DIM);
             }
         }
         rows.choice(w.t("ssh.new"), Choice::Request(Act::New));
@@ -105,33 +130,53 @@ impl Tui {
         } else if let Some(issue) = state.issue("new") {
             rows.label(w.t(issue), DIM);
         }
-        if state.enabled() {
-            for vm in &state.data.sandboxes {
-                if let Some(command) = state.command(&vm.id) {
-                    rows.choice(
-                        format!("{}   {command}", w.t("word.copy")),
-                        Choice::Copy(command),
-                    );
-                }
-            }
-            rows.label(w.t("ssh.vscode"), DIM);
-        }
-        rows.label(w.t("ssh.out"), BOLD);
-        rows.label(w.t("ssh.push"), DIM);
+        rows.label(&grid.line(w.t("scene.all.sandbox"), "GitHub", ""), BOLD);
         if state.data.sandboxes.is_empty() {
             rows.label(w.t("plan.vm logs.none"), DIM);
         }
         for vm in &state.data.sandboxes {
             rows.sandboxes.insert(rows.lines.len(), vm.id.clone());
-            let line = format!("{}   {}", vm.name, vm.status(w));
             if !vm.running() {
-                rows.label(&line, DIM);
+                rows.label(&vm.name, DIM);
                 continue;
             }
-            if let Some(key) = &vm.github {
+            let github = vm.github.as_ref();
+            let status = github
+                .map(|key| {
+                    if key.connected() {
+                        key.name.as_deref().unwrap_or_default()
+                    } else if key.issue().is_some() {
+                        w.t("cell.failed")
+                    } else {
+                        w.t("ssh.unchecked")
+                    }
+                })
+                .unwrap_or_default();
+            let command = state.command(&vm.id);
+            let line = grid.line(
+                &vm.name,
+                status,
+                if command.is_some() {
+                    w.t("word.copy")
+                } else {
+                    ""
+                },
+            );
+            if let Some(command) = command {
+                rows.choice(line, Choice::Copy(command));
+            } else {
                 rows.label(&line, BOLD);
-                rows.choice(w.t("word.copy"), Choice::Copy(key.public.clone()));
-                rows.choice(w.t("ssh.add"), Choice::Add(key.public.clone()));
+            }
+            if let Some(key) = github {
+                rows.choice(w.t("ssh.copy_public"), Choice::Copy(key.public.clone()));
+                if !key.connected() {
+                    rows.choice(w.t("ssh.add"), Choice::Add(key.public.clone()));
+                } else {
+                    rows.choice(w.t("ssh.settings"), Choice::Settings);
+                    if self.ssh.help {
+                        rows.label(&key.status(w), DIM);
+                    }
+                }
                 let check = if key.connected() {
                     "ssh.again"
                 } else {
@@ -140,26 +185,11 @@ impl Tui {
                 rows.choice(w.t(check), Choice::Request(Act::Check(vm.id.clone())));
                 rows.choice(w.t("ssh.remove"), Choice::Delete(vm.id.clone()));
             } else {
-                rows.choice(
-                    format!("{line}   {}", w.t("ssh.make")),
-                    Choice::Request(Act::Make(vm.id.clone())),
-                );
+                rows.choice(w.t("ssh.make"), Choice::Request(Act::Make(vm.id.clone())));
             }
             if let Some(issue) = state.issue(&vm.id).or_else(|| vm.github.as_ref()?.issue()) {
                 rows.label(w.t(issue), BOLD);
             }
-        }
-        if state
-            .data
-            .sandboxes
-            .iter()
-            .filter_map(|vm| vm.github.as_ref())
-            .any(|key| key.connected())
-        {
-            rows.label(w.t("ssh.git"), DIM);
-        }
-        if state.data.sandboxes.iter().any(|vm| vm.github.is_some()) {
-            rows.label(w.t("ssh.warning"), DIM);
         }
         rows
     }
@@ -176,11 +206,11 @@ impl Tui {
             };
             let x = s.put(end + 2, 2, &format!("g  {} ⇄", w.t(title)), NORMAL);
             s.hit(end + 2, 2, x, Hit::Key(KeyCode::Char('g')));
-            y = self.scene_card(s, key, y, s.h.saturating_sub(14));
+            y = self.scene_card(s, key, 2, y, s.h.saturating_sub(14));
         } else if let Some(card) = &mut self.scene {
             card.pause();
         }
-        let rows = self.ssh_rows();
+        let rows = self.ssh_rows(s.w);
         self.ssh.selected = self.ssh.selected.min(rows.choices.len().saturating_sub(1));
         let width = s.w.saturating_sub(6).max(1);
         let mut lines = Vec::new();
@@ -204,7 +234,7 @@ impl Tui {
                         false,
                     )
                 });
-            let room = if picture.is_some() {
+            let room = if s.pictures.is_some() {
                 width.saturating_sub(3).max(1)
             } else {
                 width
@@ -226,25 +256,24 @@ impl Tui {
             if active {
                 s.put(1, y, "›", BOLD);
             }
-            let x = if picture.is_some_and(|pic| s.picture(3, y, pic)) {
-                6
-            } else {
-                3
-            };
+            if let Some(pic) = picture {
+                s.picture(3, y, pic);
+            }
+            let x = if s.pictures.is_some() { 6 } else { 3 };
             s.put(x, y, &line, if active { REVERSE } else { style });
             if let Some(index) = index {
                 s.hit(1, y, s.w, Hit::Ssh(index));
             }
             y += 1;
         }
-        s.put(2, s.h - 1, "↑↓   Enter   Tab", DIM);
+        s.put(2, s.h - 1, "↑↓   Enter   ?   Tab", DIM);
     }
 
     pub(super) fn ssh_key(&mut self, key: KeyCode) -> Option<Effect> {
         use KeyCode::*;
         match key {
             Up | Down | Home | End | PageUp | PageDown => {
-                let count = self.ssh_rows().choices.len();
+                let count = self.ssh_rows(80).choices.len();
                 self.ssh.selected = super::commands::moved(key, self.ssh.selected, count);
             }
             Enter => return self.ssh_click(self.ssh.selected),
@@ -252,6 +281,7 @@ impl Tui {
                 self.ssh.deleting = None;
                 self.ssh.selected = self.ssh.previous;
             }
+            Char('?') => self.ssh.help = !self.ssh.help,
             Char('g') => self.ssh.usage = !self.ssh.usage,
             Char(' ') => self.scene.as_mut()?.toggle_pause(),
             _ => return None,
@@ -260,7 +290,7 @@ impl Tui {
     }
 
     pub(super) fn ssh_click(&mut self, index: usize) -> Option<Effect> {
-        let rows = self.ssh_rows();
+        let rows = self.ssh_rows(80);
         self.ssh.selected = index;
         match rows.choices.get(index)?.clone() {
             Choice::Request(act) => {
@@ -298,7 +328,7 @@ fn the_keyboard_offers_to_forget_a_missing_public_key() {
         problem: Some("changed".into()),
         ..Default::default()
     }];
-    let rows = tui.ssh_rows();
+    let rows = tui.ssh_rows(80);
     assert!(matches!(
         rows.choices.first(),
         Some(Choice::Request(Act::Off(path))) if path == "lost.pub"

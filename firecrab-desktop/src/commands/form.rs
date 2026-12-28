@@ -149,10 +149,19 @@ impl Form {
                 .all(|f| f.problem.is_none() && !f.loading)
     }
 
+    fn may_stop(&self) -> bool {
+        match self.command.path.as_str() {
+            "vm update" => !self.value("--restart").is_empty(),
+            "service resorce" | "service resource" => !self.value("--apply").is_empty(),
+            _ => true,
+        }
+    }
+
     fn save_files(&self) -> bool {
         self.command.save_files
+            && self.may_stop()
             && self.at() == At::default()
-            && (self.command.path != "vm stop"
+            && (!self.command.path.starts_with("vm ")
                 || self
                     .fields()
                     .iter()
@@ -206,6 +215,7 @@ impl Form {
             warnings.push(self.command.about(words));
         }
         if let Some(text) = self.command.extra_warning
+            && self.may_stop()
             && !self.save_files()
         {
             warnings.push(words.of(text));
@@ -364,16 +374,41 @@ pub struct Line {
 }
 
 impl Line {
+    pub(crate) fn restarts_vm(&self) -> bool {
+        self.path == "vm restart"
+            || self.path == "vm update" && self.args.iter().any(|a| a == "--restart")
+    }
+
     pub(crate) fn stops_here(&self) -> bool {
         self.at == At::default()
-            && matches!(
-                self.path.as_str(),
-                "vm stop" | "vm restart" | "service stop" | "service restart"
-            )
+            && (self.restarts_vm()
+                || matches!(
+                    self.path.as_str(),
+                    "vm stop"
+                        | "service stop"
+                        | "service restart"
+                        | "service repair"
+                        | "service reinstall"
+                        | "service uninstall"
+                )
+                || matches!(self.path.as_str(), "service resorce" | "service resource")
+                    && self.args.iter().any(|a| a == "--apply"))
     }
 
     pub(crate) fn applies_update(&self) -> bool {
-        self.path == "update" && self.args.iter().any(|a| a == "--apply")
+        self.path == "update"
+            && self.args.iter().any(|a| a == "--apply")
+            && (cfg!(target_os = "linux")
+                || !self
+                    .args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "--dry-run" | "--check")))
+    }
+
+    pub(crate) fn app_update(&self) -> bool {
+        cfg!(any(target_os = "macos", windows))
+            && self.applies_update()
+            && self.args.iter().any(|a| a == "--app")
     }
 
     pub fn needs_terminal(&self) -> bool {

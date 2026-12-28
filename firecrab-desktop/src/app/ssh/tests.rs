@@ -11,14 +11,16 @@ fn switching_a_key_shows_a_command_and_github_actions_need_confirmation_to_delet
     let mut h = Harness::new(UiView::new(app), 1000., 1250.);
     h.click_id(Id::of(("manage", "ssh")));
     assert!(h.shows("SSH keys"));
-    assert!(!h.shows("ssh dev.firecrab"));
+    assert!(h.hitbox(Id::of(("ssh-copy", "1"))).is_none());
     h.click_id(Id::of(("ssh-key", "id_ed25519")));
-    assert!(h.shows("ssh dev.firecrab"));
-    h.click_id(Id::of("ssh-copy"));
+    assert!(h.shows(".firecrab"));
+    h.click_id(Id::of(("ssh-copy", "1")));
     assert_eq!(h.clipboard().read().as_deref(), Some("ssh dev.firecrab"));
     h.click_id(Id::of(("ssh-make", "1")));
+    h.click_id(Id::of(("ssh-more", "1")));
     h.click_id(Id::of(("ssh-public", "1")));
     assert!(h.clipboard().read().unwrap().starts_with("ssh-ed25519 "));
+    h.click_id(Id::of(("ssh-more", "1")));
     h.click_id(Id::of(("ssh-check", "1")));
     assert!(h.shows("octo-dev"));
     h.click_id(Id::of(("ssh-more", "1")));
@@ -44,7 +46,8 @@ fn even_long_translations_keep_the_actions_inside_a_narrow_sandbox_row() {
         app.ssh_picture_case("ready");
         let mut h = Harness::new(UiView::new(app), 500., 1280.);
         h.repaint();
-        let left = h.hitbox(Id::of("ssh-new")).unwrap().x;
+        let left = h.hitbox(Id::of(("ssh-name", "1"))).unwrap().x;
+        h.click_id(Id::of(("ssh-more", "1")));
         for id in ["ssh-public", "ssh-add", "ssh-check", "ssh-more"] {
             let area = h.hitbox(Id::of((id, "1"))).unwrap();
             assert!(
@@ -58,10 +61,10 @@ fn even_long_translations_keep_the_actions_inside_a_narrow_sandbox_row() {
 #[test]
 fn sample_states_put_the_error_and_busy_message_on_the_affected_row() {
     for (case, word) in [
-        ("disabled", "ssh.invalid"),
+        ("disabled", "cell.failed"),
         ("busy", "guest.checking"),
         ("error", "ssh.config"),
-        ("denied", "ssh.denied"),
+        ("denied", "cell.failed"),
         ("empty", "ssh.empty"),
     ] {
         let mut app = Desktop::new(
@@ -73,11 +76,15 @@ fn sample_states_put_the_error_and_busy_message_on_the_affected_row() {
         let mut h = Harness::new(UiView::new(app), 1000., 1250.);
         h.repaint();
         assert!(h.shows(Words::EN.t(word)), "{case}");
+        if case == "error" {
+            h.click_id(Id::of("ssh-config-copy"));
+            assert_eq!(h.clipboard().read().as_deref(), Some(keys::CONFIG_LINE));
+        }
     }
 }
 
 #[test]
-fn three_short_names_remain_buttons_in_a_narrow_window() {
+fn the_copy_button_stays_with_its_running_sandbox_in_a_narrow_window() {
     let mut app = Desktop::new(
         Arc::new(crate::mock::Mock::sample()),
         Jobs::Inline,
@@ -86,9 +93,8 @@ fn three_short_names_remain_buttons_in_a_narrow_window() {
     app.ssh_picture_case("on");
     let mut h = Harness::with_fonts(UiView::new(app), 500., 1250., podbag_ui::load_fonts());
     h.repaint();
-    assert!(h.hitbox(Id::of(("ssh-vm", "3"))).is_some());
-    h.click_id(Id::of(("ssh-vm", "3")));
-    h.click_id(Id::of("ssh-copy"));
+    assert!(h.hitbox(Id::of(("ssh-copy", "2"))).is_none());
+    h.click_id(Id::of(("ssh-copy", "3")));
     assert_eq!(
         h.clipboard().read().as_deref(),
         Some("ssh web-test.firecrab")
@@ -120,4 +126,24 @@ fn clicking_a_changed_key_forgets_it_without_enabling_a_replacement() {
     h.click_id(Id::of(("ssh-key", "id_ed25519")));
     assert!(!h.view().app.session.ssh.enabled());
     assert!(!h.shows("id_ed25519"));
+}
+
+#[test]
+fn connected_unchecked_and_off_sandboxes_share_columns() {
+    let mut app = Desktop::new(
+        Arc::new(crate::mock::Mock::sample()),
+        Jobs::Inline,
+        Words::EN,
+    );
+    app.ssh_picture_case("connected");
+    app.session.ssh_act(Act::Make("3".into()));
+    let mut h = Harness::new(UiView::new(app), 735., 1250.);
+    h.repaint();
+    for key in ["ssh-name", "ssh-status", "ssh-more"] {
+        let x = |id: &str| h.hitbox(Id::of((key, id))).unwrap().x;
+        assert_eq!(x("1"), x("3"), "{key}");
+        if key == "ssh-name" {
+            assert_eq!(x("1"), x("2"));
+        }
+    }
 }

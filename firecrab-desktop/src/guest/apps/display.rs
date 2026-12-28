@@ -3,7 +3,7 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -151,7 +151,21 @@ impl Display {
             .stdin(output)
             .stdout(input);
         // Command retains its Stdio handles even after spawn.
-        let control = Arc::new(Control::default());
+        // stdin/stdout belong exclusively to the SSH stream. A private, per-viewer
+        // mailbox carries the latest name even if several renames coalesce.
+        let path = self
+            .root
+            .join(format!("{}.name", super::super::shell::nonce()?));
+        program.env("FC_WINDOW_NAME", &path);
+        let count = Arc::new(AtomicUsize::new(1));
+        let control = Arc::new(Control {
+            id: vm.id.clone(),
+            name: Mutex::new(args.sandbox.clone()),
+            path,
+            count: count.clone(),
+            listening: AtomicBool::default(),
+            question: AtomicBool::default(),
+        });
         let viewer = Process::spawn(program, Some(control.clone()))?;
         let reports = viewer
             .0
@@ -184,6 +198,7 @@ impl Display {
             })
             .map_err(Lack::from)?;
         Ok(Window {
+            count,
             _viewer: viewer,
             attempt: super::launch::Attempt::Remembered,
             shown: false,
@@ -197,14 +212,68 @@ impl Display {
 type Shared = Arc<Mutex<Child>>;
 #[derive(Default)]
 struct Control {
+    count: Arc<AtomicUsize>,
+    id: String,
+    name: Mutex<String>,
+    path: PathBuf,
     listening: AtomicBool,
     question: AtomicBool,
 }
 
+impl Drop for Control {
+    fn drop(&mut self) {
+        if !self.path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn viewers() -> Vec<Arc<Control>> {
+    let children = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
+    children
+        .iter()
+        .flat_map(|c| &c.list)
+        .filter_map(|entry| entry.viewer.upgrade())
+        .collect()
+}
+
+pub(crate) fn rename(vms: &[crate::host::Vm]) {
+    for viewer in viewers() {
+        let Some(vm) = vms
+            .iter()
+            .find(|vm| !viewer.id.is_empty() && viewer.id == vm.id)
+        else {
+            continue;
+        };
+        let mut name = viewer.name.lock().unwrap_or_else(|e| e.into_inner());
+        if *name != vm.name
+            && crate::host::valid_name(&vm.name)
+            && viewer
+                .path
+                .parent()
+                .is_some_and(|dir| private_dir(dir).is_ok())
+            && store(&viewer.path, vm.name.as_bytes()).is_ok()
+        {
+            name.clone_from(&vm.name);
+        }
+    }
+}
+
+#[cfg(feature = "window")]
+pub(crate) fn read_name(path: &std::path::Path) -> Option<String> {
+    let mut name = String::new();
+    // valid_name permits at most 63 ASCII bytes. Reject instead of truncating.
+    std::fs::File::open(path)
+        .ok()?
+        .take(64)
+        .read_to_string(&mut name)
+        .ok()?;
+    crate::host::valid_name(&name).then_some(name)
+}
+
 struct Entry {
     child: Weak<Mutex<Child>>,
-    #[cfg(any(test, feature = "window"))]
-    viewer: Option<Arc<Control>>,
+    viewer: Weak<Control>,
 }
 
 struct Children {
@@ -220,7 +289,7 @@ static CHILDREN: Mutex<Option<Children>> = Mutex::new(Some(Children {
 struct Process(Shared);
 
 impl Process {
-    fn spawn(mut command: Command, _viewer: Option<Arc<Control>>) -> Result<Self, Problem> {
+    fn spawn(mut command: Command, viewer: Option<Arc<Control>>) -> Result<Self, Problem> {
         let mut children = CHILDREN.lock().map_err(|_| Problem::Busy)?;
         let children = children
             .as_mut()
@@ -231,8 +300,7 @@ impl Process {
         children.list.retain(|p| p.child.strong_count() != 0);
         children.list.push(Entry {
             child: Arc::downgrade(&child),
-            #[cfg(any(test, feature = "window"))]
-            viewer: _viewer,
+            viewer: viewer.as_ref().map(Arc::downgrade).unwrap_or_default(),
         });
         Ok(Self(child))
     }
@@ -326,6 +394,9 @@ fn read_reports(
         match std::str::from_utf8(&line).ok().and_then(Report::parse) {
             Some(Report::Listening) => control.listening.store(true, Ordering::Release),
             Some(Report::Question { open }) => control.question.store(open, Ordering::Release),
+            Some(Report::Windows { count }) if count <= fc_wire::MAX_WINDOWS => {
+                control.count.store(count, Ordering::Relaxed);
+            }
             Some(Report::Shown) if !shown => {
                 shown = true;
                 let _ = send.send(Event::Shown);
@@ -381,6 +452,7 @@ enum Event {
 }
 
 pub struct Window {
+    pub(crate) count: Arc<AtomicUsize>,
     _viewer: Process,
     pub(super) attempt: super::launch::Attempt,
     pub(super) shown: bool,
@@ -430,7 +502,7 @@ pub(crate) fn quit_windows(wait: Duration, allow: impl FnOnce() -> bool) -> bool
         children
             .list
             .iter()
-            .filter_map(|entry| Some((entry.child.upgrade()?, entry.viewer.clone()?, false)))
+            .filter_map(|entry| Some((entry.child.upgrade()?, entry.viewer.upgrade()?, false)))
             .collect::<Vec<_>>()
     };
     let until = Instant::now() + wait;

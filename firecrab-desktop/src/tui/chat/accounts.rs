@@ -399,6 +399,7 @@ impl Tui {
                     } else {
                         more.push((w.t("ai.logout").into(), action(Account::Logout)));
                         more.push((w.t("ai.another").into(), action(Account::Another)));
+                        more.push((w.t("word.details").into(), action(Account::Details)));
                         ("●", "containers.more")
                     }
                 }
@@ -463,16 +464,24 @@ impl Tui {
             let start = if s.w < 60 { 4 } else { x };
             let text = progress.text(s.w - start - 1, w, self.now, self.reduced);
             rows.text(start, text, DIM);
-        } else if matches!(agent.state, Availability::Ready(_))
+        } else if let Availability::Ready(version) = &agent.state
             && let Some(d) = &self.session.ai
-            && let Some(usage) = d.account_usage(vm, p)
         {
-            let account = ai::Usage {
-                limits: usage.limits.clone(),
-                cost: usage.cost,
-                ..Default::default()
-            };
-            gauges(rows, s, x, view::gauges(&account, SystemTime::now(), w));
+            let usage = d.account_usage(vm, p);
+            let open = self
+                .chat
+                .account_details
+                .as_ref()
+                .is_some_and(|(id, provider)| id == vm && *provider == p);
+            if let Some(usage) = usage {
+                gauges(rows, s, x, view::account_limits(usage, w), open);
+            }
+            if open {
+                let details = view::account_details(version, usage, w);
+                if !details.is_empty() {
+                    rows.wrap(x, room, &details);
+                }
+            }
         }
     }
 
@@ -555,6 +564,12 @@ impl Tui {
                 }
                 return;
             }
+            Account::Details => {
+                let pair = (vm.to_owned(), p);
+                self.chat.account_details =
+                    (self.chat.account_details.as_ref() != Some(&pair)).then_some(pair);
+                return;
+            }
             Account::Key => return,
             Account::Retry => d.refresh_agents(vm),
             Account::RefreshModels => {
@@ -582,50 +597,45 @@ impl Tui {
         self.ai_news(news);
     }
 }
-fn gauges(rows: &mut Rows, s: &Screen<'_>, x: usize, values: Vec<view::Gauge>) {
-    let size = if s.w + s.left >= 80 { 20 } else { 10 };
-    let room = s.w - x - 2;
-    let label = values
+fn gauges(rows: &mut Rows, s: &Screen<'_>, x: usize, values: Vec<view::Gauge>, details: bool) {
+    let room = s.w.saturating_sub(x + 2);
+    let cells = if s.w + s.left >= 80 { 20 } else { 10 };
+    let columns = if room >= cells + 26 { 2 } else { 1 };
+    let width = room / columns;
+    let size = (cells / columns).min(width.saturating_sub(9));
+    let bars: Vec<_> = values
         .iter()
-        .filter(|v| v.percent.is_some())
-        .map(|v| v.label.width())
-        .max()
-        .unwrap_or(0)
-        .min(room.saturating_sub(size + 7));
-    let mut counts = vec![];
-    for value in values {
-        let Some(n) = value.percent else {
-            if let Some(reset) = value.reset {
-                rows.wrap(x, room, &format!("{}  {reset}", value.label));
-            } else {
-                counts.push(format!("{} {}", value.label, value.value));
-            }
-            continue;
-        };
-        let part = ((size as f64 * n.clamp(0., 100.) / 100.).round() as usize).min(size);
-        let style = if n >= 95. {
-            s.colors.error()
-        } else if n >= 80. {
-            s.colors.attention()
-        } else {
-            NORMAL
-        };
+        .filter_map(|g| g.percent.map(|n| (g, n)))
+        .collect();
+    for pair in bars.chunks(columns) {
         let line = rows.next();
-        line.put(x, middle(&value.label, label), DIM);
-        let bar = x + label + 1;
-        line.put(bar, "━".repeat(part), style);
-        line.put(bar + part, "─".repeat(size - part), DIM);
-        let end = bar + size + 1;
-        line.put(end, &value.value, NORMAL);
-        if let Some(reset) = value.reset {
-            if end + value.value.width() + reset.width() + 3 <= s.w {
-                line.put(end + value.value.width() + 2, reset, DIM);
+        for (i, &(value, n)) in pair.iter().enumerate() {
+            let start = x + i * width;
+            let part = (size as f64 * n.clamp(0., 100.) / 100.).round() as usize;
+            let style = if n >= 95. {
+                s.colors.error()
+            } else if n >= 80. {
+                s.colors.attention()
             } else {
-                rows.wrap(x, room, &reset);
+                NORMAL
+            };
+            let label = width.saturating_sub(size + value.value.width() + 3).min(12);
+            if label == 0 {
+                line.put(start, middle(&value.value, width), NORMAL);
+                continue;
             }
+            line.put(start, middle(&value.label, label), DIM);
+            let bar = start + label + 1;
+            line.put(bar, "━".repeat(part), style);
+            line.put(bar + part, "─".repeat(size - part), DIM);
+            line.put(bar + size + 1, &value.value, NORMAL);
         }
     }
-    if !counts.is_empty() {
-        rows.wrap(x, room, &counts.join(" · "));
+    if details {
+        for g in values {
+            if let Some(reset) = g.reset {
+                rows.wrap(x, room, &format!("{}  {reset}", g.label));
+            }
+        }
     }
 }
