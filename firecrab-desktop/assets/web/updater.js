@@ -37,7 +37,6 @@ export function updateCard(open) {
     if (!busy) row.append(iconButton('close', t['update.later'], () => send('later')))
     const label = busy ? status : t[u.manual ? 'update.look' : 'command.update.name']
     const action = button(label, open, busy ? 'update-status' : 'button')
-    action.title = label
     card.replaceChildren(row, action)
     if (u.step != null) card.append(meter())
   }

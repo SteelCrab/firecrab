@@ -248,6 +248,16 @@ function sidebarChats(heads, open) {
   return [...heads].sort((a, b) => rank(a) - rank(b)).slice(0, 3)
 }
 
+function sidebarTip(event) {
+  const row = event.target.closest('button')
+  if (!row || row.classList.contains('side-chats-more')) return
+  const label = row.querySelector('.side-label, .side-chat bdi, :scope:not(.side-chat) > span') ??
+    (row.matches('.update-card button:not(.icon)') ? row : null)
+  if (!label) return
+  const clipped = !label.getClientRects().length || label.scrollWidth > label.clientWidth
+  row.title = clipped ? row.getAttribute('aria-label') || label.textContent : ''
+}
+
 function sandboxRow(id, choose) {
   const name = element('bdi', 'side-label')
   const status = element('span', 'side-state')
@@ -256,9 +266,7 @@ function sandboxRow(id, choose) {
   row.update = vm => {
     mark(row, vm, 15)
     text(name, vm.name)
-    name.title = vm.name
     attr(row, 'aria-label', vm.name + ' · ' + vm.state)
-    row.title = vm.name + ' · ' + vm.state
     status.classList.toggle('running', vm.running && !vm.error)
     status.classList.toggle('attention', vm.error)
     text(status, vm.running && !vm.error ? '' : statusOf(vm))
@@ -285,7 +293,7 @@ function sections(choose, ai) {
     ['images', 'group.image.name'], ['apps', 'sidebar.apps']]) {
     const tab = button(words.text[label], byKey => choose(current.id, key, !byKey))
     tab.key = key
-    tab.append(element('small'))
+    tab.append(element('small', !['work', 'overview'].includes(key) ? 'count' : ''))
     attr(tab, 'role', 'tab')
     attr(tab, 'aria-controls', 'sandbox')
     list.append(tab)
@@ -396,7 +404,6 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const search = button(sign('search'), () => manage('search'), 'side-find')
   search.append(element('span', '', words.FIND_COMMAND), element('kbd', '', t[mac ? 'sidebar.shortcut_mac' : 'sidebar.shortcut']))
   attr(search, 'aria-label', words.FIND_COMMAND)
-  search.title = words.FIND_COMMAND
   const add = iconButton('plus', words.NEW, key => { size.close(); newSandbox(key) })
   const heading = element('div', 'side-caption', words.tabs, add)
   const vms = element('div', 'side-vms')
@@ -429,6 +436,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const release = updateCard(() => manage('update'))
   const side = element('aside', '', top, search, scroll, release, menu)
   side.id = 'sidebar'
+  side.addEventListener('pointerover', sidebarTip, { signal })
   const phone = iconButton('menu', words.MENU, key => size.flip(key))
   phone.classList.add('phone-menu')
   attr(phone, 'aria-controls', side.id)
@@ -486,8 +494,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       text(label, item.name)
       if (key === 'ai/all') text(waiting, String(state.ai?.waiting || ''))
       if (key === 'update') text(waiting, state.hasUpdate ? '•' : '')
-      row.title = key === 'update' && state.hasUpdate ? item.name + ' · ' + t['scene.update.new'] : item.name
-      attr(row, 'aria-label', row.title)
+      attr(row, 'aria-label', key === 'update' && state.hasUpdate ? item.name + ' · ' + t['scene.update.new'] : item.name)
       attr(row, 'aria-current', (commands?.current ?? active) === key)
     }
     return row
@@ -655,8 +662,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     if (state.manageMore && toggleGroups.parentNode !== management) management.append(toggleGroups)
     if (!state.manageMore && toggleGroups.parentNode === management) groups.after(toggleGroups)
     attr(more, 'aria-expanded', Boolean(state.manageMore))
-    more.title = t[state.manageMore ? 'scene.card.fold' : 'word.more']
-    text(moreLabel, more.title)
+    text(moreLabel, t[state.manageMore ? 'scene.card.fold' : 'word.more'])
+    attr(more, 'aria-label', moreLabel.textContent)
     for (const key of ['image', 'network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
       const item = catalog?.groups.find(group => group.key === key)
       if (item && (state.manageMore || key === current || (key === 'update' && state.hasUpdate))) others.push(item)

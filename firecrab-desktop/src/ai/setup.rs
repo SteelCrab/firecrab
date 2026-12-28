@@ -230,8 +230,17 @@ done"#,
 }
 
 // Closing stdin also cancels outstanding requests in app-server.
-fn account(host: &dyn Host, vm: &str, stop: &std::sync::mpsc::Receiver<()>) -> Option<Value> {
-    let limit = Instant::now() + Duration::from_secs(8);
+fn account(
+    host: &dyn Host,
+    vm: &str,
+    stop: &std::sync::mpsc::Receiver<()>,
+    limit: Instant,
+) -> Option<Value> {
+    if Instant::now() >= limit
+        || !matches!(stop.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+    {
+        return None;
+    }
     let wire = host
         .open(vm, &remote_line("/root", "codex app-server"))
         .and_then(Wire::child)
@@ -559,6 +568,8 @@ fn run(
         Task::Login(p) | Task::Models(p) => account::command(p, "codex app-server"),
     };
     let line = remote_line("/root", &program);
+    // Both SSH connections, the version probes and the account reply share one deadline.
+    let discovery_start = Instant::now();
     let wire = host
         .open(vm, &line)
         .and_then(Wire::child)
@@ -581,12 +592,12 @@ fn run(
     let mut models = vec![];
     let mut login = None;
     let limit = match task {
-        Task::Discover => 25,
-        Task::Models(_) | Task::Logout(_) => 30,
-        Task::Login(_) => 600,
-        _ => 900,
+        Task::Discover => discovery_start + Duration::from_secs(30),
+        Task::Models(_) | Task::Logout(_) => start + Duration::from_secs(30),
+        Task::Login(_) => start + Duration::from_secs(600),
+        Task::Prepare(_) => unreachable!(),
     };
-    while start.elapsed() < Duration::from_secs(limit) {
+    while Instant::now() < limit {
         if !matches!(stop.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
             return Ok(());
         }
@@ -701,7 +712,7 @@ fn run(
                         v["program"] == "codex"
                             && versions::supported(Provider::Codex, &text(&v["version"]))
                     }) {
-                        rows.extend(account(host, vm, stop));
+                        rows.extend(account(host, vm, stop, limit));
                     }
                     if !matches!(stop.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
                         return Ok(());

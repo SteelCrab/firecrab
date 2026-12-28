@@ -574,7 +574,11 @@ impl Host for Accounts {
         } else if line.contains("logout") {
             "logout"
         } else if line.contains("codex app-server") {
-            vm
+            match vm {
+                "retry" if self.0.load(Ordering::Relaxed) == 1 => "no-answer",
+                "retry" => "unsigned",
+                _ => vm,
+            }
         } else {
             return Err(std::io::ErrorKind::Unsupported.into());
         };
@@ -632,10 +636,11 @@ fn account_helper() {
                     let _ = std::io::stdin().read_line(&mut input);
                     let _ = send.send(());
                 });
-                if end.recv_timeout(Duration::from_millis(35)).is_ok() {
+                let delay = if mode == "slow" { 8250 } else { 35 };
+                if end.recv_timeout(Duration::from_millis(delay)).is_ok() {
                     break;
                 }
-                let account = if mode == "unsigned" {
+                let account = if mode == "unsigned" || mode == "slow" {
                     Value::Null
                 } else {
                     json!({"type":"chatgpt","email":"me@example.com"})
@@ -728,6 +733,59 @@ fn a_signed_in_program_can_reply_before_its_input_closes() {
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("The account check never finished");
+}
+
+#[test]
+fn a_slow_account_reply_can_arrive_after_eight_seconds() {
+    let root = tempfile::tempdir().unwrap();
+    let mut desk = Desk::connect(
+        Arc::new(Accounts(AtomicUsize::new(0))),
+        root.path().into(),
+        "window",
+    );
+    assert!(matches!(desk.agents("slow"), View::Loading));
+    until(&mut desk, |d| match d.agents("slow") {
+        View::Loading => false,
+        View::Ready(rows) => {
+            assert_eq!(rows[0].state, Availability::NoLogin);
+            true
+        }
+        _ => panic!("lost the installed program"),
+    });
+}
+
+#[test]
+fn an_unchecked_program_replaces_a_missing_row_and_refresh_checks_again() {
+    let root = tempfile::tempdir().unwrap();
+    let host = Arc::new(Accounts(AtomicUsize::new(0)));
+    let mut desk = Desk::connect(host.clone(), root.path().into(), "window");
+    desk.apply(Msg::Agents {
+        vm: "retry".into(),
+        agents: vec![Agent {
+            provider: Provider::Codex,
+            known: std::time::UNIX_EPOCH,
+            state: Availability::Missing,
+            path: None,
+            email: None,
+        }],
+    });
+    desk.refresh_agents("retry");
+    until(
+        &mut desk,
+        |d| matches!(d.agents("retry"), View::Ready(rows) if rows.len() > 1),
+    );
+    let View::Ready(rows) = desk.agents("retry") else {
+        panic!()
+    };
+    assert_eq!(rows[0].state, Availability::Unchecked);
+    assert_eq!(rows[0].path.as_deref(), Some("/bin/codex"));
+    desk.refresh_agents("retry");
+    assert!(matches!(desk.agents("retry"), View::Loading));
+    until(
+        &mut desk,
+        |d| matches!(d.agents("retry"), View::Ready(rows) if rows[0].state == Availability::NoLogin),
+    );
+    assert_eq!(host.0.load(Ordering::Relaxed), 2);
 }
 
 #[test]

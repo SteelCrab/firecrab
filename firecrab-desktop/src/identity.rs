@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 mod picture;
+pub(crate) mod program;
 pub use picture::{MAX_BYTES, Picture};
 #[cfg(test)]
 mod tests;
@@ -192,7 +193,9 @@ impl Art {
         let dark = images::luminance(ground) < 0.18;
         let brand = match self {
             Self::Logo(key) if distro(key).is_some() => Distro::of(key).color(dark),
-            Self::Logo(key) => images::brand(key).unwrap_or(0x686660),
+            Self::Logo(key) => images::brand(key)
+                .or_else(|| program::brand(key).map(|mark| mark.0))
+                .unwrap_or(0x686660),
             _ if dark => 0xe9e6dc,
             _ => 0x777367,
         };
@@ -201,8 +204,15 @@ impl Art {
 
     pub fn path(&self) -> Option<&'static str> {
         match self {
-            Self::Logo(key) => distro(key).map(Logo::outline).or_else(|| images::logo(key)),
-            Self::Line(key) => LINES.iter().find(|(k, _)| k == key).map(|(_, path)| *path),
+            Self::Logo(key) => distro(key)
+                .map(Logo::outline)
+                .or_else(|| images::logo(key))
+                .or_else(|| program::brand(key).map(|mark| mark.1)),
+            Self::Line(key) => LINES
+                .iter()
+                .chain(&program::LINES)
+                .find(|(k, _)| k == key)
+                .map(|(_, path)| *path),
             _ => None,
         }
     }

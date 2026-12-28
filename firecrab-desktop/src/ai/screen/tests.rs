@@ -507,9 +507,12 @@ impl Screens {
     }
 
     pub(crate) fn low_memory_screen(installed: bool) -> Self {
+        Self::missing_screen(Need::Tight(Sizes::default()), installed)
+    }
+
+    pub(crate) fn missing_screen(need: Need, installed: bool) -> Self {
         let mut screens = Self::sample();
         screens.prepare("1");
-        let need = Need::Tight(Sizes::default());
         {
             let mut state = screens.sandboxes["1"].shared.lock();
             state.installed = installed;

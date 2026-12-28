@@ -293,11 +293,12 @@ pub fn icon_button(
     if !enabled {
         ink = ink.with_alpha(0.45);
     }
+    let mut show_tip = !open;
     if icon == Icon::Menu && at.w > 48. {
         let mut line = at.pad(10., 0.);
         ui.p.icon(icon.id(), line.cut_left(15.).center_v(15.), t.ink2);
         line.cut_left(9.);
-        ui.label(line, tip, ui.style(), t.ink2);
+        show_tip &= ui.label(line, tip, ui.style(), t.ink2).width > line.w;
     } else {
         let size = if at.w == 36. { 18. } else { 16. };
         ui.p.icon(icon.id(), at.center(size, size), ink);
@@ -307,7 +308,9 @@ pub fn icon_button(
     }
     ui.p.hitbox(at, id, CursorIcon::Pointer);
     ui.focusable(id, FocusKind::Activate, at, 7.);
-    ui.tooltip(id, at, &isolate(if open { "" } else { tip }));
+    if show_tip {
+        ui.tooltip(id, at, &isolate(tip));
+    }
     ui.clicked(id)
 }
 

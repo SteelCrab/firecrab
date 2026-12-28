@@ -1016,6 +1016,17 @@ fn a_search_skips_installed_programs_except_the_one_just_added() {
 
 #[cfg(feature = "window")]
 impl Pages {
+    #[cfg(feature = "window")]
+    pub(crate) fn add_library_update(&mut self, vm: &str, name: &str) {
+        let row = self.rows.iter_mut().find(|row| row.id() == vm).unwrap();
+        let data = row.programs.as_mut().unwrap().answer.as_mut().ok().unwrap();
+        data.updates.as_mut().unwrap().push(apps::Package {
+            name: name.into(),
+            version: "1.2.3".into(),
+            bytes: None,
+        });
+    }
+
     pub(crate) fn hold_replies(&mut self) -> Receiver<Msg> {
         threaded(self)
     }

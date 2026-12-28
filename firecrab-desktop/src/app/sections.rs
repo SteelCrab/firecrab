@@ -302,7 +302,7 @@ impl Desktop {
         let mut widths = tab_width(ui, self.words.t("ai.work"), None, working).1;
         let mut counts = [0.; 5];
         for (i, &(section, key, count)) in tabs.iter().enumerate() {
-            let count = count.map(|n| n.to_string());
+            let count = tab_count(count, section != Section::Overview);
             let selected = !working && current == section;
             let (label, total) = tab_width(ui, self.words.t(key), count.as_deref(), selected);
             counts[i] = total - label;
@@ -335,7 +335,7 @@ impl Desktop {
         for ((section, key, count), space) in tabs.into_iter().zip(counts) {
             let id = Id::of(("section", section));
             let text = self.words.t(key);
-            let count = count.filter(|_| space > 0.).map(|n| n.to_string());
+            let count = tab_count(count, space > 0.);
             let selected = !working && current == section;
             if self.touched(&vm.id, section, None).is_some() {
                 ui.p.rounded(
@@ -376,6 +376,11 @@ pub(super) fn tab(
     section_tab(ui, row, id, text, count, selected, 22.)
 }
 
+/// An empty count reserves a digit while the sandbox is being read.
+pub(super) fn tab_count(count: Option<usize>, room: bool) -> Option<String> {
+    room.then(|| count.map(|n| n.to_string()).unwrap_or_default())
+}
+
 /// The width of the name of a tab, and the width with its count.
 pub(super) fn tab_width(
     ui: &mut Ui,
@@ -386,7 +391,10 @@ pub(super) fn tab_width(
     let style = ui.style().weight(if selected { 600 } else { 400 });
     let small = ui.style().with_size(11.5);
     let width = ui.text(&look::isolate(text), style).width.ceil() + 1.;
-    let count = count.map_or(0., |text| ui.text(text, small).width.ceil() + 7.);
+    let count = count.map_or(0., |text| {
+        let number = if text.len() <= 1 { "0" } else { text };
+        ui.text(number, small).width.ceil() + 7.
+    });
     (width, width + count)
 }
 
@@ -404,8 +412,15 @@ fn section_tab(
     let small = ui.style().with_size(11.5);
     let (width, total) = tab_width(ui, text, count, selected);
     let count = count.filter(|_| total <= row.w);
-    let mut at = row.cut_left(if count.is_some() { total } else { width });
+    let slot = row.cut_left(if count.is_some() { total } else { width });
     row.cut_left(gap);
+    // Keep the next tab in place without underlining an empty count.
+    let count = count.filter(|n| !n.is_empty());
+    let mut at = if count.is_some() {
+        slot
+    } else {
+        slot.with_w(width.min(slot.w))
+    };
     if selected {
         ui.p.fill(at.with_h(2.).translate(0., at.h - 1.), t.ink);
     }

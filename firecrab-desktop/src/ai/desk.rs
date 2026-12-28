@@ -785,8 +785,10 @@ impl Desk {
                 }
                 if let Some(View::Ready(known)) = self.agents.get(&vm) {
                     for row in &mut agents {
+                        // Keep a usable login, but never hide a newly detected program.
                         if row.state == Availability::Unchecked
                             && let Some(old) = known.iter().find(|a| a.provider == row.provider)
+                            && matches!(old.state, Availability::Ready(_))
                         {
                             row.clone_from(old);
                         }
@@ -1040,7 +1042,11 @@ impl Desk {
         if self.tasks.contains_key(&(vm.into(), setup::Task::Discover)) {
             return vec![];
         }
-        if !matches!(self.agents.get(vm), Some(View::Ready(_))) {
+        if let Some(View::Ready(rows)) = self.agents.get(vm) {
+            if rows.iter().any(|a| a.state == Availability::Unchecked) {
+                self.checking.insert(vm.into(), Check::Waiting);
+            }
+        } else {
             self.agents.insert(vm.into(), View::Loading);
         }
         self.setup(vm, setup::Task::Discover)

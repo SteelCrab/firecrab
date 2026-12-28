@@ -105,7 +105,25 @@ impl Desktop {
         if inside::visible(ui, line) {
             let cells = inside::columns(ui, line, w);
             ui.p.fill(line.with_h(1.), ui.theme.line);
-            ui.p.icon(Icon::Win.id(), cells.icon, ui.theme.ink2);
+            let pages = &self.session.inside;
+            let installed = pages
+                .apps(vm)
+                .known()
+                .unwrap_or_default()
+                .iter()
+                .find(|a| a.package.as_deref() == Some(package));
+            if let Some(app) = installed {
+                self.app_mark(ui, cells.icon, app);
+            } else if shelf
+                && let Some(art) = crate::identity::program::choice(
+                    pages.shelf(vm).known().unwrap_or_default(),
+                    key,
+                )
+            {
+                art.paint(ui, cells.icon, ui.theme.page, true);
+            } else {
+                ui.p.icon(Icon::Win.id(), cells.icon, ui.theme.ink2);
+            }
             let title = button.with("title");
             program_label(ui, cells, title, name, about, &format!("{name}\n{about}"));
             if self.session.inside.added(vm).iter().any(|p| p == package) {
@@ -115,14 +133,7 @@ impl Desktop {
                     ui.style(),
                     ui.theme.muted,
                 );
-                if let Some(app) = self
-                    .session
-                    .inside
-                    .apps(vm)
-                    .known()
-                    .unwrap_or_default()
-                    .iter()
-                    .find(|a| a.package.as_deref() == Some(package))
+                if let Some(app) = installed
                     && look::button(
                         ui,
                         Id::of(("open-added", vm, key)),
@@ -299,7 +310,7 @@ impl Desktop {
                     {
                         self.app_mark(ui, cells.icon, app);
                     } else {
-                        ui.p.icon(Icon::Win.id(), cells.icon, ui.theme.ink2);
+                        ui.p.icon(Icon::Box.id(), cells.icon, ui.theme.ink2);
                     }
                     let (name, versions) = package.update_label(rows);
                     let key = Id::of(("update", id, &package.name));
@@ -395,19 +406,8 @@ impl Desktop {
             ui.p.image(*image, at);
             return;
         }
-        let icon = if app.id.contains("Editor") || app.id.contains("writer") {
-            Icon::Doc
-        } else if app.categories.iter().any(|v| v == "Graphics")
-            || app.id.contains("gimp")
-            || app.id.contains("inkscape")
-        {
-            Icon::Image
-        } else if app.is_terminal() {
-            Icon::Prompt
-        } else {
-            Icon::Win
-        };
-        ui.p.icon(icon.id(), at, ui.theme.ink2);
+        let logo = crate::identity::program::fallback(app);
+        crate::identity::program::art(logo).paint(ui, at, ui.theme.page, true);
     }
 
     fn open_app(&mut self, vm: &str, name: String) {

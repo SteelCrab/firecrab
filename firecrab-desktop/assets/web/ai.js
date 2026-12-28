@@ -73,14 +73,14 @@ export function chatRow(open, list) {
       text(title, '+' + count)
       row.classList.add('side-chats-more')
       row.title = label('sidebar.chats', { count })
+      attr(row, 'aria-label', row.title)
     } else {
       if (!row.querySelector('svg')) row.prepend(providerMark(head.provider, 13))
       text(title, head.title)
       badge.dataset.tone = head.activity
-      row.title = [head.title, head.line].filter(Boolean).join(' · ')
+      attr(row, 'aria-label', [head.title, head.line].filter(Boolean).join(' · '))
       attr(row, 'aria-current', item.selected)
     }
-    attr(row, 'aria-label', row.title)
   }
   return row
 }

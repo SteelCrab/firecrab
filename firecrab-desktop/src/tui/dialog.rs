@@ -51,6 +51,10 @@ impl Panel {
         self.rows.push((line.into(), hit));
     }
 
+    pub(super) fn icon(&mut self, art: crate::identity::Art) {
+        self.icons.push(art);
+    }
+
     pub(super) fn suggestion(
         &mut self,
         s: &Screen<'_>,

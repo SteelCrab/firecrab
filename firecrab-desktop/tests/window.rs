@@ -3445,3 +3445,54 @@ fn the_old_service_offers_an_update_with_external_terminal_in_more() {
     );
     assert_eq!(mock.asked(), [terminal("1", None)]);
 }
+
+#[test]
+fn a_sidebar_label_only_needs_a_tooltip_when_hidden_or_cut() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(1000., 1350.);
+    let id = Id::of(("manage", "ssh"));
+    let hover = |h: &mut Window| {
+        let r = h.hitbox(id).unwrap();
+        h.input(Synthetic::Move(Point::new(r.x + 15., r.y + r.h * 0.5)));
+        std::thread::sleep(podbag_ui::ui::TOOLTIP_DELAY + std::time::Duration::from_millis(25));
+        h.timer();
+        h.repaint();
+    };
+    let count = |h: &Window| {
+        h.scene()
+            .layers
+            .iter()
+            .flat_map(|l| &l.texts)
+            .filter(|t| t.layout.text().contains("SSH keys"))
+            .count()
+    };
+    assert_eq!(count(&h), 1);
+    hover(&mut h);
+    assert_eq!(count(&h), 1);
+    h.input(Synthetic::Move(Point::new(0., 0.)));
+    h.resize(735., 1350.);
+    assert_eq!(count(&h), 0);
+    hover(&mut h);
+    assert_eq!(count(&h), 1);
+
+    let long = "a-sandbox-too-long-for-the-sidebar";
+    let mock = sample(|s| s.vms[1].name = long.into());
+    let app = Desktop::new(Arc::new(mock), Jobs::Inline, Words::EN);
+    let mut h = Harness::with_fonts(UiView::new(app), 1000., 780., podbag_ui::load_fonts());
+    let row = h.hitbox(Id::of(("vm", "2"))).unwrap();
+    let tip = |h: &Window| {
+        h.scene().layers[podbag_ui::layer::TOP]
+            .texts
+            .iter()
+            .any(|text| text.layout.text().contains(long))
+    };
+    assert!(!tip(&h));
+    h.input(Synthetic::Move(Point::new(
+        row.x + 15.,
+        row.y + row.h * 0.5,
+    )));
+    std::thread::sleep(podbag_ui::ui::TOOLTIP_DELAY + std::time::Duration::from_millis(25));
+    h.timer();
+    h.repaint();
+    assert!(tip(&h));
+}

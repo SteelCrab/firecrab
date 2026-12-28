@@ -228,25 +228,35 @@ async fn a_configured_proxy_can_have_an_underscore_in_its_name() {
     }
 }
 
-#[test]
-fn an_unusable_origin_warns_once_and_leaves_the_other_origins_in_place() {
+fn capture_log<T>(run: impl Fn() -> T) -> (T, String) {
     use std::io::{Read, Seek};
+    use tracing::subscriber::{NoSubscriber, with_default};
+
+    // Another thread can cache "never" for a warning it reaches first during capture.
+    // NoSubscriber lets even a cold process register the callsites before capture.
+    with_default(NoSubscriber::new(), &run);
     let mut log = tempfile::tempfile().unwrap();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
         .with_ansi(false)
         .with_writer(Arc::new(log.try_clone().unwrap()))
         .finish();
-    let config = tracing::subscriber::with_default(subscriber, || {
+    let result = with_default(subscriber, run);
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    (result, text)
+}
+
+#[test]
+fn an_unusable_origin_warns_once_and_leaves_the_other_origins_in_place() {
+    let (config, text) = capture_log(|| {
         HttpConfig::from_values(
             "127.0.0.1:0",
             "dashboard.example.org, https://proxy.example",
         )
         .unwrap()
     });
-    log.rewind().unwrap();
-    let mut text = String::new();
-    log.read_to_string(&mut text).unwrap();
     assert_eq!(text.matches("WARN").count(), 1);
     assert!(text.contains("FIRECRAB_ALLOWED_ORIGINS") && text.contains("dashboard.example.org"));
     assert_eq!(config.allowed_origins, ["https://proxy.example"]);
@@ -254,13 +264,6 @@ fn an_unusable_origin_warns_once_and_leaves_the_other_origins_in_place() {
 
 #[test]
 fn an_origin_is_kept_in_the_form_a_browser_sends() {
-    use std::io::{Read, Seek};
-    let mut log = tempfile::tempfile().unwrap();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(Arc::new(log.try_clone().unwrap()))
-        .finish();
     let entries = [
         ("https://dash.example:443", "https://dash.example"),
         ("https://Dash.Example", "https://dash.example"),
@@ -271,9 +274,7 @@ fn an_origin_is_kept_in_the_form_a_browser_sends() {
         ("https://proxy.example:8443", "https://proxy.example:8443"),
     ];
     let input = entries.map(|(entry, _)| entry).join(",");
-    let config = tracing::subscriber::with_default(subscriber, || {
-        HttpConfig::from_values("127.0.0.1:0", &input).unwrap()
-    });
+    let (config, text) = capture_log(|| HttpConfig::from_values("127.0.0.1:0", &input).unwrap());
     let stored: Vec<_> = config
         .allowed_origins
         .iter()
@@ -281,9 +282,6 @@ fn an_origin_is_kept_in_the_form_a_browser_sends() {
         .collect();
     assert_eq!(stored, entries.map(|(_, form)| form));
 
-    log.rewind().unwrap();
-    let mut text = String::new();
-    log.read_to_string(&mut text).unwrap();
     let lines: Vec<_> = text.lines().collect();
     let changed: Vec<_> = entries
         .iter()

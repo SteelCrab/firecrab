@@ -56,17 +56,30 @@ pub(super) fn words(w: Words) -> Value {
     let brands = crate::identity::LOGOS
         .iter()
         .map(|id| crate::identity::Art::Logo(id));
-    for art in lines.chain(brands) {
+    let drawing = |art: &crate::identity::Art| {
         let color = |ground| format!("#{:06x}", art.color(ground));
         let path = match art {
-            crate::identity::Art::Logo(key) if logos.get(key).is_some() => None,
+            crate::identity::Art::Logo(key) if logos.get(*key).is_some() => None,
             _ => art.path(),
         };
-        icons.push(json!({
-            "value":art.value(),"name":art.name(w),"path":path,
+        json!({
+            "value":art.value(),"path":path,
             "light":color(0xffffff),"dark":color(0x1d1c19),"card":color(0x24231d),
             "selected":color(0xe6e4dc),"selectedDark":color(0x3a382f),
-        }));
+        })
+    };
+    for art in lines.chain(brands) {
+        let mut item = drawing(&art);
+        item["name"] = art.name(w).into();
+        icons.push(item);
+    }
+    let mut programs = json!({});
+    for key in crate::identity::program::SHELF
+        .iter()
+        .map(|choice| choice.logo.as_str())
+        .chain(["window", "box"])
+    {
+        programs[key] = drawing(&crate::identity::program::art(key));
     }
     let mut sizes = Vec::new();
     for (i, size) in Size::ALL.into_iter().enumerate() {
@@ -92,7 +105,7 @@ pub(super) fn words(w: Words) -> Value {
         "languages": crate::lang::Lang::available().map(|lang| (lang.tag(),lang.name())).collect::<Vec<_>>(),
         "closed": w.t("web.closed_title"), "again": w.t("web.closed_text"),
         "CPU": w.t("field.cpu"), "gb": DISKS.into_iter().chain(MEMORY).map(|n| (n.to_string(), w.gb(n).into())).collect::<serde_json::Map<String, Value>>(),
-        "logos": logos, "icons":icons, "sizes": sizes, "medium": Size::MEDIUM,
+        "logos": logos, "icons":icons, "programs":programs, "sizes": sizes, "medium": Size::MEDIUM,
         "cpus": CPUS, "memory": MEMORY, "disks": DISKS,
         "ubuntu": UBUNTU,
         "pages": pages.map(|page| w.page(page, Face::Browser, true)),

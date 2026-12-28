@@ -7,6 +7,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use super::{Msg, News, Session, Vm, VmState};
+use crate::guest::podbag;
+use crate::identity::Target;
 use crate::words::Words;
 mod scan;
 use scan::{Server, free_port, probe};
@@ -70,12 +72,27 @@ pub struct Row {
     pub found: bool,
     pub program: String,
     pub logo: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "container_mark"
+    )]
+    pub container: Option<Target>,
     pub local: Option<&'static str>,
     pub free: Option<u16>,
     pub http: bool,
     pub waiting: bool,
     pub error: Option<String>,
     pub retry: Option<Rule>,
+}
+
+fn container_mark<S: serde::Serializer>(
+    target: &Option<Target>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    target
+        .as_ref()
+        .map(|t| (&t.key, t.default.value()))
+        .serialize(serializer)
 }
 
 #[derive(Default)]
@@ -242,16 +259,40 @@ impl Session {
     pub fn port_rows(&self, vm: &Vm) -> Vec<Row> {
         let blank = Page::default();
         let page = self.ports.get(&vm.id).unwrap_or(&blank);
+        let containers = self.inside.containers(&vm.id).known().unwrap_or_default();
         let make = |rule: Option<Rule>, guest: u16| {
             let server = page.found.servers.get(&guest);
             let matches = |other: Rule| rule.map_or(other.guest == guest, |r| r == other);
             let error = page.error.as_ref().filter(|(r, _, _)| matches(*r));
-            let program = server.map(|s| s.program.clone()).unwrap_or_default();
+            // A sandbox forward points at the published side of a container port.
+            let protocol = rule.map_or(Protocol::Tcp, |r| r.protocol);
+            let owner = containers.iter().find(|c| {
+                vm.state == VmState::Running
+                    && c.state == podbag::State::Running
+                    && c.ports
+                        .iter()
+                        .flatten()
+                        .any(|p| p.outside == guest && p.protocol == protocol.text())
+            });
+            let program = owner.map_or_else(
+                || {
+                    server
+                        .filter(|s| protocol == Protocol::Tcp && s.program != "podbag-shim")
+                        .map(|s| s.program.clone())
+                        .unwrap_or_default()
+                },
+                |c| c.name.clone(),
+            );
             Row {
                 rule,
                 guest,
                 found: server.is_some(),
-                logo: logo(&program),
+                logo: if owner.is_none() {
+                    logo(&program)
+                } else {
+                    None
+                },
+                container: owner.map(|c| Target::container(&vm.id, &c.name, &c.image)),
                 program,
                 local: server.and_then(|s| s.local),
                 free: server.and_then(|s| s.free),

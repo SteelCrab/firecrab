@@ -359,7 +359,7 @@ export function composer(context) {
     text(preset, rights?.label || label('scene.ctl.title'))
     attr(permissions, 'aria-label', [label('scene.ctl.title'), rights?.label].filter(Boolean).join(' · '))
     menu?.refresh(head)
-    const need = { Missing: 'ai.install', Old: 'ai.update', NoLogin: 'ai.login' }[data?.state]
+    const need = { Missing: 'ai.install', Old: 'ai.update', NoLogin: 'ai.login', Unchecked: 'ai.login' }[data?.state]
     visible(alert, vm.on && need && !head?.running && !head?.end?.help)
     if (need) {
       text(info, data.state === 'Missing' ? label('ai.install_here', { agent: name }) : data.label)

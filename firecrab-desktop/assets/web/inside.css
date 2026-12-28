@@ -18,7 +18,7 @@
 .guest-head h1 { flex: none; font-size: 14px; font-weight: 600; }
 .guest-head h1 { margin-inline-end: auto; }
 .guest-head select { max-width: min(40%, 210px); width: auto; height: 28px; border-color: var(--edge); font-size: 12.5px; }
-.guest-management .film-card { margin: 0 auto 6px; }
+.guest-management .film-card { margin: 10px auto 6px; }
 .guest-tabs {
   gap: 18px; white-space: nowrap; border-bottom: 1px solid var(--line); overflow-x: auto;
   scrollbar-width: none; overscroll-behavior-inline: contain;
@@ -27,7 +27,8 @@
 .guest-tabs button[aria-selected=true] { font-weight: 600; color: var(--ink); box-shadow: inset 0 -2px var(--ink); }
 .guest-tabs :focus-visible { outline-offset: -2px; }
 .guest-tabs small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
-.guest-tabs small:empty { display: none; }
+.guest-tabs small.count { min-width: .7em; font-variant-numeric: tabular-nums; }
+.guest-tabs small:not(.count):empty { display: none; }
 .guest-off { margin-top: 12px; }
 .guest-off > button, .guest-off-row { display: flex; align-items: center; gap: 8px; height: 30px; font-size: 13px; }
 .guest-off > button { padding-inline-start: 0; }
@@ -249,17 +250,8 @@ button.guest-select { height: 100%; }
 }
 .guest-icon {
   position: relative; display: grid; place-items: center; width: 28px; height: 28px; flex: none;
-  background: var(--sunken); border-radius: 7px;
 }
 .guest-icon img { width: 100%; height: 100%; object-fit: contain; }
-.guest-sign { width: 100%; height: 100%; display: grid; place-items: center; background: #3d70a6; border-radius: 7px; color: white; }
-.guest-sign.editor { background: #da561c; }
-.guest-sign.files { background: #a67018; }
-.guest-sign.graphics { background: #5c5543; }
-.guest-sign.libre { background: #168041; }
-.guest-sign.viewer { background: #7545aa; }
-.guest-sign.terminal { background: #26251e; }
-.guest-sign svg { width: 62%; height: 62%; }
 .guest-add > input { margin: 12px 0; border-color: transparent; background: var(--sunken); }
 
 /* Response to the width of the page, including changes made with the handle. */
@@ -298,14 +290,6 @@ button.guest-select { height: 100%; }
 .guest-primary .button { gap: 5px; }
 .guest-primary svg { width: 13px; height: 13px; }
 .guest-meter i + i { background: var(--faint); }
-.inside:not(.managing) .guest-icon .guest-sign { background: none; color: light-dark(#3d70a6, #7aa7e0); }
-.inside:not(.managing) .guest-icon .calculator { color: var(--ink2); }
-.inside:not(.managing) .guest-icon .gimp { color: light-dark(#5c5543, #c9bfa6); }
-.inside:not(.managing) .guest-icon .inkscape { color: var(--ink); }
-.inside:not(.managing) .guest-icon .libreoffice { color: light-dark(#148a2b, #43bd5a); }
-.guest-sign.gimp { background: #5c5543; }
-.guest-sign.inkscape { background: #26251e; }
-.guest-sign.libreoffice { background: #148a2b; }
 
 .guest-plan details, .guest-removals { margin-top: 12px; }
 .guest-plan summary { cursor: pointer; font-weight: 600; }

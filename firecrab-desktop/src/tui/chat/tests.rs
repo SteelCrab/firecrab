@@ -775,28 +775,41 @@ fn the_terminal_lists_each_permission_and_the_reason_before_allowing_access() {
 }
 
 #[test]
-fn an_unchecked_account_can_be_checked_again_without_asking_for_a_login() {
-    let (mut app, _, now) = chatting(vec![]);
-    let _ = app.session.ai.as_mut().unwrap().apply(ai::Msg::Agents {
-        vm: "1".into(),
-        agents: vec![ai::Agent {
-            known: SystemTime::UNIX_EPOCH,
-            provider: Provider::Codex,
-            state: ai::Availability::Unchecked,
-            path: None,
-            email: None,
-        }],
-    });
-    app.open_ai_page(Page::Accounts);
-    let page = screen(&mut app, now, 80, 28);
-    let row = page
-        .lines()
-        .find(|l| l.contains("Could not check"))
-        .unwrap();
-    assert!(row.contains(Words::EN.t(ai::AGENT_RETRY)));
-    assert!(!row.contains("Sign in"));
-    app.ai_page_key(Enter);
-    assert!(app.chat.login.is_none());
+fn an_unchecked_account_offers_sign_in_and_a_separate_retry() {
+    for provider in [Provider::Codex, Provider::Claude] {
+        let (mut app, _, now) = chatting(vec![]);
+        app.session.ai.as_mut().unwrap().apply(ai::Msg::Agents {
+            vm: "1".into(),
+            agents: vec![ai::Agent {
+                known: SystemTime::UNIX_EPOCH,
+                provider,
+                state: ai::Availability::Unchecked,
+                path: Some("/bin/program".into()),
+                email: None,
+            }],
+        });
+        app.open_ai_page(Page::Accounts);
+        let page = screen(&mut app, now, 80, 28);
+        let row = page
+            .lines()
+            .find(|l| l.contains(provider.title(Words::EN)))
+            .unwrap();
+        assert!(row.contains("Sign in"), "{row}");
+        let action = app
+            .chat
+            .actions
+            .iter()
+            .find(|a| matches!(a.run, Act::Account(_, p, _) if p == provider))
+            .unwrap();
+        assert!(matches!(action.run, Act::Account(_, _, Account::Login)));
+        assert!(
+            action
+                .extra
+                .iter()
+                .any(|(_, a)| matches!(a, Act::Account(_, _, Account::Retry)))
+        );
+        assert!(app.chat.login.is_none());
+    }
 }
 
 #[test]

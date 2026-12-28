@@ -136,16 +136,14 @@ impl Desktop {
             version
         };
         let style = ui.style().weight(600).with_size(13.);
-        let text = cut(ui, title, row.w, style);
-        ui.caption(row, &text, style, ui.theme.ink);
-        let mut visit = sidebar::hit(ui, Id::of("update-link"), row, title);
+        let tip = sidebar::row_label(ui, Some(row), title, style, ui.theme.ink);
+        let mut visit = sidebar::hit(ui, Id::of("update-link"), row, tip);
         if !compact {
             let at = body.cut_bottom(30.);
             if u.running() {
                 let style = ui.style().with_size(12.);
-                let line = cut(ui, &status, at.w, style);
-                ui.caption(at, &line, style, ui.theme.muted);
-                visit |= sidebar::hit(ui, Id::of("update-card"), at, &status);
+                let tip = sidebar::row_label(ui, Some(at), &status, style, ui.theme.muted);
+                visit |= sidebar::hit(ui, Id::of("update-card"), at, tip);
             } else {
                 let label = if u.manual {
                     "update.look"

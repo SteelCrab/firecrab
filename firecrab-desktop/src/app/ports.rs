@@ -220,19 +220,26 @@ impl Desktop {
         let w = self.words;
         let active = vm.state == VmState::Running;
         let dim = row.rule.is_none() || !active;
-        let (icon, color) = if let Some(logo) = &row.logo {
-            (
-                crate::icons::image(logo),
-                rgb(crate::images::color(logo, self.dark(ui))),
-            )
+        if let Some(target) = &row.container {
+            self.hints
+                .icons()
+                .get(target)
+                .paint(ui, g.icon, t.page, !dim);
         } else {
-            (Icon::Plug.id(), t.muted)
-        };
-        ui.p.icon(
-            icon,
-            g.icon,
-            if dim { color.with_alpha(0.45) } else { color },
-        );
+            let (icon, color) = if let Some(logo) = &row.logo {
+                (
+                    crate::icons::image(logo),
+                    rgb(crate::images::color(logo, self.dark(ui))),
+                )
+            } else {
+                (Icon::Plug.id(), t.muted)
+            };
+            ui.p.icon(
+                icon,
+                g.icon,
+                if dim { color.with_alpha(0.45) } else { color },
+            );
+        }
         let id = Id::of(("port", row.rule, row.guest));
         let label = row.rule.map_or_else(|| row.guest.to_string(), Rule::label);
         caption(

@@ -141,21 +141,24 @@ fn the_last_known_check_belongs_to_the_account_in_the_selected_sandbox() {
 }
 
 #[test]
-fn an_unchecked_program_only_offers_a_retry_in_accounts_and_new_chats() {
+fn an_unchecked_program_offers_sign_in_and_retry_in_accounts_and_new_chats() {
     let mut h = accounts(Mock::sample());
     report(&mut h, "3", ai::Availability::Unchecked);
     pick(&mut h, 1);
-    let id = open(&mut h, "3", Provider::Claude);
-    for i in 0..2 {
-        if i == 1 {
-            h.click_id(Id::of(("vm", "3")));
-            h.press_key(KeyPress::shortcut('j'));
-        }
-        assert!(h.shows(Words::EN.t("ai.accounts.unchecked")));
-        assert!(h.hitbox(id.with("ai.login")).is_none());
+    for (p, login) in [
+        (Provider::Codex, "ai.login_browser"),
+        (Provider::Claude, "ai.login"),
+    ] {
+        let id = open(&mut h, "3", p);
+        assert!(h.hitbox(id.with(login)).is_some());
         assert!(h.hitbox(id.with("ai.install")).is_none());
         assert!(h.hitbox(id.with(ai::AGENT_RETRY)).is_some());
     }
+    h.click_id(Id::of(("vm", "3")));
+    h.press_key(KeyPress::shortcut('j'));
+    let id = Id::of(("setup", "3", Provider::Claude));
+    assert!(h.hitbox(id.with("ai.login")).is_some());
+    assert!(h.hitbox(id.with(ai::AGENT_RETRY)).is_some());
 }
 
 #[test]

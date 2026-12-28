@@ -208,7 +208,10 @@
 .step-status[data-tone=Bad] { color: var(--red); }
 .step-status[data-tone=Warn] { color: var(--amber); }
 
-.chat-models .model-search { width: 100%; margin-bottom: 6px; border-radius: 6px; padding: 6px 8px; }
+.chat-models .model-search {
+  width: 100%; margin-bottom: 6px; border-radius: 6px; padding: 7px 9px;
+  border: 1px solid var(--field-edge); background: var(--page);
+}
 .model-viewport { max-height: min(340px, 45vh); overflow-y: auto; scrollbar-width: thin; }
 .model-viewport strong { font-size: 12px; color: var(--muted); }
 .permission-mark { margin-inline-start: 6px; font-size: 10px; color: var(--muted); }

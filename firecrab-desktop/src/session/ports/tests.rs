@@ -286,3 +286,58 @@ fn a_restart_that_finishes_between_snapshots_discards_the_probe_result() {
     let _ = s.watch_ports("1", Instant::now());
     assert!(s.port_rows(s.vm("1").unwrap())[0].http);
 }
+
+#[test]
+fn a_published_port_uses_the_running_container_on_the_guest_side() {
+    use crate::nav::Tab;
+    use crate::session::inside::{Look, What};
+
+    let mut mock = Mock::sample();
+    mock.listeners = [8080, 80, 5432, 9090]
+        .map(|port| format!(r#"LISTEN 0 10 *:{port} *:* users:(("podbag-shim",pid=9,fd=6))"#))
+        .join("\n");
+    mock.state.lock().unwrap().as_mut().unwrap().vms[0].port_forwards = vec![
+        Rule::tcp(8888, 8080),
+        Rule::tcp(8080, 80),
+        Rule::tcp(9999, 5432),
+        Rule {
+            host: 8081,
+            guest: 8080,
+            protocol: Protocol::Udp,
+        },
+    ];
+    let mut s = setup(&mock, Store::sample());
+    let now = Instant::now();
+    let _ = s.watch_ports("1", now);
+    let rows = s.port_rows(s.vm("1").unwrap());
+    assert!(
+        rows.iter()
+            .all(|r| r.program.is_empty() && r.logo.is_none())
+    );
+    s.inside.frame(
+        now,
+        &[Look {
+            vm: "1",
+            what: What::Podbag(Tab::Containers),
+        }],
+    );
+    let rows = s.port_rows(s.vm("1").unwrap());
+    assert_eq!(rows[0].program, "web");
+    let mark = rows[0].container.as_ref().unwrap();
+    assert_eq!(mark.key, "container:1/web");
+    assert_eq!(mark.default.value(), "logo:nginx");
+    let json = serde_json::to_value(&rows).unwrap();
+    assert_eq!(json[0]["container"][1], "logo:nginx");
+    assert!(!json.to_string().contains("podbag-shim"));
+    assert!(rows[1].program.is_empty());
+    assert_eq!(rows[2].program, "db");
+    assert_eq!(
+        rows[2].container.as_ref().unwrap().default.value(),
+        "logo:postgres"
+    );
+    assert!(rows[3].program.is_empty());
+    assert!(
+        rows.iter()
+            .any(|r| r.guest == 9090 && r.found && r.program.is_empty())
+    );
+}

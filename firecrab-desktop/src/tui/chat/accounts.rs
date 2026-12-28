@@ -102,9 +102,9 @@ impl Account {
     pub(super) fn for_state(state: &Availability) -> Self {
         match state {
             Availability::Ready(_) => Self::Ready,
-            Availability::NoLogin => Self::Login,
+            Availability::NoLogin | Availability::Unchecked => Self::Login,
             Availability::Missing | Availability::Old => Self::Install,
-            Availability::Unsupported | Availability::Unchecked => Self::Retry,
+            Availability::Unsupported => Self::Retry,
         }
     }
 }
@@ -390,6 +390,9 @@ impl Tui {
             let act = Account::for_state(&agent.state);
             let (mark, key) = match act {
                 Account::Login | Account::Ready => {
+                    if agent.state == Availability::Unchecked {
+                        more.push((w.t(ai::AGENT_RETRY).into(), action(Account::Retry)));
+                    }
                     more.push((w.t("ai.update").into(), action(Account::Install)));
                     if matches!(act, Account::Login) {
                         if p.entry().sign_in == ai::SignIn::DeviceOrKey {
@@ -430,7 +433,10 @@ impl Tui {
             (w.t("ai.login.wait").into(), view::Tone::Plain)
         } else if failed {
             (w.t("ai.models_failed").into(), view::Tone::Warn)
-        } else if matches!(agent.state, Availability::Missing | Availability::NoLogin) {
+        } else if matches!(
+            agent.state,
+            Availability::Missing | Availability::NoLogin | Availability::Unchecked
+        ) {
             (p.entry().sign_in.label(w).into(), view::Tone::Plain)
         } else {
             view::agent(agent, w)

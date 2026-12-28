@@ -204,3 +204,23 @@ test('leaving or replacing a package check discards replies even before their re
   assert.deepEqual(shown, [3])
   assert.deepEqual(cancelled.sort(), [1, 2])
 })
+
+test('package updates use the box for libraries and the installed icon for apps', () => {
+  const src = fs.readFileSync('assets/web/guest-apps.js', 'utf8')
+  const code = src.slice(src.indexOf('function upgrade('), src.indexOf('export function programs('))
+  const app = { package: 'gimp', icon: '/icon/a' }
+  let mark
+  const upgrade = vm.runInNewContext(code + '\nupgrade', {
+    state: { inside: { vms: { dev: { apps: { rows: [app] } } } } },
+    program: () => ({
+      node: { classList: { add() {} }, append() {} }, name: {},
+      render: item => { mark = item },
+    }),
+    button: () => ({}), t() {}, text() {}, busy() {}, events: () => [], checkingPackages: () => false,
+  })
+  const row = upgrade('dev')
+  row.update({ name: 'libc6' })
+  assert.equal(mark.logo, 'box')
+  row.update({ name: 'gimp' })
+  assert.equal(mark.icon, app.icon)
+})

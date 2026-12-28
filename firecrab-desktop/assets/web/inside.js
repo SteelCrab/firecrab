@@ -186,7 +186,7 @@ function management(page, config, context, draw) {
   attr(choices, 'aria-label', title.textContent)
   const buttons = Object.entries(tabs[page]).map(([tab, label]) => {
     const option = button(t(label), () => context.switch(tab))
-    option.append(element('small'))
+    option.append(element('small', tab !== 'add' ? 'count' : ''))
     option.tab = tab
     attr(option, 'role', 'tab')
     attr(option, 'aria-controls', 'guest-list')

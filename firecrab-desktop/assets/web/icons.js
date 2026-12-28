@@ -19,6 +19,11 @@ function drawing(value, size, on = true) {
     pictures.get(value).then(({ data }) => { img.src = data }).catch(() => pictures.delete(value))
     return img
   }
+  return glyph(item, size, on)
+}
+
+export function glyph(item, size, on = true) {
+  const value = item.value
   const mark = svg('svg', { class: 'personal', width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true })
   mark.classList.toggle('on', on)
   if (value.startsWith('line:')) mark.setAttribute('stroke-width', 1.5)

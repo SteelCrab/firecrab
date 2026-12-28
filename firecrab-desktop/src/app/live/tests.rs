@@ -853,3 +853,31 @@ fn native_focus_loss_does_not_release_browser_input() {
     screens.release_where("dev", |tab| tab == Some("tab"));
     assert_eq!(sent().len(), 2);
 }
+
+#[test]
+fn preparing_a_screen_offers_one_row_of_actions_without_a_sample_picture() {
+    for (w, width) in [
+        (Words::EN, 735.),
+        (Words::KO, 1000.),
+        (
+            Words {
+                lang: crate::lang::Lang::Ar,
+            },
+            735.,
+        ),
+    ] {
+        let mut h = no_chat(width, w, Holder::Nobody, 0);
+        h.resize(width, 660.);
+        h.view_mut().app.session.ai.as_mut().unwrap().screens =
+            Screens::missing_screen(Need::Program, false);
+        h.click_id(Id::of("work"));
+        h.repaint();
+        let frame = frame_id("1");
+        let setup = h.hitbox(frame.with("screen.setup")).unwrap();
+        let check = h.hitbox(frame.with("screen.recheck")).unwrap();
+        assert_eq!(setup.y, check.y);
+        assert!(setup.right() < check.x && check.right() <= width);
+        assert!(h.view().app.chats.screen.device.size().is_none());
+        assert!(h.shows(w.t("screen.program")));
+    }
+}

@@ -291,7 +291,7 @@ fn status(vm: &Vm, agent: Option<&Agent>, agents: &View<Vec<Agent>>, words: Word
             Availability::Old => "Old",
             Availability::NoLogin => "NoLogin",
             Availability::Missing => "Missing",
-            Availability::Unchecked => "Failed",
+            Availability::Unchecked => "Unchecked",
         };
         (state, label, tone)
     } else if let View::Failed(error) = agents {
@@ -434,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_account_offers_retry_and_a_stopped_sandbox_does_not_wait() {
+    fn an_unchecked_account_is_distinct_from_a_failed_discovery_and_a_stopped_sandbox() {
         let mut sandbox = vm("1", "dev", "ubuntu", VmState::Running);
         let account = Agent {
             provider: Provider::Codex,
@@ -444,8 +444,13 @@ mod tests {
             email: None,
         };
         let row = status(&sandbox, Some(&account), &View::Ready(vec![]), Words::EN);
-        assert_eq!(row["state"], "Failed");
+        assert_eq!(row["state"], "Unchecked");
         assert_eq!(row["label"], Words::EN.t("ai.accounts.unchecked"));
+        let failure = View::Failed("unreachable".into());
+        assert_eq!(
+            status(&sandbox, None, &failure, Words::EN)["state"],
+            "Failed"
+        );
         sandbox.state = VmState::Stopped;
         let row = status(&sandbox, None, &View::Off, Words::EN);
         assert_eq!(row["state"], "Off");

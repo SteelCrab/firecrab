@@ -222,8 +222,8 @@ impl Desktop {
             let width = ui.text(shortcut, small).width.ceil() + 1.;
             ui.caption(field.cut_right(width), shortcut, small, t.muted);
             field.cut_right(4.);
-            ui.caption(field, label, ui.style().with_size(12.5), t.muted);
-            if hit(ui, find, at, label) {
+            let tip = row_label(ui, Some(field), label, ui.style().with_size(12.5), t.muted);
+            if hit(ui, find, at, tip) {
                 self.open_commands(ui);
             }
         }
@@ -264,9 +264,8 @@ impl Desktop {
                         title.cut_right(10.);
                         let at = title.cut_right(width);
                         let ink = highlight(ui, id, at, false, self.dark(ui));
-                        let short = cut(ui, label, at.w - 15., style);
-                        ui.caption(at.pad(7., 0.), &short, style, ink);
-                        if hit(ui, id, at, label) {
+                        let tip = row_label(ui, Some(at.pad(7., 0.)), label, style, ink);
+                        if hit(ui, id, at, tip) {
                             self.save(menu::Preference::ManageMore(false));
                             ui.repaint();
                         }
@@ -344,16 +343,15 @@ impl Desktop {
                         };
                         ui.p.rounded(dot, 3., ui.theme.red);
                     }
-                    if !narrow {
-                        inner.cut_left(9.);
-                        ui.caption(
-                            inner,
-                            name,
-                            ui.style().weight(if selected { 500 } else { 400 }),
-                            ink,
-                        );
-                    }
-                    if hit(ui, id, row, name) {
+                    let style = ui.style().weight(if selected { 500 } else { 400 });
+                    let tip = row_label(
+                        ui,
+                        (!narrow).then(|| inner.inset(9., 0., 0., 0.)),
+                        name,
+                        style,
+                        ink,
+                    );
+                    if hit(ui, id, row, tip) {
                         ui.open_popup(None);
                         match key {
                             "container" => self.nav.containers(Tab::Containers),
@@ -406,16 +404,17 @@ impl Desktop {
         };
         list.y += if narrow { 37. } else { 31. };
         let ink = highlight(ui, id, row, false, self.dark(ui));
-        if narrow {
+        let area = if narrow {
             ui.p.icon(icon.id(), row.center(18., 18.), ink);
+            None
         } else {
             let mut line = row.pad(10., 0.);
             ui.p.icon(icon.id(), line.cut_left(15.).center_v(15.), ink);
             line.cut_left(9.);
-            let name = cut(ui, label, line.w, ui.style());
-            ui.caption(line, &name, ui.style(), ink);
-        }
-        if hit(ui, id, row, label) {
+            Some(line)
+        };
+        let tip = row_label(ui, area, label, ui.style(), ink);
+        if hit(ui, id, row, tip) {
             self.save(menu::Preference::ManageMore(!open));
             ui.repaint();
         }
@@ -497,9 +496,8 @@ impl Desktop {
                     );
                 }
                 line.cut_right(6.);
-                let name = cut(ui, &vm.name, line.w, name_style);
-                ui.caption(line, &name, name_style, ink);
-                if hit(ui, id, row, &vm.name) {
+                let tip = row_label(ui, Some(line), &vm.name, name_style, ink);
+                if hit(ui, id, row, tip) {
                     choice = Some(vm.id.clone());
                 }
                 if let Some(next) = self.sidebar_chats(ui, list, vm) {
@@ -548,6 +546,20 @@ fn caption(ui: &mut Ui, list: &mut Rect, text: &str) -> Rect {
     let name = cut(ui, text, at.w, style);
     ui.caption(at, &name, style, ui.theme.muted);
     row
+}
+
+/// Return a tooltip only for a name the sidebar cannot show in full.
+pub(super) fn row_label<'a>(
+    ui: &mut Ui,
+    at: Option<Rect>,
+    text: &'a str,
+    style: TextStyle,
+    ink: podbag_ui::Color,
+) -> &'a str {
+    let Some(at) = at else { return text };
+    let shown = cut(ui, text, at.w, style);
+    ui.caption(at, &shown, style, ink);
+    if shown == text { "" } else { text }
 }
 
 pub(super) fn highlight(

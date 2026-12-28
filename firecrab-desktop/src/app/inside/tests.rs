@@ -764,3 +764,97 @@ fn leaving_a_package_check_does_not_open_a_late_sheet() {
         assert!(!matches!(h.view().app.dialog, Some(Dialog::Review(_))));
     }
 }
+
+#[test]
+fn add_keeps_catalog_marks_during_search_and_a_window_for_other_hits() {
+    let mut h = window();
+    h.resize(1000., 1350.);
+    h.view_mut().app.nav.apps(Shelf::Add);
+    h.repaint();
+    let mark = |h: &Harness<UiView<Desktop>>, id: Id| {
+        let label = h.hitbox(id.with("title")).expect("program title");
+        h.scene()
+            .layers
+            .iter()
+            .flat_map(|l| &l.icons)
+            .find(|i| {
+                (i.rect.y + i.rect.h * 0.5 - label.y - label.h * 0.5).abs() < 1.
+                    && (0. ..=16.).contains(&(label.x - i.rect.right()))
+            })
+            .map(|i| i.icon)
+            .expect("program mark")
+    };
+    let inkscape = mark(&h, Id::of(("install", "1", "inkscape")));
+    let calc = mark(&h, Id::of(("install", "1", "libreoffice-calc")));
+    assert_ne!(inkscape, Icon::Win.id());
+    assert_ne!(calc, inkscape);
+    let mut hits = h.view().app.session.inside.shelf_hits("1", "spreadsheet");
+    let mut other = hits[0].clone();
+    other.shelf = None;
+    other.package.name = "libreoffice-tools".into();
+    hits.push(other);
+    h.view_mut().app.guest.results.insert("1".into(), hits);
+    h.repaint();
+    let search = Id::of(("find-app", "1"));
+    assert_eq!(mark(&h, search.with("libreoffice-calc")), calc);
+    assert_eq!(mark(&h, search.with("libreoffice-tools")), Icon::Win.id());
+}
+
+#[test]
+fn a_tab_after_the_container_count_stays_in_place_while_the_count_arrives() {
+    let mut h = Harness::with_fonts(
+        UiView::new(Desktop::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Words::EN,
+        )),
+        1000.,
+        660.,
+        podbag_ui::load_fonts(),
+    );
+    let x = |h: &Harness<UiView<Desktop>>| h.hitbox(Id::of(("section", Section::Apps))).unwrap().x;
+    let before = x(&h);
+    h.view_mut().app.session.inside.frame(
+        Instant::now(),
+        &[crate::session::inside::Look {
+            vm: "1",
+            what: What::Podbag(Tab::Containers),
+        }],
+    );
+    h.repaint();
+    assert!(
+        h.view()
+            .app
+            .session
+            .inside
+            .containers("1")
+            .known()
+            .is_some()
+    );
+    assert_eq!(x(&h), before);
+}
+
+#[test]
+fn an_update_without_a_desktop_app_uses_a_package_box() {
+    let mut h = window();
+    h.view_mut().app.nav.apps(Shelf::Updates);
+    h.repaint();
+    h.view_mut()
+        .app
+        .session
+        .inside
+        .add_library_update("1", "libc6");
+    h.repaint();
+    let is_box = |package: &str| {
+        let id = Id::of(("update", "1", package)).with("label");
+        let r = h.hitbox(id).unwrap();
+        h.scene().layers.iter().flat_map(|l| &l.icons).any(|i| {
+            i.icon == Icon::Box.id()
+                && i.rect.y >= r.y
+                && i.rect.bottom() <= r.bottom()
+                && (0. ..=16.).contains(&(r.x - i.rect.right()))
+        })
+    };
+    assert!(is_box("libc6"));
+    assert!(!is_box("libreoffice-writer"));
+}

@@ -98,3 +98,22 @@ test('the small sandbox mark warns through icon refreshes and restores the curre
   mark(node, { ...sandbox, error: true }, 28)
   assert.deepEqual(node.children.map(n => n.value), ['logo:nginx'])
 })
+
+test('sidebar hover checks the visible label again after each resize', () => {
+  const code = src.slice(src.indexOf('function sidebarTip('), src.indexOf('function sandboxRow('))
+  const tip = vm.runInNewContext(code + '\nsidebarTip')
+  const label = { textContent: 'SSH keys', clientWidth: 80, scrollWidth: 80, getClientRects: () => [1] }
+  const row = { classList: { contains: () => false }, querySelector: () => label, getAttribute: () => label.textContent }
+  const event = { target: { closest: () => row } }
+  tip(event)
+  assert.equal(row.title, '')
+  label.clientWidth = 40
+  tip(event)
+  assert.equal(row.title, label.textContent)
+  label.clientWidth = 80
+  tip(event)
+  assert.equal(row.title, '')
+  label.getClientRects = () => []
+  tip(event)
+  assert.equal(row.title, label.textContent)
+})

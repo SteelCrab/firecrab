@@ -155,10 +155,7 @@ impl Channel {
         let mut pixels = None;
         let previous = self.live;
         let refresh = !self.still || self.viewers.iter().any(|v| v.first);
-        self.still = matches!(
-            view,
-            View::Lost | View::Missing(Need::Packages(_) | Need::Tight(_) | Need::Program)
-        );
+        self.still = matches!(view, View::Lost);
         self.failed = matches!(view, View::Failed(_) | View::Missing(_));
         self.live = matches!(view, View::On { .. });
         match &view {
@@ -207,13 +204,6 @@ impl Channel {
                 .into();
                 status["prepare"] =
                     matches!(need, Need::Packages(_) | Need::Tight(_) | Need::Program).into();
-                if status["prepare"] == true && refresh {
-                    let mut sample = Screens::sample();
-                    sample.language(w);
-                    if let View::On { picture, .. } = sample.view(vm) {
-                        still = Some(picture);
-                    }
-                }
                 status["preview"] =
                     (matches!(need, Need::Packages(_)) && !screens.has_preview(vm)).into();
                 status["repair"] = matches!(need, Need::Repair).into();
@@ -236,7 +226,9 @@ impl Channel {
             self.agent = None;
             self.watching = false;
             screens.release_where(vm, |tab| tab.is_some());
-            if let Some((title, at)) = screens.last_title(vm) {
+            if !matches!(view, View::Missing(_))
+                && let Some((title, at)) = screens.last_title(vm)
+            {
                 status["title"] = title.into();
                 status["at"] = json!(
                     at.duration_since(std::time::UNIX_EPOCH)
@@ -274,6 +266,7 @@ mod tests {
             let status: Value = serde_json::from_slice(&c.last).unwrap();
             assert_eq!(status["start"], installed);
             assert_eq!(status["prepare"], true);
+            assert!(!c.still);
         }
     }
 

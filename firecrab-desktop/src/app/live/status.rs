@@ -24,22 +24,9 @@ impl Screen {
         w: Words,
     ) {
         let vm = &self.vm;
-        let show = matches!(
-            state,
-            View::Lost | View::Missing(Need::Packages(_) | Need::Tight(_) | Need::Program)
-        );
-        if show {
+        if matches!(state, View::Lost) {
             if !self.still {
-                let frame = if matches!(state, View::Lost) {
-                    screens.last_picture(vm)
-                } else {
-                    let mut example = Screens::sample();
-                    example.language(w);
-                    match example.view(vm) {
-                        View::On { picture, .. } => Some(picture),
-                        _ => None,
-                    }
-                };
+                let frame = screens.last_picture(vm);
                 self.device = Device::default();
                 if let Some(mut picture) = frame {
                     for pixel in Arc::make_mut(&mut picture.bgrx).as_chunks_mut::<4>().0 {
@@ -81,7 +68,9 @@ impl Screen {
         {
             note(ui, r, w.t(key));
         }
-        if let Some((title, stamp)) = screens.last_title(vm) {
+        if !matches!(state, View::Missing(_))
+            && let Some((title, stamp)) = screens.last_title(vm)
+        {
             let at = time::OffsetDateTime::from(stamp);
             let time = format!("{} {:02}:{:02} UTC", at.date(), at.hour(), at.minute());
             note(
@@ -97,20 +86,21 @@ impl Screen {
         }
         let id = frame_id(vm);
         let recheck = matches!(state, View::Missing(need) if !matches!(need, Need::Architecture | Need::NotInThisBuild));
-        for key in action(state, screens.has_preview(vm))
-            .into_iter()
-            .chain(recheck.then_some("screen.recheck"))
-        {
+        let main = action(state, screens.has_preview(vm));
+        let mut buttons = r
+            .cut_top(if main.is_some() || recheck { 34. } else { 0. })
+            .with_h(28.);
+        for key in main.into_iter().chain(recheck.then_some("screen.recheck")) {
+            let kind = match key {
+                "screen.recheck" => Kind::Quiet,
+                _ if recheck => Kind::Strong,
+                _ => Kind::Soft,
+            };
             let label = w.t(key);
             let width = look::button_width(ui, label);
-            if look::button(
-                ui,
-                id.with(key),
-                r.cut_top(34.).with_h(28.).with_w(width),
-                label,
-                Kind::Soft,
-                true,
-            ) {
+            let at = buttons.cut_left(width);
+            buttons.cut_left(8.);
+            if look::button(ui, id.with(key), at, label, kind, true) {
                 let accepted = match key {
                     "screen.preview" => screens.preview(vm),
                     "screen.setup" => screens.prepare(vm),

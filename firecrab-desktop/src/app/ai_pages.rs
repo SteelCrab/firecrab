@@ -160,16 +160,15 @@ impl Desktop {
                     ui.label(badge.center(width, 17.), &label, style, ui.theme.page);
                 }
             }
-            if !narrow {
-                line.cut_left(9.);
-                ui.caption(
-                    line,
-                    text,
-                    ui.style().weight(if lit { 500 } else { 400 }),
-                    ink,
-                );
-            }
-            if sidebar::hit(ui, id, row, text) {
+            let style = ui.style().weight(if lit { 500 } else { 400 });
+            let tip = sidebar::row_label(
+                ui,
+                (!narrow).then(|| line.inset(9., 0., 0., 0.)),
+                text,
+                style,
+                ink,
+            );
+            if sidebar::hit(ui, id, row, tip) {
                 self.nav.manage(key);
                 ui.open_popup(None);
                 ui.focus(None);
@@ -761,8 +760,9 @@ impl Desktop {
 
     fn setup_action(&mut self, ui: &mut Ui, vm: &Vm, p: Provider, state: &Availability) {
         match state {
-            Availability::Unchecked => self.tell(|d| d.refresh_agents(&vm.id)),
-            Availability::NoLogin => self.account_action(&vm.id, p, AccountAction::Login),
+            Availability::Unchecked | Availability::NoLogin => {
+                self.account_action(&vm.id, p, AccountAction::Login)
+            }
             Availability::Missing | Availability::Old => {
                 self.offer_install(ui, vm, p, *state == Availability::Old);
             }
@@ -881,7 +881,7 @@ impl Desktop {
         let key = match a.state {
             Availability::Unchecked => {
                 text(ui, r, &view::agent(a, w).0);
-                ai::AGENT_RETRY
+                login_key(p)
             }
             Availability::Missing | Availability::Old => {
                 text(
@@ -916,6 +916,21 @@ impl Desktop {
             self.setup_action(ui, vm, p, &a.state);
         }
         r.y += 37.;
+        if a.state == Availability::Unchecked {
+            self.retry_account(ui, r, vm, id);
+        }
+    }
+
+    fn retry_account(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, id: Id) {
+        if flat_action(
+            ui,
+            id.with(ai::AGENT_RETRY),
+            *r,
+            self.words.t(ai::AGENT_RETRY),
+        ) {
+            self.tell(|d| d.refresh_agents(&vm.id));
+        }
+        r.y += 34.;
     }
 
     fn setup_progress(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, p: Provider) -> bool {

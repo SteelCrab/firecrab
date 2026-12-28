@@ -264,6 +264,9 @@ impl Desktop {
                     What::Podbag(_) => &mut self.guest.containers,
                     What::Apps(_) => &mut self.guest.apps,
                 };
+                if state.as_ref().is_some_and(|film| !film.folded) {
+                    body.y += 10.;
+                }
                 body.y += scene::card(ui, body, w, state, visible);
                 let fold = state.as_mut().and_then(|card| card.take_fold());
                 if let Some(key) = state.as_mut().and_then(|card| card.take_seen()) {
@@ -553,7 +556,10 @@ impl Desktop {
                     *total.get_or_insert(0) += n;
                 }
             }
-            let count = total.map(|n| n.to_string());
+            let count = sections::tab_count(
+                total,
+                !matches!(target, What::Apps(Shelf::Add) | What::Podbag(Tab::Engine)),
+            );
             let (_, width) = sections::tab_width(ui, name, count.as_deref(), what == target);
             if line.w < width && line.x != r.x {
                 line = r.with_h(39.);

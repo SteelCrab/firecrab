@@ -181,7 +181,7 @@ impl Desktop {
                     if !opened {
                         self.chats.pages.form.toggle(&vm.id, p);
                     }
-                    if a.state == Availability::NoLogin
+                    if matches!(a.state, Availability::NoLogin | Availability::Unchecked)
                         && matches!(
                             p.entry().sign_in,
                             SignIn::ChatGpt
@@ -209,24 +209,14 @@ impl Desktop {
                 if value != title {
                     ui.tooltip(key.with("name"), cells.title(), title);
                 }
-                let hint = if a.state == Availability::Unchecked {
-                    w.t("ai.accounts.unchecked")
-                } else {
-                    p.entry().sign_in.label(w)
-                };
-                let color = if a.state == Availability::Unchecked {
-                    t.red
-                } else {
-                    t.muted
-                };
                 if busy {
                     work::spinner(ui, cells.state.with_w(24.).center_v(24.));
                 } else {
                     ui.caption(
                         cells.state.with_w(cells.button.right() - cells.state.x),
-                        hint,
+                        p.entry().sign_in.label(w),
                         ui.style().with_size(12.),
-                        color,
+                        t.muted,
                     );
                 }
             } else {
@@ -543,13 +533,7 @@ impl Desktop {
                 }
                 r.y += 35.;
             }
-            Availability::Unchecked => {
-                if flat_action(ui, key.with(ai::AGENT_RETRY), row, w.t(ai::AGENT_RETRY)) {
-                    self.tell(|d| d.refresh_agents(&vm.id));
-                }
-                r.y += 34.;
-            }
-            Availability::NoLogin => {
+            Availability::Unchecked | Availability::NoLogin => {
                 if p.entry().ids.len() == 4 || p.first() == Provider::Kimi {
                     let form = &mut self.chats.pages.form;
                     choice(
@@ -591,6 +575,9 @@ impl Desktop {
                         }
                     }
                     r.y += 35.;
+                }
+                if a.state == Availability::Unchecked {
+                    self.retry_account(ui, r, vm, key);
                 }
                 if matches!(
                     p.entry().sign_in,

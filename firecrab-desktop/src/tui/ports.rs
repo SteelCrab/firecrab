@@ -209,7 +209,8 @@ impl Tui {
             }
         } else {
             keys.push(Button::new("+", w.t("apps.add")));
-            let columns = Columns::dialog(p.room(), 0);
+            let pictures = s.pictures.is_some() && rows.iter().any(|r| r.container.is_some());
+            let columns = Columns::dialog(p.room().saturating_sub(if pictures { 3 } else { 0 }), 0);
             for (i, row) in rows.iter().enumerate() {
                 let label = row.rule.map_or_else(|| row.guest.to_string(), Rule::label);
                 let note = if row.waiting {
@@ -224,7 +225,22 @@ impl Tui {
                 } else {
                     DIM
                 };
-                p.row(Span::styled(columns.line(&label, note, ""), style), None);
+                let mut line = columns.line(&label, note, "");
+                if pictures {
+                    let mark = row
+                        .container
+                        .as_ref()
+                        .map(|target| self.hints.icons().get(target))
+                        .or_else(|| {
+                            row.logo.as_ref().and_then(|logo| {
+                                crate::identity::Art::named(&format!("logo:{logo}"))
+                            })
+                        })
+                        .unwrap_or(crate::identity::Art::Line("plug"));
+                    p.icon(mark);
+                    line.insert_str(0, "   ");
+                }
+                p.row(Span::styled(line, style), None);
                 if panel.at == i {
                     p.focus = Some(i);
                     if let Some(number) = &retry {

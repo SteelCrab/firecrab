@@ -675,11 +675,14 @@ function status(info, data, event, context, vm, reconnect) {
   info.key = key
   info.classList.toggle('preparing', data.kind === 'preparing')
   info.replaceChildren(element('p', '', description ?? ''))
-  if (!active && data.at != null) {
+  if (!active && data.kind !== 'missing' && data.at != null) {
     const at = new Date(data.at).toLocaleString(document.documentElement.lang || undefined)
     info.append(element('p', '', [data.title, at].filter(Boolean).join(' · ')))
   }
-  const offer = (key, run) => info.append(button(label(key), run, 'button'))
+  const offer = (key, run) => {
+    const kind = key === 'screen.recheck' ? 'button quiet' : data.recheck ? 'button strong' : 'button'
+    info.append(button(label(key), run, kind))
+  }
   if (data.kind === 'preparing') offer('ai.stop', () => event({ type: 'cancel' }))
   if (data.prepare || data.review) {
     const ask = () => {
@@ -703,8 +706,8 @@ function status(info, data, event, context, vm, reconnect) {
     if (data.review && info.pending === vm && !document.querySelector('dialog[open]')) ask()
   } else if (data.kind !== 'preparing') info.pending = false
   if (data.repair) offer('guest.repair', () => task(vm, { kind: 'repair' }, () => event({ type: 'check' })))
-  if (data.recheck) offer('screen.recheck', () => event({ type: 'check' }))
   if (data.space) offer('sidebar.linux_images', () => context.images())
+  if (data.recheck) offer('screen.recheck', () => event({ type: 'check' }))
   if (data.kind === 'off') offer('ai.screen.start', () => event({ type: 'retry' }))
   if (data.kind === 'lost') offer('ai.help.reconnect', reconnect)
   if (data.kind === 'failed') info.append(button(label('screen.recheck'), () => event({ type: 'retry' }), 'button'))
@@ -856,7 +859,7 @@ export function screenView(context, focus) {
     }
     frame.dataset.holder = live ? data.holder : 'Nobody'
     frame.classList.toggle('dim', !live)
-    visible(frame, live || (data.kind === 'lost' || data.prepare) && !canvas.hidden)
+    visible(frame, live || data.kind === 'lost' && !canvas.hidden)
     const empty = sheet.update(data, picture)
     frame.classList.toggle("sheet", empty)
     showing = live && !empty

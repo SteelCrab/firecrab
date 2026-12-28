@@ -122,6 +122,9 @@ fn entry(
             view::Tone::Bad => ui.p.rounded(mark.center(7., 7.), 3.5, ui.theme.red),
             _ => {}
         }
+        if name == row.title {
+            return sidebar::press(ui, id, at);
+        }
         let mut tip = row.title;
         if !row.line.is_empty() {
             tip.push_str(" · ");

@@ -1,5 +1,6 @@
 import { act, attr, button, copy, element, enabled, iconButton, input, mark, menuButton, rows, svg, text, visible, words } from './app.js'
 import { t, task } from './guest-actions.js'
+import { personal } from './icons.js'
 
 function plug() {
   const pic = svg('svg', { width: 20, height: 20, viewBox: '0 0 24 24', 'aria-hidden': true })
@@ -116,8 +117,18 @@ export function portSection() {
     node.update = next => {
       item = next
       const rule = item.rule
-      if (item.logo) mark(logo, { logo: item.logo, on: true }, 28)
-      else if (logo.dataset.mark || !logo.firstChild) { delete logo.dataset.mark; logo.replaceChildren(plug()) }
+      if (item.container) {
+        if (!logo.dataset.iconKey) logo.replaceChildren()
+        personal(logo, ...item.container, 28, true)
+      } else {
+        if (logo.dataset.iconKey) {
+          delete logo.dataset.iconKey
+          delete logo.dataset.mark
+          logo.replaceChildren()
+        }
+        if (item.logo) mark(logo, { logo: item.logo, on: true }, 28)
+        else if (logo.dataset.mark || !logo.firstChild) { delete logo.dataset.mark; logo.replaceChildren(plug()) }
+      }
       node.classList.toggle('suggested', !rule)
       node.classList.toggle('off', current.off)
       text(number, rule ? rule.hostPort + '  →  ' + rule.guestPort + (rule.protocol === 'udp' ? ' UDP' : '') : String(item.guest))

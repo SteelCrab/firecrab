@@ -147,6 +147,8 @@ export function accounts(context) {
       install.disabled = a.state === 'Unsupported'
       install.title = install.disabled ? label('ai.unsupported') : [a.install?.host, a.install?.size].join(' · ')
       add(install)
+    } else if (a.state === 'Unchecked') {
+      add(task('ai.login', 'login'), task('word.try_again', 'refresh'))
     } else if (a.state === 'NoLogin') {
       if (a.region) {
         const region = toggle([label('ai.global'), label('ai.china')], china, value => { china = value; draw() })
@@ -245,10 +247,11 @@ export function accounts(context) {
         last = menuButton(false, () => [{ id: 'details', label: label('word.details'), run: toggle }])
         last.classList.add('row-end')
       } else {
-        status.append(busy(a) ? element('i', 'provider-ring') : element('small', '', a.state === 'Failed' ? a.label : a.how))
+        const pending = a.state === 'Loading' || busy(a)
+        status.append(pending ? element('i', 'provider-ring') : element('small', '', a.state === 'Failed' ? a.label : a.how))
         last = iconButton('plus', label('ai.add'), toggle)
         last.classList.add('row-end')
-        last.disabled = busy(a)
+        last.disabled = pending
         if (a.state === 'Unsupported') {
           line.disabled = last.disabled = true
           line.title = last.title = label('ai.unsupported')

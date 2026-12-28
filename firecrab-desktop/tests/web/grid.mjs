@@ -103,3 +103,42 @@ test('the address and the Internet switch stay in the overview grid at every wid
     await browser.close()
   }
 })
+
+test('account fields match text fields and the model search keeps its compact layout', async () => {
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(`
+      <input type="text">
+      <section class="ai-accounts">
+        <div class="provider-top"><input type="search"></div>
+        <div class="provider-step"><input type="password"><input type="url"></div>
+      </section>
+      <div class="chat-models"><input type="search" class="model-search"></div>
+    `)
+    for (const file of ['app', 'chat', 'ai-accounts']) {
+      await page.addStyleTag({ path: fileURLToPath(new URL('../../assets/web/' + file + '.css', import.meta.url)) })
+    }
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme })
+      const [text, search, password, url, model] = await page.locator('input').evaluateAll(inputs => {
+        return inputs.map(input => {
+          const style = getComputedStyle(input)
+          const { height, border, borderRadius, backgroundColor, padding, appearance } = style
+          input.focus()
+          const ring = { border: style.borderColor, shadow: style.boxShadow, outline: style.outline }
+          input.blur()
+          return { field: { height, border, borderRadius, backgroundColor, padding, ring }, appearance }
+        })
+      })
+      assert.notEqual(text.field.ring.shadow, 'none')
+      for (const input of [search, password, url]) assert.deepEqual(input.field, text.field)
+      for (const input of [search, model]) assert.equal(input.appearance, 'none')
+      assert.equal(model.field.backgroundColor, text.field.backgroundColor)
+      assert.equal(model.field.border, text.field.border)
+      assert.equal(model.field.borderRadius, '6px')
+    }
+  } finally {
+    await browser.close()
+  }
+})

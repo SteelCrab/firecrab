@@ -85,8 +85,9 @@
 .screen-apps .marked, .screen-globe:hover { background:var(--hover); }
 .screen-apps .keyed { outline:1px solid var(--ink); outline-offset:-1px; }
 .screen-remove p { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.screen-info { text-align: center; padding: 18px; overflow-wrap: anywhere; }
+.screen-info { text-align: start; overflow-wrap: anywhere; }
 .screen-info .button { margin-top: 9px; }
+.screen-info .button + .button { margin-inline-start: 8px; }
 .screen-info.preparing::before { content: ""; display: inline-block; width: 13px; height: 13px; border: 1px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: screen-wait 1s linear infinite; }
 @keyframes screen-wait { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .screen-info.preparing::before { animation: none; } }

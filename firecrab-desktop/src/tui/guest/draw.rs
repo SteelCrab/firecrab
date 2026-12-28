@@ -454,13 +454,17 @@ impl Tui {
         {
             x += 3;
         }
-        let target = self.row_icon(r);
-        if let Some(target) = target
-            && s.picture(
-                x,
-                y,
-                Picture::Chosen(self.hints.icons().get(&target), r.on, false),
-            )
+        let mark = if s.pictures.is_none() {
+            None
+        } else if let Some(image) = &r.app_icon {
+            Some(crate::identity::program::installed(image))
+        } else {
+            self.row_icon(r)
+                .map(|target| self.hints.icons().get(&target))
+                .or_else(|| r.mark.clone())
+        };
+        if let Some(mark) = mark
+            && s.picture(x, y, Picture::Chosen(mark, r.on || r.mark.is_some(), false))
         {
             x += 3;
         } else if !r.image.is_empty() || r.name == "@vm" || off {

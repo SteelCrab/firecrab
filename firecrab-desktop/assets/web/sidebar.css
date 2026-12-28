@@ -91,7 +91,8 @@ main.commands { display: block; }
 .sections button:hover, .sections [aria-selected=true] { color: var(--ink); }
 .sections [aria-selected=true] { font-weight: 600; box-shadow: inset 0 -2px var(--ink); }
 .sections small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
-.sections small:empty { display: none; }
+.sections small.count { min-width: .7em; font-variant-numeric: tabular-nums; }
+.sections small:not(.count):empty { display: none; }
 .sandbox-actions { gap: 8px; margin-inline-start: auto; }
 #sandbox .about { min-height: 196px; }
 

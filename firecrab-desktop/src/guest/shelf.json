@@ -44,7 +44,7 @@
   {
     "key": "calc",
     "name": "LibreOffice Calc",
-    "logo": "libre",
+    "logo": "libreofficecalc",
     "kind": "apps_calc",
     "packages": {
       "Apt": "libreoffice-calc",
@@ -197,7 +197,7 @@
   {
     "key": "writer",
     "name": "LibreOffice Writer",
-    "logo": "libre",
+    "logo": "libreofficewriter",
     "kind": "apps_writer",
     "packages": {
       "Apt": "libreoffice-writer",

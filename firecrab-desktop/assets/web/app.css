@@ -324,11 +324,16 @@ dialog footer .button { height: 32px; }
 .field > .problem, .field > .hint { grid-column: 2; }
 /* A second line makes the row grow, and its control must stay where the others have theirs. */
 dialog .field:has(> :is(.problem, .hint):not([hidden])) { padding-top: 4px; }
-input[type=text], select {
+input[type=search] { appearance: none; }
+input[type=search]::-webkit-search-decoration,
+input[type=search]::-webkit-search-cancel-button { display: none; }
+input[type=text], .ai-accounts input, select {
   width: 100%; height: 32px; padding: 0 10px;
   border: 1px solid var(--field-edge); border-radius: 7px; background: var(--page);
 }
-input[type=text]:focus, select:focus-visible { outline: 0; border-color: var(--ink2); box-shadow: 0 0 0 1px var(--ink2); }
+input[type=text]:focus, .ai-accounts input:focus, select:focus-visible {
+  outline: 0; border-color: var(--ink2); box-shadow: 0 0 0 1px var(--ink2);
+}
 select {
   appearance: none; padding-inline-end: 30px; cursor: pointer;
   background: var(--page) no-repeat right 10px center / 12px

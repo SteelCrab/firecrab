@@ -138,21 +138,26 @@ pub fn image(key: &str) -> u16 {
 
 static PERSONAL: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
+fn personal_icons() -> impl Iterator<Item = crate::identity::Art> {
+    use crate::identity::{Art, LINES, LOGOS, program};
+    LINES
+        .iter()
+        .map(|(key, _)| Art::Line(key))
+        .chain(LOGOS.iter().map(|key| Art::Logo(key)))
+        .chain(program::icons())
+}
+
 pub(crate) fn personal(art: &crate::identity::Art) -> u16 {
-    use crate::identity::{Art, LINES, LOGOS};
-    match art {
-        Art::Logo(key) if let Some(logo) = crate::identity::distro(key) => Icon::logo(logo),
-        Art::Logo(key) => {
-            PERSONAL.get().copied().unwrap_or_default()
-                + LINES.len() as u16
-                + LOGOS.iter().position(|k| k == key).unwrap_or_default() as u16
-        }
-        Art::Line(key) => {
-            PERSONAL.get().copied().unwrap_or_default()
-                + LINES.iter().position(|(k, _)| k == key).unwrap_or_default() as u16
-        }
-        Art::Png(_) => Icon::Box.id(),
+    if let crate::identity::Art::Logo(key) = art
+        && let Some(logo) = crate::identity::distro(key)
+    {
+        return Icon::logo(logo);
     }
+    personal_icons()
+        .position(|candidate| candidate == *art)
+        .map_or(Icon::Box.id(), |index| {
+            PERSONAL.get().copied().unwrap_or_default() + index as u16
+        })
 }
 
 pub fn podbag(p: &mut Paint, at: Rect, alpha: f32) {
@@ -182,11 +187,7 @@ pub fn install() {
         ),
         line("M14.5 6.5 9 12l5.5 5.5", 1.6),
         line("M9.5 6.5 15 12l-5.5 5.5", 1.6),
-        line(
-            "M3.5 7.2c0-1 .7-1.7 1.7-1.7h4l2 2.3h7.6c1 0 1.7.7 1.7 1.7v7.3c0 1-.7 1.7-1.7 1.7\
-             H5.2c-1 0-1.7-.7-1.7-1.7z",
-            1.6,
-        ),
+        line(crate::identity::program::FOLDER, 1.6),
         line("M12 4 2.8 20h18.4zM12 10v4.5M12 17v.5", 1.8),
         line("M5 12h14", 1.5),
         line("M5.5 5.5h13v13h-13z", 1.5),
@@ -209,11 +210,8 @@ pub fn install() {
             "M12 3.500 19.500 7.500v9L12 20.500 4.500 16.500v-9zM4.500 7.500 12 11.500l7.500-4M12 11.500v9",
             1.6,
         ),
-        line("M4 5.500h16v13H4zM4 9h16", 1.6),
-        line(
-            "M4.500 5h15v14h-15zM4.500 15.500l4.500-4.500 4 4 2.500-2.500 4 4M15 9h.010",
-            1.6,
-        ),
+        line(crate::identity::program::WINDOW, 1.6),
+        line(crate::identity::program::PICTURE, 1.6),
         line(
             "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c2.4 2.3 3.4 5 3.4 8s-1 5.700-3.400 8c-2.4-2.300-3.400-5-3.400-8s1-5.700 3.400-8",
             1.6,
@@ -237,7 +235,7 @@ pub fn install() {
         line("M8.500 6v12M15.500 6v12", 1.6),
         line("M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4", 1.6),
         line("M9 6H6v12h12v-3M13 5h6v6M19 5l-8 8", 1.6),
-        line("M6.500 4h7l4 4v12h-11zM13.500 4v4h4M9 12.500h6M9 16h6", 1.6),
+        line(crate::identity::program::DOC, 1.6),
         line("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", 1.6),
         line("M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6zM9 12l2 2 4-4", 1.6),
         line(
@@ -322,16 +320,14 @@ pub fn install() {
         }
     }
     let _ = PERSONAL.set(all.len() as u16);
-    all.extend(
-        crate::identity::LINES
-            .iter()
-            .map(|(_, path)| line(path, 1.5)),
-    );
-    all.extend(
-        crate::identity::LOGOS
-            .iter()
-            .map(|key| solid(crate::identity::Art::Logo(key).path().unwrap_or_default())),
-    );
+    all.extend(personal_icons().map(|art| {
+        let path = art.path().unwrap_or_default();
+        if matches!(art, crate::identity::Art::Line(_)) {
+            line(path, 1.5)
+        } else {
+            solid(path)
+        }
+    }));
     icons::register(all);
 }
 

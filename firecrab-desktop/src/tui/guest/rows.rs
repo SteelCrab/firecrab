@@ -4,6 +4,7 @@ use crate::guest::{
     Lack,
     podbag::{Snapshot, State},
 };
+use crate::identity::program;
 use crate::session::inside::{Programs, View, progress};
 use crate::words::Words;
 
@@ -502,6 +503,14 @@ impl Tui {
     fn program_rows(&self, rows: &mut Vec<Row>, vm: &str, shelf: Shelf, data: &Programs) {
         let w = self.words;
         let before = rows.len();
+        let installed_mark = |row: &mut Row, app: &apps::App| {
+            row.app_icon = app
+                .icon
+                .as_ref()
+                .and_then(|key| data.icons.get(key))
+                .cloned();
+            row.mark = Some(program::art(program::fallback(app)));
+        };
         if shelf == Shelf::Updates {
             let updates = data.updates.as_deref().unwrap_or_default();
             if !updates.is_empty() {
@@ -512,6 +521,15 @@ impl Tui {
             for update in updates {
                 let (title, versions) = update.update_label(&data.rows);
                 let mut r = Row::new(vm, &update.name, title);
+                let app = data
+                    .rows
+                    .iter()
+                    .find(|a| a.package.as_deref() == Some(&update.name));
+                if let Some(app) = app {
+                    installed_mark(&mut r, app);
+                } else {
+                    r.mark = Some(program::art("box"));
+                }
                 r.detail = versions;
                 r.value = update.name.clone();
                 r.action("command.update.name", Do::Upgrade);
@@ -524,6 +542,7 @@ impl Tui {
                 }
                 let mut r = Row::new(vm, &a.id, &a.name);
                 r.detail = a.version.as_deref().unwrap_or(&a.about).to_owned();
+                installed_mark(&mut r, a);
                 r.on = a.runs.is_some();
                 r.open_app(a);
                 if r.on {
@@ -575,6 +594,7 @@ impl Tui {
                 }
                 row.detail = w.t("apps.installed").into();
                 if let Some(app) = data.rows.iter().find(|a| a.package.as_deref() == Some(pkg)) {
+                    installed_mark(row, app);
                     row.name.clone_from(&app.id);
                     row.open_app(app);
                 }
@@ -602,6 +622,15 @@ impl Tui {
                         row.value = name.clone();
                         (row, Do::Install)
                     };
+                    r.mark = Some(
+                        result
+                            .shelf
+                            .as_ref()
+                            .and_then(|(key, _)| {
+                                program::choice(data.shelf.as_deref().unwrap_or_default(), key)
+                            })
+                            .unwrap_or_else(|| program::art("window")),
+                    );
                     r.detail = result.about.clone();
                     if !installed(&mut r, name) {
                         r.action("guest.install", action);
@@ -622,6 +651,7 @@ impl Tui {
                     continue;
                 };
                 let mut r = Row::new(vm, &choice.key, choice.title(w));
+                r.mark = Some(program::art(&choice.logo));
                 if installed(&mut r, pkg) {
                     rows.push(r);
                     continue;

@@ -1018,6 +1018,23 @@ test('an account closes and erases its unsent value and a busy row has no Add ac
   assert.equal(find(el => el?.title === 'ai.add').disabled, true)
 })
 
+test('unchecked accounts can sign in or retry and a pending check keeps the row busy', () => {
+  for (const provider of ['Codex', 'Claude']) {
+    const agent = { provider, name: provider, state: 'Loading', gauges: [] }
+    const { click, calls, find, draw } = accountPage(agent)
+    assert.equal(find(el => el?.title === 'ai.add').disabled, true)
+    agent.state = 'Unchecked'
+    draw()
+    assert.equal(calls.some(c => c.op === 'login'), false)
+    click('word.try_again')
+    assert.equal(calls.at(-1).op, 'refresh')
+    assert.equal(calls.at(-1).provider, provider)
+    click('ai.login')
+    assert.equal(calls.at(-1).op, 'login')
+    assert.equal(calls.at(-1).provider, provider)
+  }
+})
+
 test('updating an old program from the page never asks to sign in', () => {
   const { click, calls } = accountPage({ provider: 'Grok', name: 'Grok', state: 'Old', gauges: [] })
   click('ai.update')

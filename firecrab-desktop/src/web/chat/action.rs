@@ -5,7 +5,9 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::ai::{ChatId, Choice, Desk, NewChat, News, Preset, Provider, Reach, Rule, Shown, View};
+use crate::ai::{
+    Availability, ChatId, Choice, Desk, NewChat, News, Preset, Provider, Reach, Rule, Shown, View,
+};
 use crate::session::Session;
 
 #[derive(Deserialize)]
@@ -183,9 +185,9 @@ fn start(desk: &mut Desk, vm: &str, mut new: NewChat) -> Result<(Value, Vec<News
     }
     if new.provider.own()
         && let View::Ready(rows) = desk.account_rows(vm)
-        && !rows.iter().any(|a| {
-            a.provider == new.provider && matches!(a.state, crate::ai::Availability::Ready(_))
-        })
+        && !rows
+            .iter()
+            .any(|a| a.provider == new.provider && matches!(a.state, Availability::Ready(_)))
     {
         return Err(400);
     }
@@ -460,8 +462,13 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
             vec![]
         }
         RefreshAccounts { vm } => {
-            desk.accounts(&vm);
-            vec![]
+            if let View::Ready(rows) = desk.accounts(&vm)
+                && rows.iter().any(|a| a.state == Availability::Unchecked)
+            {
+                desk.refresh_agents(&vm)
+            } else {
+                vec![]
+            }
         }
         RefreshModels { vm, provider } => {
             desk.refresh_models(&vm, provider);
@@ -505,7 +512,13 @@ pub(super) fn run(session: &mut Session, task: Task) -> Result<(Value, Vec<News>
         Login { vm, provider } => session.account_action(&vm, provider, AccountAction::Login),
         Logout { vm, provider } => session.account_action(&vm, provider, AccountAction::Logout),
         Refresh { vm, provider } => {
-            desk.refresh_models(&vm, provider);
+            if let View::Ready(rows) = desk.agents(&vm)
+                && rows
+                    .iter()
+                    .any(|a| a.provider == provider && matches!(a.state, Availability::Ready(_)))
+            {
+                desk.refresh_models(&vm, provider);
+            }
             desk.refresh_agents(&vm)
         }
         Cancel { vm, provider } => session.account_action(&vm, provider, AccountAction::Cancel),
