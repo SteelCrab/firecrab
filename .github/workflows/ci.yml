@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show
       - run: cargo build -p firecrab-cli --locked
-      - run: cargo test -p firecrab-cli --locked
+      - run: cargo test -p firecrab-cli --locked --no-fail-fast
       - name: Test and build the macOS manager
         if: runner.os == 'macOS'
         run: |

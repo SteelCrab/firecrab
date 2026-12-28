@@ -557,8 +557,19 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(Store::at(file.clone()).get(), &last);
-        let left = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
-        assert_eq!(left, 1, "no second file stays");
+        let mut files: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                "settings.json",
+                #[cfg(windows)]
+                "settings.lock",
+            ]
+        );
     }
 
     #[test]

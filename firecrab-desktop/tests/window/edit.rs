@@ -239,7 +239,8 @@ fn overview_rows_keep_the_same_columns_with_an_empty_action_or_end_cell() {
                 .x
         };
         let at = |id| h.hitbox(id).unwrap_or_else(|| panic!("missing {id:?}"));
-        assert_eq!(x("sandbox"), x("~/work/hello"));
+        let folder = firecrab_desktop::host::short_path(&home("work/hello"));
+        assert_eq!(x("sandbox"), x(&folder));
         assert_eq!(x("sandbox"), x("3000"));
         assert_eq!(x("Internet"), x("Synced"));
         assert_eq!(x("Synced"), x("Conflicts · 2"));
