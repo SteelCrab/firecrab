@@ -66,6 +66,7 @@ export * from "./UpdateVmPortForwardsRequest";
 export * from "./UpdateVmResourcesRequest";
 export * from "./SshHostKeyResponse";
 export * from "./VmLogResponse";
+export * from "./VmNetworks";
 export * from "./VmResponse";
 export * from "./VmReconciliation";
 export * from "./VmReconciliationOutcome";

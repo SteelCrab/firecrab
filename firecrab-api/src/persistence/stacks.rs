@@ -26,6 +26,17 @@ CREATE TABLE IF NOT EXISTS stack_bindings (
 ) STRICT;";
 
 impl Store {
+    pub(crate) fn vm_stack_name(&self, vm: Uuid) -> Result<Option<String>, PersistenceError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT s.name FROM stacks s JOIN stack_bindings b ON s.id=b.stack_id
+             WHERE b.kind='vm' AND b.resource_id=?1",
+                [vm.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
     /// Whether a stack owns this exact VM UUID.
     pub(crate) fn stack_binds_vm(&self, vm: Uuid) -> Result<bool, PersistenceError> {
         Ok(self.lock().query_row(

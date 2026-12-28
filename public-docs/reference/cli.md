@@ -105,20 +105,34 @@ These commands use normal host selection; see [Stack ownership and planning](../
 | Pipe AI | `ai login`, `login-status`, `connect`, `list`, `verify`, `get-default`, `set-default`, `respond`, `disconnect`; see [Pipe AI](../guides/pipe-ai.md) |
 | Local MCP | `mcp`; serves typed tools over stdio through the selected REST host |
 
-Resource commands call the selected API and share its validation rules.
-They do not manage Firecracker or host networking directly.
+Resource commands use the selected API for validation and host operations.
 Use `--json` for machine-readable resource output.
 Success exits `0`; connection and API errors exit `1`.
 API errors retain the HTTP status, response body, and request ID.
 
+### OCI import
+
+Inspect the architecture and alias, then start the import on the target host.
+
+```sh
+firecrab image inspect alpine:3.24
+firecrab image import alpine:3.24
+firecrab image import-status alpine-3.24
+```
+
+Import runs in the background. Repeat `import-status` until `succeeded` or `failed`.
+A failed status exits `1` and includes the last nonempty log line.
+See [OCI images](../guides/oci.md) for registry access and import limits.
+
 ### Create a VM
 
-Install or import an image, then create its network and VM:
+`image list` and `image list --json` show installed templates and packages staged on this host.
+Only installed templates can create VMs. After a successful import, create the network and VM.
 
 ```sh
 firecrab image list
 firecrab network create --name app --subnet-cidr 172.31.20.0/24
-firecrab vm create --name app-1 --template alpine-3.24.1 --network app
+firecrab vm create --name app-1 --template alpine-3.24 --network app
 firecrab vm start app-1
 firecrab vm pause app-1 --json
 firecrab vm resume app-1 --json
@@ -144,19 +158,6 @@ Ctrl+C reaches the guest; Ctrl+] detaches without stopping it.
 `exit` ends the login session and exits the client successfully while the VM keeps running.
 Local terminal settings are restored on exit and errors.
 The console requires a running VM.
-
-### OCI import
-
-```sh
-firecrab image inspect nginx:1.27
-firecrab image import nginx:1.27
-firecrab image import-status nginx-1.27
-```
-
-Inspect confirms architecture and alias.
-Import returns after the API accepts the job; poll until `succeeded` or `failed`.
-A failed status exits `1` and includes the last nonempty job log line.
-See [OCI images](../guides/oci.md) for registry access and import limits.
 
 ## Local service commands
 
@@ -226,10 +227,10 @@ Any failed check returns nonzero.
 | `helper_socket` | API account can reach the helper |
 | `ufw` | DHCP, DNS, and forwarding permitted |
 | `data_root` | One reachable database |
-| `images` | A built-in or imported guest rootfs is installed; no image yet is a SKIP because installation fetches none |
+| `images` | An installed guest rootfs. If skipped, run `firecrab image import alpine:3.24` |
 | `image_install_tools` | `tar` and `zstd` |
 | `selinux_domain` | Services are outside systemd's `init_t` domain |
-| `registry_egress` | Registry access as the API account |
+| `registry_egress` | API account access to Docker Hub, the enabled kernel catalog and any configured image mirror |
 | `reflink` | Image and configured disk roots share a filesystem |
 
 `info` reports `version`, `prefix`, `datadir`, `confdir`, `unitdir`, and `apiBase`.

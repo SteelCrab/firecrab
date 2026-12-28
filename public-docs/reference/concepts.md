@@ -7,7 +7,7 @@
 | MicroNetwork | Named IPv4 subnet with bridge, DHCP, and internet policy; optional IPv6 |
 | MicroStorage | Registered host directory for VM disks; Firecrab does not format or mount it |
 | M2Image | Kernel and rootfs template used to prepare a VM disk |
-| MicroRegistry | Image/kernel catalog and package source; custom registrations stay local |
+| MicroRegistry | Local image registrations and packages from an optional image mirror |
 | MicroBoot | API-only image builder using a temporary VM |
 | Bridge | Host virtual switch; MicroNetwork names start with `mnb` |
 | TAP | Interface connecting one VM to its bridge; names start with `fct` |

@@ -175,8 +175,10 @@ struct NetworkInterface {
 pub struct VmNetwork {
     /// Host-side TAP device name.
     pub tap_name: String,
-    /// MAC address the guest's `eth0` presents.
     pub guest_mac: MacAddr,
+    pub ipv4: std::net::Ipv4Addr,
+    pub prefix: u8,
+    pub ipv6: Option<std::net::Ipv6Addr>,
 }
 
 impl FirecrackerConfig {
@@ -188,7 +190,7 @@ impl FirecrackerConfig {
         initrd_path: Option<&Path>,
         boot_args: &str,
         rootfs_path: &Path,
-        network: Option<&VmNetwork>,
+        network: &[VmNetwork],
     ) -> Self {
         Self {
             vsock: None,
@@ -205,14 +207,14 @@ impl FirecrackerConfig {
                 cache_type: None,
             }],
             network_interfaces: network
-                .map(|network| {
-                    vec![NetworkInterface {
-                        iface_id: "eth0".to_owned(),
-                        guest_mac: network.guest_mac.to_string(),
-                        host_dev_name: network.tap_name.clone(),
-                    }]
+                .iter()
+                .enumerate()
+                .map(|(index, network)| NetworkInterface {
+                    iface_id: format!("eth{index}"),
+                    guest_mac: network.guest_mac.to_string(),
+                    host_dev_name: network.tap_name.clone(),
                 })
-                .unwrap_or_default(),
+                .collect(),
             machine_config: MachineConfig {
                 vcpu_count: vm.cpu,
                 mem_size_mib: vm.ram,
@@ -292,7 +294,7 @@ pub fn write_config(
         initrd_path,
         boot_args,
         rootfs_path,
-        network,
+        network.map_or(&[], std::slice::from_ref),
     )
     .write(runtime)
 }
@@ -1271,7 +1273,7 @@ mod tests {
             None,
             "console=ttyS0",
             Path::new("/vm/rootfs.ext4"),
-            None,
+            &[],
         );
         let id = Uuid::new_v4();
         config.add_data_drive(id, Path::new("/volumes/data.ext4"));
@@ -1302,7 +1304,7 @@ mod tests {
                 None,
                 "console=ttyS0",
                 Path::new("/vm/rootfs.ext4"),
-                None,
+                &[],
             )
         };
         let written = |config: FirecrackerConfig| -> serde_json::Value {

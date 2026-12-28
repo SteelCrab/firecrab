@@ -12,8 +12,15 @@ firecrab stack validate --file examples/stacks/basic.yaml --json
 ```
 
 The [example](../../examples/stacks/basic.yaml) contains one network, one standalone VM, and one service.
-Its service digest is a placeholder, not a published image.
-The installed template alias must also be replaced for a future deployment.
+For deployment, replace the placeholder service digest and import the VM template
+on the target host. Skip this step for offline validation.
+
+```sh
+firecrab image import alpine:3.24
+firecrab image import-status alpine-3.24
+```
+
+Repeat the status command until it reports `succeeded` before deploying.
 
 Validation reads only the selected UTF-8 file.
 It does not read host profiles, start microManager, contact an API or registry, or change resources.
@@ -54,7 +61,7 @@ microNetworks:
 microVMs:
   worker:
     name: demo-worker
-    template: alpine-3.24.1
+    template: alpine-3.24
     network: app
     cpu: 1
     ram: 256

@@ -49,13 +49,20 @@ Keep the unauthenticated listener on a trusted loopback path.
 
 ### Create a VM
 
-Install an image and [create a network](../guides/networking.md#create) first.
-Replace `NETWORK_ID` with its UUID.
+First [import the template](../guides/images.md#import) on the target host.
+
+```sh
+firecrab image import alpine:3.24
+firecrab image import-status alpine-3.24
+```
+
+Repeat the status command until it reports `succeeded`.
+Then [create a network](../guides/networking.md#create) and replace `NETWORK_ID` with its UUID.
 
 ```sh
 curl -fsS -X POST http://127.0.0.1:5523/api/vms \
   -H 'Content-Type: application/json' \
-  -d '{"name":"demo","template":"alpine-3.24.1","cpu":1,"ram":512,"diskGb":2,"microNetworkId":"NETWORK_ID"}'
+  -d '{"name":"demo","template":"alpine-3.24","cpu":1,"ram":512,"diskGb":2,"microNetworkId":"NETWORK_ID"}'
 ```
 
 Success returns `201` and the VM UUID.
@@ -105,17 +112,41 @@ A new start clears all three, and so does an end of the VM that nobody asked the
 
 ### Change a VM's MicroNetwork
 
+`PUT /api/vms/{id}/networks` replaces the ordered list of one to four distinct
+networks. Each card requires `networkId` and a boolean `internet`. Unknown fields
+are rejected. Omit `ipv4` for the existing address or automatic allocation.
+Omit `securityGroupId` to keep the current group on that network. Send `null`
+to remove it. A repeated list returns `200` even while the VM runs.
+
+VM responses include `maxNetworks` and `networks` in display order. Each entry
+includes `networkId`, `ipv4`, `ipv6`, `mac`, `internet` and `securityGroupId`.
+The single network fields identify eth0. A differing address reported at boot
+appears in `guestIpv4`. If `networkLock` is present, treat edits as locked.
+Its `kind` can be `firecrab`, `stack` (with `name`), `setup` or a future value.
+
+A `409` response can report `vm_managed`, `stack_managed`, `setup_running`,
+`network_in_use`, `security_group_in_use`, `address_taken` or `address_in_route`.
+The error fields identify the stack, group or route where applicable.
+`PUT /api/vms/{id}` also returns `409 stack_managed` with the stack name in `error.fields.stack` if you rename a VM owned by a stack.
+Review any `warnings` in a successful response for exact address references in
+security group rules. Releasing an address makes it available immediately.
+
+The resource endpoint accepts `microNetworkId` or `ipv4` only for single-card VMs.
+For several cards it returns `409 multiple_networks`.
+Both endpoints update the name, size and primary network of a failed workspace setup.
+Retry with the original setup request. The service resumes with the edited sandbox.
+
 Send `microNetworkId` in `PUT /api/vms/{id}` with the current CPU, RAM, disk, and egress values.
 A different UUID requires an inactive VM with no surviving runtime; otherwise the response is `409`.
 Service-owned replicas and pool-managed VMs also return `409` for direct network changes.
 An unchanged UUID does not rotate the lease and can accompany an otherwise valid running environment update.
 Unknown networks and exhausted destination subnets return `400` with a `microNetworkId` field error.
-An incompatible retained security group returns a `securityGroupId` field error; choose a destination group or explicitly send `securityGroupId: null`.
+To move a card with a security group, include `securityGroupId: null` on its replacement.
 
-The VM record and replacement lease commit together; allocation or storage failure preserves both previous values.
-The next start uses the destination bridge and address; PUT does not attach a live TAP.
+The VM record, card list and leases commit together. Allocation or storage failure preserves their previous values.
+The next start attaches the TAP to the destination bridge and uses the new address.
 If DHCP synchronization fails after commit, `503` explicitly reports that the change was saved.
-Read the VM to confirm its network; starting it retries synchronization.
+Read the VM to confirm its network. Starting it retries synchronization.
 See [network changes](../guides/networking.md#change-a-vms-network) for a request example.
 
 ### VM states and console
@@ -401,7 +432,7 @@ See [security groups](../guides/security-groups.md) for traffic behavior and exa
 
 ## MicroNetwork
 
-Create requires `name` and `subnetCidr`.
+Create requires `name`. Omit `subnetCidr` to select a free /24 in `172.30.0.0/16` after checking networks, host addresses and routes.
 Optional fields are `internetEnabled` (default `true`), `uplink`, `ipv6Cidr`, and `ipv6AddressMode`.
 
 | Field | Rules |
@@ -422,8 +453,10 @@ An invalid or missing interface name returns `400 validation_failed` on `uplink`
 
 ## MicroRegistry
 
-GET lists host-architecture release packages and persistent local registrations.
-Local rows remain available during catalog outages; no local rows plus unavailable catalog returns `503`.
+`GET /api/microregistry` lists persistent registrations on this host.
+If you set `FIRECRAB_IMAGE_BASE_URL`, it also lists packages for the host
+architecture from your mirror. Local rows remain available if the mirror is down.
+When no local rows exist and no catalog is available, the API returns `503`.
 
 | Method | Path | Contract |
 | --- | --- | --- |
@@ -441,7 +474,7 @@ It publishes nothing remotely.
 After template deletion, POST to `/api/images/{alias}/install` reinstalls the local package after verifying hash, alias, and version.
 Poll the usual install endpoint; local aliases also support package-status GET.
 Missing packages return `409 package_required`; modified packages fail without template registration.
-Package-download POST remains limited to release aliases.
+The package download endpoint requires a configured mirror and a built-in alias.
 Delete the installed image and staging package before removing its local registration.
 
 ## Docker Hub login

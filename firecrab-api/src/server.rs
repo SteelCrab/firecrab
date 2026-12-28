@@ -196,6 +196,10 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
                 .put(handlers::vms::update_vm)
                 .delete(handlers::vms::delete_vm),
         )
+        .route(
+            "/api/vms/{id}/networks",
+            axum::routing::put(handlers::vms::update_vm_networks),
+        )
         .route("/api/vms/{id}/start", post(handlers::vms::start_vm_request))
         .route(
             "/api/vms/{id}/pause",
@@ -1554,6 +1558,7 @@ mod tests {
             (Method::POST, format!("/api/vms/{}/stop", vm.id)),
             (Method::POST, format!("/api/vms/{}/pause", vm.id)),
             (Method::POST, format!("/api/vms/{}/resume", vm.id)),
+            (Method::PUT, format!("/api/vms/{}/networks", vm.id)),
             (Method::PUT, format!("/api/vms/{}/storage", vm.id)),
             (Method::PUT, format!("/api/vms/{}/shells", vm.id)),
             (Method::PUT, format!("/api/vms/{}/port-forwards", vm.id)),

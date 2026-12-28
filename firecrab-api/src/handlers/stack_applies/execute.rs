@@ -255,7 +255,7 @@ async fn execute(
                 CreateMicroNetworkRequest {
                     dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                     name: desired.name.clone(),
-                    subnet_cidr: desired.subnet_cidr.clone(),
+                    subnet_cidr: Some(desired.subnet_cidr.clone()),
                     internet_enabled: desired.internet_enabled,
                     uplink: None,
                     ipv6_cidr: None,
@@ -514,6 +514,8 @@ fn vm_create(desired: &firecrab_stack::Vm, network: Uuid) -> CreateVmRequest {
 
 fn vm_update(desired: &firecrab_stack::Vm) -> UpdateVmResourcesRequest {
     UpdateVmResourcesRequest {
+        name: None,
+        ipv4: None,
         micro_network_id: None,
         ram: desired.ram,
         cpu: desired.cpu,

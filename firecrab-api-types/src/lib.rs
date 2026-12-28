@@ -8,6 +8,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod vm_networks;
+pub use vm_networks::*;
 mod workspace_setup;
 pub use workspace_setup::*;
 
@@ -381,16 +383,40 @@ pub struct ShellRevisionResponse {
     pub created_at_ms: u64,
 }
 
-/// Body for `PUT /api/vms/{id}`: replaces cpu/ram/disk for a VM that isn't
-/// currently running. Takes effect on the next start, not live.
+/// A VM name accepted by both create and update.
+pub fn valid_vm_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// Body for `PUT /api/vms/{id}`. A name can change while the VM runs.
+/// Resource and address changes take effect at the next start.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UpdateVmResourcesRequest {
+    /// A new display name. Omission keeps the current name.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<String>,
+    /// A specific host address on the selected network.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ipv4: Option<String>,
     /// Omitted keeps the current network. A present UUID moves an inactive VM.
     /// Explicit null is rejected; detaching the network is not supported.
     #[serde(
         default,
-        deserialize_with = "deserialize_network_update",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub micro_network_id: Option<Uuid>,
@@ -405,7 +431,7 @@ pub struct UpdateVmResourcesRequest {
     pub egress_policy: EgressPolicy,
     /// Replacement environment map. Omitted (`None`) keeps the stored map;
     /// `Some({})` clears it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<BTreeMap<String, String>>,
     /// Omission keeps the attachment; explicit null detaches it.
     #[serde(
@@ -416,10 +442,10 @@ pub struct UpdateVmResourcesRequest {
     pub security_group_id: Option<Option<Uuid>>,
 }
 
-fn deserialize_network_update<'de, D: serde::Deserializer<'de>>(
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<Uuid>, D::Error> {
-    Uuid::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 fn deserialize_security_group_update<'de, D: serde::Deserializer<'de>>(
@@ -553,6 +579,10 @@ pub enum VmShutdownVerdict {
 pub enum VmNetworkWarning {
     /// The guest could not resolve names.
     DnsUnreachable,
+    /// A busy host address was replaced at startup.
+    AddressTaken,
+    /// Both the address and the DNS check needed attention.
+    AddressTakenAndDnsUnreachable,
     /// A value from a newer API.
     #[serde(other)]
     Unknown,
@@ -584,6 +614,19 @@ pub struct VmResponse {
     /// Set when the VM runs although its network check failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_warning: Option<VmNetworkWarning>,
+    /// Absent on services that only accept a single network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub networks: Option<Vec<VmNetworkResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_networks: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_lock: Option<VmNetworkLock>,
+    /// Reported on startup when it differs from the primary lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_ipv4: Option<String>,
+    /// Address references left behind by this edit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// Template alias this VM was created from.
     pub template: String,
     /// Pinned template version the alias resolved to at creation time.
@@ -615,8 +658,7 @@ pub struct VmResponse {
     /// the times it spanned. Empty for a VM that has never been started, and
     /// kept after the start finishes so the timeline stays readable.
     pub startup_timeline: Vec<StartupStepRun>,
-    /// MicroNetwork this VM belongs to. Fixed at creation — its lease comes
-    /// out of that network's subnet (`public-docs/guides/networking.md`).
+    /// The network used for eth0, SSH, DNS and port forwarding.
     pub micro_network_id: Uuid,
     /// Selected security group, or null for legacy networking.
     #[serde(default)]
@@ -882,10 +924,9 @@ impl fmt::Display for Ipv6EgressMode {
 pub struct CreateMicroNetworkRequest {
     /// 1–64 chars, alphanumeric plus `.`/`_`/`-` (same convention as VM names).
     pub name: String,
-    /// The network's own CIDR block (e.g. `172.31.0.0/24`) — just the
-    /// reserved address range, mirroring how an AWS VPC is created with a
-    /// CIDR block before any subnet/route table/gateway exists.
-    pub subnet_cidr: String,
+    /// Omit to select a free private /24 on this host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet_cidr: Option<String>,
     /// Whether its VMs may reach the internet. Omitted means `true`, so a
     /// client written before the toggle existed still gets the connected
     /// network it expects.
@@ -2010,6 +2051,8 @@ mod tests {
         assert_eq!(
             request,
             UpdateVmResourcesRequest {
+                name: None,
+                ipv4: None,
                 micro_network_id: None,
                 security_group_id: None,
                 ram: 1024,
@@ -2060,6 +2103,22 @@ mod tests {
         for state in ALL_STATES {
             let expected = matches!(state, Created | Stopped | Error);
             assert_eq!(state.can_edit_resources(), expected, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_or_address_can_be_omitted_but_cannot_be_cleared() {
+        for (field, value) in [("name", "new-name"), ("ipv4", "10.1.2.20")] {
+            let mut body = serde_json::json!({"cpu":1,"ram":128,"diskGb":1});
+            let old: UpdateVmResourcesRequest = serde_json::from_value(body.clone()).unwrap();
+            let sent = serde_json::to_value(old).unwrap();
+            assert!(sent.get(field).is_none());
+            assert!(sent.get("env").is_none());
+            body[field] = value.into();
+            let new: UpdateVmResourcesRequest = serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(serde_json::to_value(new).unwrap()[field], value);
+            body[field] = serde_json::Value::Null;
+            assert!(serde_json::from_value::<UpdateVmResourcesRequest>(body).is_err());
         }
     }
 
@@ -2179,6 +2238,11 @@ mod tests {
             last_stop: None,
             previous_shutdown: None,
             network_warning: None,
+            networks: None,
+            max_networks: None,
+            network_lock: None,
+            guest_ipv4: None,
+            warnings: Vec::new(),
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
             cpu: 1,
@@ -2354,6 +2418,11 @@ mod tests {
             last_stop: None,
             previous_shutdown: None,
             network_warning: None,
+            networks: None,
+            max_networks: None,
+            network_lock: None,
+            guest_ipv4: None,
+            warnings: Vec::new(),
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
             cpu: 1,
@@ -2677,7 +2746,7 @@ mod tests {
         let json = r#"{"name":"prod","subnetCidr":"172.31.0.0/24"}"#;
         let request: CreateMicroNetworkRequest = serde_json::from_str(json).unwrap();
         assert_eq!(request.name, "prod");
-        assert_eq!(request.subnet_cidr, "172.31.0.0/24");
+        assert_eq!(request.subnet_cidr.as_deref(), Some("172.31.0.0/24"));
         assert_eq!(request.uplink, None);
 
         let serialized = serde_json::to_value(&request).unwrap();
@@ -3037,5 +3106,35 @@ mod tests {
             serde_json::from_str::<UpdateStartResponse>(&json).unwrap(),
             response
         );
+    }
+}
+
+#[cfg(test)]
+mod network_contract {
+    use super::*;
+    use serde_json::{from_value, json};
+
+    #[test]
+    fn a_card_requires_an_explicit_internet_choice_and_distinguishes_null() {
+        let id = Uuid::from_u128(7);
+        let decode = |card| from_value::<UpdateVmNetworksRequest>(json!({"networks":[card]}));
+        assert!(decode(json!({"networkId":id})).is_err());
+        assert!(decode(json!({"networkId":id,"internet":false,"ipv4":null})).is_err());
+        assert!(decode(json!({"networkId":id,"internet":false,"extra":true})).is_err());
+        assert!(from_value::<UpdateVmNetworksRequest>(json!({"networks":[],"extra":1})).is_err());
+        let mut card = json!({"networkId":id,"internet":false});
+        assert_eq!(
+            decode(card.clone()).unwrap().networks[0].security_group_id,
+            None
+        );
+        card["securityGroupId"] = json!(null);
+        assert_eq!(
+            decode(card).unwrap().networks[0].security_group_id,
+            Some(None)
+        );
+        let lock: VmNetworkLock = from_value(json!({"kind":"later"})).unwrap();
+        assert_eq!(lock.kind, VmNetworkLockKind::Unknown);
+        let req: CreateMicroNetworkRequest = from_value(json!({"name":"shared"})).unwrap();
+        assert_eq!(req.subnet_cidr, None);
     }
 }

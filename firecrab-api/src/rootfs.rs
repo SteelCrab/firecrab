@@ -259,6 +259,9 @@ fn run_resize_tool(
     }
 }
 
+pub(crate) mod cards;
+pub(crate) const STATIC_CARDS: &str = include_str!("rootfs/static-cards.sh");
+
 /// Paths this project always strips from a VM's own rootfs copy, best
 /// effort — a distro that doesn't have a given path is a no-op, not a
 /// failure. SSH host keys and the entropy seed would otherwise be
@@ -1061,7 +1064,7 @@ const NETWORK_READY_OPENRC_PATH: &str = "/etc/init.d/firecrab-network-ready";
 const NETWORK_READY_PROBE: &str = r#"
 ipv4=""
 for _ in $(seq 1 15); do
-  ipv4=$(ip -4 -o addr show scope global 2>/dev/null | \
+  ipv4=$(ip -4 -o addr show dev eth0 scope global 2>/dev/null | \
     awk '$2 != "lo" { split($4, a, "/"); print a[1]; exit }')
   [ -n "$ipv4" ] && break
   sleep 1
@@ -1168,8 +1171,9 @@ const NETWORK_READY_OPENRC_PROBE: &str = r#"
 
 fn network_ready_script() -> String {
     format!(
-        "#!/bin/sh\nset -eu\n\n{}{}",
+        "#!/bin/sh\nset -eu\n\n{}{}{}",
         crate::guest_agent::network_ready_kick_systemd(),
+        STATIC_CARDS,
         NETWORK_READY_PROBE
     )
 }
@@ -1185,9 +1189,10 @@ depend() {{
 }}
 
 start() {{
-{}{}}}
+{}{}{}}}
 "#,
         crate::guest_agent::network_ready_kick_openrc(),
+        STATIC_CARDS,
         NETWORK_READY_OPENRC_PROBE
     )
 }

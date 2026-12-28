@@ -113,6 +113,16 @@ impl SubnetSpec {
         (u32::from(self.gateway()) + 1..u32::from(self.broadcast())).map(Ipv4Addr::from)
     }
 
+    pub fn host_address(&self, address: &str) -> Result<Ipv4Addr, IpamError> {
+        let first = Ipv4Addr::from(u32::from(self.gateway()) + 1);
+        let last = Ipv4Addr::from(u32::from(self.broadcast()) - 1);
+        address
+            .parse()
+            .ok()
+            .filter(|ip| (first..=last).contains(ip))
+            .ok_or(IpamError::InvalidAddress { first, last })
+    }
+
     /// How many addresses this subnet can hand out — everything except the
     /// network, gateway and broadcast addresses.
     pub fn usable_addresses(&self) -> u32 {
@@ -193,7 +203,7 @@ impl SubnetSpec {
     /// itself from its MAC; under DHCPv6 it is the prefix plus the same host
     /// offset the v4 address got, so one lease row describes both families
     /// and neither can drift from the other.
-    fn ipv6_for(&self, ipv4: Ipv4Addr, mac: MacAddr) -> Option<Ipv6Addr> {
+    pub(crate) fn ipv6_for(&self, ipv4: Ipv4Addr, mac: MacAddr) -> Option<Ipv6Addr> {
         let ipv6 = self.ipv6?;
         Some(match ipv6.address_mode {
             Ipv6AddressMode::Slaac => slaac_address(ipv6.network_address(), mac),
@@ -233,6 +243,12 @@ pub enum IpamError {
     /// A SQLite query/statement failed.
     #[error("network lease operation failed")]
     Database(#[from] rusqlite::Error),
+    /// A different VM already holds this address.
+    #[error("the IPv4 address is already in use")]
+    AddressTaken,
+    /// The gateway, network and broadcast addresses are reserved.
+    #[error("use an IPv4 address from {first} to {last}")]
+    InvalidAddress { first: Ipv4Addr, last: Ipv4Addr },
     /// Every host address in the subnet is already leased.
     #[error("no free IPv4 address left in {network}/{prefix}")]
     PoolExhausted {
@@ -333,14 +349,40 @@ fn allocate_excluding(
         .find(|candidate| !taken_macs.contains(candidate))
         .ok_or(IpamError::MacPoolExhausted)?;
 
+    insert_lease(tx, vm_id, subnet, ipv4, mac)
+}
+
+/// Keep the MAC even when it had to be salted at allocation time.
+pub fn move_to(
+    tx: &Transaction<'_>,
+    vm_id: Uuid,
+    subnet: SubnetSpec,
+    ipv4: Ipv4Addr,
+) -> Result<Lease, IpamError> {
+    let current = active_lease(tx, vm_id)?.ok_or(IpamError::NotLeased { vm_id })?;
+    if current.ipv4 == ipv4 {
+        return Ok(current);
+    }
+    release_active(tx, vm_id)?;
+    insert_lease(tx, vm_id, subnet, ipv4, current.mac)
+}
+
+fn insert_lease(
+    tx: &Transaction<'_>,
+    vm_id: Uuid,
+    subnet: SubnetSpec,
+    ipv4: Ipv4Addr,
+    mac: MacAddr,
+) -> Result<Lease, IpamError> {
     // Derived from the pair just chosen rather than scanned for: both modes
     // are a pure function of an address that is already unique in this
     // subnet, so the v6 address cannot collide either.
     let ipv6 = subnet.ipv6_for(ipv4, mac);
 
-    tx.execute(
+    let inserted = tx.execute(
         "INSERT INTO network_leases (vm_id, ipv4, ipv6, mac, allocated_at, micro_network_id) \
-         VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5)",
+         VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5) \
+         ON CONFLICT(ipv4) WHERE released_at IS NULL DO NOTHING",
         params![
             vm_id.to_string(),
             ipv4.to_string(),
@@ -349,6 +391,9 @@ fn allocate_excluding(
             subnet.micro_network_id.to_string(),
         ],
     )?;
+    if inserted == 0 {
+        return Err(IpamError::AddressTaken);
+    }
     bump_lease_revision(tx)?;
 
     Ok(Lease {
@@ -426,8 +471,22 @@ pub fn active_lease(conn: &rusqlite::Connection, vm_id: Uuid) -> Result<Option<L
 /// [`current_revision`], sent alongside so a stale snapshot is never
 /// applied out of order).
 pub fn active_leases(conn: &rusqlite::Connection) -> Result<Vec<Lease>, IpamError> {
-    let mut statement = conn
-        .prepare("SELECT vm_id, ipv4, ipv6, mac FROM network_leases WHERE released_at IS NULL")?;
+    read_leases(
+        conn,
+        "SELECT vm_id, ipv4, ipv6, mac FROM network_leases WHERE released_at IS NULL",
+    )
+}
+
+pub(crate) fn dhcp_leases(conn: &rusqlite::Connection) -> Result<Vec<Lease>, IpamError> {
+    read_leases(
+        conn,
+        "SELECT vm_id, ipv4, ipv6, mac FROM network_leases WHERE released_at IS NULL
+                      AND NOT EXISTS(SELECT 1 FROM vm_network_cards WHERE id=network_leases.vm_id)",
+    )
+}
+
+fn read_leases(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Lease>, IpamError> {
+    let mut statement = conn.prepare(sql)?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -551,7 +610,7 @@ pub fn current_revision(conn: &rusqlite::Connection) -> Result<u64, IpamError> {
 /// two commit atomically together — otherwise a crash between them could
 /// leave the revision under- or over-counted relative to what's actually
 /// stored.
-fn bump_lease_revision(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+pub(crate) fn bump_lease_revision(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
     let current: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     tx.pragma_update(None, "user_version", current + 1)
 }
@@ -702,6 +761,29 @@ mod tests {
                 address_mode: mode,
             }),
             ..SubnetSpec::legacy_default_subnet(Uuid::from_u128(id))
+        }
+    }
+
+    #[test]
+    fn choosing_an_address_keeps_the_mac_and_updates_the_ipv6_reservation_once() {
+        for mode in [Ipv6AddressMode::Slaac, Ipv6AddressMode::Dhcpv6] {
+            let mut conn = open();
+            let tx = begin(&mut conn);
+            let subnet = dual_stack_subnet(1, "fd00:1::", mode);
+            let id = Uuid::new_v4();
+            let old = allocate(&tx, id, subnet).unwrap();
+            let ip = Ipv4Addr::new(172, 30, 0, 42);
+            let new = move_to(&tx, id, subnet, ip).unwrap();
+            assert_eq!(new.mac, old.mac);
+            assert_eq!(new.ipv4, ip);
+            let expected = match mode {
+                Ipv6AddressMode::Slaac => old.ipv6,
+                Ipv6AddressMode::Dhcpv6 => Some("fd00:1::2a".parse().unwrap()),
+            };
+            assert_eq!(new.ipv6, expected);
+            tx.commit().unwrap();
+            assert_eq!(active_lease(&conn, id).unwrap(), Some(new));
+            assert_eq!(current_revision(&conn).unwrap(), 2);
         }
     }
 

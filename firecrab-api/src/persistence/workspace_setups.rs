@@ -99,3 +99,39 @@ impl Store {
         Ok(())
     }
 }
+
+pub(super) fn update_progress(
+    tx: &rusqlite::Transaction<'_>,
+    vm: &crate::model::VmRecord,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE workspace_setups SET record=json_set(record,
+       '$.progress.name',?2,'$.progress.cpu',?3,'$.progress.ram',?4,
+       '$.progress.diskGb',?5,'$.progress.microNetworkId',?6)
+       WHERE vm_id=?1 AND json_extract(record,'$.progress.state')='failed'",
+        params![
+            vm.id.to_string(),
+            vm.name,
+            vm.cpu,
+            vm.ram,
+            vm.disk_gb,
+            vm.micro_network_id.to_string()
+        ],
+    )?;
+    Ok(())
+}
+
+impl Store {
+    pub(crate) fn setup_for_vm(&self, vm: Uuid) -> Result<Option<SavedSetup>, PersistenceError> {
+        let key = vm.to_string();
+        self.lock()
+            .query_row(
+                "SELECT id,record FROM workspace_setups WHERE vm_id=?1",
+                [&key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+            .map(|(id, json)| decode(&id, &key, &json))
+            .transpose()
+    }
+}

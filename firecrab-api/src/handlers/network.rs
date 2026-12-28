@@ -236,7 +236,7 @@ mod tests {
             crate::extract::ValidatedJson(firecrab_api_types::CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "panel-net".to_owned(),
-                subnet_cidr: "172.29.0.0/24".to_owned(),
+                subnet_cidr: Some("172.29.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,

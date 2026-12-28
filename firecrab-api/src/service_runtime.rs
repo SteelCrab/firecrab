@@ -803,7 +803,7 @@ pub(crate) async fn default_network(state: &AppState, request_id: Uuid) -> Resul
         ValidatedJson(CreateMicroNetworkRequest {
             dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
             name: "services".into(),
-            subnet_cidr: cidr,
+            subnet_cidr: Some(cidr),
             internet_enabled: true,
             uplink: None,
             ipv6_cidr: None,

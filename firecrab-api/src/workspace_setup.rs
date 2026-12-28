@@ -30,10 +30,20 @@ mod tests;
 
 #[derive(Debug)]
 pub struct Runtime {
-    admission: AsyncMutex<()>,
+    pub(crate) admission: AsyncMutex<()>,
     networks: AsyncMutex<()>,
     workers: Mutex<HashSet<Uuid>>,
     slots: Semaphore,
+}
+impl Runtime {
+    pub(crate) fn is_busy(&self, job: &SavedSetup) -> bool {
+        matches!(job.progress.state, Status::Queued | Status::Running)
+            || self
+                .workers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&job.progress.id)
+    }
 }
 impl Default for Runtime {
     fn default() -> Self {
@@ -469,7 +479,7 @@ async fn network(
                     "workspace-{}",
                     &job.reserved_network.simple().to_string()[..8]
                 ),
-                subnet_cidr: format!("{prefix}.{subnet}.0/24"),
+                subnet_cidr: Some(format!("{prefix}.{subnet}.0/24")),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -538,12 +548,17 @@ async fn run(state: &AppState, id: Uuid) -> Result<(), AppError> {
         .templates
         .resolve_alias(&alias)
         .ok_or_else(|| failed(request))?;
-    job.progress.disk_gb = job.request.disk_gb.max(
+    job.progress.disk_gb = job.progress.disk_gb.max(
         u16::try_from(template.rootfs.length().div_ceil(1024 * 1024 * 1024))
             .map_err(|_| failed(request))?,
     );
     phase(state, &mut job, Phase::Network).await?;
-    let network = network(state, &mut job, request).await?;
+    // Internet is needed for initial provisioning. A retry must respect the
+    // user's network selection on an existing sandbox, including isolation.
+    let network = match (&existing, job.progress.micro_network_id) {
+        (Some(_), Some(id)) => id,
+        _ => network(state, &mut job, request).await?,
+    };
     phase(state, &mut job, Phase::Create).await?;
     if let Some(vm) = existing {
         if vm.template != alias

@@ -302,10 +302,34 @@ async fn recover_networks_locked(state: &AppState, running: &[VmRecord]) -> Netw
             .await
             .err();
         for vm in running {
-            if let Err(error) = state.network.create_tap(vm.id, vm.micro_network_id).await {
-                recovery
-                    .failures
-                    .insert(vm.id, format!("failed to re-attach TAP: {error}"));
+            let cards = match state.store.card_rows(vm) {
+                Ok(cards) => cards,
+                Err(error) => {
+                    recovery.failures.insert(vm.id, error.to_string());
+                    continue;
+                }
+            };
+            for card in cards {
+                let card = match card {
+                    Ok(card) => card,
+                    Err(error) => {
+                        recovery.failures.insert(vm.id, error.to_string());
+                        continue;
+                    }
+                };
+                let result = match crate::handlers::vms::cards::checked_lease(state, card) {
+                    Ok(_) => state
+                        .network
+                        .create_tap(card.id, card.network_id)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result {
+                    recovery
+                        .failures
+                        .insert(vm.id, format!("failed to re-attach TAP: {error}"));
+                }
             }
         }
         // Even a first-pass failure may be recoverable after TAP repair.

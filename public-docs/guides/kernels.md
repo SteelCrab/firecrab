@@ -59,8 +59,8 @@ Set it to `none` to disable downloads and use verified cached kernels or an oper
 The legacy setting `FIRECRAB_KERNEL_RELEASES_URL=none` also disables downloads unless the new setting is explicit.
 The old source metadata URL and `FIRECRAB_KERNEL_BUILD_JOBS` no longer control API installations.
 
-`FIRECRAB_IMAGE_BASE_URL` controls image packages independently.
-Changing the kernel registry does not change image package management.
+The optional `FIRECRAB_IMAGE_BASE_URL` sets a separate mirror for image packages.
+Leaving it unset has no effect on kernel downloads.
 
 Registry metadata is cached for five minutes and reused during network outages.
 Catalog caches are bound to their registry URL.

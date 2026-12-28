@@ -184,12 +184,16 @@ pub async fn delete(
 }
 
 async fn ensure_idle(state: &AppState, id: Uuid, request: Uuid) -> Result<(), AppError> {
+    let extra = state
+        .store
+        .extra_group_members(id)
+        .map_err(|_| AppError::internal(request))?;
     let vms = state
         .vms
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .values()
-        .filter(|vm| vm.security_group_id == Some(id))
+        .filter(|vm| vm.security_group_id == Some(id) || extra.contains(&vm.id))
         .cloned()
         .collect::<Vec<_>>();
     for vm in vms {

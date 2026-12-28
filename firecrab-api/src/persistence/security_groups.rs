@@ -101,6 +101,7 @@ impl Store {
         let tx = conn.transaction()?;
         let referenced: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM vms WHERE security_group_id = ?1)
+             OR EXISTS(SELECT 1 FROM vm_network_cards WHERE security_group_id = ?1)
              OR EXISTS(SELECT 1 FROM micro_services WHERE json_extract(spec, '$.securityGroupId') = ?1)",
             [id.to_string()], |row| row.get(0))?;
         if referenced {

@@ -80,8 +80,7 @@ On a Mac with microManager installed, `firecrab shell` does step 3 for you and o
 | --- | --- |
 | Set up a checkout | [Contributing](../CONTRIBUTING.md#run-from-source) |
 | Build Linux services on macOS or Windows | [microManager development](development/micromanager.md) |
-| Build image packages | [Image builds](development/image-builds.md) |
-| Publish the image catalog | [Cloudflare R2 publishing](development/publishing.md) |
+| Build packages for your own mirror | [Image builds](development/image-builds.md) |
 | Run checks and runtime E2E | [CI](development/ci.md) |
 | Choose QA scripts and report results | [QA](development/qa.md) |
 | Run the complete checklist | [English](development/testing.md) · [Korean](development/testing.ko.md) |

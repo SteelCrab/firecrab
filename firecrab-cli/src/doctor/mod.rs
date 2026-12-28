@@ -84,6 +84,7 @@ pub struct DoctorEnv {
     /// not assume a default path.
     pub image_root: Option<String>,
     pub image_base_url: Option<String>,
+    pub kernel_base_url: Option<String>,
     pub storage_roots: Option<String>,
     /// Unset means "resolve `firecracker` from `$PATH`" — not an error by
     /// itself.
@@ -107,6 +108,7 @@ impl DoctorEnv {
             libdir: env_or("FIRECRAB_LIBDIR", "/usr/local/lib/firecrab"),
             image_root: std::env::var("FIRECRAB_IMAGE_ROOT").ok(),
             image_base_url: std::env::var("FIRECRAB_IMAGE_BASE_URL").ok(),
+            kernel_base_url: std::env::var("FIRECRAB_KERNEL_BASE_URL").ok(),
             storage_roots: std::env::var("FIRECRAB_STORAGE_ROOTS").ok(),
             firecracker_bin: std::env::var("FIRECRAB_FIRECRACKER_BIN").ok(),
             confdir: env_or("CONFDIR", "/etc/firecrab"),
@@ -128,6 +130,7 @@ impl Default for DoctorEnv {
             libdir: "/usr/local/lib/firecrab".to_owned(),
             image_root: None,
             image_base_url: None,
+            kernel_base_url: None,
             storage_roots: None,
             firecracker_bin: None,
             confdir: "/etc/firecrab".to_owned(),
@@ -217,7 +220,7 @@ pub fn run_all(env: &DoctorEnv, runner: &dyn CommandRunner, digest: bool) -> Rep
     results.extend(run_checked("data_root", || checks::check_data_root(env)));
     results.extend(run_checked("images", || checks::check_images(env, digest)));
     results.extend(run_checked("image_install_tools", || {
-        checks::check_image_install_tools(env, runner)
+        checks::check_image_install_tools(runner)
     }));
     results.extend(run_checked("selinux_domain", || {
         checks::check_selinux_domain(env, runner)

@@ -27,8 +27,6 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 ## [Unreleased]
 
-Entries land here as work merges, and move under the next version heading when that release is cut.
-
 ### Added
 
 - Firecrab Desktop checks for updates and shows the download size. One action
@@ -40,6 +38,9 @@ Entries land here as work merges, and move under the next version heading when t
   for progress events. `firecrab-desktop --news` prints the release history.
 - Choose a built-in icon or a local PNG for a sandbox, container or network
   in [Firecrab Desktop](public-docs/getting-started/desktop.md#change-an-icon).
+- A stopped sandbox can join up to four networks. Use `PUT /api/vms/{id}/networks` to change its cards, addresses, internet access and security groups.
+- Creating a network with just a name selects a free private /24 on the host.
+- Before releasing an IPv4 or IPv6 address during a network edit, the service checks Pipe routes and warns about matching security group rules.
 
 ### Changed
 
@@ -56,6 +57,10 @@ Entries land here as work merges, and move under the next version heading when t
   **Open in this computer’s terminal app**.
 - The Containers page separates the Podbag engine from the container list.
   Rows show the service logo, port and action in aligned columns.
+
+### Removed
+
+- Removed the default image package source. Import a sandbox image with `firecrab image import alpine:3.24`. Installed images, staged packages and configured mirrors still work.
 
 ## [0.5.2] - 2026-12-28
 

@@ -258,7 +258,7 @@ impl Session {
                 let spec = CreateMicroNetworkRequest {
                     dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                     name: resource_name(&a.name, a.operation_id)?,
-                    subnet_cidr: a.subnet_cidr,
+                    subnet_cidr: Some(a.subnet_cidr),
                     internet_enabled: a.internet_enabled,
                     uplink: None,
                     ipv6_cidr: None,

@@ -850,12 +850,8 @@ install_config() {
 # Separate multiple origins with commas. Example: https://dashboard.example.org
 # FIRECRAB_FIRECRACKER_BIN=firecracker
 #
-# M2Image install (Images page / POST /api/images/{alias}/install).
-# Points at a directory-style base that serves `{alias}.tar.zst` packages
-# (see scripts/package-m2images.sh). Unset = use the public MicroRegistry.
-# Example local mirror:
+# Optional image package mirror. Installing its packages requires tar and zstd.
 # FIRECRAB_IMAGE_BASE_URL=http://127.0.0.1:8765
-# Requires host tools: tar, zstd. Restart firecrab-api after changing this.
 ENVFILE
     $SUDO chown root:"$FIRECRAB_GROUP" "$CONFDIR/api.env"
     $SUDO chmod 0640 "$CONFDIR/api.env"

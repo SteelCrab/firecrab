@@ -111,10 +111,11 @@ See [Storage](../guides/storage.md) for paths and backup requirements.
 
 ## Images and guest services
 
-Catalog installs, OCI imports, and API-only MicroBoot bootstrap all register image templates.
+OCI imports and API-only MicroBoot builds create image templates.
 Only installed templates can create VMs.
-Managed kernels have an independent verified cache.
-Custom MicroRegistry registration stores a local package and checksum; it does not publish remotely.
+MicroRegistry stores registered packages and checksums on this host.
+An operator can also configure an image package mirror with `FIRECRAB_IMAGE_BASE_URL`.
+Managed kernels use a separate registry and verified cache.
 
 - [Supply diagram](../../assets/architecture/image-kernel-supply.en.svg), [Images](../guides/images.md), and [OCI import](oci-import.md)
 - [Guest services diagram](../../assets/architecture/guest-features.en.svg) and [Guest runtime](guest-runtime.md)

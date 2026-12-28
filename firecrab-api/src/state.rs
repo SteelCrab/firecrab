@@ -141,6 +141,7 @@ pub(crate) struct VmNotices {
     pub(crate) last_stop: Option<VmStopOutcome>,
     pub(crate) previous_shutdown: Option<VmShutdownVerdict>,
     pub(crate) network_warning: Option<VmNetworkWarning>,
+    pub(crate) guest_ipv4: Option<std::net::Ipv4Addr>,
 }
 
 /// Shared state handed to every handler: in-memory VM cache, live process

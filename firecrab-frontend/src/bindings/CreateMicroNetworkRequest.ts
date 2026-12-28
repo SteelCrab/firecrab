@@ -3,8 +3,8 @@ import type { Ipv6AddressMode } from "./Ipv6AddressMode";
 
 export type CreateMicroNetworkRequest = {
   name: string;
-  subnetCidr: string;
-  internetEnabled: boolean;
+  subnetCidr?: string;
+  internetEnabled?: boolean;
   uplink?: string | null;
   ipv6Cidr?: string | null;
   ipv6AddressMode?: Ipv6AddressMode;

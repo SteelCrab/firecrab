@@ -22,7 +22,7 @@ pub struct CreateArgs {
     /// User-facing MicroVM name.
     #[arg(long)]
     pub name: String,
-    /// Installed image alias, such as `alpine-3.24.1`.
+    /// Installed image alias, such as `alpine-3.24`.
     #[arg(long)]
     pub template: String,
     /// Number of virtual CPUs.
@@ -609,6 +609,11 @@ mod tests {
             last_stop: None,
             previous_shutdown: None,
             network_warning: None,
+            networks: None,
+            max_networks: None,
+            network_lock: None,
+            guest_ipv4: None,
+            warnings: Vec::new(),
             template: "alpine-3.24.1".to_owned(),
             template_version: "3.24.1".to_owned(),
             cpu: 2,

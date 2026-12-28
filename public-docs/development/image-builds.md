@@ -1,107 +1,63 @@
-# Image builds
+# Build packages for your own mirror
 
-Run from the repository root on a Linux host matching the target architecture.
-For template installation, see [Images](../guides/images.md).
+For a single host, [import an OCI image](../guides/images.md#import).
+To supply packages to several hosts, build them on Linux and serve them from
+your own mirror. Run the following commands from the repository root.
 
-## Build
+## Check the manifest
 
-Build all images supported by the current Linux host architecture.
-
-```sh
-./scripts/build-m2images.sh
-```
-
-Build one alias when needed.
-
-```sh
-./scripts/build-m2images.sh --alias alpine-3.24.1
-./scripts/build-m2images.sh --alias rocky-9.8
-```
-
-Build each architecture on a native host of the same architecture.
-
-```sh
-./scripts/build-m2images.sh --arch x86_64
-./scripts/build-m2images.sh --arch aarch64
-```
-
-All release builders create ext4 directly with `mkfs.ext4 -d`; Docker is not
-used. Alpine and Ubuntu unpack their official base tarballs. Rocky 9.8
-downloads the official Container-Base archive as a tarball and uses Rocky's
-own `dnf` in a temporary privileged chroot; no container runtime is involved.
-The exact Rocky Container-Base build is pinned by `ROCKY_CONTAINER_BUILD` in
-`packaging/m2images.json` alongside the distribution version.
-
-The host builder uses `sudo` for chroot mounts and ownership-preserving
-extraction. Build x86_64 on x86_64 and ARM64 on ARM64; foreign-architecture
-chroots are rejected with an explicit error.
-
-## Output
-
-```text
-dist/m2images/
-  catalog.json
-  x86_64/
-    alpine-3.24.1.tar.zst
-    ubuntu-26.04.tar.zst
-    rocky-9.8.tar.zst
-    SHA256SUMS
-  aarch64/
-    alpine-3.24.1.tar.zst
-    ubuntu-26.04.tar.zst
-    rocky-9.8.tar.zst
-    SHA256SUMS
-```
-
-Verify packages after building them.
-
-```sh
-cd dist/m2images/x86_64
-sha256sum -c SHA256SUMS
-tar --list --zstd --file alpine-3.24.1.tar.zst
-```
-
-## Release manifest
-
-`packaging/m2images.json` is the source of truth for distribution versions,
-release revisions, builders, artifact filenames, boot arguments, and R2
-object keys. `packaging/m2images.schema.json` documents its shape, and the
-same manifest is compiled into `firecrab-api` so runtime paths cannot drift
-from the build scripts.
-
-Validate it before a release.
+`packaging/m2images.json` defines the supported aliases, distribution versions,
+revisions, builders, artifacts, boot arguments and mirror object keys.
+The API uses the same manifest as the build scripts.
+See `packaging/m2images.schema.json` for the file format.
 
 ```sh
 python3 scripts/m2image-manifest.py validate
 ./scripts/build-m2images.sh --list
 ```
 
-To update a distribution, change its `series`, `version`, `revision`, builder
-environment, artifacts, and registry keys in the manifest. Use a new alias
-when compatibility changes (for example `rocky-9.8` to `rocky-9.9`); bump only
-`revision` when rebuilding the same pinned distribution release.
+## Build
 
-## Add an alias
-
-For a new distribution family, add its manifest entry and builder, then update:
-
-- Bootstrap guest script mapping
-- Boot checks in `scripts/ci-qa-guest.sh`
-
-## Local host payload
-
-Build API, helper, CLI, and dashboard together, then install them:
+Run each command on a host of the matching architecture.
 
 ```sh
-./scripts/ci-prepare-install-payload.sh
-./install.sh --bin-dir target/release
+# On x86_64
+./scripts/build-m2images.sh --arch x86_64
+
+# On ARM64
+./scripts/build-m2images.sh --arch aarch64
 ```
 
-The script requires the pinned Rust toolchain, Node.js, and npm.
-For a manual build, compile `firecrab-api`, `firecrab-helper`, and `firecrab-cli` with `cargo build --release --locked`, then run `npm ci` and `npm run build` in `firecrab-frontend`.
-Pass `--dashboard-dir firecrab-frontend/dist` to select that dashboard explicitly.
+To build a single package, set `ALIAS` to a name from `--list` and run
+`./scripts/build-m2images.sh --alias "$ALIAS"` on the target architecture.
 
-## Related
+The builders use `sudo` for mounts and ownership-preserving extraction.
+They create ext4 files with `mkfs.ext4 -d`. Alpine and Ubuntu use their official
+base archives. Rocky uses the Container-Base archive pinned by
+`ROCKY_CONTAINER_BUILD` and runs `dnf` in a temporary chroot.
 
-- [Publish to Cloudflare R2](publishing.md)
-- [CI](ci.md)
+## Verify and serve the packages
+
+Each build writes `<alias>.tar.zst` and `SHA256SUMS` under
+`dist/m2images/<arch>/`. Verify the files on each build host.
+
+```sh
+cd "dist/m2images/$(uname -m)"
+sha256sum -c SHA256SUMS
+tar --list --zstd --file "$ALIAS.tar.zst"
+```
+
+Gather both architecture directories under the same `dist/m2images/` root.
+The catalog needs every package for both architectures. From the repository
+root, generate it after collecting the files.
+
+```sh
+python3 scripts/m2image-manifest.py catalog \
+  --dist-dir dist/m2images --output dist/m2images/catalog.json
+```
+
+Serve each package at its `registryKey` from the manifest. Put `catalog.json`
+at the mirror root once all packages are available. On each Firecrab host,
+set `FIRECRAB_IMAGE_BASE_URL` to that root URL and restart the API.
+Package installation requires `tar` and `zstd`.
+The [kernel registry](../guides/kernels.md) has its own setting.

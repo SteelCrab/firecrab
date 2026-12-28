@@ -994,6 +994,7 @@ if [ -z "$ipv4" ]; then
   exit 0
 fi
 
+{static_cards}
 {hosts_file}
 # Preinstalled SSH must work without a name server, so it does not wait for the
 # name check below or for the optional package downloads.
@@ -1083,6 +1084,7 @@ exit 0
         services = GUEST_SERVICES,
         mount_cgroup = MOUNT_CGROUP,
         base_packages = BASE_PACKAGE_INSTALL,
+        static_cards = crate::rootfs::STATIC_CARDS,
         hosts_file = HOSTS_FILE,
         network_verdict = NETWORK_VERDICT,
         prepare_runtime = PREPARE_RUNTIME,

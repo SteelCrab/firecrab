@@ -101,17 +101,22 @@ pub async fn get_micro_network(
         .collect();
     let mut members: Vec<MicroNetworkVm> = vms
         .into_values()
-        .filter(|vm| vm.micro_network_id == id)
-        .map(|vm| {
-            let lease = addresses.get(&vm.id);
-            MicroNetworkVm {
+        .filter_map(|vm| {
+            let card = state
+                .store
+                .cards(&vm)
+                .ok()?
+                .into_iter()
+                .find(|card| card.network_id == id)?;
+            let lease = addresses.get(&card.id);
+            Some(MicroNetworkVm {
                 ipv4: lease.map(|(ipv4, _)| ipv4.clone()),
                 ipv6: lease.and_then(|(_, ipv6)| ipv6.clone()),
                 id: vm.id,
                 name: vm.name,
                 state: vm.state,
-                egress_policy: vm.egress_policy,
-            }
+                egress_policy: card.egress,
+            })
         })
         .collect();
     members.sort_by(|left, right| left.name.cmp(&right.name));
@@ -174,6 +179,67 @@ pub async fn get_micro_network(
     }))
 }
 
+fn free_subnet(taken: &[SubnetSpec]) -> Option<String> {
+    (0..=255).map(|i| format!("172.30.{i}.0/24")).find(|cidr| {
+        SubnetSpec::parse(Uuid::nil(), cidr)
+            .is_some_and(|candidate| !taken.iter().any(|n| n.overlaps(&candidate)))
+    })
+}
+
+fn route_subnets(input: &[u8]) -> Option<Vec<SubnetSpec>> {
+    #[derive(serde::Deserialize)]
+    struct Route {
+        dst: String,
+    }
+    let routes: Vec<Route> = serde_json::from_slice(input).ok()?;
+    routes
+        .into_iter()
+        .filter(|r| r.dst != "default" && r.dst != "0.0.0.0/0")
+        .map(|route| {
+            let cidr = if route.dst.contains('/') {
+                route.dst
+            } else {
+                format!("{}/32", route.dst)
+            };
+            SubnetSpec::parse(Uuid::nil(), &cidr)
+        })
+        .collect()
+}
+
+async fn automatic_subnet(state: &AppState, request: Uuid) -> Result<String, AppError> {
+    // The local table includes each interface address, even on /32 links.
+    let mut taken = if cfg!(target_os = "linux") {
+        let failed = || AppError::unavailable("Could not check host addresses and routes", request);
+        let routes = tokio::process::Command::new("ip")
+            .args(["-j", "-4", "route", "show", "table", "all"])
+            .output()
+            .await
+            .map_err(|_| failed())?;
+        if !routes.status.success() {
+            return Err(failed());
+        }
+        route_subnets(&routes.stdout).ok_or_else(failed)?
+    } else {
+        Vec::new()
+    };
+    for network in state
+        .store
+        .list_micro_networks()
+        .map_err(|_| AppError::internal(request))?
+    {
+        taken.push(
+            SubnetSpec::from_micro_network(&network).ok_or_else(|| AppError::internal(request))?,
+        );
+    }
+    free_subnet(&taken).ok_or_else(|| {
+        AppError::conflict(
+            "no_free_subnet",
+            "No free private /24. Choose a subnet explicitly",
+            request,
+        )
+    })
+}
+
 pub async fn create_micro_network(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
@@ -189,6 +255,7 @@ pub(crate) async fn create_micro_network_with_id(
     req: CreateMicroNetworkRequest,
     id: Uuid,
 ) -> Result<(StatusCode, Json<MicroNetworkResponse>), AppError> {
+    let _network = state.network_mutations.lock().await;
     let mut fields = validate_create(&req);
     if !fields.is_empty() {
         return Err(AppError::validation(fields, request_id.0));
@@ -199,7 +266,11 @@ pub(crate) async fn create_micro_network_with_id(
     // The v6 prefix is resolved before the overlap check so an auto-generated
     // one is held to the same rule as an explicitly requested one.
     let ipv6 = resolve_ipv6_plan(&req, id);
-    let subnet = SubnetSpec::parse(id, &req.subnet_cidr)
+    let subnet_cidr = match req.subnet_cidr {
+        Some(value) => value,
+        None => automatic_subnet(&state, request_id.0).await?,
+    };
+    let subnet = SubnetSpec::parse(id, &subnet_cidr)
         .expect("validate_create already accepted this CIDR")
         .with_ipv6(ipv6);
     if let Some((field, conflict)) = overlapping_network(&state, subnet, request_id.0).await? {
@@ -224,7 +295,7 @@ pub(crate) async fn create_micro_network_with_id(
         dns_mode: req.dns_mode,
         id,
         name: req.name,
-        subnet_cidr: req.subnet_cidr,
+        subnet_cidr,
         gateway: gateway.to_string(),
         internet_enabled: req.internet_enabled,
         uplink: req.uplink,
@@ -263,7 +334,9 @@ pub(crate) async fn create_micro_network_with_id(
     // it never gets an address, and without a NAT rule it never reaches the
     // uplink. Both are rendered from the full network set, so they have to
     // be re-pushed now rather than waiting for the next VM start.
-    apply_network_services(&state, request_id.0).await;
+    if let Err(error) = ensure_all_networks_locked(&state).await {
+        tracing::warn!(request_id=%request_id.0,error,"network service resync failed");
+    }
 
     Ok((StatusCode::CREATED, Json(network)))
 }
@@ -277,6 +350,7 @@ pub async fn update_micro_network(
     Path(id): Path<String>,
     ValidatedJson(req): ValidatedJson<UpdateMicroNetworkRequest>,
 ) -> Result<Json<MicroNetworkResponse>, AppError> {
+    let _network = state.network_mutations.lock().await;
     let id = parse_id(&id, request_id.0)?;
 
     let store = state.store.clone();
@@ -322,7 +396,7 @@ pub async fn update_micro_network(
     // the request is the ruleset, so a stored posture the host isn't
     // enforcing would be a wrong answer rather than a degraded one. Rolled
     // back to what it was, which is still what the host has installed.
-    if let Err(error) = ensure_all_networks(&state).await {
+    if let Err(error) = ensure_all_networks_locked(&state).await {
         tracing::error!(request_id = %request_id.0, micro_network_id = %id, error, "failed to apply micro network update");
         let store = state.store.clone();
         let _ = tokio::task::spawn_blocking(move || {
@@ -568,19 +642,21 @@ fn validate_create(req: &CreateMicroNetworkRequest) -> BTreeMap<String, String> 
             "must be 1-64 ASCII letters, numbers, '.', '_' or '-'".to_owned(),
         );
     }
-    match SubnetSpec::parse(Uuid::nil(), &req.subnet_cidr) {
-        Some(subnet) if !(MIN_PREFIX..=MAX_PREFIX).contains(&subnet.prefix) => {
-            fields.insert(
-                "subnetCidr".to_owned(),
-                format!("prefix must be between /{MIN_PREFIX} and /{MAX_PREFIX}"),
-            );
-        }
-        Some(_) => {}
-        None => {
-            fields.insert(
-                "subnetCidr".to_owned(),
-                "must be an IPv4 CIDR, e.g. 172.31.0.0/24".to_owned(),
-            );
+    if let Some(cidr) = &req.subnet_cidr {
+        match SubnetSpec::parse(Uuid::nil(), cidr) {
+            Some(subnet) if !(MIN_PREFIX..=MAX_PREFIX).contains(&subnet.prefix) => {
+                fields.insert(
+                    "subnetCidr".to_owned(),
+                    format!("prefix must be between /{MIN_PREFIX} and /{MAX_PREFIX}"),
+                );
+            }
+            Some(_) => {}
+            None => {
+                fields.insert(
+                    "subnetCidr".to_owned(),
+                    "must be an IPv4 CIDR, e.g. 172.31.0.0/24".to_owned(),
+                );
+            }
         }
     }
     if let Some(uplink) = &req.uplink
@@ -736,6 +812,33 @@ mod tests {
         Extension(RequestId(Uuid::new_v4()))
     }
 
+    #[test]
+    fn automatic_subnets_skip_routes_host_addresses_and_networks() {
+        let mut taken = route_subnets(
+            br#"[{"dst":"default"},{"dst":"172.30.0.0/23"},{"dst":"172.30.2.5","type":"local"}]"#,
+        )
+        .unwrap();
+        taken.push(SubnetSpec::parse(Uuid::nil(), "172.30.3.32/28").unwrap());
+        assert_eq!(free_subnet(&taken).as_deref(), Some("172.30.4.0/24"));
+        taken.push(SubnetSpec::parse(Uuid::nil(), "172.30.0.0/16").unwrap());
+        assert_eq!(free_subnet(&taken), None);
+    }
+
+    #[tokio::test]
+    async fn simultaneous_name_only_creates_get_different_subnets() {
+        let dir = tempdir().unwrap();
+        let state = test_state(dir.path()).await;
+        let create = |name| {
+            create_micro_network(
+                State(state.clone()),
+                extension(),
+                ValidatedJson(serde_json::from_value(serde_json::json!({"name":name})).unwrap()),
+            )
+        };
+        let (a, b) = tokio::join!(create("left"), create("right"));
+        assert_ne!(a.unwrap().1.0.subnet_cidr, b.unwrap().1.0.subnet_cidr);
+    }
+
     #[tokio::test]
     async fn private_dns_requires_explicit_helper_support_before_persisting_resources() {
         let directory = tempdir().unwrap();
@@ -769,7 +872,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -815,7 +918,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: String::new(),
-                subnet_cidr: "not-a-cidr".to_owned(),
+                subnet_cidr: Some("not-a-cidr".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -839,7 +942,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: name.to_owned(),
-                subnet_cidr: cidr.to_owned(),
+                subnet_cidr: Some(cidr.to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -866,7 +969,7 @@ mod tests {
                 ValidatedJson(CreateMicroNetworkRequest {
                     dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                     name: "clash".to_owned(),
-                    subnet_cidr: cidr.to_owned(),
+                    subnet_cidr: Some(cidr.to_owned()),
                     internet_enabled: true,
                     uplink: None,
                     ipv6_cidr: None,
@@ -889,7 +992,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "other".to_owned(),
-                subnet_cidr: "172.30.0.0/24".to_owned(),
+                subnet_cidr: Some("172.30.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -928,7 +1031,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -957,7 +1060,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "stage".to_owned(),
-                subnet_cidr: "172.32.0.0/24".to_owned(),
+                subnet_cidr: Some("172.32.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -980,7 +1083,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "public".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: Some("2001:db8:1::/64".to_owned()),
@@ -1018,7 +1121,7 @@ mod tests {
                 ValidatedJson(CreateMicroNetworkRequest {
                     dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                     name: "bad".to_owned(),
-                    subnet_cidr: "172.31.0.0/24".to_owned(),
+                    subnet_cidr: Some("172.31.0.0/24".to_owned()),
                     internet_enabled: true,
                     uplink: None,
                     ipv6_cidr: Some(cidr.to_owned()),
@@ -1051,7 +1154,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: Some("2001:db8:1::/64".to_owned()),
@@ -1070,7 +1173,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "clash".to_owned(),
-                subnet_cidr: "172.32.0.0/24".to_owned(),
+                subnet_cidr: Some("172.32.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: Some("2001:db8:1::/64".to_owned()),
@@ -1097,7 +1200,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -1255,11 +1358,7 @@ mod tests {
         // on — the state a toggle has to not break.
         let mut vm = crate::handlers::vms::test_support::record("live", Uuid::new_v4());
         vm.state = VmState::Running;
-        state.store.insert(&vm).expect("seed vm");
-        state
-            .store
-            .allocate_lease(vm.id, SubnetSpec::legacy_default_subnet(Uuid::from_u128(1)))
-            .expect("seed lease");
+        crate::handlers::vms::test_support::seed_vm(&state, &vm);
         requests.lock().unwrap().clear();
 
         ensure_all_networks(&state).await.expect("reconcile");
@@ -1496,7 +1595,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "doomed".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -1529,7 +1628,7 @@ mod tests {
         let fields = validate_create(&CreateMicroNetworkRequest {
             dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
             name: String::new(),
-            subnet_cidr: "not-a-cidr".to_owned(),
+            subnet_cidr: Some("not-a-cidr".to_owned()),
             internet_enabled: true,
             uplink: None,
             ipv6_cidr: None,
@@ -1545,7 +1644,7 @@ mod tests {
             let fields = validate_create(&CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: cidr.to_owned(),
+                subnet_cidr: Some(cidr.to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -1560,7 +1659,7 @@ mod tests {
             let fields = validate_create(&CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: cidr.to_owned(),
+                subnet_cidr: Some(cidr.to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -1607,7 +1706,7 @@ mod tests {
             ValidatedJson(CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: Some(uplink.clone()),
                 ipv6_cidr: None,
@@ -1647,7 +1746,7 @@ mod tests {
                 ValidatedJson(CreateMicroNetworkRequest {
                     dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                     name: "prod".to_owned(),
-                    subnet_cidr: "172.31.0.0/24".to_owned(),
+                    subnet_cidr: Some("172.31.0.0/24".to_owned()),
                     internet_enabled: true,
                     uplink,
                     ipv6_cidr: None,
@@ -1796,7 +1895,7 @@ mod tests {
         let fields = validate_create(&CreateMicroNetworkRequest {
             dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
             name: "prod".to_owned(),
-            subnet_cidr: "172.31.0.0/24".to_owned(),
+            subnet_cidr: Some("172.31.0.0/24".to_owned()),
             internet_enabled: true,
             uplink: Some(String::new()),
             ipv6_cidr: None,

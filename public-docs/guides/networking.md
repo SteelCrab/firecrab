@@ -1,7 +1,7 @@
 # Networking
 
 A MicroNetwork provides an IPv4 subnet, bridge, DHCP, NAT, and firewall policy.
-IPv6 is optional; every VM must select a network explicitly.
+IPv6 is optional. Each sandbox starts with one network and can have up to four.
 
 ## Create
 
@@ -11,51 +11,65 @@ curl -fsS -X POST http://127.0.0.1:5523/api/micro-networks \
   -d '{"name":"lab","subnetCidr":"172.31.0.0/24","internetEnabled":true}'
 ```
 
-Use a private CIDR that does not overlap host routes or another network.
+You can send just `{"name":"lab"}`. Firecrab chooses the first available /24
+in `172.30.0.0/16`. It skips existing networks, host addresses and host routes.
+When you specify a CIDR, use a private range that does not overlap host routes or another network.
 The first usable address is the gateway.
 Pass the returned UUID as VM `microNetworkId`.
 
 ## Address lifecycle
 
-A VM keeps its IPv4/MAC lease across stop, crash, and API restart.
+Each card keeps its IPv4 address and MAC across stops, crashes and API restarts.
 Its runtime TAP and firewall policy are removed when inactive.
 Later starts reuse the reserved lease unless an orphaned host VM still holds it or the operator changes the VM's MicroNetwork.
-Deleting the VM frees the lease; the next allocation uses the lowest free address.
+Removing a card or deleting its VM frees the address immediately. The next allocation uses the lowest free address.
 
 ## Change a VM's network
 
-Stop the VM and open its Overview or Network tab in the dashboard.
-Edit MicroNetwork, choose the destination by name and CIDR, and save.
-The picker uses the same network catalog as VM creation.
-If the current security group belongs to another network, explicitly choose a compatible group or None.
-Firecrab does not remove that group automatically.
+Stop the sandbox before you edit its networks. Read `GET /api/vms/VM_ID`
+and check `networks`, `maxNetworks` and `networkLock`. A managed sandbox
+must be changed through its owner. Wait for any running workspace setup to finish.
 
-The API accepts `microNetworkId` in `PUT /api/vms/{id}` alongside the current resource values.
+Send the whole list in the order you want to see. Replace each example ID
+with a different network UUID. Keep every network that should stay attached.
 
 ```sh
-curl -fsS -X PUT http://127.0.0.1:5523/api/vms/VM_ID \
+curl -fsS -X PUT http://127.0.0.1:5523/api/vms/VM_ID/networks \
   -H 'Content-Type: application/json' \
-  -d '{"cpu":1,"ram":512,"diskGb":2,"egressPolicy":"internet","microNetworkId":"DESTINATION_NETWORK_ID"}'
+  -d '{"networks":[
+    {"networkId":"LAB_ID","internet":true},
+    {"networkId":"BACKEND_ID","ipv4":"10.10.0.20","internet":false}
+  ]}'
 ```
 
-Omitting `microNetworkId` preserves the current network.
-Sending the same UUID preserves the lease; null cannot detach a network.
-A different UUID requires `created`, `stopped`, or `error` with no remaining VM process.
-Service-owned replicas and pool-managed VMs must use their owning configuration instead.
+Omit `ipv4` to keep the address on an existing network or request a free
+address on a new network. Omit `securityGroupId` to keep the group on the
+same network. Set it to `null` to detach the group before moving the card.
+To remove a network, leave it out of the next list. Keep at least one.
 
-Firecrab saves the VM settings and destination lease in one SQLite transaction.
-An unknown network or exhausted destination returns `400`; allocation or storage failure preserves the previous settings and lease.
-The old network loses the member and lease, and the destination gains both.
-The next start attaches the TAP to the destination bridge and uses the new address.
-Do not rely on retaining the previous IP or MAC address.
+The first card whose own switch and network both allow internet access becomes
+`eth0`. If none qualify, the first listed card becomes `eth0`. Firecrab
+checks again on each start. The address and MAC stay with each retained
+network. The display order stays the same.
+
+Only `eth0` gets DHCP, a DNS name, a default route and port forwarding.
+SSH uses its address. Additional cards use static addresses. Use those addresses
+to reach peers on the same network. If you change or remove an address, first
+update any Pipe route or Quick Tunnel that uses it. Check the response for
+`warnings` about security group rules that still mention the released address.
+
+For a VM with one network, `PUT /api/vms/{id}` also accepts `microNetworkId`
+or `ipv4` with the resource settings. Use the list endpoint for multiple cards.
+An older service omits `networks`. Reduce the list to one before downgrading.
+Version 0.5.2 only starts the primary card.
 
 DHCP synchronization follows the commit.
-If it fails, `503` states that the change was saved; read the VM to confirm its network.
+If it fails, `503` states that the change was saved. Read the VM to confirm its network.
 Starting the VM retries synchronization.
 
 ## Internet policy
 
-Both network `internetEnabled` and VM `egressPolicy: internet` must allow internet access.
+The network must allow internet access with `internetEnabled`. The card must also have `internet` set to `true`. The VM field `egressPolicy` reflects the primary card.
 An isolated VM keeps DHCP and gateway DNS.
 Use [security groups](security-groups.md) to restrict connections within an IPv4-only MicroNetwork.
 

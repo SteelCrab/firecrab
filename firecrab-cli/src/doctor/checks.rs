@@ -788,7 +788,7 @@ fn holds_image(root: &Path) -> bool {
 /// Reports whether an image root holds a guest image.
 ///
 /// A fresh install has none, on purpose: `install.sh` never fetches one, and
-/// an image comes from the dashboard's Images page or an OCI import. So an
+/// the first image usually comes from an OCI import. So an
 /// image root without an image is a `Skip`, never a `Fail`, and any installed
 /// image passes whether or not it is one of the built-in templates. A root that
 /// exists but can't be traversed (e.g. a service-account-owned `DATADIR`)
@@ -839,7 +839,7 @@ pub fn check_images(env: &DoctorEnv, digest: bool) -> Vec<CheckResult> {
         return vec![CheckResult::skip(
             format!("images: no guest image installed yet under {roots_str}"),
             None,
-            Some("install one from the dashboard Images page, or import an OCI image"),
+            Some("firecrab image import alpine:3.24"),
         )];
     };
 
@@ -854,10 +854,8 @@ pub fn check_images(env: &DoctorEnv, digest: bool) -> Vec<CheckResult> {
     vec![CheckResult::pass("images")]
 }
 
-/// `tar`/`zstd` are only needed for the dashboard's on-demand template
-/// install, not for running existing VMs — so their absence, and a
-/// disabled `FIRECRAB_IMAGE_BASE_URL`, are both `Skip`, never `Fail`.
-pub fn check_image_install_tools(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckResult> {
+/// Local archives and packages from a mirror use the same extraction tools.
+pub fn check_image_install_tools(runner: &dyn CommandRunner) -> Vec<CheckResult> {
     let mut missing = Vec::new();
     if runner.run("tar", &["--version"]).is_err() {
         missing.push("tar");
@@ -868,17 +866,8 @@ pub fn check_image_install_tools(env: &DoctorEnv, runner: &dyn CommandRunner) ->
     if !missing.is_empty() {
         return vec![CheckResult::skip(
             format!("image-install tools: missing {}", missing.join(" ")),
-            Some("dashboard template install needs tar + zstd to unpack {alias}.tar.zst"),
-            Some("install packages: tar zstd  (then retry dashboard image install)"),
-        )];
-    }
-    if let Some(base_url) = &env.image_base_url
-        && matches!(base_url.as_str(), "none" | "NONE" | "-")
-    {
-        return vec![CheckResult::skip(
-            format!("image-install: remote disabled (FIRECRAB_IMAGE_BASE_URL={base_url})"),
-            Some("dashboard will not download packages; seed images/ on the host"),
-            Some("see public-docs/getting-started/installation.md (M2Image)"),
+            Some("unpacking a local image package requires tar and zstd"),
+            Some("install tar and zstd for packages, or use firecrab image import alpine:3.24"),
         )];
     }
     vec![CheckResult::pass("image_install_tools")]
@@ -950,11 +939,12 @@ pub fn check_reflink(env: &DoctorEnv) -> Vec<CheckResult> {
     )]
 }
 
-/// Probes the configured image registry (or Docker Hub as a second data
-/// point) with `curl` run as the API account, to catch host-level egress
-/// blocks (SELinux, systemd sandboxing, firewall) that a plain shell on the
-/// same box wouldn't hit. Only runs as another account via `sudo` when
-/// already root; otherwise degrades to `Skip` rather than guessing.
+fn configured_base(raw: &str) -> Option<&str> {
+    let base = raw.trim().trim_end_matches('/');
+    (!base.is_empty() && base != "-" && !base.eq_ignore_ascii_case("none")).then_some(base)
+}
+
+/// Probe as the API account so host policies that block only the service are visible.
 pub fn check_registry_egress(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec<CheckResult> {
     if runner.run("curl", &["--version"]).is_err() {
         return vec![CheckResult::skip(
@@ -963,28 +953,32 @@ pub fn check_registry_egress(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec
             Some("install curl, or ignore this on a host that never downloads images"),
         )];
     }
-    let endpoint = match env.image_base_url.as_deref() {
-        Some("") | Some("none") | Some("-") => {
-            return vec![CheckResult::skip(
-                "registry egress: remote images disabled (FIRECRAB_IMAGE_BASE_URL)",
-                Some("only OCI import would still need egress"),
-                Some("unset FIRECRAB_IMAGE_BASE_URL to use the public MicroRegistry"),
-            )];
-        }
-        Some(u) => format!("{}/catalog.json", u.trim_end_matches('/')),
-        None => "https://registry.firecrab.dev/catalog.json".to_owned(),
-    };
-    let endpoints = [endpoint, "https://registry-1.docker.io/v2/".to_owned()];
+    const DOCKER_HUB: &str = "https://registry-1.docker.io/v2/";
+    let mut endpoints = Vec::new();
+    let kernel = env
+        .kernel_base_url
+        .as_deref()
+        .unwrap_or("https://registry.firecrab.dev");
+    if let Some(base) = configured_base(kernel) {
+        endpoints.push(format!("{base}/kernel/catalog.json"));
+    }
+    if let Some(base) = env.image_base_url.as_deref().and_then(configured_base) {
+        endpoints.push(format!("{base}/catalog.json"));
+    }
+    endpoints.push(DOCKER_HUB.to_owned());
 
     let user = resolve_api_user(env, runner);
     let current = current_username();
     let is_root = current == "root";
 
-    let mut any_probe_ran = false;
     for probe in &endpoints {
         let host = probe
-            .trim_start_matches("https://")
+            .split_once("://")
+            .map_or(probe.as_str(), |(_, rest)| rest)
             .split('/')
+            .next()
+            .unwrap_or("")
+            .rsplit('@')
             .next()
             .unwrap_or("");
         let output = if user == current {
@@ -1028,10 +1022,29 @@ pub fn check_registry_egress(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec
             )];
         };
 
-        let Ok(out) = output else { continue };
-        any_probe_ran = true;
+        let Ok(out) = output else {
+            return vec![CheckResult::skip(
+                format!("registry egress: could not run curl for {host}"),
+                None,
+                Some("check that curl and sudo are installed and on PATH"),
+            )];
+        };
         if out.status.success() {
-            continue;
+            let status = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u16>()
+                .ok();
+            // An anonymous registry probe receives Docker Hub's bearer-token challenge.
+            if matches!(status, Some(200..=299)) || (probe == DOCKER_HUB && status == Some(401)) {
+                continue;
+            }
+            let reason =
+                status.map_or_else(|| "no HTTP status".to_owned(), |s| format!("HTTP {s}"));
+            return vec![CheckResult::fail(
+                format!("registry egress: {host} returned {reason}"),
+                None,
+                Some("check the registry address and access from the API account"),
+            )];
         }
         let status_text = format!(
             "{}{}",
@@ -1085,17 +1098,6 @@ pub fn check_registry_egress(env: &DoctorEnv, runner: &dyn CommandRunner) -> Vec
                 "check the default route, proxy variables in {}/api.env, and any egress firewall",
                 env.confdir
             )),
-        )];
-    }
-    if !any_probe_ran {
-        return vec![CheckResult::skip(
-            "registry egress: could not run curl for any endpoint",
-            Some(
-                "every probe attempt failed to spawn (e.g. missing sudo, or curl itself unusable)",
-            ),
-            Some(
-                "check that curl (and sudo, if not running as the API account) are installed and on PATH",
-            ),
         )];
     }
     vec![CheckResult::pass("registry_egress")]
@@ -1451,17 +1453,17 @@ mod tests {
     #[test]
     fn image_install_tools_skip_when_missing_binaries() {
         let fake = FakeCommandRunner::new();
-        let results = check_image_install_tools(&DoctorEnv::default(), &fake);
+        let results = check_image_install_tools(&fake);
         assert_eq!(results[0].status, Status::Skip);
         assert!(results[0].title.contains("tar"));
     }
 
     #[test]
-    fn image_install_tools_pass_when_present_and_default_registry() {
+    fn image_install_tools_pass_when_present_without_a_mirror() {
         let mut fake = FakeCommandRunner::new();
         fake.set("tar", &["--version"], 0, "tar (GNU tar)\n", "");
         fake.set("zstd", &["--version"], 0, "zstd\n", "");
-        let results = check_image_install_tools(&DoctorEnv::default(), &fake);
+        let results = check_image_install_tools(&fake);
         assert_eq!(results[0].status, Status::Pass);
     }
 
@@ -1480,17 +1482,131 @@ mod tests {
         assert!(results[0].title.contains("curl"));
     }
 
-    #[test]
-    fn registry_egress_skip_when_remote_disabled() {
+    const KERNEL: &str = "https://registry.firecrab.dev/kernel/catalog.json";
+    const HUB: &str = "https://registry-1.docker.io/v2/";
+
+    fn probes(env: DoctorEnv, replies: &[(&str, &str)]) -> Status {
         let mut fake = FakeCommandRunner::new();
         fake.set("curl", &["--version"], 0, "curl 8.0\n", "");
+        for &(url, status) in replies {
+            fake.set(
+                "curl",
+                &[
+                    "-sS",
+                    "-o",
+                    "/dev/null",
+                    "-m",
+                    "12",
+                    "-w",
+                    "%{http_code}",
+                    url,
+                ],
+                0,
+                status,
+                "",
+            );
+        }
+        let result = check_registry_egress(&env, &fake);
+        let calls = fake.calls();
+        let mut seen = calls
+            .iter()
+            .filter(|line| line.starts_with("curl -sS "))
+            .map(|line| line.split_whitespace().last().unwrap())
+            .collect::<Vec<_>>();
+        let mut expected = replies.iter().map(|(url, _)| *url).collect::<Vec<_>>();
+        seen.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(seen, expected);
+        result[0].status
+    }
+
+    #[test]
+    fn registry_egress_probes_the_kernel_and_accepts_docker_hubs_auth_challenge() {
+        assert_eq!(
+            probes(DoctorEnv::default(), &[(KERNEL, "200"), (HUB, "401")]),
+            Status::Pass
+        );
+    }
+
+    #[test]
+    fn registry_egress_none_skips_only_the_disabled_source() {
         let env = DoctorEnv {
-            image_base_url: Some("none".to_owned()),
+            image_base_url: Some("none".into()),
             ..DoctorEnv::default()
         };
-        let results = check_registry_egress(&env, &fake);
-        assert_eq!(results[0].status, Status::Skip);
-        assert!(results[0].title.contains("remote images disabled"));
+        assert_eq!(probes(env, &[(KERNEL, "200"), (HUB, "200")]), Status::Pass);
+        let env = DoctorEnv {
+            kernel_base_url: Some("none".into()),
+            ..DoctorEnv::default()
+        };
+        assert_eq!(probes(env, &[(HUB, "401")]), Status::Pass);
+    }
+
+    #[test]
+    fn registry_egress_uses_the_configured_kernel_mirror() {
+        let env = DoctorEnv {
+            kernel_base_url: Some("https://kernels.example.test/base/".into()),
+            ..DoctorEnv::default()
+        };
+        assert_eq!(
+            probes(
+                env,
+                &[
+                    (
+                        "https://kernels.example.test/base/kernel/catalog.json",
+                        "200"
+                    ),
+                    (HUB, "401")
+                ]
+            ),
+            Status::Pass
+        );
+    }
+
+    #[test]
+    fn registry_egress_rejects_a_missing_catalog_even_when_curl_exits_zero() {
+        let env = DoctorEnv {
+            image_base_url: Some("https://images.example.test".into()),
+            kernel_base_url: Some("none".into()),
+            ..DoctorEnv::default()
+        };
+        let mut fake = FakeCommandRunner::new();
+        fake.set("curl", &["--version"], 0, "curl 8.0\n", "");
+        fake.set(
+            "curl",
+            &[
+                "-sS",
+                "-o",
+                "/dev/null",
+                "-m",
+                "12",
+                "-w",
+                "%{http_code}",
+                "https://images.example.test/catalog.json",
+            ],
+            0,
+            "404",
+            "",
+        );
+        fake.set(
+            "curl",
+            &[
+                "-sS",
+                "-o",
+                "/dev/null",
+                "-m",
+                "12",
+                "-w",
+                "%{http_code}",
+                HUB,
+            ],
+            0,
+            "401",
+            "",
+        );
+        let result = check_registry_egress(&env, &fake);
+        assert_eq!(result[0].status, Status::Fail);
+        assert!(result[0].title.contains("404"));
     }
 
     #[test]
@@ -1507,47 +1623,22 @@ mod tests {
     }
 
     #[test]
-    fn registry_egress_pass_when_all_probes_succeed_with_custom_base_url() {
-        let mut fake = FakeCommandRunner::new();
-        fake.set("curl", &["--version"], 0, "curl 8.0\n", "");
-        fake.set(
-            "curl",
-            &[
-                "-sS",
-                "-o",
-                "/dev/null",
-                "-m",
-                "12",
-                "-w",
-                "%{http_code}",
-                "https://example.test/registry/catalog.json",
-            ],
-            0,
-            "200",
-            "",
-        );
-        fake.set(
-            "curl",
-            &[
-                "-sS",
-                "-o",
-                "/dev/null",
-                "-m",
-                "12",
-                "-w",
-                "%{http_code}",
-                "https://registry-1.docker.io/v2/",
-            ],
-            0,
-            "401",
-            "",
-        );
+    fn registry_egress_adds_an_image_mirror_only_when_configured() {
         let env = DoctorEnv {
-            image_base_url: Some("https://example.test/registry".to_owned()),
+            image_base_url: Some("https://images.example.test/".into()),
             ..DoctorEnv::default()
         };
-        let results = check_registry_egress(&env, &fake);
-        assert_eq!(results[0].status, Status::Pass, "{results:?}");
+        assert_eq!(
+            probes(
+                env,
+                &[
+                    (KERNEL, "200"),
+                    (HUB, "401"),
+                    ("https://images.example.test/catalog.json", "200")
+                ]
+            ),
+            Status::Pass
+        );
     }
 
     #[test]
@@ -1564,7 +1655,7 @@ mod tests {
                 "12",
                 "-w",
                 "%{http_code}",
-                "https://registry.firecrab.dev/catalog.json",
+                KERNEL,
             ],
             1,
             "",
@@ -1589,7 +1680,7 @@ mod tests {
                 "12",
                 "-w",
                 "%{http_code}",
-                "https://registry.firecrab.dev/catalog.json",
+                KERNEL,
             ],
             1,
             "",
@@ -1614,7 +1705,7 @@ mod tests {
                 "12",
                 "-w",
                 "%{http_code}",
-                "https://registry.firecrab.dev/catalog.json",
+                KERNEL,
             ],
             1,
             "",
@@ -2051,7 +2142,7 @@ mod tests {
             results[0]
                 .fix
                 .as_deref()
-                .is_some_and(|fix| fix.contains("Images page"))
+                .is_some_and(|fix| fix.contains("firecrab image import"))
         );
     }
 
@@ -2103,20 +2194,6 @@ mod tests {
         };
         let results = check_images(&env, true);
         assert_eq!(results[0].status, Status::Pass);
-    }
-
-    #[test]
-    fn image_install_tools_skip_when_remote_disabled() {
-        let mut fake = FakeCommandRunner::new();
-        fake.set("tar", &["--version"], 0, "tar (GNU tar)\n", "");
-        fake.set("zstd", &["--version"], 0, "zstd\n", "");
-        let env = DoctorEnv {
-            image_base_url: Some("none".to_owned()),
-            ..DoctorEnv::default()
-        };
-        let results = check_image_install_tools(&env, &fake);
-        assert_eq!(results[0].status, Status::Skip);
-        assert!(results[0].title.contains("remote disabled"));
     }
 
     #[test]

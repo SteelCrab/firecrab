@@ -372,7 +372,7 @@ async fn provision(state: &AppState, environment: &mut SandboxEnvironment) -> Re
             CreateMicroNetworkRequest {
                 dns_mode: environment.dns_mode,
                 name: name(environment, "network"),
-                subnet_cidr: environment.spec.subnet_cidr.clone(),
+                subnet_cidr: Some(environment.spec.subnet_cidr.clone()),
                 internet_enabled: false,
                 uplink: None,
                 ipv6_cidr: None,

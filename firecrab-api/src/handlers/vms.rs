@@ -37,6 +37,9 @@ use crate::rootfs;
 use crate::server::RequestId;
 use crate::state::{AppState, VmNotices};
 
+pub(crate) mod cards;
+mod networks;
+
 pub async fn list_vms(State(state): State<AppState>) -> Json<Vec<VmResponse>> {
     let vms = {
         let guard = state
@@ -575,10 +578,14 @@ pub(crate) async fn resume_cluster_create(
     .map_err(|_| AppError::internal(request.0))?;
     let subnet = resolve_subnet(state, vm.micro_network_id, request.0).await?;
     let store = state.store.clone();
-    tokio::task::spawn_blocking(move || store.allocate_lease(id, subnet))
-        .await
-        .map_err(|_| AppError::internal(request.0))?
-        .map_err(|_| AppError::internal(request.0))?;
+    let primary = crate::persistence::vm_networks::Card::primary(&vm);
+    tokio::task::spawn_blocking(move || match store.card_lease(primary) {
+        Err(IpamError::NotLeased { .. }) => store.allocate_lease(id, subnet),
+        existing => existing,
+    })
+    .await
+    .map_err(|_| AppError::internal(request.0))?
+    .map_err(|_| AppError::internal(request.0))?;
     let _ = sync_dhcp_leases(state).await;
     Ok(())
 }
@@ -867,23 +874,66 @@ pub async fn update_vm(
     let id = parse_id(&id, request_id.0)?;
     // The resource/lease commit and DHCP resync retain their guards when the
     // HTTP client disconnects. A later update must not overtake this operation.
-    tokio::spawn(apply_vm_update(state, request_id, id, req))
+    tokio::spawn(apply_vm_update(state, request_id, id, Edit::Resources(req)))
         .await
         .map_err(|_| AppError::internal(request_id.0))?
+}
+
+pub async fn update_vm_networks(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(id): Path<String>,
+    ValidatedJson(req): ValidatedJson<firecrab_api_types::UpdateVmNetworksRequest>,
+) -> Result<Json<VmResponse>, AppError> {
+    let id = parse_id(&id, request_id.0)?;
+    tokio::spawn(apply_vm_update(
+        state,
+        request_id,
+        id,
+        Edit::Networks(req.networks),
+    ))
+    .await
+    .map_err(|_| AppError::internal(request_id.0))?
+}
+
+enum Edit {
+    Resources(UpdateVmResourcesRequest),
+    Networks(Vec<firecrab_api_types::VmNetworkUpdate>),
 }
 
 async fn apply_vm_update(
     state: AppState,
     request_id: RequestId,
     id: Uuid,
-    req: UpdateVmResourcesRequest,
+    edit: Edit,
 ) -> Result<Json<VmResponse>, AppError> {
-    let _service_guard = if req.security_group_id.is_some() || req.micro_network_id.is_some() {
-        Some(state.service_mutations.lock().await)
-    } else {
-        None
-    };
+    let _admission = state.workspace_setups.admission.lock().await;
+    let _service_guard = state.service_mutations.lock().await;
     let _guard = state.lock_vm(id).await;
+    let previous_vm = state
+        .vms
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| AppError::not_found(request_id.0))?;
+    let (mut req, list) = match edit {
+        Edit::Resources(req) => (req, None),
+        Edit::Networks(items) => (
+            UpdateVmResourcesRequest {
+                name: None,
+                ipv4: None,
+                micro_network_id: None,
+                cpu: previous_vm.cpu,
+                ram: previous_vm.ram,
+                disk_gb: previous_vm.disk_gb,
+                egress_policy: previous_vm.egress_policy,
+                env: None,
+                security_group_id: None,
+            },
+            Some(items),
+        ),
+    };
     if req.env.is_some()
         && (state
             .store
@@ -929,65 +979,63 @@ async fn apply_vm_update(
         }
     }
     let _network_guard = state.network_mutations.lock().await;
-    let previous_vm = state
-        .vms
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| AppError::not_found(request_id.0))?;
-    let network_change = match req.micro_network_id {
-        Some(network_id) => {
-            let store = state.store.clone();
-            let network = tokio::task::spawn_blocking(move || store.micro_network(network_id))
-                .await
-                .map_err(|_| AppError::internal(request_id.0))?
-                .map_err(|_| AppError::internal(request_id.0))?
-                .ok_or_else(|| {
-                    AppError::validation(
-                        BTreeMap::from([(
-                            "microNetworkId".into(),
-                            "MicroNetwork does not exist".into(),
-                        )]),
-                        request_id.0,
-                    )
-                })?;
-            if network_id != previous_vm.micro_network_id {
-                if previous_vm.purpose != crate::model::VmPurpose::Instance {
-                    return Err(AppError::conflict(
-                        "vm_managed",
-                        "Change this VM through its owning service or pool",
-                        request_id.0,
-                    ));
-                }
-                if crate::network_policy::vm_is_active(&state, &previous_vm)
-                    .map_err(|_| AppError::internal(request_id.0))?
-                {
-                    return Err(AppError::conflict(
-                        "network_in_use",
-                        "Stop the VM and wait for its previous runtime to exit before changing its MicroNetwork",
-                        request_id.0,
-                    ));
-                }
-                crate::service_runtime::ensure_vm_policy_editable(&state, id, request_id.0).await?;
-                crate::network_policy::validate_selection(
-                    &state,
-                    req.security_group_id
-                        .unwrap_or(previous_vm.security_group_id),
-                    Some(network_id),
-                    request_id.0,
-                )?;
-                Some(
-                    SubnetSpec::from_micro_network(&network)
-                        .ok_or_else(|| AppError::internal(request_id.0))?,
-                )
-            } else {
-                None
-            }
+    let plan = if let Some(items) = list {
+        let plan = networks::prepare(&state, &previous_vm, &items, false, request_id.0)?;
+        if plan.cards.is_empty() {
+            let lease = lease_for(&state, id).await;
+            return Ok(Json(vm_response(&state, &previous_vm, lease.as_ref())));
         }
-        None => None,
+        plan
+    } else if req.micro_network_id.is_some() || req.ipv4.is_some() {
+        networks::prepare(
+            &state,
+            &previous_vm,
+            &networks::legacy(&previous_vm, &req),
+            true,
+            request_id.0,
+        )?
+    } else {
+        networks::Plan::default()
     };
-    if let Some(selection) = req.security_group_id {
+    let network_change = !plan.cards.is_empty();
+    if network_change {
+        let first = networks::primary(&state, &plan.cards, request_id.0)?;
+        req.micro_network_id = Some(first.network_id);
+        req.security_group_id = Some(first.group);
+        req.egress_policy = first.egress;
+    }
+    if networks::setup_busy(&state, id).map_err(|_| AppError::internal(request_id.0))? {
+        return Err(networks::setup_running(request_id.0));
+    }
+    let renamed = req
+        .name
+        .as_ref()
+        .is_some_and(|name| name != &previous_vm.name);
+    if renamed && !network_change {
+        let store = state.store.clone();
+        let vm = previous_vm.clone();
+        let (editable, stack) = tokio::task::spawn_blocking(move || {
+            Ok::<_, PersistenceError>((store.is_user_vm(&vm)?, store.vm_stack_name(id)?))
+        })
+        .await
+        .map_err(|_| AppError::internal(request_id.0))?
+        .map_err(|_| AppError::internal(request_id.0))?;
+        if !editable {
+            return Err(AppError::conflict(
+                "vm_managed",
+                "Change this VM through its owning service or pool",
+                request_id.0,
+            ));
+        }
+        crate::service_runtime::ensure_vm_policy_editable(&state, id, request_id.0).await?;
+        if let Some(name) = stack {
+            return Err(networks::stack_managed(name, request_id.0));
+        }
+    }
+    if let Some(selection) = req.security_group_id
+        && selection != previous_vm.security_group_id
+        && !network_change
+    {
         crate::service_runtime::ensure_vm_policy_editable(&state, id, request_id.0).await?;
         let vm = state
             .vms
@@ -1012,6 +1060,16 @@ async fn apply_vm_update(
             request_id.0,
         )?;
     }
+    let _pipe_guard = if plan.departing.is_empty() {
+        None
+    } else {
+        Some(crate::handlers::pipe::MUTATIONS.lock().await)
+    };
+    let warnings = if plan.departing.is_empty() {
+        Vec::new()
+    } else {
+        networks::check_references(&state, &plan.departing, request_id).await?
+    };
     let _cluster_admission = if state.cluster.worker.is_some() {
         Some(state.cluster.admission.lock().await)
     } else {
@@ -1035,31 +1093,30 @@ async fn apply_vm_update(
         restore_resources(&state, id, previous);
         return Err(crate::cluster::handlers::error(error, request_id));
     }
-    let persisted = if let Some(subnet) = network_change {
-        let store = state.store.clone();
-        let record = updated.clone();
-        tokio::task::spawn_blocking(move || store.update_vm_network(&record, subnet))
-            .await
-            .map_err(|_| AppError::internal(request_id.0))
-            .and_then(|result| {
-                result.map(|_| ()).map_err(|error| match error {
-                    IpamError::PoolExhausted { .. } | IpamError::MacPoolExhausted => {
-                        AppError::validation(
-                            BTreeMap::from([("microNetworkId".into(), error.to_string())]),
-                            request_id.0,
-                        )
-                    }
-                    _ => AppError::internal(request_id.0),
-                })
-            })
-    } else {
-        persist_update(&state, &updated, request_id.0).await
-    };
+    let store = state.store.clone();
+    let record = updated.clone();
+    let persisted = tokio::task::spawn_blocking(move || store.save_vm_edit(&record, &plan.cards))
+        .await
+        .map_err(|_| AppError::internal(request_id.0))
+        .and_then(|result| result.map_err(|error| networks::ipam_error(error, request_id.0)));
     if let Err(error) = persisted {
         restore_resources(&state, id, previous);
         return Err(error);
     }
-    if network_change.is_some() {
+    tracing::info!(
+        request_id = %request_id.0,
+        vm_id = %id,
+        name_changed = renamed,
+        cpu_changed = updated.cpu != previous.cpu,
+        ram_changed = updated.ram != previous.ram,
+        disk_changed = updated.disk_gb != previous.disk_gb,
+        network_changed = updated.micro_network_id != previous.micro_network_id,
+        address_changed = network_change,
+        egress_changed = updated.egress_policy != previous.egress_policy,
+        group_changed = updated.security_group_id != previous.security_group_id,
+        "vm resources updated"
+    );
+    if network_change {
         sync_dhcp_leases(&state).await.map_err(|error| {
             tracing::warn!(vm_id=%id, %error, "MicroNetwork changed but DHCP resync failed");
             AppError::unavailable("MicroNetwork change was saved, but DHCP synchronization failed. Starting the VM retries synchronization.", request_id.0)
@@ -1068,18 +1125,10 @@ async fn apply_vm_update(
     if updated.state == VmState::Running && req.env.is_some() {
         apply_env_to_running_guest(&state, id, &updated.env).await;
     }
-    let env_len = updated.env.len();
-    tracing::info!(
-        request_id = %request_id.0,
-        vm_id = %id,
-        cpu = updated.cpu,
-        ram = updated.ram,
-        disk_gb = updated.disk_gb,
-        env_len,
-        "vm resources updated"
-    );
     let lease = lease_for(&state, id).await;
-    Ok(Json(vm_response(&state, &updated, lease.as_ref())))
+    let mut result = vm_response(&state, &updated, lease.as_ref());
+    result.warnings = warnings;
+    Ok(Json(result))
 }
 
 /// Replaces `/etc/firecrab/vm.env` in a live guest and restarts `services.d/app`.
@@ -1110,6 +1159,7 @@ async fn apply_env_to_running_guest(state: &AppState, id: Uuid, env: &BTreeMap<S
 }
 
 struct PreviousResources {
+    name: String,
     cpu: u8,
     ram: u32,
     disk_gb: u16,
@@ -1130,16 +1180,34 @@ fn claim_resource_update(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let vm = vms
-        .get_mut(&id)
+        .get(&id)
         .ok_or_else(|| AppError::not_found(request_id))?;
+    let rename = req.name.as_ref().filter(|name| *name != &vm.name);
+    if let Some(name) = rename
+        && vms.values().any(|other| &other.name == name)
+    {
+        return Err(AppError::conflict(
+            "name_taken",
+            "Another VM already has this name",
+            request_id,
+        ));
+    }
     if !vm.state.can_edit_resources() {
-        if !vm.state.can_edit_env() || req.env.is_none() || req.security_group_id.is_some() {
-            return Err(AppError::invalid_state(vm.state, request_id));
-        }
-        if req.cpu != vm.cpu
+        let metadata = (req.name.is_some() || req.ipv4.is_some() || req.micro_network_id.is_some())
+            && matches!(vm.state, VmState::Running | VmState::Paused)
+            && req.env.as_ref().is_none_or(|env| env == &vm.env);
+        let live_env = req.env.is_some() && vm.state.can_edit_env() && rename.is_none();
+        if !(metadata || live_env)
+            || req.cpu != vm.cpu
             || req.ram != vm.ram
             || req.disk_gb != vm.disk_gb
             || req.egress_policy != vm.egress_policy
+            || req
+                .micro_network_id
+                .is_some_and(|id| id != vm.micro_network_id)
+            || req
+                .security_group_id
+                .is_some_and(|id| id != vm.security_group_id)
         {
             return Err(AppError::invalid_state(vm.state, request_id));
         }
@@ -1148,7 +1216,11 @@ fn claim_resource_update(
     if !fields.is_empty() {
         return Err(AppError::validation(fields, request_id));
     }
+    let vm = vms
+        .get_mut(&id)
+        .ok_or_else(|| AppError::not_found(request_id))?;
     let previous = PreviousResources {
+        name: vm.name.clone(),
         cpu: vm.cpu,
         ram: vm.ram,
         disk_gb: vm.disk_gb,
@@ -1157,6 +1229,9 @@ fn claim_resource_update(
         security_group_id: vm.security_group_id,
         micro_network_id: vm.micro_network_id,
     };
+    if let Some(name) = rename {
+        vm.name.clone_from(name);
+    }
     vm.cpu = req.cpu;
     vm.ram = req.ram;
     vm.disk_gb = req.disk_gb;
@@ -1179,6 +1254,7 @@ fn restore_resources(state: &AppState, id: Uuid, previous: PreviousResources) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(vm) = vms.get_mut(&id) {
+        vm.name = previous.name;
         vm.cpu = previous.cpu;
         vm.ram = previous.ram;
         vm.disk_gb = previous.disk_gb;
@@ -1194,6 +1270,13 @@ pub(crate) fn validate_update(
     current_disk_gb: u16,
 ) -> BTreeMap<String, String> {
     let mut fields = BTreeMap::new();
+    if req.name.as_deref().is_some_and(|name| !valid_vm_name(name)) {
+        fields.insert(
+            "name".into(),
+            "use 1-64 ASCII letters, numbers, '.', '_' or '-', starting with a letter or number"
+                .into(),
+        );
+    }
     if !(1..=32).contains(&req.cpu) {
         fields.insert("cpu".to_owned(), "must be between 1 and 32".to_owned());
     }
@@ -1273,8 +1356,27 @@ async fn claim_start(
         Some(vm.micro_network_id),
         request_id.0,
     )?;
-    let (claimed, previous) = claim_transition(&state, id, VmState::Starting, request_id.0)?;
-    if let Err(error) = persist_update(&state, &claimed, request_id.0).await {
+    let plan = cards::start_plan(&state, &vm, request_id.0)?;
+    let first = if plan.is_empty() {
+        None
+    } else {
+        Some(networks::primary(&state, &plan, request_id.0)?)
+    };
+    let (mut claimed, previous) = claim_transition(&state, id, VmState::Starting, request_id.0)?;
+    if let Some(first) = first {
+        claimed.micro_network_id = first.network_id;
+        claimed.egress_policy = first.egress;
+        claimed.security_group_id = first.group;
+        if let Err(error) = state.store.save_vm_edit(&claimed, &plan) {
+            set_memory_state(&state, id, previous);
+            return Err(networks::ipam_error(error, request_id.0));
+        }
+        state
+            .vms
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id, claimed.clone());
+    } else if let Err(error) = persist_update(&state, &claimed, request_id.0).await {
         set_memory_state(&state, id, previous);
         return Err(error);
     }
@@ -1363,15 +1465,35 @@ async fn finish_start(
     finish_startup_timeline(state, id, StartupStepOutcome::Succeeded, None);
 
     // Before `running`, so that nobody sees that state without the warning.
-    if readiness == NetworkReadiness::Offline {
-        tracing::warn!(vm_id = %id, "guest cannot resolve names, running without internet");
+    let (reported, offline) = match readiness {
+        NetworkReadiness::Online(ip) => (ip, false),
+        NetworkReadiness::Offline(ip) => (ip, true),
+    };
+    if let Some(ip) = reported
+        && state
+            .store
+            .active_lease(id)
+            .ok()
+            .flatten()
+            .is_some_and(|l| l.ipv4 != ip)
+    {
         state
             .vm_notices
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(|p| p.into_inner())
             .entry(id)
             .or_default()
-            .network_warning = Some(VmNetworkWarning::DnsUnreachable);
+            .guest_ipv4 = Some(ip);
+    }
+    if offline {
+        tracing::warn!(vm_id = %id, "guest cannot resolve names, running without internet");
+        let mut notices = state.vm_notices.lock().unwrap_or_else(|p| p.into_inner());
+        let warning = &mut notices.entry(id).or_default().network_warning;
+        *warning = Some(if *warning == Some(VmNetworkWarning::AddressTaken) {
+            VmNetworkWarning::AddressTakenAndDnsUnreachable
+        } else {
+            VmNetworkWarning::DnsUnreachable
+        });
     }
 
     match transition_if(state, id, VmState::Starting, VmState::Running) {
@@ -1729,16 +1851,9 @@ pub(crate) async fn delete_vm_with_disk_policy(
             Ok(()) | Err(PersistenceError::MissingVm { .. }) => {}
             Err(error) => return Err(error.to_string()),
         }
-        // Only ever freed here, after everything else about the VM is gone
-        // — see Store::active_lease's doc comment. NotLeased shouldn't
-        // happen (every VM gets one at create_vm), but isn't worth failing
-        // an otherwise-successful delete over.
         let _ = store.clear_vm_shells(id);
         let _ = store.clear_vm_port_forwards(id);
-        match store.release_lease(id) {
-            Ok(()) | Err(IpamError::NotLeased { .. }) => Ok(()),
-            Err(error) => Err(error.to_string()),
-        }
+        Ok(())
     })
     .await
     .map_err(|error| error.to_string())
@@ -1872,9 +1987,9 @@ pub(super) async fn persist_update(
 /// What the guest reported about its network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NetworkReadiness {
-    Online,
+    Online(Option<Ipv4Addr>),
     /// It has an address but cannot resolve names.
-    Offline,
+    Offline(Option<Ipv4Addr>),
 }
 
 /// A guest that has booted and may run.
@@ -1931,13 +2046,7 @@ async fn run_start(state: &AppState, vm: &VmRecord) -> Result<StartedVm, String>
     // Set up before the disk copy so a network failure fails fast, without
     // paying for a multi-GB copy first. Any failure *after* this succeeds
     // must tear the TAP + policy back down — see the loop below.
-    let network = setup_vm_network_with_conflict_recovery(
-        state,
-        vm.id,
-        vm.egress_policy,
-        vm.micro_network_id,
-    )
-    .await?;
+    let network = setup_vm_network(state, vm).await?;
 
     let result = finish_run_start(state, vm, template, &network, guest_env, user_vm).await;
     if result.is_err() {
@@ -1950,7 +2059,7 @@ async fn finish_run_start(
     state: &AppState,
     vm: &VmRecord,
     template: std::sync::Arc<crate::templates::TemplateVersion>,
-    network: &VmNetwork,
+    network: &[VmNetwork],
     mut guest_env: BTreeMap<String, String>,
     user_vm: bool,
 ) -> Result<StartedVm, String> {
@@ -1979,7 +2088,7 @@ async fn finish_run_start(
     let record = vm.clone();
     let vms_dir = state.vms_dir_for(&vm.storage_root);
     let state_for_blocking = state.clone();
-    let network = network.clone();
+    let network = network.to_vec();
     let store_for_shells = state.store.clone();
     // Debian bookworm (nginx-1.27) has no fastfetch package. Pre-warm the
     // pinned host binary so specialize can copy it into glibc guests.
@@ -2047,6 +2156,8 @@ async fn finish_run_start(
         guest_env.extend(queue_env);
         rootfs::specialize_guest(&rootfs, record.id, &guest_env)
             .map_err(|error| format!("guest specialization failed: {error}"))?;
+        rootfs::cards::install(&rootfs, &network[1..])
+            .map_err(|error| format!("guest network configuration failed: {error}"))?;
         let dns_mode = store_for_shells
             .micro_network(record.micro_network_id)
             .map_err(|_| "Cannot read guest DNS posture")?
@@ -2149,7 +2260,7 @@ async fn finish_run_start(
             initrd.as_deref(),
             &runtime_boot_args,
             &rootfs,
-            Some(&network),
+            &network,
         );
         if user_vm {
             config.honor_root_flushes();
@@ -2234,13 +2345,13 @@ async fn finish_run_start(
     // (`handlers::bootstrap`'s pushed script); this only skips the host's
     // passive wait, not networking itself.
     let outcome = if is_microboot {
-        Ok(NetworkReadiness::Online)
+        Ok(NetworkReadiness::Online(None))
     } else {
         wait_for_network_ready(process.console(), state.runtime.network_ready_timeout).await
     };
     let error = match outcome {
         // The guest can print this without permission. Only the host decides.
-        Ok(NetworkReadiness::Offline) if !offline_ok => {
+        Ok(NetworkReadiness::Offline(_)) if !offline_ok => {
             "guest reported network failure: dns-unreachable".to_owned()
         }
         Ok(readiness) => return Ok(StartedVm { process, readiness }),
@@ -2355,12 +2466,20 @@ fn find_network_sentinel(buffer: &[u8]) -> Option<Result<NetworkReadiness, Strin
             line
         })
         .collect();
-    for line in text.lines() {
-        if line.contains("FIRECRAB_NETWORK_READY") {
-            return Some(Ok(NetworkReadiness::Online));
+    for line in text.split_inclusive('\n') {
+        // The address itself can straddle console chunks.
+        if !line.ends_with('\n') {
+            continue;
         }
-        if line.contains("FIRECRAB_NETWORK_OFFLINE") {
-            return Some(Ok(NetworkReadiness::Offline));
+        if let Some((_, value)) = line.split_once("FIRECRAB_NETWORK_READY") {
+            return Some(Ok(NetworkReadiness::Online(
+                value.split_whitespace().next().and_then(|v| v.parse().ok()),
+            )));
+        }
+        if let Some((_, value)) = line.split_once("FIRECRAB_NETWORK_OFFLINE") {
+            return Some(Ok(NetworkReadiness::Offline(
+                value.split_whitespace().next().and_then(|v| v.parse().ok()),
+            )));
         }
         if let Some((_, reason)) = line.split_once("FIRECRAB_NETWORK_FAILED") {
             return Some(Err(format!("guest reported network failure:{reason}")));
@@ -2374,215 +2493,13 @@ fn find_network_sentinel(buffer: &[u8]) -> Option<Result<NetworkReadiness, Strin
 /// address; it never overwrites or removes the existing host policy.
 const MAX_FIREWALL_IP_CONFLICT_RECOVERIES: usize = 8;
 
-/// A network setup failure that can be safely recovered by changing the new
-/// VM's lease, versus every other setup failure which must surface as-is.
-#[derive(Debug)]
-enum VmNetworkSetupError {
-    FirewallIpConflict {
-        ipv4: Ipv4Addr,
-        helper_detail: String,
-    },
-    Other(String),
-}
-
-impl VmNetworkSetupError {
-    fn into_message(self) -> String {
-        match self {
-            Self::FirewallIpConflict {
-                ipv4,
-                helper_detail,
-            } => format!(
-                "firewall policy application failed: {}",
-                describe_policy_apply_error(ipv4, &helper_detail)
-            ),
-            Self::Other(message) => message,
-        }
+async fn setup_vm_network(state: &AppState, vm: &VmRecord) -> Result<Vec<VmNetwork>, String> {
+    let _network = state.network_mutations.lock().await;
+    let result = cards::attach(state, vm).await;
+    if result.is_err() {
+        cards::remove(state, vm.id).await;
     }
-}
-
-/// Starts with the VM's durable lease, but moves that *new* VM to another
-/// address if host firewall state says its address belongs to an untracked
-/// (often orphaned) MicroVM. This preserves the old policy and process while
-/// letting a healthy new VM start on the next available address.
-async fn setup_vm_network_with_conflict_recovery(
-    state: &AppState,
-    vm_id: Uuid,
-    egress_policy: EgressPolicy,
-    micro_network_id: Uuid,
-) -> Result<VmNetwork, String> {
-    let mut unavailable_ipv4s = HashSet::new();
-
-    loop {
-        match setup_vm_network(state, vm_id, egress_policy, micro_network_id).await {
-            Ok(network) => return Ok(network),
-            Err(VmNetworkSetupError::Other(error)) => {
-                // The atomic firewall snapshot may already contain this
-                // Starting VM even when a later bridge/TAP/DHCP step fails.
-                // Make the failed start leave no host policy or TAP behind.
-                teardown_vm_network(state, vm_id).await;
-                return Err(error);
-            }
-            Err(VmNetworkSetupError::FirewallIpConflict {
-                ipv4,
-                helper_detail,
-            }) => {
-                // A repeated conflict means IPAM unexpectedly returned an
-                // address it was told to avoid. Do not loop indefinitely or
-                // mutate the foreign policy in that case.
-                if !unavailable_ipv4s.insert(ipv4) {
-                    return Err(VmNetworkSetupError::FirewallIpConflict {
-                        ipv4,
-                        helper_detail,
-                    }
-                    .into_message());
-                }
-                if unavailable_ipv4s.len() > MAX_FIREWALL_IP_CONFLICT_RECOVERIES {
-                    return Err(format!(
-                        "firewall policy application failed after trying {MAX_FIREWALL_IP_CONFLICT_RECOVERIES} replacement IPv4 leases; the host still has conflicting MicroVM policies. Last conflict: {}",
-                        describe_policy_apply_error(ipv4, &helper_detail)
-                    ));
-                }
-
-                let replacement =
-                    rotate_conflicted_lease(state, vm_id, micro_network_id, &unavailable_ipv4s)
-                        .await?;
-                tracing::warn!(
-                    vm_id = %vm_id,
-                    conflicted_ipv4 = %ipv4,
-                    replacement_ipv4 = %replacement.ipv4,
-                    "moved starting VM to a new lease because an existing host firewall policy owns its original IPv4"
-                );
-
-                // The replacement is durable before this point, and must be
-                // visible to dnsmasq before the guest starts. `setup_vm_network`
-                // will also re-run the full network reconcile on the retry.
-                sync_dhcp_leases(state).await?;
-            }
-        }
-    }
-}
-
-/// Persists a conflict-free replacement lease without touching another VM's
-/// host resources. The Store operation uses one SQLite transaction, so an
-/// exhausted subnet leaves the original lease active.
-async fn rotate_conflicted_lease(
-    state: &AppState,
-    vm_id: Uuid,
-    micro_network_id: Uuid,
-    unavailable_ipv4s: &HashSet<Ipv4Addr>,
-) -> Result<Lease, String> {
-    let store = state.store.clone();
-    let network = tokio::task::spawn_blocking(move || store.micro_network(micro_network_id))
-        .await
-        .map_err(|error| format!("micro network lookup task failed: {error}"))?
-        .map_err(|error| format!("micro network lookup failed: {error}"))?
-        .ok_or_else(|| {
-            format!("no MicroNetwork with id {micro_network_id} exists for vm {vm_id}")
-        })?;
-    let subnet = SubnetSpec::from_micro_network(&network).ok_or_else(|| {
-        format!(
-            "MicroNetwork {} has an unparseable subnet {:?}",
-            network.id, network.subnet_cidr
-        )
-    })?;
-
-    let store = state.store.clone();
-    let unavailable_ipv4s = unavailable_ipv4s.clone();
-    tokio::task::spawn_blocking(move || store.rotate_lease(vm_id, subnet, &unavailable_ipv4s))
-        .await
-        .map_err(|error| format!("lease rotation task failed: {error}"))?
-        .map_err(|error| format!("could not rotate conflicted IPv4 lease: {error}"))
-}
-
-/// Ensures the bridge/firewall are up, creates `vm_id`'s TAP, and applies its
-/// isolation policy for its (already-allocated, see `create_vm`) lease. Any
-/// failure after the TAP is created tears the TAP itself back down before
-/// returning, so a partial failure here never leaves an unprotected TAP
-/// attached to the bridge.
-async fn setup_vm_network(
-    state: &AppState,
-    vm_id: Uuid,
-    egress_policy: EgressPolicy,
-    micro_network_id: Uuid,
-) -> Result<VmNetwork, VmNetworkSetupError> {
-    // Held through reconcile + TAP + policy apply. Full snapshots and other
-    // per-VM network mutations must not interleave or an older snapshot can
-    // remove a policy installed by a concurrent start.
-    let _network_guard = state.network_mutations.lock().await;
-
-    let store = state.store.clone();
-    let lease = tokio::task::spawn_blocking(move || store.active_lease(vm_id))
-        .await
-        .map_err(|error| VmNetworkSetupError::Other(format!("lease lookup task failed: {error}")))?
-        .map_err(|error| VmNetworkSetupError::Other(format!("lease lookup failed: {error}")))?
-        .ok_or_else(|| VmNetworkSetupError::Other(format!("vm {vm_id} has no allocated lease")))?;
-
-    // Re-applied on every start, not just at create: bridges, nftables rules
-    // and dnsmasq's config do not survive a host reboot (or a net-helper
-    // restart), and a VM start is the one moment the network it needs has to
-    // genuinely exist. Unlike the same call at daemon startup, a failure here
-    // fails the start — this VM would have nowhere to attach.
-    crate::handlers::micro_networks::ensure_all_networks_locked(state)
-        .await
-        .map_err(VmNetworkSetupError::Other)?;
-
-    let selection = state
-        .vms
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(&vm_id)
-        .ok_or_else(|| VmNetworkSetupError::Other("VM record is missing".into()))?
-        .security_group_id;
-    let security_group =
-        crate::network_policy::resolve(&state.store, selection, Some(micro_network_id))
-            .map_err(VmNetworkSetupError::Other)?;
-    let tap_name = state
-        .network
-        .create_tap(vm_id, micro_network_id)
-        .await
-        .map_err(|error| VmNetworkSetupError::Other(format!("tap creation failed: {error}")))?;
-
-    let port_forwards = state
-        .store
-        .list_vm_port_forwards(vm_id)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|pf| firecrab_helper_protocol::network::PortForwardSpec {
-            host_port: pf.host_port,
-            guest_port: pf.guest_port,
-            protocol: pf.protocol.to_string(),
-        })
-        .collect();
-
-    if let Err(error) = state
-        .network
-        .apply_vm_policy(&lease, egress_policy, false, port_forwards, security_group)
-        .await
-    {
-        // A failed apply_vm_policy leaves nothing installed (nft applies a
-        // ruleset as one atomic transaction), so remove_vm_policy is a
-        // guaranteed no-op today — called anyway so cleanup here doesn't
-        // silently rely on that nft implementation detail staying true, and
-        // so this matches teardown_vm_network's own order everywhere else.
-        let _ = state.network.remove_vm_policy(vm_id).await;
-        let _ = state.network.delete_tap(vm_id).await;
-        let helper_detail = error.to_string();
-        return if is_firewall_ip_conflict(&helper_detail) {
-            Err(VmNetworkSetupError::FirewallIpConflict {
-                ipv4: lease.ipv4,
-                helper_detail,
-            })
-        } else {
-            Err(VmNetworkSetupError::Other(format!(
-                "firewall policy application failed: {helper_detail}"
-            )))
-        };
-    }
-
-    Ok(VmNetwork {
-        tap_name,
-        guest_mac: lease.mac,
-    })
+    result
 }
 
 /// Turns nft's otherwise opaque duplicate verdict-map error into an action a
@@ -2614,12 +2531,7 @@ fn is_firewall_ip_conflict(error: &str) -> bool {
 /// has to run from there instead.
 pub(crate) async fn teardown_vm_network(state: &AppState, vm_id: Uuid) {
     let _network_guard = state.network_mutations.lock().await;
-    if let Err(error) = state.network.remove_vm_policy(vm_id).await {
-        tracing::warn!(vm_id = %vm_id, %error, "failed to remove vm firewall policy");
-    }
-    if let Err(error) = state.network.delete_tap(vm_id).await {
-        tracing::warn!(vm_id = %vm_id, %error, "failed to delete vm tap device");
-    }
+    cards::remove(state, vm_id).await;
 }
 
 /// Pushes the current full set of active leases to the DHCP helper, tagged
@@ -2631,14 +2543,10 @@ pub(crate) async fn teardown_vm_network(state: &AppState, vm_id: Uuid) {
 /// restarting.
 pub(crate) async fn sync_dhcp_leases(state: &AppState) -> Result<(), String> {
     let store = state.store.clone();
-    let (revision, leases) = tokio::task::spawn_blocking(move || {
-        let revision = store.lease_revision()?;
-        let leases = store.active_leases()?;
-        Ok::<_, IpamError>((revision, leases))
-    })
-    .await
-    .map_err(|error| format!("dhcp lease snapshot task failed: {error}"))?
-    .map_err(|error| format!("dhcp lease snapshot failed: {error}"))?;
+    let (revision, leases) = tokio::task::spawn_blocking(move || store.dhcp_snapshot())
+        .await
+        .map_err(|error| format!("dhcp lease snapshot task failed: {error}"))?
+        .map_err(|error| format!("dhcp lease snapshot failed: {error}"))?;
 
     let micro_networks = micro_network_specs(state).await?;
     let entries = dhcp_lease_entries(&leases, &micro_networks);
@@ -2687,72 +2595,10 @@ fn dhcp_lease_entries(
 /// so a reconcile cannot temporarily strip policy from another active VM and
 /// any policy absent here is removed as an orphan.
 pub(crate) async fn active_vm_policy_specs(state: &AppState) -> Result<Vec<VmPolicySpec>, String> {
-    let store = state.store.clone();
-    let runtime_state = state.clone();
-    let active = tokio::task::spawn_blocking(move || {
-        let vms = store.load_all().map_err(|error| error.to_string())?;
-        let mut active = Vec::new();
-        for vm in vms.into_values() {
-            let live = vm.state.has_live_runtime()
-                || (vm.security_group_id.is_some()
-                    && crate::network_policy::vm_is_active(&runtime_state, &vm)
-                        .map_err(|error| error.to_string())?);
-            if !live {
-                continue;
-            }
-            // An active VM always has one; skipped rather than failed if not,
-            // since there is no address-keyed policy to install either way.
-            if let Some(lease) = store
-                .active_lease(vm.id)
-                .map_err(|error| error.to_string())?
-            {
-                active.push((
-                    vm.id,
-                    vm.egress_policy,
-                    lease,
-                    vm.security_group_id,
-                    vm.micro_network_id,
-                ));
-            } else if vm.security_group_id.is_some() {
-                return Err(format!("protected VM {} has no active lease", vm.id));
-            }
-        }
-        active.sort_by_key(|(vm_id, ..)| *vm_id);
-        Ok::<_, String>(active)
-    })
-    .await
-    .map_err(|error| format!("active vm lookup task failed: {error}"))?
-    .map_err(|error| format!("active vm lookup failed: {error}"))?;
-
-    let mut policies = Vec::with_capacity(active.len());
-    for (vm_id, egress_policy, lease, selection, network_id) in active {
-        let port_forwards = state
-            .store
-            .list_vm_port_forwards(vm_id)
-            .map_err(|error| format!("port forward lookup failed: {error}"))?
-            .into_iter()
-            .map(|pf| firecrab_helper_protocol::network::PortForwardSpec {
-                host_port: pf.host_port,
-                guest_port: pf.guest_port,
-                protocol: pf.protocol.to_string(),
-            })
-            .collect();
-        policies.push(VmPolicySpec {
-            vm_id,
-            ipv4: lease.ipv4,
-            ipv6: lease.ipv6,
-            mac: lease.mac,
-            egress_policy: egress_policy.id().to_owned(),
-            security_group: crate::network_policy::resolve(
-                &state.store,
-                selection,
-                Some(network_id),
-            )?,
-            allow_host_ssh: false,
-            port_forwards,
-        });
-    }
-    Ok(policies)
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || cards::policies(&state))
+        .await
+        .map_err(|e| format!("active vm lookup task failed: {e}"))?
 }
 
 /// The current set of MicroNetworks in the shape the privileged helper takes
@@ -2996,6 +2842,19 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
         last_stop: notices.last_stop,
         previous_shutdown: notices.previous_shutdown,
         network_warning: notices.network_warning,
+        networks: networks::response(state, vm, lease),
+        max_networks: Some(networks::MAX),
+        network_lock: networks::lock(state, vm).unwrap_or(Some(
+            firecrab_api_types::VmNetworkLock {
+                kind: firecrab_api_types::VmNetworkLockKind::Unknown,
+                name: None,
+            },
+        )),
+        guest_ipv4: notices
+            .guest_ipv4
+            .filter(|ip| lease.is_some_and(|l| l.ipv4 != *ip))
+            .map(|ip| ip.to_string()),
+        warnings: Vec::new(),
         template: vm.template.clone(),
         template_version: vm.template_version.clone(),
         cpu: vm.cpu,
@@ -3465,14 +3324,7 @@ fn min_disk_gb_for(rootfs_bytes: u64) -> u16 {
     rootfs_bytes.div_ceil(GIB).try_into().unwrap_or(u16::MAX)
 }
 
-pub(crate) fn valid_vm_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    (1..=64).contains(&bytes.len())
-        && bytes[0].is_ascii_alphanumeric()
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-}
+pub(crate) use firecrab_api_types::valid_vm_name;
 
 /// Test-only fixtures shared with sibling handler modules (e.g.
 /// console-sentinel helpers) that need a running-VM-with-a-process to exercise
@@ -3629,7 +3481,16 @@ pub(crate) mod test_support {
         state.vms.lock().unwrap().insert(vm.id, vm.clone());
         state
             .store
-            .allocate_lease(vm.id, SubnetSpec::legacy_default_subnet(Uuid::from_u128(1)))
+            .allocate_lease(
+                vm.id,
+                state
+                    .store
+                    .micro_network(vm.micro_network_id)
+                    .unwrap()
+                    .as_ref()
+                    .and_then(SubnetSpec::from_micro_network)
+                    .unwrap_or_else(|| SubnetSpec::legacy_default_subnet(vm.micro_network_id)),
+            )
             .unwrap();
     }
 }
@@ -5824,6 +5685,12 @@ while True:
 
         let replacement = state.store.active_lease(vm.id).unwrap().unwrap();
         assert_eq!(replacement.ipv4, Ipv4Addr::new(172, 30, 0, 4));
+        assert_eq!(started.ipv4.as_deref(), Some("172.30.0.4"));
+        assert_eq!(started.guest_ipv4.as_deref(), Some("172.30.0.5"));
+        assert!(matches!(
+            started.network_warning,
+            Some(VmNetworkWarning::AddressTaken | VmNetworkWarning::AddressTakenAndDnsUnreachable)
+        ));
 
         // Scoped: the guard must not survive into the `stop_vm` await below.
         let (policy_ips, synced_replacement_lease) = {
@@ -6236,7 +6103,7 @@ while True:
             ValidatedJson(firecrab_api_types::CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "full-net".to_owned(),
-                subnet_cidr: "172.30.0.0/28".to_owned(),
+                subnet_cidr: Some("172.30.0.0/28".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -6251,7 +6118,7 @@ while True:
             ValidatedJson(firecrab_api_types::CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "spare-net".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -6337,7 +6204,7 @@ while True:
             ValidatedJson(firecrab_api_types::CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "test-net".to_owned(),
-                subnet_cidr: "172.30.0.0/24".to_owned(),
+                subnet_cidr: Some("172.30.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -6729,7 +6596,7 @@ while True:
             ValidatedJson(firecrab_api_types::CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name: "prod".to_owned(),
-                subnet_cidr: "172.31.0.0/24".to_owned(),
+                subnet_cidr: Some("172.31.0.0/24".to_owned()),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,
@@ -6851,6 +6718,8 @@ while True:
 
     fn update_request(cpu: u8, ram: u32, disk_gb: u16) -> UpdateVmResourcesRequest {
         UpdateVmResourcesRequest {
+            name: None,
+            ipv4: None,
             micro_network_id: None,
             security_group_id: None,
             cpu,
@@ -7253,7 +7122,9 @@ while True:
     fn find_network_sentinel_recognizes_ready_and_failed_lines() {
         assert_eq!(
             find_network_sentinel(b"boot log\nFIRECRAB_NETWORK_READY 172.30.0.5\nmore\n"),
-            Some(Ok(NetworkReadiness::Online))
+            Some(Ok(NetworkReadiness::Online(Some(Ipv4Addr::new(
+                172, 30, 0, 5
+            )))))
         );
         assert_matches!(find_network_sentinel(b"FIRECRAB_NETWORK_FAILED dns unreachable\n"),
             Some(Err(reason)) if reason.contains("dns unreachable"));
@@ -7264,7 +7135,9 @@ while True:
     fn find_network_sentinel_recognizes_offline() {
         assert_eq!(
             find_network_sentinel(b"FIRECRAB_NETWORK_OFFLINE 172.30.0.5 dns-unreachable\n"),
-            Some(Ok(NetworkReadiness::Offline))
+            Some(Ok(NetworkReadiness::Offline(Some(Ipv4Addr::new(
+                172, 30, 0, 5
+            )))))
         );
     }
 
@@ -7273,7 +7146,9 @@ while True:
         let interrupted = b"FIRECRAB_NETWORK[    0.783028] busybox (61) used greatest stack depth: 12992 bytes left\r\n_READY 172.28.250.2\r\n";
         assert_eq!(
             find_network_sentinel(interrupted),
-            Some(Ok(NetworkReadiness::Online))
+            Some(Ok(NetworkReadiness::Online(Some(Ipv4Addr::new(
+                172, 28, 250, 2
+            )))))
         );
         assert_matches!(
             find_network_sentinel(b"FIRECRAB_NET[    1.000000] boot log\nWORK_FAILED dns-unreachable\n"),
@@ -7296,7 +7171,9 @@ while True:
         buffer.extend_from_slice(b"_READY 172.30.0.5\n");
         assert_eq!(
             find_network_sentinel(&buffer),
-            Some(Ok(NetworkReadiness::Online))
+            Some(Ok(NetworkReadiness::Online(Some(Ipv4Addr::new(
+                172, 30, 0, 5
+            )))))
         );
     }
 
@@ -7335,7 +7212,7 @@ while True:
 
         assert_eq!(
             waiter.await.expect("waiter task panicked"),
-            Ok(NetworkReadiness::Online)
+            Ok(NetworkReadiness::Online(Some(Ipv4Addr::new(172, 30, 0, 5))))
         );
     }
 
@@ -7346,7 +7223,7 @@ while True:
 
         assert_eq!(
             network_timeout_result(&console),
-            Ok(NetworkReadiness::Online)
+            Ok(NetworkReadiness::Online(Some(Ipv4Addr::new(172, 30, 0, 5))))
         );
     }
 

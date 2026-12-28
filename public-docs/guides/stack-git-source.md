@@ -180,7 +180,15 @@ Automatic polling can then continue. Git errors before apply admission use bound
 ## Immutable inputs and controller ownership
 
 Each Git-managed standalone VM must declare `templatePin` beside `template`.
-Obtain the installed content identity from a read-only plan on the target host:
+For this example, first import the template on the target host.
+
+```sh
+firecrab image import alpine:3.24
+firecrab image import-status alpine-3.24
+```
+
+Repeat the status command until it reports `succeeded`.
+Then obtain the installed content identity from a read-only plan.
 
 ```sh
 firecrab stack plan --file stack.yaml --json > plan.json
@@ -189,7 +197,7 @@ firecrab stack plan --file stack.yaml --json > plan.json
 Copy that VM's `inputs.templates.LOGICAL_KEY` object into the manifest:
 
 ```yaml
-template: alpine-3.24.1
+template: alpine-3.24
 templatePin:
   version: REPLACE_WITH_INSTALLED_VERSION
   kernelSha256: REPLACE_WITH_64_LOWERCASE_HEX_CHARACTERS

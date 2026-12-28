@@ -27,10 +27,6 @@ use tokio::io::AsyncWriteExt;
 use crate::m2image_manifest;
 use crate::templates::{TemplateRegistry, TemplateSpec};
 
-/// Default public MicroRegistry. Operators may override it for a private
-/// registry, or set `FIRECRAB_IMAGE_BASE_URL=none` to disable remote access.
-pub const DEFAULT_IMAGE_BASE_URL: &str = "https://registry.firecrab.dev";
-
 /// A CPU architecture Firecracker can boot a guest on.
 ///
 /// Firecrab deals in two unrelated architecture vocabularies: this one, used
@@ -128,13 +124,11 @@ struct ImageInstallJob {
 }
 
 impl ImageInstallTracker {
-    /// Read `FIRECRAB_IMAGE_BASE_URL`. Unset uses the public MicroRegistry;
-    /// empty / `none` / `-` explicitly disables remote install.
+    /// Enable remote packages only for an explicitly configured mirror.
     pub fn from_env() -> Self {
         match env::var("FIRECRAB_IMAGE_BASE_URL") {
             Ok(base_url) => Self::with_base_url(base_url),
-            Err(env::VarError::NotPresent) => Self::with_base_url(DEFAULT_IMAGE_BASE_URL),
-            Err(env::VarError::NotUnicode(_)) => Self::disabled(),
+            Err(_) => Self::disabled(),
         }
     }
 
@@ -1048,6 +1042,51 @@ mod tests {
 
         tracker.clear("a");
         assert_eq!(tracker.snapshot("a").status, ImageInstallStatus::Idle);
+    }
+
+    #[test]
+    fn image_and_kernel_sources_are_independent() {
+        const CASE: &str = "FIRECRAB_TEST_PACKAGE_SOURCES";
+        const MIRROR: &str = "https://mirror.example.test";
+        const PUBLIC_KERNEL: &str = "https://registry.firecrab.dev";
+        if let Ok(case) = env::var(CASE) {
+            let images = ImageInstallTracker::from_env();
+            let kernel = crate::oci::kernel::configured_registry_url();
+            let expected = match case.as_str() {
+                "unset" => (None, Some(PUBLIC_KERNEL)),
+                "image" => (Some(MIRROR), Some(PUBLIC_KERNEL)),
+                "kernel" => (None, Some(MIRROR)),
+                "disabled" => (Some(MIRROR), None),
+                _ => panic!("unknown fixture"),
+            };
+            assert_eq!((images.base_url(), kernel.as_deref()), expected);
+            return;
+        }
+        // Each process gets its own environment while other tests run in parallel.
+        for (case, images, kernel) in [
+            ("unset", None, None),
+            ("image", Some(MIRROR), None),
+            ("kernel", None, Some(MIRROR)),
+            ("disabled", Some(MIRROR), Some("none")),
+        ] {
+            let mut child = std::process::Command::new(env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "image_install::tests::image_and_kernel_sources_are_independent",
+                ])
+                .env(CASE, case)
+                .env_remove("FIRECRAB_IMAGE_BASE_URL")
+                .env_remove("FIRECRAB_KERNEL_BASE_URL")
+                .env_remove("FIRECRAB_KERNEL_RELEASES_URL");
+            if let Some(url) = images {
+                child.env("FIRECRAB_IMAGE_BASE_URL", url);
+            }
+            if let Some(url) = kernel {
+                child.env("FIRECRAB_KERNEL_BASE_URL", url);
+            }
+            assert!(child.status().unwrap().success(), "case {case}");
+        }
     }
 
     #[test]

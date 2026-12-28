@@ -658,3 +658,68 @@ fn the_option_is_read_from_the_query() {
     assert!(options("/api/workspace-setups?uniqueName=true"));
     assert!(!options("/api/workspace-setups"));
 }
+
+#[tokio::test]
+async fn retry_uses_the_edited_vm_and_its_reserved_addresses_without_replaying_creation() {
+    use serde_json::json;
+    let temp = crate::firecracker::test_support::short_tempdir();
+    let state = vms::test_support::test_state(temp.path()).await;
+    let original = request("original");
+    let first = create_without_worker(&state, original.clone())
+        .await
+        .unwrap();
+    state
+        .workspace_setups
+        .workers
+        .lock()
+        .unwrap()
+        .remove(&original.id);
+    set_state(&state, original.id, Status::Failed).await;
+    let vm = vms::test_support::record("original", first.vm_id);
+    vms::test_support::seed_vm(&state, &vm);
+    let target = stored_network(&state, Uuid::new_v4(), "private", "10.66.0.0/24", false);
+    let _ = vms::update_vm(
+        State(state.clone()),
+        Extension(RequestId(original.id)),
+        Path(vm.id.to_string()),
+        ValidatedJson(
+            serde_json::from_value(json!({"name":"edited","cpu":2,"ram":2048,"diskGb":8})).unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    let Json(saved) = vms::update_vm_networks(
+        State(state.clone()),
+        Extension(RequestId(original.id)),
+        Path(vm.id.to_string()),
+        ValidatedJson(
+            serde_json::from_value(json!({
+                "networks": [
+                    {"networkId": target.id, "internet": false, "ipv4": "10.66.0.57"},
+                    {"networkId": vm.micro_network_id, "internet": false}
+                ]
+            }))
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved.ipv4.as_deref(), Some("10.66.0.57"));
+    let mut running = state.store.load_all().unwrap().remove(&vm.id).unwrap();
+    running.state = VmState::Running;
+    state.store.update(&running).unwrap();
+    state.vms.lock().unwrap().insert(vm.id, running);
+    let revision = state.store.lease_revision().unwrap();
+    let retried = create_without_worker(&state, original.clone())
+        .await
+        .unwrap();
+    run(&state, retried.id).await.unwrap();
+    let result = read(&state, original.id).await.unwrap();
+    assert_eq!(result.request, original);
+    assert_eq!(result.progress.state, Status::Ready);
+    assert_eq!(result.progress.name, "edited");
+    assert_eq!(result.progress.micro_network_id, Some(target.id));
+    assert_eq!(result.progress.disk_gb, 8);
+    assert_eq!(state.store.lease_revision().unwrap(), revision);
+    assert_eq!(state.store.card_ids(vm.id).unwrap().len(), 2);
+}

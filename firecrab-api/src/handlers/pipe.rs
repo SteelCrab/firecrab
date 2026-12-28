@@ -14,7 +14,7 @@ use crate::server::RequestId;
 use crate::state::AppState;
 
 /// Keep helper mutations ordered, including unknown HTTP outcomes.
-static MUTATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static MUTATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Send a fixed Pipe operation to the helper and hide internal errors from clients.
 pub(super) async fn call(

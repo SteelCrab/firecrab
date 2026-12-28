@@ -50,6 +50,7 @@ import type {
   UpdateStartResponse,
   UpdateVmShellsRequest,
   UpdateVmPortForwardsRequest,
+  UpdateVmNetworksRequest,
   UpdateVmResourcesRequest,
   VmLogResponse,
   VmResponse,
@@ -274,6 +275,17 @@ export function updateVmResources(
   request: UpdateVmResourcesRequest,
 ): Promise<VmResponse> {
   return fetchJson(`/api/vms/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function updateVmNetworks(
+  id: string,
+  request: UpdateVmNetworksRequest,
+): Promise<VmResponse> {
+  return fetchJson(`/api/vms/${id}/networks`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),

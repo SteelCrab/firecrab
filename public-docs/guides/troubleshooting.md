@@ -200,8 +200,10 @@ on the API account gives the same `EACCES` when SELinux is not the cause.
 
 ## Image download returns `503`
 
-Unset or set `FIRECRAB_IMAGE_BASE_URL` to a package base (not `none`/`-`).
-The package URL is `<base>/<alias>.tar.zst`. Restart the API after changing it.
+No image package source is set by default. Run `firecrab image import alpine:3.24`
+and [check the import status](images.md#import). If you run your own mirror,
+set `FIRECRAB_IMAGE_BASE_URL` to its base URL and restart the API.
+Check that the API account can reach the mirror and read the requested package.
 
 ## Image install has a permission error
 

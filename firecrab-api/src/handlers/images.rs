@@ -406,7 +406,7 @@ pub async fn start_image_package(
 
     let Some(base_url) = state.image_packages.base_url().map(str::to_owned) else {
         return Err(AppError::unavailable(
-            "FIRECRAB_IMAGE_BASE_URL is not set; cannot download template packages",
+            "No image package source is set. Import an OCI image, or set FIRECRAB_IMAGE_BASE_URL to your own mirror.",
             request_id.0,
         ));
     };
@@ -1023,6 +1023,11 @@ mod tests {
         )
         .await;
         let err = result.err().expect("should fail");
+        assert_eq!(err.code(), "unavailable");
+        assert_eq!(
+            err.description(),
+            "unavailable: No image package source is set. Import an OCI image, or set FIRECRAB_IMAGE_BASE_URL to your own mirror."
+        );
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }

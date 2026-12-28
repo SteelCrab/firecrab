@@ -4,23 +4,29 @@ An M2Image is a kernel and rootfs template for new VM disks.
 Only installed images can create VMs.
 Use the dashboard **Images** screen for inventory, OCI import, and MicroRegistry.
 
-## Install
+## Import
 
-1. Open **Images → MicroRegistry**.
-2. Select a package matching the host architecture.
-3. Download and install it; wait for success before creating a VM.
+Import an OCI image to create a template on this host.
 
-Current release aliases are `alpine-3.24.1`, `ubuntu-26.04`, and `rocky-9.8` for x86_64 and ARM64.
-ARM64 kernels use the distro PE32+ `Image`; x86_64 uses ELF `vmlinux`.
-Kernels must match the host architecture.
+```sh
+firecrab image import alpine:3.24
+firecrab image import-status alpine-3.24
+```
 
-The default package source is `https://registry.firecrab.dev`.
-Set `FIRECRAB_IMAGE_BASE_URL` for a mirror or `none` to disable remote installs.
-Image artifacts live below `FIRECRAB_IMAGE_ROOT` and are verified before use.
-Deleting an installed image retains its staged package.
+The import runs in the background. Repeat the status command until it reports
+`succeeded` or `failed`. After success, `firecrab image list` shows the installed
+template `alpine-3.24`. See [OCI import](oci.md) for registry access and limits.
 
-For container references, follow [OCI import](oci.md).
-For kernel inspection and pairing, use [Kernels](kernels.md).
+Firecrab verifies image files under `FIRECRAB_IMAGE_ROOT` before use.
+Deleting an installed image keeps any staged package. You can reinstall that
+package on this host without a mirror.
+
+To use [your own package mirror](../development/image-builds.md), set
+`FIRECRAB_IMAGE_BASE_URL` to its base URL and restart the API. Package installation
+requires `tar` and `zstd`. No image mirror is configured by default.
+
+[Kernels](kernels.md) must match the host architecture. ARM64 uses the distro
+PE32+ `Image`. x86_64 uses ELF `vmlinux`.
 
 ## Build a pulled image
 
@@ -43,13 +49,13 @@ Register an installed custom image to keep a reusable package in this host's cat
 ```sh
 curl -fsS -X POST http://127.0.0.1:5523/api/microregistry/register \
   -H 'Content-Type: application/json' \
-  -d '{"alias":"nginx-1.27","version":"1"}'
-curl -fsS http://127.0.0.1:5523/api/microregistry/register/nginx-1.27
+  -d '{"alias":"alpine-3.24","version":"1"}'
+curl -fsS http://127.0.0.1:5523/api/microregistry/register/alpine-3.24
 ```
 
 Wait for `succeeded`.
 Registration stores a local archive, checksum, and SQLite catalog row.
-It survives API restarts and remains visible during public-catalog outages.
+The registration survives API restarts and stays available offline.
 It publishes nothing remotely.
 After template deletion, install from the local row to restore its verified package.
 See [MicroRegistry contracts](../reference/api.md#microregistry) for collisions and cleanup.
@@ -72,7 +78,5 @@ Rocky bootstrap downloads the pinned Container-Base archive without an installed
 
 ## Related
 
-- [Build image packages](../development/image-builds.md)
-- [Publish the catalog](../development/publishing.md)
 - [Guest runtime](../reference/guest-runtime.md)
 - [Troubleshooting](troubleshooting.md)

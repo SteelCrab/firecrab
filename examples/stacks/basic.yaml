@@ -1,4 +1,5 @@
-# Validation example only. Replace the template alias and placeholder image digest.
+# For deployment, run firecrab image import alpine:3.24 and wait for success.
+# Replace the placeholder service image digest before applying this example.
 apiVersion: firecrab.dev/v1alpha1
 kind: Stack
 name: demo
@@ -12,7 +13,7 @@ microNetworks:
 microVMs:
   worker:
     name: demo-worker
-    template: alpine-3.24.1
+    template: alpine-3.24
     network: app
     cpu: 1
     ram: 256

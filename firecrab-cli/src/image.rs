@@ -10,9 +10,9 @@ use crate::api_client::{ApiClient, ApiError};
 /// Template image operations exposed by `firecrab image`.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// List known template images and their local install state.
+    /// List installed images and packages staged on this host.
     List {
-        /// Emit the API response as JSON.
+        /// Emit the local image list as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -98,11 +98,7 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
     match command {
         Command::List { json } => {
             let images: Vec<ImageResponse> = client.get("/api/images")?;
-            if json {
-                print_json(&images);
-            } else {
-                print!("{}", format_list(&images));
-            }
+            print!("{}", format_list(images, json));
         }
         Command::Inspect { reference, json } => {
             let inspect: OciInspectResponse =
@@ -146,16 +142,21 @@ fn print_json(value: &(impl serde::Serialize + ?Sized)) {
     );
 }
 
-fn format_list(images: &[ImageResponse]) -> String {
+fn format_list(mut images: Vec<ImageResponse>, json: bool) -> String {
+    // Older services also return catalog entries that have no local files.
+    images.retain(|image| image.installed || image.package_staged);
+    if json {
+        return format!(
+            "{}\n",
+            serde_json::to_string_pretty(&images).expect("API response serializes")
+        );
+    }
+    if images.is_empty() {
+        return "No images yet. Import one: firecrab image import alpine:3.24\n".to_owned();
+    }
     let mut output = String::from("ALIAS\tVERSION\tINSTALLED\tMIN_DISK_GIB\tPACKAGE\n");
     for image in images {
-        let package = if image.package_staged {
-            "staged"
-        } else if image.package_url.is_some() {
-            "available"
-        } else {
-            "-"
-        };
+        let package = if image.package_staged { "staged" } else { "-" };
         output.push_str(&format!(
             "{}\t{}\t{}\t{}\t{}\n",
             image.alias,
@@ -282,19 +283,52 @@ mod tests {
         }
     }
 
+    fn older_service_rows() -> Vec<ImageResponse> {
+        let mut staged = image(false, true);
+        staged.alias = "cached".into();
+        let mut remote = serde_json::to_value(image(false, false)).unwrap();
+        remote["alias"] = "not-local".into();
+        remote.as_object_mut().unwrap().remove("packageStaged");
+        vec![
+            image(true, false),
+            staged,
+            serde_json::from_value(remote).unwrap(),
+        ]
+    }
+
     #[test]
-    fn empty_list_still_has_a_header() {
+    fn image_list_keeps_only_installed_images_and_staged_packages_from_an_older_service() {
+        let rows = format_list(older_service_rows(), false);
         assert_eq!(
-            format_list(&[]),
-            "ALIAS\tVERSION\tINSTALLED\tMIN_DISK_GIB\tPACKAGE\n"
+            rows,
+            "ALIAS\tVERSION\tINSTALLED\tMIN_DISK_GIB\tPACKAGE\nalpine-3.24.1\t3.24.1\tyes\t2\t-\ncached\t3.24.1\tno\t2\tstaged\n"
         );
     }
 
     #[test]
-    fn list_formats_install_and_package_state() {
-        let output = format_list(&[image(true, false), image(false, true)]);
-        assert!(output.contains("alpine-3.24.1\t3.24.1\tyes\t2\tavailable"));
-        assert!(output.contains("alpine-3.24.1\t3.24.1\tno\t2\tstaged"));
+    fn image_list_json_applies_the_same_filter_to_an_older_service() {
+        let rows = older_service_rows();
+        let expected = serde_json::to_value(&rows[..2]).unwrap();
+        let result = format_list(rows, true);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&result).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn image_list_shows_an_import_hint_only_for_empty_text() {
+        for rows in [vec![], vec![image(false, false)]] {
+            assert_eq!(
+                format_list(rows, false),
+                "No images yet. Import one: firecrab image import alpine:3.24\n"
+            );
+        }
+    }
+
+    #[test]
+    fn image_list_json_is_an_empty_array_without_local_images() {
+        assert_eq!(format_list(vec![image(false, false)], true).trim(), "[]");
     }
 
     #[test]

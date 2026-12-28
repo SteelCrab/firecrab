@@ -54,7 +54,7 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), ApiError> {
             let request = CreateMicroNetworkRequest {
                 dns_mode: firecrab_api_types::MicroNetworkDnsMode::LegacyForward,
                 name,
-                subnet_cidr,
+                subnet_cidr: Some(subnet_cidr),
                 internet_enabled: true,
                 uplink: None,
                 ipv6_cidr: None,

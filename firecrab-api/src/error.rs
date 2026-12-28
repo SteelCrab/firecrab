@@ -207,6 +207,11 @@ impl AppError {
         Self::new(StatusCode::CONFLICT, code, message, request_id)
     }
 
+    pub(crate) fn with_field(mut self, field: &str, detail: String) -> Self {
+        self.fields.insert(field.to_owned(), detail);
+        self
+    }
+
     /// `503`: a required runtime dependency is missing (e.g. image base URL).
     pub fn unavailable(message: &'static str, request_id: Uuid) -> Self {
         Self::new(
