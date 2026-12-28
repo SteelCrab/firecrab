@@ -289,13 +289,14 @@ impl Desktop {
                 .iter()
                 .position(|v| self.is_chosen(v))
                 .unwrap_or_default();
-            if let Some(pick) = select(
+            if let Some(pick) = podbag_ui::widgets::select::select_with(
                 ui,
                 Id::of("scope-sandbox"),
                 head.cut_right(146.).center_v(28.),
                 &items,
                 i,
                 true,
+                |ui, i, line| self.sandbox_logo(ui, line.cut_left(23.).center(16., 16.), vms[i]),
             ) {
                 let vm = vms[pick].id.clone();
                 self.session.choose(vm);
@@ -380,6 +381,7 @@ impl Desktop {
                     true,
                 );
                 let style = ui.style().weight(600);
+                self.sandbox_logo(ui, head.cut_left(23.).center(16., 16.), vm);
                 let label = cut(ui, &vm.name, head.w, style);
                 ui.label(head, &label, style, ui.theme.ink);
                 if label != vm.name {
@@ -889,6 +891,17 @@ impl Desktop {
                     search_line(ui, at.cut_top(19.), &h.title, &hit.title_ranges, true);
                     if !hit.piece.is_empty() {
                         search_line(ui, at.cut_top(19.), &hit.piece, &hit.ranges, false);
+                    }
+                    if let Some(vm) = self.session.vm(&h.vm) {
+                        self.hints
+                            .icons()
+                            .get(&crate::identity::Target::sandbox(vm))
+                            .paint(
+                                ui,
+                                at.cut_left(19.).center(13., 13.),
+                                ui.theme.page,
+                                lit(vm),
+                            );
                     }
                     let vm = self
                         .session

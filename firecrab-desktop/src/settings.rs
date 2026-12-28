@@ -112,6 +112,7 @@ struct Saved {
     language: Option<String>,
     last_sandbox: Option<String>,
     ai: crate::ai::Settings,
+    icons: crate::identity::Icons,
 }
 
 mod file;
@@ -201,6 +202,34 @@ impl Store {
 
     pub(crate) fn data_folder(&self) -> Option<&Path> {
         self.file.as_ref()?.parent()
+    }
+
+    pub fn icons(&self) -> &crate::identity::Icons {
+        &self.now.icons
+    }
+
+    pub fn set_icon(
+        &mut self,
+        target: &crate::identity::Target,
+        art: Option<crate::identity::Art>,
+    ) -> std::io::Result<()> {
+        let art = art.filter(|a| *a != target.default);
+        if let Some(file) = &self.file {
+            file::icons(
+                file,
+                crate::identity::Edit::Set(target.key.clone(), art.clone()),
+            )?;
+        }
+        self.now.icons.set(&target.key, art);
+        Ok(())
+    }
+
+    pub(crate) fn forget_icons(&mut self, vm: &str) -> std::io::Result<()> {
+        if let Some(file) = &self.file {
+            file::icons(file, crate::identity::Edit::Forget(vm.to_owned()))?;
+        }
+        self.now.icons.forget(vm);
+        Ok(())
     }
 
     pub fn ai(&self) -> &crate::ai::Settings {

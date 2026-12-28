@@ -1,3 +1,4 @@
+import { changeButton } from './icons.js'
 import { announce, remedies, copyButton, mark, attr, button, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, request, state, text, visible, words } from './app.js'
 import { providerMark } from './ai.js'
@@ -53,6 +54,7 @@ function chatMatches(hits, open) {
     name.title = name.textContent
     const body = element('div', 'chat-match-body', name, excerpt, context)
     const row = button(body, () => open(hit.vm, hit.chat), 'chat-match')
+    if (vm) mark(context, vm, 12)
     if (head) row.prepend(providerMark(head.provider, 16))
     else if (vm) mark(row, vm, 16)
     group.append(row)
@@ -93,9 +95,15 @@ export function commandPage(catalog, onPage, openChat, visit) {
     for (const cmd of items) {
       const name = element('b')
       if (!group) {
-        const icon = element('span', '', cmd.vm ? '□  ' : cmd.page ? '▤  ' : '›  ')
-        attr(icon, 'aria-hidden', true)
-        name.append(icon)
+        const vm = cmd.vm && state.vms.find(item => item.id === cmd.vm)
+        if (vm) {
+          mark(name, vm, 17)
+          name.classList.add('identity')
+        } else {
+          const icon = element('span', '', cmd.page ? '▤  ' : '›  ')
+          attr(icon, 'aria-hidden', true)
+          name.append(icon)
+        }
       }
       name.append(cmd.name)
       if (cmd.page || cmd.vm) {
@@ -438,6 +446,18 @@ function table(data, commands, open) {
     item.cells.forEach((value, i) => {
       const { less, code } = data.columns[i]
       const cell = element('td', less ? 'less' : '', element(code ? 'code' : 'span', '', value))
+      if (i === 0 && (item.network || item.vm)) {
+        const label = element('div', 'identity', cell.firstChild)
+        if (item.network) {
+          const badge = changeButton(22)
+          badge.update('net:' + item.network, 'line:globe')
+          label.prepend(badge)
+        } else {
+          const sandbox = state.vms.find(vm => vm.id === item.vm)
+          if (sandbox) mark(label, sandbox, 18)
+        }
+        cell.append(label)
+      }
       if (item.image && i === 0) {
         const name = element('bdi', '', item.image.name)
         const label = element('div', 'image-label', name)

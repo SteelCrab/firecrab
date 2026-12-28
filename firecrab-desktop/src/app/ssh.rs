@@ -419,9 +419,19 @@ impl Desktop {
         } else {
             style
         };
-        let stack = ready && width + ui.text(&status, style).width.min(350.) + 34. > at.w;
+        let sandbox = self.session.vm(id);
+        let logo_width = if sandbox.is_some() { 26. } else { 0. };
+        let stack =
+            ready && width + ui.text(&status, style).width.min(350.) + logo_width + 34. > at.w;
         let height = if stack { 94. } else { 56. };
         let mut row = at.with_h(height).pad(12., 0.);
+        if let Some(sandbox) = sandbox {
+            self.sandbox_logo(
+                ui,
+                row.cut_left(logo_width).with_h(56.).center(18., 18.),
+                sandbox,
+            );
+        }
         let mut tools = Tools {
             right: row.right(),
             middle: row.y + if stack { 70. } else { 28. },

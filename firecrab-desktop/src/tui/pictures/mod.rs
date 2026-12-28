@@ -77,7 +77,7 @@ impl Pictures {
     // Called after ratatui's automatic resize but before it writes the placeholders.
     pub fn upload(&mut self, mut output: impl Write) -> io::Result<()> {
         for picture in self.pending.drain(..) {
-            kitty::send(&mut output, picture)?;
+            kitty::send(&mut output, &picture, self.sent.len())?;
             self.sent.push(picture);
         }
         Ok(())
@@ -93,14 +93,21 @@ impl Pictures {
                 continue;
             }
             if protocol == Protocol::Kitty {
-                if !self.sent.contains(&picture) && !self.pending.contains(&picture) {
-                    self.pending.push(picture);
-                }
-                kitty::draw(buf, area, picture.id());
+                let index = self
+                    .sent
+                    .iter()
+                    .chain(&self.pending)
+                    .position(|p| *p == picture)
+                    .unwrap_or_else(|| {
+                        let index = self.sent.len() + self.pending.len();
+                        self.pending.push(picture.clone());
+                        index
+                    });
+                kitty::draw(buf, area, &picture, index);
                 continue;
             }
 
-            let data = self.inline.entry(picture).or_insert_with(|| {
+            let data = self.inline.entry(picture.clone()).or_insert_with(|| {
                 let data = match protocol {
                     Protocol::Iterm => iterm::encode(picture),
                     Protocol::Sixel(w, h) => sixel::encode(picture, (w, h)),

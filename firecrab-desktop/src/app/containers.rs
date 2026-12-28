@@ -5,11 +5,44 @@ use crate::session::inside::{Draft, View};
 use podbag_ui::widgets::logs::follow_now;
 
 mod add;
+mod engine;
 mod storage;
 pub(super) use add::Add;
 
 fn key(c: &Container) -> &str {
     if c.name.is_empty() { &c.id } else { &c.name }
+}
+
+struct Columns {
+    icon: Rect,
+    name: Rect,
+    image: Rect,
+    state: Rect,
+    action: Rect,
+    menu: Rect,
+}
+
+impl Columns {
+    fn new(ui: &mut Ui, mut line: Rect, w: Words) -> Self {
+        let compact = line.w + 2. * INSET < 600.;
+        let width = ["word.open", label::COPY, label::TURN_ON, "containers.log"]
+            .into_iter()
+            .map(|k| look::button_width(ui, w.t(k)))
+            .fold(72., f32::max);
+        let icon = line.cut_left(44.).with_w(28.).center_v(28.);
+        let menu = line.cut_right(32.).cut_right(28.).center_v(28.);
+        let action = line.cut_right(width).center_v(30.);
+        let state = line.cut_right(if compact { 0. } else { 110. });
+        let image = line.cut_right(if compact { 0. } else { line.w * 0.5 });
+        Self {
+            icon,
+            name: line,
+            image,
+            state,
+            action,
+            menu,
+        }
+    }
 }
 
 impl Desktop {
@@ -18,27 +51,28 @@ impl Desktop {
         let id = vm.id.as_str();
         let dark = self.dark(ui);
         if !manage {
-            let mut tools = Tools {
-                right: r.right(),
-                middle: r.y + 14.,
-            };
-            if tools.button(
+            self.engine_panel(ui, r, vm, None);
+            let mut bar = r.with_h(32.);
+            let add = bar.cut_right(28.).center_v(28.);
+            let count = self
+                .session
+                .inside
+                .containers(id)
+                .known()
+                .map_or(0, <[Container]>::len);
+            inside::counted_title(ui, bar, w.t("sidebar.containers"), count);
+            if look::icon_button(
                 ui,
                 Id::of("add-container"),
+                add,
+                Icon::Plus,
                 w.t("containers.add"),
-                Kind::Strong,
+                false,
                 true,
             ) {
                 self.open_add(ui, Some(id), "");
             }
-            let intro = w.fill("containers.intro", &[("name", &vm.name)]);
-            ui.label(
-                r.with_w(tools.right - r.x).with_h(28.),
-                &intro,
-                ui.style(),
-                ui.theme.muted,
-            );
-            r.y += 40.;
+            r.y += 32.;
         }
         self.secret_cards(ui, r, id);
         let pending: Vec<_> = self
@@ -100,12 +134,23 @@ impl Desktop {
             {
                 continue;
             }
-            let mut line = r.with_h(52.);
-            images::logo(ui, line.cut_left(28.).center_v(28.), &image, dark);
-            line.cut_left(10.);
-            pair(ui, line.cut_left(line.w * 0.45), &name, &image);
+            let columns = Columns::new(ui, r.with_h(52.), w);
+            let target = crate::identity::Target::container(id, &name, &image);
+            self.hints
+                .icons()
+                .get(&target)
+                .paint(ui, columns.icon, ui.theme.page, false);
+            ui.label(columns.name, &name, ui.style().weight(600), ui.theme.ink);
+            if columns.image.w > 0. {
+                ui.label(columns.image, &image, ui.style(), ui.theme.muted);
+            }
             if let Some((_, step)) = self.session.inside.busy(id, &name) {
-                ui.label(line, &progress(w, step), ui.style(), ui.theme.muted);
+                let at = if columns.state.w > 0. {
+                    columns.state
+                } else {
+                    columns.action
+                };
+                ui.label(at, &progress(w, step), ui.style(), ui.theme.muted);
             }
             r.y += 52.;
             self.row_error(ui, r, id, &name);
@@ -152,17 +197,26 @@ impl Desktop {
             if selected {
                 chosen = Some(c.clone());
             }
-            let error = self
-                .session
-                .inside
-                .error(id, key(c))
-                .map(|_| key(c).to_owned());
             if inside::visible(ui, row) {
                 let c = c.clone();
                 self.container_row(ui, row, id, &c, selected);
             }
-            if let Some(name) = error {
-                self.row_error(ui, r, id, &name);
+        }
+        if let Some(error) = self
+            .guest
+            .container_error
+            .clone()
+            .filter(|error| error.vm == id)
+        {
+            if self
+                .session
+                .inside
+                .error(id, &error.name)
+                .is_some_and(|(key, _)| key == &error)
+            {
+                self.row_error(ui, r, id, &error.name);
+            } else {
+                self.guest.container_error = None;
             }
         }
         if let Some(c) = chosen {
@@ -211,14 +265,7 @@ impl Desktop {
         });
     }
 
-    fn container_row(
-        &mut self,
-        ui: &mut Ui,
-        mut row: Rect,
-        vm: &str,
-        c: &Container,
-        selected: bool,
-    ) {
+    fn container_row(&mut self, ui: &mut Ui, row: Rect, vm: &str, c: &Container, selected: bool) {
         let w = self.words;
         let t = ui.theme;
         let dark = self.dark(ui);
@@ -226,113 +273,172 @@ impl Desktop {
         let id = Id::of(("container", vm, &c.id, name));
         let up = c.state == State::Running;
         let stopped = matches!(c.state, State::Stopped { .. });
-        let port = c.ports.iter().flatten().find(|p| p.protocol == "tcp");
+        let port = c
+            .ports
+            .iter()
+            .flatten()
+            .find(|p| up && p.protocol == "tcp" && p.outside != 0);
         let browser = port.is_some_and(|p| {
             matches!(p.inside, 80 | 443 | 2368 | 3000 | 8000 | 8080 | 8888 | 9001)
         });
         let addr = port.map_or_else(String::new, |p| format!("127.0.0.1:{}", p.outside));
-        let outline = row.pad(-8., 1.);
-        if selected || ui.hovered(id) {
-            ui.p.rounded(row.pad(-10., 0.), 8., t.sunken);
-        } else {
-            ui.p.fill(row.with_h(1.), t.line);
+        let busy = self.session.inside.busy(vm, name);
+        let free = busy.is_none();
+        let health = match c.health.as_deref() {
+            Some("healthy") => w.t("containers.healthy"),
+            Some("unhealthy") => w.t("containers.unhealthy"),
+            Some("starting") => w.t("state.starting"),
+            _ => "",
+        };
+        let unhealthy = c.health.as_deref() == Some("unhealthy");
+        let time = w.container_time(&c.since);
+        let problem = self
+            .session
+            .inside
+            .error(vm, name)
+            .map(|(_, f)| f.text.clone());
+        let touch = self.touched(vm, Section::Containers, Some(name));
+        let report = busy.map(|(_, step)| progress(w, step));
+        let status = problem
+            .as_deref()
+            .or(touch.as_deref())
+            .or(report.as_deref())
+            .or_else(|| {
+                if unhealthy {
+                    Some(health)
+                } else if !up && !stopped {
+                    Some(w.t(state_key(c)))
+                } else {
+                    None
+                }
+            });
+        let info = [
+            name,
+            &c.image,
+            w.t(state_key(c)),
+            &time,
+            health,
+            &addr,
+            status.unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let columns = Columns::new(ui, row, w);
+        ui.p.fill(row.with_h(1.), t.line);
+        if ui.hovered(id) {
+            ui.p.rounded(row.pad(-8., 1.), 8., t.sunken);
         }
-        if sidebar::hit(ui, id, row, name) {
+        let mut detail = row;
+        detail.cut_left(44.);
+        detail.cut_right(columns.action.w + 32.);
+        ui.tooltip(id, detail, &info);
+        if sidebar::press(ui, id, row) {
             if selected {
                 self.session.inside.choose(vm, Some(name));
             }
-            self.guest.selected = Some((vm.to_owned(), name.into()));
+            self.guest.selected = Some((vm.into(), name.into()));
             self.guest.detail = 0;
             ui.repaint();
         }
-        images::logo(ui, row.cut_left(28.).center_v(28.), &c.image, dark);
-        row.cut_left(9.);
-        let menu = row.cut_right(28.).center_v(28.);
-        row.cut_right(6.);
-        let action = if stopped {
-            label::TURN_ON
-        } else if browser {
-            "word.open"
-        } else {
-            "sandbox.copy_address"
-        };
-        let width = look::button_width(ui, w.t(action)).max(74.);
-        let button = row.cut_right(width).center_v(28.);
-        row.cut_right(8.);
-        let compact = row.w < 340.;
-        let usage = row.w >= 500.;
-        let title = row.cut_left(
-            row.w
-                * if compact {
-                    0.54
-                } else if usage {
-                    0.27
-                } else {
-                    0.38
-                },
+        let target = crate::identity::Target::container(vm, name, &c.image);
+        let button = id.with("icon");
+        self.picker.button(
+            ui,
+            self.hints.icons(),
+            w,
+            (button, columns.icon),
+            target.clone(),
+            up,
         );
-        pair(ui, title, name, &c.image);
-        row.cut_left(5.);
-        let busy = self.session.inside.busy(vm, name);
-        let state = state_key(c);
-        let mut status = w.t(state).to_string();
-        if let Some((_, step)) = busy {
-            status = progress(w, step);
-        } else if c.health.as_deref() == Some("healthy") {
-            status.push_str(" · ");
-            status.push_str(w.t("containers.healthy"));
-        }
-        let detail = if compact && up && !addr.is_empty() {
-            addr.clone()
+        let mut title = columns.name;
+        let state = if columns.state.w > 0. {
+            columns.state
+        } else if status.is_some() {
+            title.cut_right(110_f32.min(title.w * 0.55))
         } else {
-            w.container_time(&c.since)
+            columns.state
         };
-        let touched = self.touched(vm, Section::Containers, Some(name));
-        let mut state = row;
-        if up && touched.is_none() {
-            let mut mark = state.cut_left(12.);
-            if !detail.is_empty() {
-                mark = mark.center_v(36.).with_h(19.);
-            }
-            sidebar::dot(ui, mark, dark);
+        let style = ui.style().weight(600);
+        let name_text = cut(ui, name, title.w - 10., style);
+        ui.label(title, &name_text, style, t.ink);
+        if columns.image.w > 0. {
+            let image = cut(ui, &c.image, columns.image.w - 10., ui.style());
+            ui.label(columns.image, &image, ui.style(), t.muted);
         }
-        if !compact && up && touched.is_none() {
-            let at = state.cut_right(if usage { 144. } else { state.w * 0.55 });
-            if usage && let Some(stats) = &c.r#use {
-                let mut metric = state.cut_right(103.);
-                let cpu =
-                    format!("{:.1} %", stats.cpu as f32 / 100.).replace('.', w.t("number.decimal"));
-                let ink = ui.style().with_size(12.);
-                metric = metric.center_v(36.);
-                ui.label(metric.cut_top(18.), &cpu, ink, t.ink2);
-                ui.label(metric, &size(w, stats.memory), ink, t.muted);
+        if let Some(line) = status {
+            let ink = if problem.is_some() || unhealthy {
+                t.red
+            } else if touch.is_some() {
+                chat::coral(dark)
+            } else {
+                t.ink2
+            };
+            let short = cut(ui, line, state.w - 6., ui.style());
+            ui.label(state, &short, ui.style(), ink);
+            if let Some((key, _)) = self.session.inside.error(vm, name) {
+                self.guest.shown.insert(key.clone());
+                if sidebar::press(ui, id.with("problem"), state) {
+                    let opened = self.guest.container_error.as_ref() == Some(key);
+                    self.guest.container_error = (!opened).then(|| key.clone());
+                    ui.repaint();
+                }
             }
-            ui.label(at, &addr, ui.style().mono().with_size(12.), t.ink2);
+        } else if state.w > 0. {
+            let mut at = state;
+            let dot = at.cut_left(7.).center_v(7.);
+            let ink = if up {
+                rgb(if dark { 0x4cc27c } else { 0x2f9e5b })
+            } else {
+                look::faint(dark)
+            };
+            ui.p.rounded(dot, 3.5, ink);
+            if let Some(port) = port {
+                at.cut_left(8.);
+                ui.label(at, &port.outside.to_string(), ui.style().mono(), t.ink);
+            }
         }
-        if let Some(line) = touched {
-            let ink = chat::coral(dark);
-            ui.p.bordered(outline, 8., podbag_ui::Color::TRANSPARENT, 2., ink);
-            ui.label(state, &line, ui.style().weight(600), ink);
+        if touch.is_some() {
+            ui.p.bordered(
+                row.pad(-8., 1.),
+                8.,
+                podbag_ui::Color::TRANSPARENT,
+                2.,
+                chat::coral(dark),
+            );
+        }
+        let (action, label) = if stopped {
+            (label::TURN_ON, label::TURN_ON)
+        } else if browser {
+            ("word.open", "word.open")
+        } else if port.is_some() {
+            ("sandbox.copy_address", label::COPY)
         } else {
-            pair(ui, state, &status, &detail);
+            ("containers.log", "containers.log")
+        };
+        let clicked = look::button(
+            ui,
+            id.with((action, &addr)),
+            columns.action,
+            w.t(label),
+            Kind::Soft,
+            free,
+        );
+        if !addr.is_empty() {
+            ui.tooltip(id.with((action, &addr)), columns.action, &addr);
         }
-        let free = busy.is_none();
-        if (stopped || up && port.is_some())
-            && look::button(
-                ui,
-                id.with((action, &addr)),
-                button,
-                w.t(action),
-                Kind::Soft,
-                busy.is_none(),
-            )
-        {
+        if clicked {
             if stopped {
                 self.session.inside.act(vm, Act::Start(name.into()));
             } else if let Some(p) = port {
                 self.session.inside.address(vm, name, p.outside, browser);
+            } else {
+                self.guest.selected = Some((vm.into(), name.into()));
+                self.guest.detail = 0;
             }
         }
+        let menu = columns.menu;
         let mut entries = [
             Entry::new(id.with("shell"), w.t("containers.terminal"), up && free),
             Entry::new(id.with("restart"), w.t("containers.restart"), up && free),
@@ -343,9 +449,10 @@ impl Desktop {
                 w.t("sandbox.copy_address"),
                 up && port.is_some() && free,
             ),
+            Entry::new(button.with("change"), w.t("icon.change"), true),
             Entry::new(id.with("remove"), w.of(label::DELETE), free),
         ];
-        entries[5].line_above = true;
+        entries[6].line_above = true;
         if let Some(choice) = look::menu(
             ui,
             id.with("more"),
@@ -370,7 +477,10 @@ impl Desktop {
                 && let Some(p) = port
             {
                 pages.address(vm, name, p.outside, false);
-            } else if choice == entries[5].id {
+            } else if choice == button.with("change") {
+                self.picker
+                    .open(ui, self.hints.icons(), button, columns.icon, target);
+            } else if choice == entries[6].id {
                 pages.plan(
                     vm,
                     Act::Remove {

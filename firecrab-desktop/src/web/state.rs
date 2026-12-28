@@ -191,7 +191,10 @@ impl State {
     pub(super) fn notices(&mut self, news: Vec<News>) {
         for news in news {
             match news {
-                News::Deleted(id) => self.tabs.forget(&id),
+                News::Deleted(id) => {
+                    self.hints.deleted(&id);
+                    self.tabs.forget(&id);
+                }
                 News::Read => {
                     self.terminals_read();
                     if let Some(snapshot) = self.session.snapshot() {
@@ -357,6 +360,7 @@ impl State {
             "tips": self.hints.tips_at_start(),
             "tip": tip.map(|text| w.tip(text,false)),
         });
+        view["icons"] = json!(self.hints.icons().values());
         view["sidebar"] = json!(settings.sidebar);
         view["chatWidth"] = settings.chat_width.into();
         view["manageMore"] = settings.manage_more.into();
@@ -452,6 +456,7 @@ impl State {
             folders.push(json!({"path": short_path(folder), "state": w.of(label::COPYING)}));
         }
         json!({
+            "defaultIcon":crate::identity::Target::sandbox(vm).default.value(),
             "id": vm.id, "name": vm.name, "shortName":vm.short_name(), "logo": distro.logo.key(),
             "power":w.of(if vm.state.can_start(){label::TURN_ON}else{label::TURN_OFF}),
             "bootLog":s.boot_log(&vm.id).map(|_|w.t("power.boot_log")),

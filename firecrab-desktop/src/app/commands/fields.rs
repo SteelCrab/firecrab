@@ -91,6 +91,26 @@ impl Desktop {
             run = !running && !fallback;
         }
         let editor = &mut self.commands.editor;
+        let marks = &mut editor.controls.marks;
+        marks.clear();
+        for field in form.fields() {
+            for choice in &field.choices {
+                let id = &choice.value;
+                let (target, on) = if field.takes(Value::Vm)
+                    && let Some(vm) = self.session.vm(id)
+                {
+                    (crate::identity::Target::sandbox(vm), crate::app::lit(vm))
+                } else if field.kind == Value::Network {
+                    (crate::identity::Target::network(id), true)
+                } else {
+                    continue;
+                };
+                marks
+                    .entry(field.kind)
+                    .or_default()
+                    .insert(id.clone(), (self.hints.icons().get(&target), on));
+            }
+        }
         let mut scroll = std::mem::take(&mut editor.scroll);
         let area = body.inset(-8., 0., -14., 0.);
         let resized = editor.viewport != area;
@@ -533,7 +553,9 @@ impl Editor {
             } else {
                 (default, t.muted)
             };
-            ui.label(input.inset(10., 0., 30., 0.), text, ui.style(), ink);
+            let mut label = input.inset(10., 0., 30., 0.);
+            choice_mark(ui, &mut label, &self.controls, field, &field.value);
+            ui.label(label, text, ui.style(), ink);
             let arrow = input.with_w(14.).translate(input.w - 24., 0.).center_v(14.);
             ui.p.icon(Icon::Down.id(), arrow, t.muted);
             if !enabled || field.loading {
@@ -541,7 +563,7 @@ impl Editor {
             }
             return self
                 .choices
-                .show(ui, id, input, input, field, default)
+                .show(ui, id, input, input, field, &self.controls)
                 .map(change);
         }
         if editable && !field.choices.is_empty() {
@@ -550,7 +572,7 @@ impl Editor {
             if enabled
                 && let Some(value) =
                     self.choices
-                        .show(ui, id.with("choose"), button, *area, field, default)
+                        .show(ui, id.with("choose"), button, *area, field, &self.controls)
             {
                 return Some(change(value));
             }
@@ -596,6 +618,21 @@ struct Choices {
     scroll: ScrollState,
 }
 
+fn choice_mark(ui: &mut Ui, line: &mut Rect, controls: &Controls, field: &Field, value: &str) {
+    if let Some((art, on)) = controls
+        .marks
+        .get(&field.kind)
+        .and_then(|marks| marks.get(value))
+    {
+        art.paint(
+            ui,
+            line.cut_left(23.).with_w(16.).center_v(16.),
+            ui.theme.surface,
+            *on,
+        );
+    }
+}
+
 impl Choices {
     fn show(
         &mut self,
@@ -604,8 +641,9 @@ impl Choices {
         button: Rect,
         at: Rect,
         field: &Field,
-        default: &str,
+        controls: &Controls,
     ) -> Option<String> {
+        let default = field.default.as_deref().unwrap_or_default();
         const ROW: f32 = 28.;
         ui.p.hitbox(button, id, CursorIcon::Pointer);
         ui.focusable(id, FocusKind::Activate, button, 7.);
@@ -684,8 +722,18 @@ impl Choices {
                         } else {
                             field.choices[i - 1].shown()
                         };
+                        let mut line = row.pad(10., 0.);
+                        if i > 0 {
+                            choice_mark(
+                                ui,
+                                &mut line,
+                                controls,
+                                field,
+                                &field.choices[i - 1].value,
+                            );
+                        }
                         ui.label(
-                            row.pad(10., 0.),
+                            line,
                             &text,
                             ui.style(),
                             if i == 0 { t.muted } else { t.ink },

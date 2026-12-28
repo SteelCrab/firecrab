@@ -40,8 +40,18 @@ impl Hints {
         self.store.clone()
     }
 
+    pub(crate) fn icons(&self) -> &crate::identity::Icons {
+        self.store.icons()
+    }
+
     pub(crate) fn store_mut(&mut self) -> &mut Store {
         &mut self.store
+    }
+
+    pub(crate) fn deleted(&mut self, vm: &str) {
+        if self.store.forget_icons(vm).is_err() {
+            eprintln!("{}", self.store.words().t("settings.save_failed"));
+        }
     }
 
     // ----- The guide -----

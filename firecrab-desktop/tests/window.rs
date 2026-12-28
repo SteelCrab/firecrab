@@ -216,8 +216,8 @@ fn a_menu_works_with_the_keys() {
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of("more"));
     use NamedKey::{ArrowDown, ArrowUp, Enter};
-    // Down to deleting, back up to the terminal.
-    for key in [ArrowDown, ArrowDown, ArrowDown, ArrowUp, Enter] {
+    // Down to deleting, back past the icon to the terminal.
+    for key in [ArrowDown, ArrowDown, ArrowDown, ArrowUp, ArrowUp, Enter] {
         assert!(mock.asked().is_empty());
         h.press_key(KeyPress::named(key));
     }
@@ -2722,6 +2722,61 @@ fn a_kernel_error_after_an_engine_check_opens_the_new_sandbox_form() {
     assert!(h.hitbox(Id::of("new-name")).is_some());
 }
 
+fn show_tip(h: &mut Window, at: Point, part: &str) {
+    h.input(Synthetic::Move(at));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !h.shows(part) {
+        let wake = h.wake_at().expect("tooltip timer");
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::park_timeout(
+            wake.min(deadline)
+                .saturating_duration_since(std::time::Instant::now()),
+        );
+        h.timer();
+        h.repaint();
+    }
+}
+
+#[test]
+fn the_container_icon_and_the_row_have_different_tooltips() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Containers,
+    )));
+    let row = Id::of(("container", "1", "mock-web", "web"));
+    let icon = h.hitbox(row.with("icon")).unwrap();
+    show_tip(
+        &mut h,
+        Point::new(icon.x + 14., icon.y + 14.),
+        "Change icon",
+    );
+    assert!(!h.shows("127.0.0.1:8080"));
+}
+
+#[test]
+fn the_menus_open_the_icon_picker_at_the_originating_button() {
+    let (_, mut h) = in_language(Mock::sample(), false);
+    let card = Id::of(("sandbox-icon", "1"));
+    h.click_id(Id::of("more"));
+    assert!(h.shows("Change icon"));
+    h.click_id(card.with("change"));
+    assert!(h.hitbox(card.with("icons")).is_some());
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    assert_eq!(h.focused(), Some(card));
+    h.click_id(Id::of((
+        "section",
+        firecrab_desktop::nav::Section::Containers,
+    )));
+    let row = Id::of(("container", "1", "mock-web", "web"));
+    let button = row.with("icon");
+    h.click_id(row.with("more"));
+    h.click_id(button.with("change"));
+    assert!(h.hitbox(button.with("icons")).is_some());
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    assert_eq!(h.focused(), Some(button));
+}
+
 #[test]
 fn container_time_uses_the_largest_unit_in_the_window_language() {
     for (korean, time) in [(true, "3시간"), (false, "3 h")] {
@@ -2730,13 +2785,18 @@ fn container_time_uses_the_largest_unit_in_the_window_language() {
             "section",
             firecrab_desktop::nav::Section::Containers,
         )));
-        assert!(h.shows(time));
+        assert!(!h.shows(time));
+        let row = h
+            .hitbox(Id::of(("container", "1", "mock-web", "web")))
+            .unwrap();
+        show_tip(&mut h, Point::new(row.x + 60., row.y + 26.), time);
+        assert!(h.shows("127.0.0.1:8080"));
         assert!(!h.shows("3 hours"));
     }
 }
 
 #[test]
-fn the_running_mark_is_on_the_first_line_of_the_container() {
+fn the_running_mark_is_centered_in_the_container_row() {
     let (_, mut h) = open(Mock::sample());
     h.click_id(Id::of((
         "section",
@@ -2747,7 +2807,7 @@ fn the_running_mark_is_on_the_first_line_of_the_container() {
         .unwrap();
     assert!(h.scene().layers[0].quads.iter().any(|q| {
         let r = q.rect;
-        r.x > row.x && r.w == 6. && r.h == 6. && r.y > row.y && r.bottom() < row.y + row.h / 2.
+        r.x > row.x && r.w == 7. && r.h == 7. && (r.y + 3.5 - row.y - row.h / 2.).abs() < 1.
     }));
 }
 
@@ -2908,8 +2968,13 @@ fn a_missing_engine_offers_installation() {
         "section",
         firecrab_desktop::nav::Section::Containers,
     )));
-    assert!(w.shows("컨테이너 엔진이 아직 없습니다"));
-    assert!(w.shows("엔진 설치"));
+    assert!(!w.shows("컨테이너 엔진이 아직 없습니다"));
+    assert!(w.shows("설치"));
+    assert!(
+        w.hitbox(Id::of(("lack", "3", "guest.install_engine")))
+            .is_some()
+    );
+    assert!(w.hitbox(Id::of("add-container")).is_none());
 }
 
 #[test]

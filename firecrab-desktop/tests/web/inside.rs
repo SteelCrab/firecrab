@@ -888,3 +888,121 @@ fn an_unavailable_container_terminal_opens_the_tab_without_starting_a_window() {
     assert!(explicit["id"].is_u64());
     event(&page, &explicit["id"], "done");
 }
+
+#[test]
+fn an_icon_change_requires_the_same_origin_and_key_and_reaches_an_open_page() {
+    let page = dev();
+    let path = "POST /api/icon?target=vm%3A1";
+    let choice = r#"{"value":"logo:nginx"}"#;
+    let foreign = format!("{}Origin: http://example.invalid\r\n", page.headers());
+    assert_eq!(page.send(path, &foreign, choice).status, 403);
+    let anonymous = format!("Host: {}\r\nContent-Type: application/json\r\n", page.host);
+    assert_eq!(page.send(path, &anonymous, choice).status, 401);
+    assert_eq!(page.send(path, &page.headers(), choice).status, 200);
+    let page_state = page.ready();
+    assert_eq!(page_state["state"]["icons"]["vm:1"], "logo:nginx");
+    assert_eq!(
+        page.send(path, &page.headers(), r#"{"value":"line:missing"}"#)
+            .status,
+        400
+    );
+    assert_eq!(
+        page.send(
+            "POST /api/icon?target=container:1/web",
+            &page.headers(),
+            choice
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        page.send("POST /api/icon?target=vm:missing", &page.headers(), choice)
+            .status,
+        404
+    );
+}
+
+#[test]
+fn the_page_uploads_only_a_bounded_png_and_loses_access_when_the_last_choice_is_cleared() {
+    let page = dev();
+    let path = "POST /api/icon?target=vm:1";
+    let headers = page.headers().replace("application/json", "image/png");
+    let mut connection = page.socket();
+    write!(
+        connection,
+        "{path} HTTP/1.1\r\n{headers}Content-Length: 2097153\r\n\r\n"
+    )
+    .unwrap();
+    assert_eq!(Answer::read(connection).status, 413);
+    let foreign = format!("{headers}Origin: http://example.invalid\r\n");
+    assert_eq!(page.send(path, &foreign, "broken").status, 403);
+    assert_eq!(
+        page.send(path, &headers, "broken").json()["error"],
+        "icon.invalid"
+    );
+    let mut connection = page.socket();
+    let bytes = include_bytes!("../../assets/terminal/podbag.png");
+    write!(
+        connection,
+        "{path} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n",
+        bytes.len()
+    )
+    .unwrap();
+    connection.write_all(bytes).unwrap();
+    assert_eq!(Answer::read(connection).status, 200);
+    let value = page.ready()["state"]["icons"]["vm:1"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let url = format!("/api/picture?{}", value.strip_prefix("png:").unwrap());
+    assert!(
+        page.get(&url).json()["data"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    assert_eq!(
+        page.send(path, &page.headers(), r#"{"value":null}"#).status,
+        200
+    );
+    assert_eq!(page.get(&url).status, 404);
+}
+
+#[test]
+fn deleting_from_the_page_forgets_the_sandbox_icon_even_without_a_settings_file() {
+    let page = Page::new(Mock::sample());
+    page.ready();
+    let set = page.send(
+        "POST /api/icon?target=vm:2",
+        &page.headers(),
+        r#"{"value":"line:bolt"}"#,
+    );
+    assert_eq!(set.status, 200);
+    assert_eq!(page.ready()["state"]["icons"]["vm:2"], "line:bolt");
+    page.act(json!({"action":"delete","vm":"2"}));
+    let after = page.wait(|s| s["vms"].as_array().is_some_and(|vms| vms.len() == 2));
+    assert!(after["state"]["icons"].get("vm:2").is_none());
+}
+
+#[test]
+fn a_window_and_an_open_page_share_icon_changes_in_both_directions() {
+    use firecrab_desktop::identity::{Art, Target};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    std::fs::write(&file, r#"{"guided":true,"tips":false}"#).unwrap();
+    let mock = Mock::sample();
+    let target = Target::sandbox(&mock.snapshot().unwrap().vms[0]);
+    let page = Page::start(mock, Store::at(file.clone()), false);
+    page.ready();
+    let mut window = Store::at(file);
+    let set = page.send(
+        "POST /api/icon?target=vm:1",
+        &page.headers(),
+        r#"{"value":"line:shield"}"#,
+    );
+    assert_eq!(set.status, 200);
+    window.refresh();
+    assert_eq!(window.icons().get(&target), Art::Line("shield"));
+    window.set_icon(&target, Some(Art::Logo("nginx"))).unwrap();
+    page.wait(|state| state["icons"]["vm:1"] == "logo:nginx");
+}

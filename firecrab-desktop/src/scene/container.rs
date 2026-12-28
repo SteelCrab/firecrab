@@ -27,6 +27,9 @@ fn draw() -> Vec<Part> {
                 rect(196, 12, 392, 268, 13.).tint("none").edge("ink", 1.5),
                 logo(212, 25, "ubuntu", 16., p(0.6, 1.)),
                 text(236, 38, "dev", "b", 116.),
+                logo(480, 25, "podbag", 15., 1.)
+                    .tint("ink")
+                    .alpha(p(1., 1.5)),
                 text(574, 38, "podbag 0.6.1", "s", 180.)
                     .end()
                     .alpha(p(1., 1.5)),

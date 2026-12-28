@@ -45,6 +45,7 @@ pub(super) struct State {
     places: HashMap<Option<String>, Place>,
     /// The failed rows painted on the screen in this frame: they need no notice.
     pub shown: HashSet<Key>,
+    pub container_error: Option<Key>,
     report: Option<(Id, ScrollState)>,
 }
 
@@ -202,7 +203,6 @@ impl Desktop {
         manage: bool,
     ) {
         let w = self.words;
-        let dark = self.dark(ui);
         let here = (
             what,
             if manage {
@@ -295,7 +295,7 @@ impl Desktop {
                         anchor = Some((offset - old, area.y - r.y));
                     }
                     let mut group = body.with_h(42.);
-                    sidebar::logo(ui, group.cut_left(17.).center_v(17.), vm, dark);
+                    self.sandbox_logo(ui, group.cut_left(17.).center_v(17.), vm);
                     group.cut_left(9.);
                     let detail = format!(
                         "{}  ·  {} CPU  ·  {}",
@@ -311,7 +311,13 @@ impl Desktop {
                     if name != vm.name {
                         ui.tooltip(Id::of(("group-name", &vm.id)), at, &vm.name);
                     }
-                    ui.label(group, &detail, ui.style().with_size(12.), ui.theme.muted);
+                    match what {
+                        What::Podbag(Tab::Engine) => {}
+                        What::Podbag(_) => self.engine_version(ui, group, vm),
+                        _ => {
+                            ui.label(group, &detail, ui.style().with_size(12.), ui.theme.muted);
+                        }
+                    }
                     body.y += 42.;
                 }
                 self.guest_rows(ui, &mut body, vm, what, manage);
@@ -364,7 +370,7 @@ impl Desktop {
             if !visible(ui, row) {
                 continue;
             }
-            sidebar::logo(ui, row.cut_left(24.).center(15., 15.), vm, self.dark(ui));
+            self.sandbox_logo(ui, row.cut_left(24.).center(15., 15.), vm);
             let at = row.cut_right(width).center_v(26.);
             if look::button(
                 ui,
@@ -461,20 +467,6 @@ impl Desktop {
                 );
                 ui.repaint();
             }
-        }
-        if pod
-            && tools.right - head.x > 105.
-            && let Some(engine) = snapshot
-                .vms
-                .iter()
-                .find_map(|vm| self.session.inside.engine(&vm.id).known())
-        {
-            ui.label(
-                head.with_w(tools.right - head.x),
-                &w.fill("containers.service", &[("version", &engine.version)]),
-                ui.style().mono().with_size(12.),
-                ui.theme.muted,
-            );
         }
     }
 
@@ -595,6 +587,9 @@ impl Desktop {
                     }
                 }
                 r.y += 108.;
+            }
+            View::Lack(lack @ Lack::Podbag { .. }) => {
+                self.engine_panel(ui, r, vm, Some(&lack.clone()))
             }
             View::Lack(lack) => self.guest_lack(ui, r, vm, lack.clone()),
             View::Failed(error, details) => {

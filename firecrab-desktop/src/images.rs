@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 
 pub use logos::logo;
+pub(crate) use logos::{brand, logo_key, logos};
 pub use recipes::*;
 use search::{Query, Rank};
 
@@ -285,7 +286,7 @@ pub fn suggest_for(
     suggestions
 }
 
-fn luminance(color: u32) -> f32 {
+pub(crate) fn luminance(color: u32) -> f32 {
     let linear = |shift: u32| {
         let c = ((color >> shift) & 255) as f32 / 255.0;
         if c <= 0.04045 {
@@ -300,7 +301,11 @@ fn luminance(color: u32) -> f32 {
 /// The first shade near the brand color with 3:1 contrast on both backgrounds.
 pub fn color(key: &str, dark: bool) -> u32 {
     let brand = logos::brand(key).unwrap_or(0x686660);
-    let bg = luminance(if dark { 0x24231e } else { 0xf5f4f0 }) + 0.05;
+    contrast(brand, if dark { 0x24231e } else { 0xf5f4f0 }, dark)
+}
+
+pub(crate) fn contrast(brand: u32, ground: u32, dark: bool) -> u32 {
+    let bg = luminance(ground) + 0.05;
     let end = if dark { 255 } else { 0 };
     for step in 0..=16 {
         let mix =

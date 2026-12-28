@@ -75,7 +75,7 @@ function load(path, start, end, extra, globals) {
 test('a screen and a state request do not hold two connections open', async () => {
   const headers = {}
   const request = load('app', 'async function request(', '\n}', '}; request', {
-    screenActive: true, tabHeaders: () => headers, secret: null, AbortSignal, performance,
+    screenActive: true, tabHeaders: () => headers, secret: null, AbortSignal, performance, Blob,
     fetch: async () => ({ ok: true, status: 204 }),
   })
   await request('state?seen=7', null, new AbortController())

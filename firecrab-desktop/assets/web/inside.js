@@ -2,7 +2,8 @@ import { act, attr, button, closeMenu, element, mark, move, newSandbox, rows, st
   words } from './app.js'
 import { meter, busy, events, hear, info, issue, panel, size, t, unavailable } from './guest-actions.js'
 import { appError, programs, where } from './guest-apps.js'
-import { podbag } from './guest-containers.js'
+import { podbagMark } from './icons.js'
+import { enginePanel, podbag } from './guest-containers.js'
 import { addContainer, clearPasswords, picker } from './guest-draft.js'
 
 const tabs = {
@@ -48,7 +49,8 @@ function sandboxGroup(id, context) {
   const name = element('bdi')
   const linux = element('span')
   const use = element('span')
-  const label = element('div', 'guest-group', name, linux, use)
+  const brand = podbagMark(18)
+  const label = element('div', 'guest-group', name, brand, linux, use)
   const asleep = element('p', 'guest-muted')
   const message = element('p', 'guest-muted guest-install-status')
   attr(message, 'role', 'status')
@@ -71,8 +73,10 @@ function sandboxGroup(id, context) {
     mark(label, vm, 15)
     info(name, vm.shortName)
     name.title = vm.name
-    info(linux, vm.facts[0][1])
-    info(use, heading(vm, data, apps))
+    const version = !apps && data?.engine?.rows?.version
+    brand.toggleAttribute('hidden', !version)
+    info(linux, apps ? vm.facts[0][1] : version || '')
+    info(use, apps ? heading(vm, data, apps) : '')
     const displayed = apps && ['apps', 'installed', 'running'].includes(tab)
       ? data?.apps?.rows?.filter(row => tab !== 'running' || row.runs) : []
     const messages = events(id).filter(e => e.type === 'notice' ||
@@ -102,6 +106,10 @@ function sandboxGroup(id, context) {
     }
     if (apps && note && view?.state === 'reading') {
       body.replaceChildren()
+      return
+    }
+    if (!apps && view?.action === 'prepare') {
+      panel(body, 'prepare', () => enginePanel(id, context)).update(view)
       return
     }
     if (view?.state !== 'known') {
@@ -158,11 +166,10 @@ function canAddContainer(vm) {
 function management(page, config, context, draw) {
   const apps = page === 'apps'
   const title = element('h1', '', t('sidebar.' + page))
-  const version = element('code')
   const filter = picker([], true)
   const add = button(t(apps ? 'apps.add' : 'containers.add'),
     key => apps ? context.switch('add') : context.add(key), 'button strong')
-  const head = element('header', 'guest-head', title, version, filter, add)
+  const head = element('header', 'guest-head', title, filter, add)
   const choices = element('div', 'guest-tabs')
   attr(choices, 'role', 'tablist')
   attr(choices, 'aria-label', title.textContent)
@@ -199,8 +206,6 @@ function management(page, config, context, draw) {
     filter.update(vms)
     filter.value = config.vm || ''
     visible(filter, vms.length > 1)
-    const release = selected.map(v => state.inside?.vms[v.id]?.engine.rows?.version).find(Boolean)
-    text(version, !apps && release ? t('containers.service', { version: release }) : '')
     add.disabled = !selected.some(vm => apps ? vm.on : canAddContainer(vm))
     visible(intro, apps && ['installed', 'running'].includes(context.tab))
     visible(columns, context.tab === 'installed' && selected.some(vm => vm.on && count(vm.id, 'installed') > 0))
@@ -246,6 +251,10 @@ export function inside({ scene, look, section, manage, signal }) {
     addApps(id) {
       Object.assign(filters.apps, { tab: 'add', vm: id })
       manage('apps')
+    },
+    engine(id, tab) {
+      Object.assign(filters.containers, { vm: id, tab })
+      manage('containers')
     },
     switch(next) {
       closeMenu()

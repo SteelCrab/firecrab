@@ -200,7 +200,7 @@ impl Tui {
                 && !self.failed()
                 && matches!(
                     dialog,
-                    Dialog::Guest(_) | Dialog::New(_) | Dialog::Command(_)
+                    Dialog::Guest(_) | Dialog::New(_) | Dialog::Command(_) | Dialog::Icon(..)
                 )
             {
                 s.pictures = Some(Vec::new());
@@ -300,6 +300,7 @@ impl Tui {
                 start,
                 room - reserved,
                 self.session.ai.as_ref(),
+                self.hints.icons(),
             )
         };
         if let Some(name) = making {
@@ -390,7 +391,7 @@ impl Tui {
         };
         let top = if wide { 3 } else { 2 + gap() };
         let x = if wide { 27 } else { 2 };
-        if wide {
+        if wide && !s.picture(3, 3, Picture::sandbox(self.hints.icons(), vm, on, true)) {
             s.logo(logo, on);
         }
         let starting = self.starting_for_terminal(vm);
@@ -566,6 +567,7 @@ impl Screen<'_> {
         left: usize,
         room: usize,
         desk: Option<&crate::ai::Desk>,
+        icons: &crate::identity::Icons,
     ) -> usize {
         let mark_width = self.mark_width();
         let width = |vm: &Vm| vm.name.width() + 3 + mark_width;
@@ -607,7 +609,8 @@ impl Screen<'_> {
                 self.put(x, 0, "●", self.colors.attention());
             } else if chats.iter().any(|h| h.phase.running()) {
                 self.put(x, 0, "◉", self.colors.agent());
-            } else if vm.state == VmState::Error || !self.picture(x, 0, Picture::Tab(logo, lit(vm)))
+            } else if vm.state == VmState::Error
+                || !self.picture(x, 0, Picture::sandbox(icons, vm, lit(vm), false))
             {
                 self.put(x, 0, mark, style);
             }

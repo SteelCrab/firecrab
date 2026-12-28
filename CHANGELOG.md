@@ -38,6 +38,8 @@ Entries land here as work merges, and move under the next version heading when t
   has a short animation. Use **Go there** to open the feature.
 - `firecrab update --apply --app` includes the desktop app. Add `--json`
   for progress events. `firecrab-desktop --news` prints the release history.
+- Choose a built-in icon or a local PNG for a sandbox, container or network
+  in [Firecrab Desktop](public-docs/getting-started/desktop.md#change-an-icon).
 
 ### Changed
 
@@ -52,6 +54,8 @@ Entries land here as work merges, and move under the next version heading when t
   **Open in a Linux window** from the app’s menu to run the Linux app itself.
 - If the terminal is unavailable, the tab explains why and offers
   **Open in this computer’s terminal app**.
+- The Containers page separates the Podbag engine from the container list.
+  Rows show the service logo, port and action in aligned columns.
 
 ## [0.5.2] - 2026-12-28
 

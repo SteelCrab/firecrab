@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Controls {
+    pub marks: HashMap<crate::commands::Value, HashMap<String, (crate::identity::Art, bool)>>,
     custom: HashMap<String, TextInput>,
     timing: Option<Timing>,
     pub search: images::Picker,
@@ -189,10 +190,14 @@ impl Controls {
         let mut change = None;
         let mut choice = |ui: &mut Ui, value: &str, label: &str, selected: bool| {
             let id = Id::of(("plan", &field.name, value));
+            let mark = self
+                .marks
+                .get(&field.kind)
+                .and_then(|marks| marks.get(value));
             let mut needed = if cards {
                 width
             } else {
-                ui.text(label, ui.style()).width.ceil() + 26.
+                ui.text(label, ui.style()).width.ceil() + if mark.is_some() { 47. } else { 26. }
             };
             needed = needed.min(row.w);
             if needed > line.w {
@@ -222,6 +227,11 @@ impl Controls {
                     chip.cut_top(40.).center(24., 24.),
                     rgb(distro.color(dark)),
                 );
+            }
+            if let Some((art, on)) = mark {
+                chip.cut_left(8.);
+                art.paint(ui, chip.cut_left(17.).center_v(17.), paper, *on);
+                chip.cut_right(4.);
             }
             let style = ui.style().weight(if selected { 600 } else { 400 });
             let text = cut(ui, label, chip.w - 8., style);

@@ -15,18 +15,20 @@ test('the sidebar keeps busy and open chats before newer ones', () => {
 test('the shell prompt opens the selected sandbox and the tab explains both chat marks', () => {
   const code=fs.readFileSync('assets/web/app.js','utf8')
   const called=[]
-  const element=(tag, cls, ...children)=>({ tag,cls,children,append() {},contains(){return false},classList:{toggle(){}} })
+  const element=(tag, cls, ...children)=>({ tag,cls,children,append() {},contains(){return false},classList:{toggle(){}},style:{setProperty(){}} })
   const button=(label,run,cls)=>({ ...element('button',cls,label), run })
-  const current={id:'1',name:'dev',state:'On',can:{terminal:true},prompt:true,facts:[]}
+  const current={id:'1',name:'dev',logo:'ubuntu',defaultIcon:'logo:ubuntu',on:true,state:'On',can:{terminal:true},prompt:true,facts:[]}
   const context={
     current, selected:'1', restore:null, document:{activeElement:null}, state:{ai:{vms:{1:{heads:[{running:true,questions:[{}]}]}}}},
-    words:{TERMINAL:'Terminal',text:{'sandbox.ring':'Ring: working','sandbox.dot':'Dot: waiting'}},side:{active:'sandbox'},
+    changeButton:()=>({ update(...args){ this.choice=args } }),
+    words:{logos:{ubuntu:{ dark:'#f0683a' }},TERMINAL:'Terminal',text:{'sandbox.ring':'Ring: working','sandbox.dot':'Dot: waiting'}},side:{active:'sandbox'},
     menuButton:()=>({firstChild:{}}), mark(){}, attr(node,k,v){node[k]=v}, element, button,
     visible(node,b){node.hidden=!b}, enabled(){}, text(node,value){node.text=value},
     act(action,{vm}){called.push([action,vm])},
   }
   const screen=vm.runInNewContext(code.slice(code.indexOf('function makeScreen('),code.indexOf('function folderRow('))+'\nmakeScreen()',context)
   screen.update(current)
+  assert.deepEqual(screen.children[1].children[0].choice, ['vm:1', 'logo:ubuntu', true])
   const prompt=screen.children.at(-1).children.find(n=>n.text==='dev:~$')
   assert.equal(prompt.tag,'button')
   prompt.run(true,prompt,1)
@@ -54,4 +56,41 @@ test('a failure can gain a boot log action when the next snapshot arrives', () =
   assert.ok(!JSON.stringify(node).includes('boot'))
   node.update({ ...issue, repair: { action: 'boot', vm: '1' } })
   assert.ok(JSON.stringify(node).includes('boot'))
+})
+
+test('the small sandbox mark warns through icon refreshes and restores the current choice', () => {
+  const app = fs.readFileSync('assets/web/app.js', 'utf8')
+  const icons = fs.readFileSync('assets/web/icons.js', 'utf8')
+  const code = app.slice(app.indexOf('function mark('), app.indexOf('// Keep the same controls')) +
+    icons.slice(icons.indexOf('export function personal('), icons.indexOf('export function changeButton(')).replace(/export /g, '')
+  const node = {
+    dataset: {}, children: [],
+    get firstElementChild() { return this.children[0] },
+    prepend(n) { this.children.unshift(n) },
+  }
+  const picture = value => ({
+    value, localName: value.startsWith('png:') ? 'img' : 'svg',
+    matches(selector) {
+      const kind = value === 'warning' ? 'svg.attention' : '.personal'
+      return selector.split(',').some(s => s === kind || s === this.localName || s === this.localName + kind)
+    },
+    replaceWith(next) { node.children[0] = next },
+  })
+  const state = { icons: { 'vm:1': 'png:sample' } }
+  const { mark, refreshIcons } = vm.runInNewContext(code + '\n({mark, refreshIcons})', {
+    state, icon: picture, drawing: picture, pictures: new Map(),
+    document: { querySelectorAll: () => node.dataset.iconKey ? [node] : [], querySelector: () => null },
+  })
+  const sandbox = { id: '1', on: true, defaultIcon: 'logo:ubuntu' }
+  mark(node, sandbox, 14)
+  assert.equal(node.firstElementChild.value, 'png:sample')
+  mark(node, { ...sandbox, error: true }, 14)
+  assert.deepEqual(node.children.map(n => n.value), ['warning'])
+  state.icons['vm:1'] = 'logo:nginx'
+  refreshIcons()
+  assert.deepEqual(node.children.map(n => n.value), ['warning'])
+  mark(node, sandbox, 14)
+  assert.deepEqual(node.children.map(n => n.value), ['logo:nginx'])
+  mark(node, { ...sandbox, error: true }, 28)
+  assert.deepEqual(node.children.map(n => n.value), ['logo:nginx'])
 })

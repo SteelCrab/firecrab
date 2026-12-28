@@ -377,3 +377,332 @@ fn the_sandbox_tab_offers_no_install_and_sends_an_empty_one_to_add() {
     assert_eq!(app.nav.page(), &Page::Apps(Shelf::Add));
     assert_eq!(app.nav.filter(), Some("1"));
 }
+
+#[test]
+fn the_engine_has_its_own_panel_and_every_container_uses_the_same_columns() {
+    let mut h = window();
+    for width in [1000., 735., 500.] {
+        h.resize(width, 720.);
+        let icons = &h.scene().layers[0].icons;
+        assert!(icons.iter().any(|i| i.icon == Icon::Bag.id()));
+        let panel = icons
+            .iter()
+            .find(|i| i.icon == Icon::Podbag.id() && i.rect.w == 34.)
+            .unwrap();
+        assert_eq!(panel.color, rgb(0x8b65bf));
+        assert!(icons.iter().any(|i| i.icon == Icon::PodbagInk.id()
+            && i.rect == panel.rect
+            && i.color == rgb(0xffffff)));
+        let add = h.hitbox(Id::of("add-container")).unwrap();
+        assert_eq!(add.w, 28.);
+        assert!(add.y > panel.rect.bottom());
+        for (i, (name, action, addr)) in [
+            ("web", "word.open", "127.0.0.1:8080"),
+            ("db", "sandbox.copy_address", "127.0.0.1:5432"),
+            ("cache", "power.on", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = Id::of(("container", "1", format!("mock-{name}"), name));
+            let row = h.hitbox(id).unwrap();
+            let button = h.hitbox(id.with((action, addr))).unwrap();
+            let menu = h.hitbox(id.with("more")).unwrap();
+            assert_eq!(menu.x, add.x);
+            assert_eq!(button.w, 72.);
+            assert_eq!(button.x + 76., menu.x);
+            assert_eq!(row.h, 52.);
+            assert!((row.y - add.y - 30. - 52. * i as f32).abs() < 1.);
+            assert_eq!(h.hitbox(id.with("icon")).unwrap().x, panel.rect.x - 16.);
+        }
+        assert!(!h.shows("Healthy"));
+        assert!(!h.shows("127.0.0.1:8080"));
+    }
+}
+
+#[test]
+fn an_old_engine_offers_only_the_update_button_before_the_list() {
+    use crate::guest::Place;
+    let mock = Mock::interactive();
+    let place = Place::from(&mock.snapshot().unwrap().vms[0]);
+    mock.guests
+        .sample_podbag()
+        .unwrap()
+        .set(&place, podbag::Switch::Old);
+    let mut h = Harness::new(
+        UiView::new(Desktop::new(Arc::new(mock), Jobs::Inline, Words::EN)),
+        1000.,
+        660.,
+    );
+    h.click_id(Id::of(("section", Section::Containers)));
+    assert!(h.shows("0.6.0") && h.hitbox(Id::of(("lack", "1", "ai.update"))).is_some());
+    assert!(h.hitbox(Id::of("add-container")).is_none());
+    assert!(
+        h.hitbox(Id::of(("lack", "1", "guest.install_engine")))
+            .is_none()
+    );
+    h.click_id(Id::of(("lack", "1", "ai.update")));
+    assert!(
+        h.scene()
+            .layers
+            .iter()
+            .flat_map(|l| &l.icons)
+            .any(|i| i.icon == Icon::Podbag.id() && i.rect.w == 28.)
+    );
+}
+
+#[test]
+fn the_container_film_shows_the_podbag_mark_only_with_its_version() {
+    use crate::scene::{Kind, Scene};
+    let scene = Scene::new("container").unwrap();
+    for t in [0.9, 1.2, 1.6, 5.0] {
+        let shapes = scene.at(t);
+        let logo = shapes.iter().find(|s| {
+            matches!(
+                s.kind,
+                Kind::Logo {
+                    name: "podbag",
+                    size: 15.,
+                    ..
+                }
+            )
+        });
+        let text = shapes
+            .iter()
+            .find(|s| s.label(&Words::EN) == "podbag 0.6.1");
+        assert_eq!(logo.map(|s| s.opacity), text.map(|s| s.opacity));
+        if t > 1. {
+            assert!(logo.is_some());
+        }
+    }
+}
+
+#[test]
+fn the_icon_opens_at_the_row_and_gives_focus_back_after_enter_or_escape() {
+    let mut h = window();
+    let button = Id::of(("container", "1", "mock-db", "db")).with("icon");
+    h.click_id(button);
+    let tile = button.with(("tile", 0usize));
+    assert!(h.hitbox(tile).is_some());
+    h.press_key(KeyPress::named(NamedKey::ArrowRight));
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    assert_eq!(
+        h.view()
+            .app
+            .hints
+            .icons()
+            .chosen("container:1/db")
+            .unwrap()
+            .value(),
+        "line:globe"
+    );
+    assert_eq!(h.focused(), Some(button));
+    h.click_id(button);
+    h.press_key(KeyPress::named(NamedKey::ArrowRight));
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    assert_eq!(h.focused(), Some(button));
+    assert!(h.hitbox(tile).is_none());
+    h.click_id(button);
+    h.click_id(tile);
+    assert!(
+        h.view()
+            .app
+            .hints
+            .icons()
+            .chosen("container:1/db")
+            .is_none()
+    );
+}
+
+#[test]
+fn an_icon_picked_on_the_card_uses_the_same_key_as_its_tab() {
+    let mut h = Harness::new(
+        UiView::new(Desktop::new(
+            Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Words::EN,
+        )),
+        735.,
+        550.,
+    );
+    let button = Id::of(("sandbox-icon", "1"));
+    h.click_id(button);
+    h.click_id(button.with(("tile", 4usize)));
+    assert_eq!(
+        h.view().app.hints.icons().chosen("vm:1").unwrap().value(),
+        "line:shield"
+    );
+    assert_eq!(h.focused(), Some(button));
+}
+
+#[test]
+fn engine_details_show_the_version_only_once_per_sandbox() {
+    let mut h = window();
+    h.click_id(Id::of(("manage", "container")));
+    h.click_id(Id::of(("guest-tab", What::Podbag(Tab::Engine))));
+    let icons = h.scene().layers[0]
+        .icons
+        .iter()
+        .filter(|i| i.icon == Icon::Podbag.id() && i.rect.w == 18.);
+    assert_eq!(icons.count(), 1);
+}
+
+fn stored_window(mock: &Arc<Mock>, file: &std::path::Path) -> Harness<UiView<Desktop>> {
+    let app = Desktop::with_store(
+        mock.clone(),
+        Jobs::Inline,
+        Words::EN,
+        crate::settings::Store::at(file.to_owned()),
+        true,
+    );
+    Harness::new(UiView::new(app), 1000., 720.)
+}
+
+#[test]
+fn a_change_in_one_window_reaches_the_other_on_the_next_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    std::fs::write(&file, r#"{"guided":true,"tips":false}"#).unwrap();
+    let mock = Arc::new(Mock::sample());
+    let mut first = stored_window(&mock, &file);
+    let mut second = stored_window(&mock, &file);
+    let button = Id::of(("sandbox-icon", "1"));
+    first.click_id(button);
+    first.click_id(button.with(("tile", 4usize)));
+    second.message(Msg::Snapshot(mock.snapshot()));
+    let icon = crate::icons::personal(&crate::identity::Art::Line("shield"));
+    assert!(
+        second.scene().layers[0]
+            .icons
+            .iter()
+            .filter(|i| i.icon == icon)
+            .count()
+            >= 3
+    );
+    second.click_id(button);
+    second.click_id(button.with(("tile", 0usize)));
+    first.message(Msg::Snapshot(mock.snapshot()));
+    assert!(first.view().app.hints.icons().chosen("vm:1").is_none());
+}
+
+#[test]
+fn only_a_successful_delete_clears_that_sandbox_and_its_containers_in_both_windows() {
+    use crate::identity::{Art, Target};
+    use crate::settings::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let settings = serde_json::json!({"guided":true, "tips":false, "icons":{
+        "vm:1":"line:bolt", "vm:2":"line:shield",
+        "container:2/web":"logo:redis", "container:1/web":"line:plug"
+    }});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    let mock = Arc::new(Mock::sample());
+    let mut first = stored_window(&mock, &file);
+    let mut second = stored_window(&mock, &file);
+    let done = |result| Msg::Done {
+        key: "2".into(),
+        action: crate::host::Action::Delete("2".into()),
+        result,
+    };
+    let before = Store::at(file.clone());
+    first.message(done(Err("busy".into())));
+    assert_eq!(
+        first.view().app.hints.icons().values(),
+        before.icons().values()
+    );
+    assert_eq!(
+        Store::at(file.clone()).icons().values(),
+        before.icons().values()
+    );
+
+    // The other window changed a choice since the last read.
+    second
+        .view_mut()
+        .app
+        .hints
+        .store_mut()
+        .set_icon(
+            &Target::container("2", "cache", "redis"),
+            Some(Art::Line("box")),
+        )
+        .unwrap();
+    first.message(done(Ok(())));
+    second.message(Msg::Snapshot(mock.snapshot()));
+    let saved = Store::at(file);
+    for icons in [
+        first.view().app.hints.icons(),
+        second.view().app.hints.icons(),
+        saved.icons(),
+    ] {
+        assert_eq!(icons.values().len(), 2);
+        assert_eq!(icons.chosen("vm:1"), Some(&Art::Line("bolt")));
+        assert_eq!(icons.chosen("container:1/web"), Some(&Art::Line("plug")));
+    }
+}
+
+#[test]
+fn deleting_by_command_only_forgets_icons_on_success_for_the_current_host() {
+    use crate::identity::{Art, Target};
+    let mock = Arc::new(Mock::sample());
+    let mut app = Desktop::new(mock.clone(), Jobs::Inline, Words::EN);
+    let dev = Target::sandbox(app.session.vm("2").unwrap());
+    app.hints
+        .store_mut()
+        .set_icon(&dev, Some(Art::Line("bolt")))
+        .unwrap();
+    let catalog = mock.catalog().unwrap();
+    for (host, code, kept) in [("other", 0, true), ("", 1, true), ("", 0, false)] {
+        *mock.exit_code.lock().unwrap() = Some(code);
+        let mut form = crate::commands::Form::new(catalog.command("vm delete").unwrap());
+        form.set("--host", host);
+        form.set("<VM>", "legacy");
+        assert_eq!(form.at().host, host);
+        let news = app.session.run(form.line());
+        let deletions = news
+            .iter()
+            .filter_map(|n| match n {
+                crate::session::News::Deleted(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(deletions, if kept { vec![] } else { vec!["2"] });
+        app.hear(news);
+        assert_eq!(
+            app.hints.icons().chosen(&dev.key).is_some(),
+            kept,
+            "{host} {code}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_container_keeps_the_next_row_in_place_and_opens_details_when_pressed() {
+    use crate::guest::Place;
+    let mock = Arc::new(Mock::interactive());
+    let place = Place::from(&mock.snapshot().unwrap().vms[0]);
+    let podbag = mock.guests.sample_podbag().unwrap();
+    let mut h = Harness::new(
+        UiView::new(Desktop::new(mock.clone(), Jobs::Inline, Words::EN)),
+        1000.,
+        720.,
+    );
+    h.click_id(Id::of(("section", Section::Containers)));
+    let db = Id::of(("container", "1", "mock-db", "db"));
+    let y = h.hitbox(db).unwrap().y;
+    podbag.set(&place, podbag::Switch::Kernel);
+    let key = h
+        .view_mut()
+        .app
+        .session
+        .inside
+        .act("1", podbag::Act::Restart("web".into()))
+        .unwrap();
+    podbag.set(&place, podbag::Switch::Normal);
+    h.repaint();
+    h.repaint();
+    assert!(h.view().app.session.inside.error("1", "web").is_some());
+    assert_eq!(h.hitbox(db).unwrap().y, y);
+    h.click_id(Id::of(("container", "1", "mock-web", "web")).with("problem"));
+    h.click_id(Id::of(("dismiss", &key)));
+    assert!(h.view().app.session.inside.error("1", "web").is_none());
+}

@@ -509,3 +509,56 @@ fn ssh_films_have_four_equal_steps_and_keep_the_private_keys_in_place() {
     }
     assert!(film.labels().contains(&"ssh.public"));
 }
+
+#[test]
+fn the_chosen_icon_replaces_linux_in_the_card_and_the_sidebar() {
+    let film = Scene::ready("icon").unwrap();
+    assert_eq!(film.steps.len(), 3);
+    let count = |step, name| {
+        film.at(film.still(step))
+            .iter()
+            .filter(|s| matches!(s.kind,Kind::Logo{name:key,..} if key==name))
+            .count()
+    };
+    assert_eq!(count(0, "ubuntu"), 2);
+    assert_eq!(count(1, "nginx"), 1);
+    assert_eq!(count(2, "nginx"), 2);
+    assert_eq!(count(2, "ubuntu"), 0);
+}
+
+#[test]
+fn the_bag_and_the_engine_version_appear_in_the_same_frame() {
+    let film = Scene::ready("container").unwrap();
+    for time in [0., 1.2, 1.5, 10.] {
+        let frame = film.at(time);
+        let mark = frame
+            .iter()
+            .find(|s| {
+                matches!(
+                    s.kind,
+                    Kind::Logo {
+                        name: "podbag",
+                        size: 15.,
+                        ..
+                    }
+                )
+            })
+            .map(|s| s.opacity);
+        let version = frame
+            .iter()
+            .find(|s| {
+                matches!(
+                    s.kind,
+                    Kind::Text {
+                        value: "podbag 0.6.1",
+                        ..
+                    }
+                )
+            })
+            .map(|s| s.opacity);
+        assert_eq!(mark, version);
+        if time >= 1.5 {
+            assert!(mark.is_some());
+        }
+    }
+}

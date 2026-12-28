@@ -1,4 +1,4 @@
-import { attr, button, element, failure, icon, input, mark, request, text, visible, words } from './app.js'
+import { attr, button, element, failure, icon, input, mark, request, state, text, visible, words } from './app.js'
 
 let serial = 0
 
@@ -134,7 +134,7 @@ function chips(ask, field, change) {
   const items = ask.items.map(item => {
     const row = button(item.name, () => change(field.name, item.value), 'plan-chip')
     row.value = item.value
-    if (item.logo) mark(row, item, 15)
+    if (item.logo) mark(row, state.vms?.find(vm => vm.id === item.value) ?? item, 15)
     if (item.detail && !item.logo) row.append(element('span', '', item.detail))
     row.title = item.value
     return row

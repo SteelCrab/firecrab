@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 const STRIP: f32 = 52.;
 const PINNED: &[(&str, Icon)] = &[
-    ("container", Icon::Box),
+    ("container", Icon::Bag),
     ("app", Icon::Win),
     ("ssh", Icon::Key),
 ];
@@ -422,7 +422,19 @@ impl Desktop {
                 let name_style = ui.style().weight(if selected { 500 } else { 400 });
                 let ink = highlight(ui, id, row, selected, dark);
                 let mut line = row.pad(10., 0.);
-                logo(ui, line.cut_left(15.).center_v(15.), vm, dark);
+                let ground = if selected {
+                    if dark {
+                        rgb(0x3a382f)
+                    } else {
+                        ui.theme.accent_soft
+                    }
+                } else {
+                    ui.theme.page
+                };
+                self.hints
+                    .icons()
+                    .get(&crate::identity::Target::sandbox(vm))
+                    .paint(ui, line.cut_left(15.).center_v(15.), ground, lit(vm));
                 line.cut_left(9.);
                 if vm.state == VmState::Running && !self.session.is_busy(&vm.id) {
                     dot(ui, line.cut_right(6.), dark);
@@ -535,18 +547,5 @@ pub(super) fn dot(ui: &mut Ui, at: Rect, dark: bool) {
         at.center(6., 6.),
         3.,
         rgb(if dark { 0x4cc27c } else { 0x2f9e5b }),
-    );
-}
-
-pub(super) fn logo(ui: &mut Ui, at: Rect, vm: &Vm, dark: bool) {
-    let distro = Distro::of(&vm.template);
-    ui.p.icon(
-        Icon::logo(distro.logo),
-        at,
-        if lit(vm) {
-            rgb(distro.color(dark))
-        } else {
-            look::faint(dark)
-        },
     );
 }

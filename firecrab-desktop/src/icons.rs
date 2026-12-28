@@ -54,6 +54,10 @@ pub enum Icon {
     Sliders,
     AgentPointer,
     Key,
+    Bag,
+    Podbag,
+    PodbagInk,
+    Pencil,
     /// The first of `Logo::ALL`, which follow here.
     Logos,
 }
@@ -126,6 +130,30 @@ pub fn image(key: &str) -> u16 {
         .iter()
         .position(|row| row.logo == key)
         .map_or(Icon::Box.id(), |i| base + i as u16)
+}
+
+static PERSONAL: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+pub(crate) fn personal(art: &crate::identity::Art) -> u16 {
+    use crate::identity::{Art, LINES, LOGOS};
+    match art {
+        Art::Logo(key) if let Some(logo) = crate::identity::distro(key) => Icon::logo(logo),
+        Art::Logo(key) => {
+            PERSONAL.get().copied().unwrap_or_default()
+                + LINES.len() as u16
+                + LOGOS.iter().position(|k| k == key).unwrap_or_default() as u16
+        }
+        Art::Line(key) => {
+            PERSONAL.get().copied().unwrap_or_default()
+                + LINES.iter().position(|(k, _)| k == key).unwrap_or_default() as u16
+        }
+        Art::Png(_) => Icon::Box.id(),
+    }
+}
+
+pub fn podbag(p: &mut Paint, at: Rect, alpha: f32) {
+    p.icon(Icon::Podbag.id(), at, rgb(0x8b65bf).with_alpha(alpha));
+    p.icon(Icon::PodbagInk.id(), at, rgb(0xffffff).with_alpha(alpha));
 }
 
 pub fn install() {
@@ -241,6 +269,16 @@ pub fn install() {
             1.7,
         ),
     ];
+    let path = |svg: &'static str, index| {
+        svg.split(" d=\"")
+            .nth(index)
+            .and_then(|s| s.split_once('"'))
+            .map_or("", |(d, _)| d)
+    };
+    all.push(solid(path(crate::identity::BAG, 1)));
+    all.push(solid(path(crate::identity::PODBAG, 1)));
+    all.push(solid(path(crate::identity::PODBAG, 2)));
+    all.push(line("M5 19l.8-3.6L15.6 5.6l2.8 2.8L8.6 18.2z", 1.6));
     all.extend(Logo::ALL.map(|logo| solid(logo.outline())));
     crate::app::scene::marks::install(&mut all);
     for mark in MARKS.iter() {
@@ -269,6 +307,17 @@ pub fn install() {
             all.push(line("M12 4 20 8v8L12 20 4 16V8zM4 8l8 4 8-4M12 12v8", 1.6));
         }
     }
+    let _ = PERSONAL.set(all.len() as u16);
+    all.extend(
+        crate::identity::LINES
+            .iter()
+            .map(|(_, path)| line(path, 1.5)),
+    );
+    all.extend(
+        crate::identity::LOGOS
+            .iter()
+            .map(|key| solid(crate::identity::Art::Logo(key).path().unwrap_or_default())),
+    );
     icons::register(all);
 }
 

@@ -1,4 +1,5 @@
 //! A keyboard row for every action, including each sandbox's copy command.
+use super::pictures::Picture;
 use super::screen::{BOLD, DIM, NORMAL, REVERSE, Screen, wrap};
 use super::{Effect, Hit, Tui};
 use crate::session::ssh::Act;
@@ -26,6 +27,7 @@ enum Choice {
 #[derive(Default)]
 struct Rows {
     lines: Vec<(String, Style, Option<usize>)>,
+    sandboxes: std::collections::HashMap<usize, String>,
     choices: Vec<Choice>,
 }
 
@@ -120,6 +122,7 @@ impl Tui {
             rows.label(w.t("plan.vm logs.none"), DIM);
         }
         for vm in &state.data.sandboxes {
+            rows.sandboxes.insert(rows.lines.len(), vm.id.clone());
             let line = format!("{}   {}", vm.name, vm.status(w));
             if !vm.running() {
                 rows.label(&line, DIM);
@@ -181,15 +184,33 @@ impl Tui {
         self.ssh.selected = self.ssh.selected.min(rows.choices.len().saturating_sub(1));
         let width = s.w.saturating_sub(6).max(1);
         let mut lines = Vec::new();
-        for (mut line, style, at) in rows.lines {
+        for (i, (mut line, style, at)) in rows.lines.into_iter().enumerate() {
             if let Some(at) = at
                 && let Choice::Request(request) = &rows.choices[at]
                 && self.session.ssh.busy.as_ref() == Some(request)
             {
                 line = format!("◌ {}", w.t(request.word()));
             }
-            for text in wrap(&line, width) {
-                lines.push((text, style, at));
+            let mut picture = rows
+                .sandboxes
+                .get(&i)
+                .filter(|_| s.pictures.is_some())
+                .and_then(|id| self.session.vm(id))
+                .map(|vm| {
+                    Picture::sandbox(
+                        self.hints.icons(),
+                        vm,
+                        vm.state == crate::host::VmState::Running,
+                        false,
+                    )
+                });
+            let room = if picture.is_some() {
+                width.saturating_sub(3).max(1)
+            } else {
+                width
+            };
+            for text in wrap(&line, room) {
+                lines.push((text, style, at, picture.take()));
             }
         }
         let room = s.h.saturating_sub(y + 2);
@@ -200,12 +221,17 @@ impl Tui {
         let top = selected
             .saturating_sub(room / 2)
             .min(lines.len().saturating_sub(room));
-        for (line, style, index) in lines.into_iter().skip(top).take(room) {
+        for (line, style, index, picture) in lines.into_iter().skip(top).take(room) {
             let active = index == Some(self.ssh.selected);
             if active {
                 s.put(1, y, "›", BOLD);
             }
-            s.put(3, y, &line, if active { REVERSE } else { style });
+            let x = if picture.is_some_and(|pic| s.picture(3, y, pic)) {
+                6
+            } else {
+                3
+            };
+            s.put(x, y, &line, if active { REVERSE } else { style });
             if let Some(index) = index {
                 s.hit(1, y, s.w, Hit::Ssh(index));
             }

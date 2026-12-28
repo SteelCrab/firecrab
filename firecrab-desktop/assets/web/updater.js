@@ -211,7 +211,7 @@ class UpdatePage extends HTMLElement {
       this.tablist.append(tab)
     }
     const films = [], upcoming = newer(item.version, u.current)
-    for (const feature of item.features) {
+    const show = (parent, feature) => {
       const row = element('div', 'update-row', element('div', '', element('h3', '', feature.title),
         element('p', '', feature.sentence)))
       const place = feature.place
@@ -226,23 +226,25 @@ class UpdatePage extends HTMLElement {
           }
         }, 'button'))
       }
-      this.features.append(row)
+      parent.append(row)
       if (feature.film) {
         const canvas = svg('svg', { viewBox: '0 0 600 290', 'aria-hidden': true })
         const node = element('button', 'film film-card', canvas)
         attr(node, 'aria-label', t['film.pause'])
-        this.features.append(node)
+        parent.append(node)
         films.push({ node, canvas, film: feature.film, time: 0 })
       }
     }
-    this.stop = play(films)
+    for (const feature of item.features) show(this.features, feature)
     const notes = !index && state.updatePanel.notes.length ? state.updatePanel.notes : item.notes
-    if (notes?.length) {
+    if (notes?.length || item.other) {
       const details = element('details', '', element('summary', '', t['update.other']))
       details.open = !item.features.length
-      for (const line of notes) details.append(element(line.heading ? 'h4' : 'p', '', line.text))
+      if (item.other) show(details, item.other)
+      for (const line of notes ?? []) details.append(element(line.heading ? 'h4' : 'p', '', line.text))
       this.features.append(details)
     } else if (item.known && !item.features.length) this.features.append(element('p', '', t['update.repairs']))
+    this.stop = play(films)
   }
 }
 customElements.define('update-page', UpdatePage)

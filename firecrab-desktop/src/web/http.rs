@@ -211,6 +211,8 @@ impl App {
             file!("ssh.css", "text/css; charset=utf-8"),
             file!("sidebar.js", "text/javascript; charset=utf-8"),
             file!("edge.js", "text/javascript; charset=utf-8"),
+            file!("icons.css", "text/css; charset=utf-8"),
+            file!("icons.js", "text/javascript; charset=utf-8"),
             file!("inside.js", "text/javascript; charset=utf-8"),
             file!("guest-actions.js", "text/javascript; charset=utf-8"),
             file!("guest-apps.js", "text/javascript; charset=utf-8"),
@@ -294,10 +296,10 @@ impl App {
             "/api/open" | "/api/action" | "/api/table" | "/api/choices" | "/api/form"
             | "/api/run" | "/api/stop" | "/api/output" | "/api/find" | "/api/film"
             | "/api/suggest" | "/api/nav" | "/api/chat" | "/api/look" | "/api/draft"
-            | "/api/log" => Method::Post,
+            | "/api/log" | "/api/icon" => Method::Post,
             _ if path.starts_with("/icon/") => Method::Get,
             "/api/catalog" | "/api/words" | "/api/films" => Method::Get,
-            "/api/state" | "/api/ping" => Method::Get,
+            "/api/state" | "/api/ping" | "/api/picture" => Method::Get,
             _ if self.files.iter().any(|(name, _)| *name == path) => Method::Get,
             _ => return Err(404),
         };
@@ -313,6 +315,9 @@ impl App {
             }
             let kind = head.single("Content-Type")?.unwrap_or_default();
             let mime = kind.split(';').next().unwrap_or_default().trim();
+            if path == "/api/icon" && head.png()? {
+                return Ok(());
+            }
             if !mime.eq_ignore_ascii_case("application/json") {
                 return Err(415);
             }
@@ -377,6 +382,23 @@ impl App {
                 let body = body.to_vec();
                 return submit(&self.work, until, move || {
                     super::inside::request(&state, &path, &body, &tab, until)
+                });
+            }
+            "/api/icon" => {
+                head.tab()?;
+                let state = self.state.clone();
+                let png = head.png()?;
+                let body = body.to_vec();
+                let query = query.to_owned();
+                return submit(&self.work, until, move || {
+                    super::icon::change(&state, &query, &body, png, until)
+                });
+            }
+            "/api/picture" => {
+                let state = self.state.clone();
+                let hash = query.to_owned();
+                return submit(&self.forms, until, move || {
+                    super::icon::picture(&state, &hash)
                 });
             }
             "/api/screen" => {
@@ -512,6 +534,12 @@ struct Head {
 }
 
 impl Head {
+    fn png(&self) -> Result<bool, u16> {
+        Ok(self
+            .single("Content-Type")?
+            .is_some_and(|value| value.eq_ignore_ascii_case("image/png")))
+    }
+
     fn tab(&self) -> Result<&str, u16> {
         let tab = self.single("X-Firecrab-Tab")?.unwrap_or_default();
         if tab.len() > 64 {
@@ -576,6 +604,8 @@ impl Head {
             // `check` refuses a page without the secret before its body is read.
             let most = if head.path() == "/api/terminal" {
                 TERMINAL_BODY
+            } else if head.path() == "/api/icon" && head.png()? {
+                crate::identity::MAX_BYTES
             } else {
                 BODY
             };

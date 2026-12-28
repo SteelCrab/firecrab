@@ -172,7 +172,9 @@ impl Reader<'_> {
             "logo" => Kind::Logo {
                 name: key(
                     &p["name"],
-                    &["ubuntu", "debian", "fedora", "nginx", "postgres", "claude"],
+                    &[
+                        "ubuntu", "debian", "fedora", "alpine", "nginx", "postgres", "claude",
+                    ],
                 )?,
                 colour: colour("colour")?,
                 size: bounded(&p["size"], 1., 300.)?,
@@ -182,8 +184,20 @@ impl Reader<'_> {
                 name: key(
                     &p["name"],
                     &[
-                        "pointer", "arrow", "tick", "cross", "verified", "plus", "doc", "box",
+                        "pointer",
+                        "arrow",
+                        "tick",
+                        "cross",
+                        "verified",
+                        "plus",
+                        "doc",
+                        "box",
                         "globe",
+                        "shield-check",
+                        "terminal",
+                        "host",
+                        "folder",
+                        "lock",
                     ],
                 )?,
                 colour: colour("colour")?,

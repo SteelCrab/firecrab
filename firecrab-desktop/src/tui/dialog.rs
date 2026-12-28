@@ -24,6 +24,7 @@ pub(super) struct Panel {
     pub(super) cursor: Option<usize>,
     pub(super) cursor_row: usize,
     logos: Vec<(usize, usize, crate::distro::Logo)>,
+    icons: Vec<crate::identity::Art>,
     sizes: Vec<(usize, usize, usize)>,
 }
 
@@ -37,6 +38,7 @@ impl Panel {
             cursor: None,
             cursor_row: 0,
             logos: Vec::new(),
+            icons: Vec::new(),
             sizes: Vec::new(),
         }
     }
@@ -194,6 +196,13 @@ impl Panel {
                 s.hit(x, y, right, hit.clone());
             }
         }
+        for (i, art) in self.icons.iter().skip(offset).take(room).enumerate() {
+            s.picture(
+                x,
+                start + i,
+                super::pictures::Picture::Chosen(art.clone(), true, false),
+            );
+        }
         for &(row, col, logo) in &self.logos {
             if (offset..offset + room).contains(&row) {
                 s.picture(
@@ -264,6 +273,29 @@ impl Tui {
             }
             Dialog::Help if self.cmd.active => self.command_help(s),
             Dialog::Help => self.help(s),
+            Dialog::Icon(target, at) => {
+                let mut panel = Panel::new(s, 44);
+                let (tiles, _) = target.tiles();
+                let selected = self.hints.icons().get(target);
+                let prefix = if s.pictures.is_some() { "   " } else { "" };
+                for (i, art) in tiles.iter().enumerate() {
+                    let name = if i == 0 {
+                        w.t("icon.default").into()
+                    } else {
+                        art.name(w)
+                    };
+                    let mark = if art == &selected { "✓" } else { " " };
+                    let ink = if i == *at { REVERSE } else { NORMAL };
+                    panel.row(Span::styled(format!("{prefix}{mark} {name}"), ink), None);
+                }
+                panel.focus = Some(*at);
+                panel.icons = tiles;
+                let keys = [
+                    Button::enter(w.t("word.choose")),
+                    Button::new("Esc", w.of(label::CANCEL)),
+                ];
+                panel.draw(s, w.t("icon.change"), &keys, 0, 1, 1)
+            }
             Dialog::Language(at) => self.languages(s, *at),
             Dialog::Pictures(at) => self.view(s, *at),
             Dialog::New(form) => self.form(s, form),
@@ -433,7 +465,8 @@ impl Tui {
             ("T", w.t("keys.tip_start")),
             ("g", w.of(label::SHOW_GUIDE)),
             ("v", w.of(super::pictures::TITLE)),
-            ("i", w.t("language.title")),
+            ("i", w.t("icon.change")),
+            ("? i", w.t("language.title")),
             ("q  Ctrl+C", w.t("keys.quit")),
         ]) {
             let width = if s.w < 60 { 10 } else { 13 };

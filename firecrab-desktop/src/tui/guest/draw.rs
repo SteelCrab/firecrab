@@ -128,7 +128,12 @@ impl Tui {
                 What::Apps(_) => ("sidebar.apps", "app"),
             };
             let line = if self.bar.width > 5 { 0 } else { top + 1 };
-            let x = s.put(2, line, w.t(title), BOLD) + 2;
+            let start = if matches!(what, What::Podbag(_)) && s.picture(2, line, Picture::Podbag) {
+                5
+            } else {
+                2
+            };
+            let x = s.put(start, line, w.t(title), BOLD) + 2;
             let filter = self
                 .nav
                 .filter()
@@ -203,10 +208,15 @@ impl Tui {
             y += 1;
             y = self.scene_card(s, scene, y, s.h.saturating_sub(y + 9));
         } else if let Some(vm) = self.session.chosen() {
+            let start = if matches!(what, What::Podbag(_)) && s.picture(2, y - 1, Picture::Podbag) {
+                s.put(2, y - 1, "   ", NORMAL)
+            } else {
+                2
+            };
             let mut x = s.fit(
-                2,
+                start,
                 y - 1,
-                s.w.saturating_sub(22),
+                s.w.saturating_sub(20 + start),
                 &crate::cells::shorten(&vm.name, s.w.saturating_sub(22)),
                 BOLD,
             ) + 2;
@@ -429,14 +439,36 @@ impl Tui {
             return;
         }
         let mut x = if r.heading { 2 } else { 3 };
-        if !r.image.is_empty() || r.name == "@vm" || off {
+        if r.name == "@engine"
+            && matches!(self.guest_page(), Some(What::Podbag(_)))
+            && s.picture(x, y, Picture::Podbag)
+        {
+            x += 3;
+        }
+        let target = self.row_icon(r);
+        if let Some(target) = target
+            && s.picture(
+                x,
+                y,
+                Picture::Chosen(self.hints.icons().get(&target), r.on, false),
+            )
+        {
+            x += 3;
+        } else if !r.image.is_empty() || r.name == "@vm" || off {
             let image = if r.name == "@vm" || off {
                 self.session.vm(&r.vm).map_or("", |v| v.template.as_str())
             } else {
                 &r.image
             };
             let logo = Distro::of(image).logo;
-            if logo != Logo::Linux && s.picture(x, y, Picture::Tab(logo, !off)) {
+            let picture = if r.name == "@vm" || off {
+                self.session
+                    .vm(&r.vm)
+                    .map(|vm| Picture::sandbox(self.hints.icons(), vm, !off, false))
+            } else {
+                (logo != Logo::Linux).then_some(Picture::Tab(logo, !off))
+            };
+            if picture.is_some_and(|p| s.picture(x, y, p)) {
                 x += 3;
             } else if off {
                 s.put(x, y, "○", DIM);

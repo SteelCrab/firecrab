@@ -609,6 +609,7 @@ impl Desktop {
         mark(ui, row.cut_left(16.), h.provider, self.dark(ui));
         row.cut_left(7.);
         let style = ui.style().weight(600);
+        self.sandbox_logo(ui, row.cut_left(22.).center(15., 15.), vm);
         let name = cut(ui, &vm.short_name(), row.w * 0.33, style);
         let width = ui.text(&name, style).width.ceil() + 1.;
         ui.label(row.cut_left(width), &name, style, t.ink);
@@ -647,6 +648,7 @@ impl Desktop {
             ui.repaint();
         }
         head.cut_left(12.);
+        self.sandbox_logo(ui, head.cut_left(23.).center(16., 16.), vm);
         if let Some(h) = &selected {
             mark(ui, head.cut_left(23.), h.provider, self.dark(ui));
         }
@@ -764,7 +766,16 @@ impl Desktop {
             &display,
             shown,
             &mut self.chats.questions,
-            (w, dark, d.revision(h.chat.clone()), rows),
+            (
+                w,
+                dark,
+                d.revision(h.chat.clone()),
+                detail::Containers {
+                    vm: &vm.id,
+                    rows,
+                    icons: self.hints.icons(),
+                },
+            ),
         );
         if let Some(action) = action {
             self.chat_action(ui, h, action);

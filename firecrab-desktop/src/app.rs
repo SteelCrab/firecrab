@@ -13,6 +13,7 @@ mod film;
 mod first;
 mod fonts;
 mod guide;
+mod icon_choice;
 mod images;
 mod inside;
 mod language;
@@ -171,6 +172,7 @@ pub struct Desktop {
     hidden: bool,
     remap: Option<Arc<dyn Fn(Msg) + Send + Sync>>,
     hints: Hints,
+    picker: icon_choice::Picker,
     fonts: fonts::Fonts,
     preferences: crate::settings::Settings,
     shown_tip: Option<Text>,
@@ -201,6 +203,10 @@ pub struct Desktop {
 fn lit(vm: &Vm) -> bool {
     use VmState::{Paused, Pausing, Resuming, Running, Stopping};
     matches!(vm.state, Running | Pausing | Paused | Resuming | Stopping)
+}
+
+fn card_icon(r: Rect) -> Rect {
+    Rect::new(r.x + 32., r.y + 44., 112., 112.)
 }
 
 /// The tabs disappear into the title bar at the left or the right end of the row.
@@ -368,6 +374,7 @@ impl Desktop {
             appearance: None,
             words,
             dialog: None,
+            picker: Default::default(),
             tray_stops: VecDeque::new(),
             messages: messages::Messages::default(),
             menu: MenuState::default(),
@@ -510,6 +517,7 @@ impl Desktop {
         for one in news {
             match one {
                 News::Deleted(id) => {
+                    self.hints.deleted(&id);
                     self.nav.forget(&id);
                     self.guest.forget(&id);
                 }
@@ -635,6 +643,12 @@ impl Desktop {
                 free,
             ));
         }
+        let icon = Id::of(("sandbox-icon", &vm.id));
+        entries.push(Entry::new(
+            icon.with("change"),
+            self.words.t("icon.change"),
+            true,
+        ));
         entries.push(Entry::new(
             Id::of("delete"),
             self.words.of(if off {
@@ -658,22 +672,37 @@ impl Desktop {
         if chosen == Some(Id::of("menu-terminal")) {
             ui.focus(None);
             self.show_terminal(&vm.id, true);
+        } else if chosen == Some(icon.with("change")) {
+            self.picker.open(
+                ui,
+                self.hints.icons(),
+                icon,
+                card_icon(r),
+                crate::identity::Target::sandbox(vm),
+            );
         } else if chosen == Some(Id::of("delete")) {
             self.dialog = self.session.deletion(&vm.id).map(Dialog::Delete);
         }
         ui.theme = window;
     }
 
-    fn paint_facts(&self, ui: &mut Ui, r: Rect, vm: &Vm) {
+    fn paint_facts(&mut self, ui: &mut Ui, r: Rect, vm: &Vm) {
         let t = ui.theme;
         let distro = Distro::of(&vm.template);
-        let (logo, key_color) = if lit(vm) {
-            (rgb(distro.color(true)), rgb(distro.color(true)))
+        let key_color = if lit(vm) {
+            rgb(distro.color(true))
         } else {
-            (rgb(0x57554c), look::OFF_LABEL)
+            look::OFF_LABEL
         };
-        let at = Rect::new(r.x + 32., r.y + 44., 112., 112.);
-        ui.p.icon(Icon::logo(distro.logo), at, logo);
+        let at = card_icon(r);
+        self.picker.button(
+            ui,
+            self.hints.icons(),
+            self.words,
+            (Id::of(("sandbox-icon", &vm.id)), at),
+            crate::identity::Target::sandbox(vm),
+            lit(vm),
+        );
 
         let x = at.right() + 34.;
         let mut y = r.y + 28.;
@@ -1499,6 +1528,7 @@ impl UiApp for Desktop {
             self.quit_dialog(ui);
         } else {
             self.paint_dialog(ui);
+            self.picker.paint(ui, self.words, self.hints.store_mut());
         }
         ui.theme = window;
         // A held Enter can follow the user back from a terminal.
@@ -1521,7 +1551,16 @@ impl UiApp for Desktop {
             ui.focus(None);
         }
         let shown = std::mem::take(&mut self.guest.shown);
-        if let Some(action) = self.messages.paint(ui, self.words, modal, &shown) {
+        if let Some(action) = self.messages.paint(ui, self.words, modal, &shown, |id| {
+            self.session.vm(id).map(|vm| {
+                (
+                    self.hints
+                        .icons()
+                        .get(&crate::identity::Target::sandbox(vm)),
+                    lit(vm),
+                )
+            })
+        }) {
             self.respond(ui, action);
         }
         #[cfg(target_os = "linux")]

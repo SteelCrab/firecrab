@@ -175,7 +175,9 @@ impl Desktop {
             {
                 return;
             }
-            if let Some(target) = page.results(ui, area, &hits, words, dark) {
+            if let Some(target) =
+                page.results(ui, area, &hits, words, dark, (self.hints.icons(), vms))
+            {
                 self.visit(ui, target);
             }
             return;
@@ -204,6 +206,8 @@ impl Desktop {
             .snapshot()
             .map_or(&[][..], |s| s.vms.as_slice());
         let mut table = Rows {
+            icons: self.hints.icons(),
+            picker: &mut self.picker,
             words,
             vms,
             group,
@@ -469,6 +473,8 @@ fn action(
 }
 
 struct Rows<'a> {
+    icons: &'a crate::identity::Icons,
+    picker: &'a mut crate::app::icon_choice::Picker,
     words: Words,
     vms: &'a [Vm],
     group: &'a Group,
@@ -559,7 +565,30 @@ impl Rows<'_> {
                 } else {
                     ui.style()
                 };
-                ui.label(rect.translate(row.x, row.y).with_h(ROW), text, style, ink);
+                let mut at = rect.translate(row.x, row.y).with_h(ROW);
+                if i == 0 {
+                    let value = &item.choice.value;
+                    if item.kind == crate::commands::Value::Network {
+                        self.picker.button(
+                            ui,
+                            self.icons,
+                            self.words,
+                            (id.with("icon"), at.cut_left(36.).with_w(28.).center_v(28.)),
+                            crate::identity::Target::network(value),
+                            true,
+                        );
+                    } else if item.kind == crate::commands::Value::Vm
+                        && let Some(vm) = self.vms.iter().find(|vm| vm.id == *value)
+                    {
+                        self.icons.get(&crate::identity::Target::sandbox(vm)).paint(
+                            ui,
+                            at.cut_left(25.).center(17., 17.),
+                            t.page,
+                            crate::app::lit(vm),
+                        );
+                    }
+                }
+                ui.label(at, text, style, ink);
             }
             let actions = self.group.menu(item);
             if actions.is_empty() {

@@ -119,11 +119,31 @@ in `/root`.
 
 ## Containers
 
-Open **Containers**. Choose **Set up** if the sandbox needs Podbag.
-Choose **Add container**, enter an image name and review the name, ports
-and storage. Select **Add and start**. Select the new row to see its log.
-Open a published port at the local address shown in the container row.
+Open **Containers** in a sandbox. The Podbag panel shows the engine version.
+Choose **Install** or **Update** if that button appears. The panel menu
+opens storage and engine settings.
+
+Select **+** beside **Containers**. Enter an image name and review the
+name, ports and storage. Select **Add and start**. Select the new row to see
+its log. Point to the row for the full address, running time and health.
+Use **Open** for a web service or **Copy** to copy its local address.
 Other people who are signed in to this computer can open these addresses too.
+
+## Change an icon
+
+Select the large icon on a sandbox card or the icon beside a container or
+network. A sandbox or container menu also offers **Change icon**.
+Select a picture to apply it. The first tile restores the default.
+Use the arrow keys and Enter to choose. Press Esc to cancel.
+
+The **+** tile accepts a PNG file up to 2 MB and 2048 pixels on each side.
+Firecrab keeps a 256-pixel copy in its local data folder. The choice follows
+a sandbox when you rename it and a container when you recreate it with the
+same name in that sandbox. It changes only how Firecrab displays the item.
+The Linux name on the sandbox card still identifies the installed system.
+
+In the terminal interface, press **i** on the overview or a container row.
+Choose a name and press Enter. To add a PNG file, use the window or browser.
 
 ## Images
 

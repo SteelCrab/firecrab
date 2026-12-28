@@ -6,6 +6,7 @@ mod chat;
 mod commands;
 mod film;
 mod http;
+mod icon;
 mod inside;
 mod interrupt;
 mod navigation;

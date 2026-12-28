@@ -92,3 +92,85 @@ test('the sandbox restores the chosen container, detail tab and scroll position'
   assert.equal(context.detail(), 'info')
   assert.equal(area.scrollY, 160)
 })
+
+test('a container keeps state, health, uptime and address in its accessible name', () => {
+  const src = fs.readFileSync('assets/web/guest-containers.js', 'utf8')
+  const code = src.slice(src.indexOf('function port('), src.indexOf('function containerRow('))
+  const details = vm.runInNewContext(code + '\ncontainerDetails', {
+    words: {lang:'en'}, t: key => ({'containers.on':'On','containers.healthy':'Healthy','containers.unhealthy':'Unhealthy','scene.service.off':'Off'})[key],
+  })
+  const item = {name:'db',image:'postgres:17.7',state:'running',since:'3 hours',health:'healthy',ports:[{protocol:'tcp',outside:5432}]}
+  const status = details(item)
+  for (const part of ['db','postgres:17.7','On','Healthy','3 hours','127.0.0.1:5432']) assert.ok(status.title.includes(part))
+  assert.equal(status.port, '5432')
+  assert.equal(details({...item,health:'unhealthy'}).problem,'Unhealthy')
+  assert.equal(details({...item,state:'stopped'}).port,'')
+})
+
+test('the engine panel offers one action only when it needs attention', () => {
+  const src = fs.readFileSync('assets/web/guest-containers.js', 'utf8')
+  const code = src.slice(src.indexOf('function engineAction('), src.indexOf('export function enginePanel('))
+  const action = vm.runInNewContext(code + '\nengineAction')
+  assert.equal(action({state:'known', rows:{version:'0.6.1'}}), null)
+  assert.equal(action({state:'lack',action:'prepare',version:null}), 'containers.install')
+  assert.equal(action({state:'lack',action:'prepare',version:'0.6.0'}), 'ai.update')
+})
+
+test('a container being made uses the same six columns until its real row arrives', () => {
+  const src = fs.readFileSync('assets/web/guest-containers.js', 'utf8')
+  const code = src.slice(src.indexOf('function pendingRow('), src.indexOf('function engineAction(')) +
+    src.slice(src.indexOf('function containers('), src.indexOf('function usedBy('))
+  const dom = (tag, cls, ...children) => ({
+    ...element(tag, cls, ...children), classList: { toggle() {} }, replaceChildren() {},
+  })
+  const containers = vm.runInNewContext(code + '\ncontainers', {
+    element: dom, icon() {}, button: () => dom('button'), attr() {}, visible() {}, passwords() {},
+    enginePanel: () => ({ update() {} }), t: key => key,
+    text(node, value) { node.text = value },
+    personal(node, key, original, size, on) { node.children.unshift({ key, original, size, on }) },
+    containerRow: () => ({ update(item) { this.name = item.name } }),
+    rows(node, items, identify, make) {
+      node.children = items.map(item => {
+        const row = make(identify(item))
+        row.update(item)
+        return row
+      })
+    },
+  })
+  const page = containers('1', { chosen: () => false })
+  const list = page.children.find(node => node.style === 'container-list')
+  const item = { name: 'api', image: 'nginx:1', defaultIcon: 'logo:nginx', text: 'Creating', id: 7 }
+  const data = { pending: [item], containers: { rows: [{ name: 'db', id: 'a' }] } }
+  page.update({}, data)
+  assert.equal(list.children.length, 2)
+  const pending = list.children[0]
+  assert.match(pending.style, /\bguest-container\b/)
+  assert.equal(pending.children.length, 6)
+  assert.deepEqual(pending.children[0], { key: 'container:1/api', original: 'logo:nginx', size: 28, on: false })
+  assert.deepEqual(pending.children.slice(1).map(n => n.text), ['api', 'nginx:1', 'Creating', undefined, undefined])
+  assert.match(pending.children[3].style, /\bcontainer-status\b/)
+  assert.deepEqual(pending.children.slice(4).map(n => n.style), ['guest-primary', 'menu-at'])
+  item.error = 'Failed'
+  page.update({}, data)
+  assert.equal(list.children[0].children[3].text, 'Failed')
+  data.containers.rows.unshift({ ...item, id: 'b' })
+  page.update({}, data)
+  assert.deepEqual(Array.from(list.children, row => row.name), ['api', 'db'])
+})
+
+test('a container in a chat uses the same icon key and running state as the container list', () => {
+  const src = fs.readFileSync('assets/web/work.js', 'utf8')
+  const code = src.slice(src.indexOf('function containerCard('), src.indexOf('export function stepDetail('))
+  const badges = []
+  const card = vm.runInNewContext(code + '\ncontainerCard', {
+    stateText: () => '', element: (...args) => ({ ...element(...args), dataset: {} }),
+    personal(node, ...args) { badges.push(args) },
+  })
+  for (const state of ['stopped', 'running']) {
+    card({ id: '3' }, { container: { name: 'web' } }, { name: 'web', state, defaultIcon: 'line:box' }, false)
+  }
+  assert.deepEqual(badges, [
+    ['container:3/web', 'line:box', 18, false],
+    ['container:3/web', 'line:box', 18, true],
+  ])
+})

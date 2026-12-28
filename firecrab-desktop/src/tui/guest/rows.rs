@@ -276,6 +276,7 @@ impl Tui {
                     let name = if c.name.is_empty() { &c.id } else { &c.name };
                     let mut row = Row::new(vm, name, name);
                     row.image = c.image.clone();
+                    row.on = c.state == State::Running;
                     let state = match c.state {
                         State::Running => "state.running",
                         State::Paused => "state.paused",

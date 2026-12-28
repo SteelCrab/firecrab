@@ -8,8 +8,17 @@ use ratatui::style::Color;
 
 use super::image::Picture;
 
-pub(super) fn send(output: &mut impl Write, picture: Picture) -> io::Result<()> {
-    let id = picture.id();
+// Indexed colours name the built-ins. Personal pictures use the 24-bit id space.
+fn number(picture: &Picture, index: usize) -> u32 {
+    if picture.id() == 0 {
+        256 + index as u32
+    } else {
+        u32::from(picture.id())
+    }
+}
+
+pub(super) fn send(output: &mut impl Write, picture: &Picture, index: usize) -> io::Result<()> {
+    let id = number(picture, index);
     let (cols, rows) = picture.cells();
     let data = STANDARD.encode(picture.png());
     let mut parts = data.as_bytes().chunks(4096).peekable();
@@ -32,13 +41,19 @@ const MARKS: [char; 24] = [
     '\u{35b}', '\u{363}', '\u{364}', '\u{365}', '\u{366}', '\u{367}', '\u{368}', '\u{369}',
 ];
 
-pub(super) fn draw(buf: &mut Buffer, area: Rect, id: u8) {
+pub(super) fn draw(buf: &mut Buffer, area: Rect, picture: &Picture, index: usize) {
+    let [_, r, g, b] = number(picture, index).to_be_bytes();
+    let color = if picture.id() == 0 {
+        Color::Rgb(r, g, b)
+    } else {
+        Color::Indexed(b)
+    };
     for (y, row) in area.rows().enumerate() {
         for (x, pos) in row.positions().enumerate() {
             // A partial repaint may start at any cell.
             buf[pos]
                 .set_symbol(&format!("\u{10eeee}{}{}", MARKS[y], MARKS[x]))
-                .set_fg(Color::Indexed(id))
+                .set_fg(color)
                 .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
         }
     }

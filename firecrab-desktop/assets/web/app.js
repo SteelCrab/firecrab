@@ -1,4 +1,5 @@
 import { sshOverview } from './ssh.js'
+import { changeButton, personal, refreshIcons } from './icons.js'
 import { mixedLabels } from './scene.js'
 import { sidebar, tabHeaders } from './sidebar.js'
 import { createSandbox } from './sandbox.js'
@@ -96,6 +97,8 @@ function iconButton(name, label, run) {
 
 function mark(node, vm, size) {
   const error = vm.error && size === 14
+  if (vm.id && vm.defaultIcon && !error) return personal(node, 'vm:' + vm.id, vm.defaultIcon, size, vm.on)
+  delete node.dataset.iconKey
   const key = error ? 'warning' : vm.logo + vm.on
   if (node.dataset.mark === key) return
   node.dataset.mark = key
@@ -111,7 +114,7 @@ function mark(node, vm, size) {
       node.classList.toggle('on', vm.on)
     }
   }
-  if (node.firstElementChild?.localName === 'svg') node.firstElementChild.replaceWith(image)
+  if (node.firstElementChild?.matches('svg,img.personal')) node.firstElementChild.replaceWith(image)
   else node.prepend(image)
 }
 
@@ -136,12 +139,13 @@ async function request(path, data, poll) {
   const headers = tabHeaders(path)
   if (poll && !screenActive) headers.Prefer = 'wait=4'
   if (secret && path !== 'open') headers['X-Firecrab'] = secret
-  if (data) headers['Content-Type'] = 'application/json'
+  const png = data instanceof Blob
+  if (data) headers['Content-Type'] = png ? 'image/png' : 'application/json'
   const stream = /^(screen|terminal)\?/.test(path)
   const timeout = AbortSignal.timeout(6000)
   const response = await fetch('/api/' + path, {
     method: data ? 'POST' : 'GET', credentials: 'omit', redirect: 'error', headers,
-    keepalive: path === 'look', body: data && JSON.stringify(data), signal: stream ? poll.signal : poll ? AbortSignal.any([poll.signal, timeout]) : timeout,
+    keepalive: path === 'look', body: png ? data : data && JSON.stringify(data), signal: stream ? poll.signal : poll ? AbortSignal.any([poll.signal, timeout]) : timeout,
   })
   if (response.status === 401 || response.status === 429) {
     if (path === 'open' && secret) return { secret }
@@ -301,6 +305,7 @@ async function watch() {
       if (guide) showPage(false)
     }
     render()
+    refreshIcons()
     if (modal?.language) modal.update()
   }
 }
@@ -606,6 +611,7 @@ function setup() {
 }
 
 function makeScreen() {
+  const badge = changeButton(112)
   const more = menuButton(false, () => {
     const vm = current
     const items = []
@@ -613,13 +619,14 @@ function makeScreen() {
       items.push({ id: 'terminal', label: words.ON_AND_TERMINAL, disabled: !vm.can.terminal,
         run: () => act('terminal', { vm: vm.id }) })
     }
+    items.push({ id: 'icon', label: words.text['icon.change'], run: () => badge.click() })
     items.push({ id: 'delete', label: vm.off ? words.DELETE_SANDBOX : words.STOP_DELETE_MENU,
       disabled: !vm.can.delete && !vm.can.stopAndDelete, run: byKey => deleteSandbox(vm, byKey) })
     return items
   })
   const heading = element('h1')
   const facts = element('dl', 'facts', heading)
-  const about = element('div', 'about', facts)
+  const about = element('div', 'about', badge, facts)
   const line = element('p')
   line.dir = 'ltr'
   const command = (action, label, cls) => button(label, (byKey, node, clicks) => {
@@ -638,7 +645,9 @@ function makeScreen() {
   const section = element('section', 'screen', more, about, prompt)
   section.update = vm => {
     attr(section, 'aria-label', vm.name)
-    mark(about, vm, 112)
+    badge.update('vm:' + vm.id, vm.defaultIcon, vm.on)
+    about.style.setProperty('--logo-dark', words.logos[vm.logo].dark)
+    about.classList.toggle('on', vm.on)
     text(heading, vm.shortName)
     heading.title = vm.name
     vm.facts.flat().forEach((value, i) => {

@@ -9,7 +9,14 @@ fn hit_id(hit: &Hit) -> Id {
     }
 }
 
-fn result_row(ui: &mut Ui, row: Rect, hit: &Hit, selected: bool, dark: bool) -> bool {
+fn result_row(
+    ui: &mut Ui,
+    row: Rect,
+    hit: &Hit,
+    selected: bool,
+    dark: bool,
+    marks: (&crate::identity::Icons, &[Vm]),
+) -> bool {
     let id = hit_id(hit);
     ui.p.hitbox(row, id, CursorIcon::Pointer);
     ui.focusable(id, FocusKind::Activate, row.pad(4., 4.), 4.);
@@ -26,7 +33,19 @@ fn result_row(ui: &mut Ui, row: Rect, hit: &Hit, selected: bool, dark: bool) -> 
             Target::Page("ai.scope") => Icon::Shield,
             Target::Page(_) => Icon::Dashboard,
         };
-        ui.p.icon(icon.id(), area.cut_left(17.).center_v(17.), ui.theme.ink2);
+        let at = area.cut_left(17.).center_v(17.);
+        if let Target::Sandbox(id) = &hit.target
+            && let Some(vm) = marks.1.iter().find(|vm| vm.id == *id)
+        {
+            marks.0.get(&crate::identity::Target::sandbox(vm)).paint(
+                ui,
+                at,
+                ui.theme.page,
+                crate::app::lit(vm),
+            );
+        } else {
+            ui.p.icon(icon.id(), at, ui.theme.ink2);
+        }
         area.cut_left(9.);
         let muted = ui.style().with_size(12.);
         let width = (ui.text(&hit.kind, muted).width.ceil() + 1.).min(area.w * 0.45);
@@ -85,6 +104,7 @@ impl Page {
         found: &[Hit],
         words: Words,
         dark: bool,
+        marks: (&crate::identity::Icons, &[Vm]),
     ) -> Option<Target> {
         if !self.find.content().trim().is_empty() {
             heading(ui, area.cut_top(STEP), words.of(label::FOUND), None);
@@ -126,7 +146,7 @@ impl Page {
                 }
                 for (i, cmd) in found.iter().enumerate() {
                     let row = Rect::new(r.x, r.y + i as f32 * ROW, area.w, ROW);
-                    if result_row(ui, row, cmd, self.cursor == i, dark) {
+                    if result_row(ui, row, cmd, self.cursor == i, dark, marks) {
                         chosen = Some(cmd.target.clone());
                     }
                 }

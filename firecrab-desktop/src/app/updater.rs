@@ -212,7 +212,7 @@ impl Desktop {
                     self.open_new(Size::default());
                     return;
                 };
-                if matches!(place, "terminal" | "apps") {
+                if matches!(place, "overview" | "terminal" | "apps") {
                     self.chats.rooms.entry(vm.clone()).or_default().work = false;
                 }
                 match place {
@@ -221,6 +221,7 @@ impl Desktop {
                         self.choose(vm.clone());
                         self.show_work(&vm);
                     }
+                    "overview" => self.nav.show(&vm, Section::Overview),
                     "terminal" => self.nav.show(&vm, Section::Terminal),
                     "apps" => self.nav.show(&vm, Section::Apps),
                     _ => return,
@@ -403,7 +404,8 @@ impl Desktop {
                 let edition = &u.editions[state.selected];
                 let future = news::number(&edition.version) > news::number(&u.current);
                 let mut frames = vec![];
-                for (i, feature) in edition.features.iter().enumerate() {
+                let mut show = |ui: &mut Ui, r: &mut Rect, i: usize| {
+                    let feature = edition.features.get(i).or(edition.other.as_ref()).unwrap();
                     ui.p.fill(r.with_h(1.), t.line);
                     r.y += 18.;
                     let go = w.t(if future {
@@ -457,8 +459,11 @@ impl Desktop {
                         r.y += h;
                     }
                     r.y += 18.;
+                };
+                for i in 0..edition.features.len() {
+                    show(ui, &mut r, i);
                 }
-                if edition.known && edition.features.is_empty() {
+                if edition.known && edition.features.is_empty() && edition.other.is_none() {
                     let text =
                         if state.selected == 0 && u.latest.is_some() && !card.notes.is_empty() {
                             ""
@@ -468,8 +473,6 @@ impl Desktop {
                     r.y +=
                         look::paragraph(ui, (r.x, r.y + 8.), r.w, text, ui.style(), t.muted) + 14.;
                 }
-                let dark = t.page == look::window(true).page;
-                state.films(ui, &frames, w, dark, !self.hidden && self.dialog.is_none());
                 let notes = if state.selected == 0 && self.session.sample && card.notes.is_empty() {
                     crate::session::panel::update::notes(w.t("update.notice"))
                 } else if state.selected == 0 && !card.notes.is_empty() {
@@ -481,7 +484,7 @@ impl Desktop {
                             .map_or("", |(_, notes)| notes),
                     )
                 };
-                if !notes.is_empty() {
+                if !notes.is_empty() || edition.other.is_some() {
                     if button(
                         ui,
                         Id::of("update-other"),
@@ -494,6 +497,9 @@ impl Desktop {
                     }
                     r.y += 36.;
                     if state.notes || edition.features.is_empty() {
+                        if edition.other.is_some() {
+                            show(ui, &mut r, edition.features.len());
+                        }
                         for line in notes {
                             r.y += look::paragraph(
                                 ui,
@@ -506,6 +512,8 @@ impl Desktop {
                         }
                     }
                 }
+                let dark = t.page == look::window(true).page;
+                state.films(ui, &frames, w, dark, !self.hidden && self.dialog.is_none());
             }
             if button(ui, Id::of("how-update"), r, w.t("update.how"), Kind::Quiet) {
                 state.help = !state.help;

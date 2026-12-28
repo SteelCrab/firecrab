@@ -43,6 +43,7 @@ pub struct Run {
     /// Terminal output never passes through the transcript.
     pub terminal: Option<crate::terminals::Key>,
     stop: Stop,
+    deleting: Option<String>,
     latest: Arc<Mutex<Option<Output>>>,
 }
 
@@ -445,6 +446,7 @@ impl Session {
             end: None,
             terminal: terminal.as_ref().map(|(id, _)| *id),
             stop: stop.clone(),
+            deleting: removed.as_ref().map(|vm| vm.id.clone()),
             latest: latest.clone(),
         };
         self.commands.runs.insert(path.clone(), run);
@@ -691,10 +693,14 @@ impl Session {
                 &run.line,
                 self.commands.catalog.as_ref().and_then(|c| c.as_ref().ok()),
             );
+        let deleted = run.deleting.take().filter(|_| !failed);
         if !failed && run.line.applies_update() {
             self.update_applied();
         }
         let mut news = self.refresh();
+        if let Some(id) = deleted {
+            news.push(News::Deleted(id));
+        }
         let root = path.split_whitespace().next().unwrap_or_default();
         if root == "ssh-key" {
             self.ssh_act(super::ssh::Act::List);

@@ -20,6 +20,8 @@ pub struct Edition {
     pub version: String,
     pub date: String,
     pub features: Vec<Feature>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<Feature>,
 }
 
 #[derive(Serialize)]
@@ -47,6 +49,7 @@ pub fn place(name: &str) -> Option<Key> {
     [
         "chat",
         "work",
+        "overview",
         "ssh-keys",
         "terminal",
         "apps",
@@ -143,21 +146,37 @@ fn translations(key: Key) -> Value {
     )
 }
 
+fn story(&(key, title, sentence, destination): &Story) -> Value {
+    let scene = crate::scene::news::film(key);
+    let keys = scene.labels();
+    let words = Lang::available()
+        .map(|lang| {
+            let labels = keys
+                .iter()
+                .map(|&name| (name.to_owned(), json!(Words { lang }.t(name))))
+                .collect();
+            (lang.tag().to_owned(), Value::Object(labels))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    json!({"title":translations(title),"sentence":translations(sentence),
+        "film":scene,"words":words,"place":(!destination.is_empty()).then_some(destination)})
+}
+
 pub fn export() -> Value {
-    let versions=history().into_iter().map(|(version,entries)|{
-        let features=entries.iter().map(|&(key,title,sentence,destination)|{
-            let scene=crate::scene::news::film(key);
-            let keys=scene.labels();
-            let words=Lang::available().map(|lang|{
-                let labels=keys.iter().map(|&name|(name.to_owned(),json!(Words{lang}.t(name)))).collect();
-                (lang.tag().to_owned(),Value::Object(labels))
-            }).collect::<serde_json::Map<_,_>>();
-            json!({"title":translations(title),"sentence":translations(sentence),
-                "film":scene,"words":words,"place":(!destination.is_empty()).then_some(destination)})
-        }).collect::<Vec<_>>();
-        let date=changelog(version).and_then(|s|s.lines().next()).unwrap_or_default();
-        json!({"version":version,"date":date,"features":features})
-    }).collect::<Vec<_>>();
+    let versions = history()
+        .into_iter()
+        .map(|(version, entries)| {
+            let features = entries.iter().map(story).collect::<Vec<_>>();
+            let date = changelog(version)
+                .and_then(|s| s.lines().next())
+                .unwrap_or_default();
+            let mut edition = json!({"version":version,"date":date,"features":features});
+            if version == "0.5.3" {
+                edition["other"] = story(&("icon", "feature.icon", "scene.icon.step2", "overview"));
+            }
+            edition
+        })
+        .collect::<Vec<_>>();
     json!({"format":1,"versions":versions})
 }
 
@@ -213,11 +232,11 @@ pub fn read(bytes: &[u8], lang: Lang) -> Option<Vec<Edition>> {
             return None;
         }
         let items = v["features"].as_array()?;
-        if items.len() > 8 {
+        let other = v.get("other");
+        if items.len() + usize::from(other.is_some()) > 8 {
             return None;
         }
-        let mut features = vec![];
-        for item in items {
+        let feature = |item: &Value| {
             let local = |key: &str| {
                 let entries = item[key].as_object()?;
                 if entries.len() > 60
@@ -234,18 +253,22 @@ pub fn read(bytes: &[u8], lang: Lang) -> Option<Vec<Edition>> {
                         .as_str()?,
                 )
             };
-            features.push(Feature {
+            Some(Feature {
                 title: local("title")?,
                 sentence: local("sentence")?,
                 place: item["place"].as_str().and_then(place),
                 film: read::film(&item["film"], &item["words"], lang),
-            });
-        }
+            })
+        };
         editions.push(Edition {
             known: true,
             version: version.into(),
             date: date.into(),
-            features,
+            features: items.iter().map(feature).collect::<Option<_>>()?,
+            other: match other {
+                Some(item) => Some(feature(item)?),
+                None => None,
+            },
         });
     }
     Some(editions)

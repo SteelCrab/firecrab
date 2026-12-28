@@ -63,7 +63,7 @@ test('a new version is announced and the search icons are silent', () => {
   state.hasUpdate = false
   row.update({ name: 'Update' })
   assert.equal(row['aria-label'], 'Update')
-  const actions = load('commands', 'actions', 'panel', { group: null })
+  const actions = load('commands', 'actions', 'panel', { group: null, state: { vms: [] } })
   for (const hit of [{ page: 'apps' }, { vm: '1' }, { path: 'service resorce', display: 'service resource', groupName: 'Service' }]) {
     const list = actions([{ ...hit, name: 'Item' }])
     assert.equal(list.querySelector('b').querySelector('span')['aria-hidden'], true)

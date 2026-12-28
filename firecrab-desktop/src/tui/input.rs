@@ -476,6 +476,25 @@ impl Tui {
     fn press(&mut self, key: KeyCode) -> Option<Effect> {
         use KeyCode::*;
         if key == Char('i') && !self.editing() && matches!(self.dialog, None | Some(Dialog::Help)) {
+            if self.dialog.is_none() && self.hints.guide().is_none() && !self.work_open() {
+                let target =
+                    if self.nav.page() == &Route::Sandbox && self.section() == Section::Overview {
+                        self.session.chosen().map(crate::identity::Target::sandbox)
+                    } else {
+                        self.guest_icon()
+                    };
+                if let Some(target) = target {
+                    let selected = self.hints.icons().get(&target);
+                    let at = target
+                        .tiles()
+                        .0
+                        .iter()
+                        .position(|a| a == &selected)
+                        .unwrap_or_default();
+                    self.show(Dialog::Icon(target, at));
+                    return Some(Effect::Redraw);
+                }
+            }
             let current = self.hints.store().language();
             let index = crate::lang::Choice::available()
                 .position(|option| option == current)
@@ -906,6 +925,28 @@ impl Tui {
         let action = match dialog {
             Dialog::Help if key == Char('v') => {
                 self.choose_pictures();
+                None
+            }
+            Dialog::Icon(target, at) => {
+                let (tiles, _) = target.tiles();
+                match key {
+                    Up | Left | Down | Right | Tab | BackTab => {
+                        *at = next(*at, tiles.len(), matches!(key, Up | Left | BackTab))
+                    }
+                    Home => *at = 0,
+                    End => *at = tiles.len() - 1,
+                    Enter => {
+                        let result = self
+                            .hints
+                            .store_mut()
+                            .set_icon(target, tiles.get(*at).cloned());
+                        self.close_dialog();
+                        if result.is_err() {
+                            self.say(self.words.t("settings.save_failed").into(), true);
+                        }
+                    }
+                    _ => {}
+                }
                 None
             }
             Dialog::Language(at) => {

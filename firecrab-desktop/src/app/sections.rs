@@ -219,7 +219,7 @@ impl Desktop {
             }
         }
         head.cut_left(INSET);
-        sidebar::logo(ui, head.cut_left(17.).center_v(17.), vm, dark);
+        self.sandbox_logo(ui, head.cut_left(17.).center_v(17.), vm);
         head.cut_left(9.);
         let style = ui.style().with_size(14.).weight(600);
         let progress = self.session.progress(vm);

@@ -163,9 +163,13 @@ impl Tui {
             } else {
                 local.as_ref().unwrap_or(&panel.notes)
             };
-            if !notes.is_empty() {
+            if !notes.is_empty() || edition.other.is_some() {
                 add(&format!("[d] {}", w.t("update.other")), BOLD, Some('d'));
                 if self.cmd.update_notes || edition.features.is_empty() {
+                    if let Some(other) = &edition.other {
+                        add(&other.title, BOLD, None);
+                        add(&other.sentence, NORMAL, None);
+                    }
                     for line in notes {
                         add(&line.text, if line.heading { BOLD } else { NORMAL }, None)
                     }

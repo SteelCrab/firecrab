@@ -385,6 +385,7 @@ impl Updates {
                     version: through.into(),
                     date: String::new(),
                     features: vec![],
+                    other: None,
                 },
             );
         }

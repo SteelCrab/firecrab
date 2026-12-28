@@ -26,6 +26,7 @@ fn pointer(x: f64, y: f64, t: f64) -> Part {
 
 pub(crate) fn film(key: Key) -> Scene {
     let parts = match key {
+        "icon" => return super::icon::scene(),
         "chat" => chat(),
         "tabs" => tabs(),
         "ssh" => ssh(),

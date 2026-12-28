@@ -36,7 +36,7 @@ fn draw(app: &mut Tui, w: u16, h: u16) -> (Buffer, String) {
     (frame.buffer.clone(), String::from_utf8(output).unwrap())
 }
 
-fn kitty_images(wire: &str) -> HashMap<u8, (u16, u16, Vec<u8>)> {
+fn kitty_images(wire: &str) -> HashMap<u32, (u16, u16, Vec<u8>)> {
     let mut data = String::new();
     let mut images = HashMap::new();
     let mut id = 0;
@@ -54,7 +54,7 @@ fn kitty_images(wire: &str) -> HashMap<u8, (u16, u16, Vec<u8>)> {
         match args.get("a") {
             Some(&"t") => {
                 assert_eq!(args["f"], "100");
-                id = args["i"].parse::<u8>().unwrap();
+                id = args["i"].parse::<u32>().unwrap();
             }
             Some(&"p") => {
                 assert_eq!(args["i"], id.to_string());
@@ -94,7 +94,7 @@ fn every_kitty_cell_selects_the_right_pixel_tile_even_after_a_partial_repaint() 
     ] {
         let (w, h) = picture.cells();
         let id = picture.id();
-        assert_eq!(images[&id], (w, h, picture.png()));
+        assert_eq!(images[&u32::from(id)], (w, h, picture.png()));
         for (dy, row) in marks.chars().take(h as usize).enumerate() {
             for (dx, column) in marks.chars().take(w as usize).enumerate() {
                 let cell = &buf[(x + dx as u16, y + dy as u16)];
@@ -190,8 +190,8 @@ fn the_codex_knot_fits_in_two_chat_cells() {
     app.session.attach_ai(Mock::chats(Words::EN));
     let (_, wire) = draw(&mut app, 160, 45);
     let pic = Picture::provider(crate::ai::Provider::Codex, Some(false), false).unwrap();
-    assert_eq!(kitty_images(&wire)[&pic.id()], (2, 1, pic.png()));
-    let (w, h, pixels) = read_sixel(&sixel::encode(pic, (12, 24)));
+    assert_eq!(kitty_images(&wire)[&u32::from(pic.id())], (2, 1, pic.png()));
+    let (w, h, pixels) = read_sixel(&sixel::encode(pic.clone(), (12, 24)));
     assert_eq!((w, h), (24, 24));
     assert_eq!(pixels[12 * w + 12], 0);
     assert!(pixels.contains(&1));
@@ -221,7 +221,7 @@ fn changing_the_palette_leaves_the_shape_and_transparency_intact() {
                 } else {
                     Picture::Logo(logo, on)
                 };
-                let data = iterm::encode(pic);
+                let data = iterm::encode(pic.clone());
                 let (header, file) = data.strip_suffix('\x07').unwrap().split_once(':').unwrap();
                 let png = STANDARD.decode(file).unwrap();
                 let (w, h, colors, mask) = pic.raster();
@@ -312,7 +312,10 @@ fn the_first_steps_show_the_crab_until_the_next_page() {
     let mut app = app(Protocol::Kitty, Store::memory(Settings::default()));
     let (buf, wire) = draw(&mut app, 80, 24);
     let images = kitty_images(&wire);
-    assert_eq!(images[&Picture::Crab.id()], (24, 10, Picture::Crab.png()));
+    assert_eq!(
+        images[&u32::from(Picture::Crab.id())],
+        (24, 10, Picture::Crab.png())
+    );
     assert_eq!(buf[(3, 5)].fg, Color::Indexed(Picture::Crab.id()));
     key(&mut app, KeyCode::Enter);
     let (next, _) = draw(&mut app, 80, 24);
@@ -407,11 +410,14 @@ fn a_reversed_chat_row_has_its_own_picture_with_the_opposite_ink() {
         let (_, wire) = draw(&mut app, 160, 45);
         let mark = Mark::provider(Provider::Codex);
         let normal = Picture::Mark(mark, !light);
-        assert_eq!(kitty_images(&wire)[&normal.id()].2, normal.png());
+        assert_eq!(kitty_images(&wire)[&u32::from(normal.id())].2, normal.png());
         app.bar.focus = Some(Link::Chat("3".into(), id));
         let (_, wire) = draw(&mut app, 160, 45);
         let selected = Picture::Mark(mark, light);
-        assert_eq!(kitty_images(&wire)[&selected.id()].2, selected.png());
+        assert_eq!(
+            kitty_images(&wire)[&u32::from(selected.id())].2,
+            selected.png()
+        );
     }
 }
 
@@ -421,4 +427,70 @@ fn a_colourless_mark_stays_text_without_a_known_background() {
     app.session.attach_ai(Mock::chats(Words::EN));
     let (buf, _) = draw(&mut app, 160, 45);
     assert!(buf.content.iter().any(|cell| cell.symbol() == "◇"));
+}
+
+#[test]
+fn the_containers_heading_and_engine_use_the_colour_bag() {
+    let mut app = app(Protocol::Kitty, Store::sample());
+    key(&mut app, KeyCode::Char('2'));
+    let (_, wire) = draw(&mut app, 120, 36);
+    let png = include_bytes!("../../../assets/terminal/podbag.png");
+    assert!(
+        kitty_images(&wire)
+            .values()
+            .any(|(w, h, p)| (*w, *h) == (2, 1) && p == png)
+    );
+    app.nav.containers(crate::nav::Tab::Engine);
+    app.pictures.reset();
+    let (_, wire) = draw(&mut app, 120, 42);
+    assert!(kitty_images(&wire).values().any(|(_, _, p)| p == png));
+}
+
+#[test]
+fn choosing_by_name_changes_the_sandbox_and_container_and_escape_keeps_the_choice() {
+    use KeyCode::*;
+    let mut app = app(Protocol::Kitty, Store::sample());
+    for (key_name, section) in [("vm:1", None), ("container:1/web", Some(Char('2')))] {
+        if let Some(section) = section {
+            key(&mut app, section);
+            draw(&mut app, 120, 36);
+        }
+        key(&mut app, Char('i'));
+        key(&mut app, Down);
+        key(&mut app, Enter);
+        assert_eq!(
+            app.hints.icons().chosen(key_name).unwrap().value(),
+            "line:globe"
+        );
+        key(&mut app, Char('i'));
+        key(&mut app, Down);
+        key(&mut app, Esc);
+        assert_eq!(
+            app.hints.icons().chosen(key_name).unwrap().value(),
+            "line:globe"
+        );
+    }
+}
+
+#[test]
+fn a_png_chosen_in_the_window_is_visible_on_a_terminal_that_supports_pictures() {
+    let mut store = Store::sample();
+    let art =
+        crate::identity::Art::png(include_bytes!("../../../assets/terminal/podbag.png")).unwrap();
+    let target = crate::identity::Target {
+        key: "vm:1".into(),
+        default: crate::identity::Art::Logo("ubuntu"),
+    };
+    store.set_icon(&target, Some(art.clone())).unwrap();
+    let mut app = app(Protocol::Kitty, store);
+    let (_, wire) = draw(&mut app, 90, 30);
+    let images = kitty_images(&wire);
+    for large in [true, false] {
+        let pic = Picture::Chosen(art.clone(), true, large);
+        assert!(
+            images
+                .values()
+                .any(|(w, h, bytes)| (*w, *h) == pic.cells() && bytes == &pic.png())
+        );
+    }
 }

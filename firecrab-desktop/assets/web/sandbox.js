@@ -1,3 +1,4 @@
+import { personal } from './icons.js'
 import { act, attr, button, dialog, element, enabled, iconButton, input, mark, state, text, visible, words } from './app.js'
 import { imageSearch } from './plan.js'
 import { sign } from './sidebar.js'
@@ -31,7 +32,11 @@ export function createSandbox(byKey, preset, created) {
   const hint = element('p', 'muted')
   const loading = element('p', '', words.LOADING)
   const network = element('select')
-  const networkRow = field(words.NETWORK, network)
+  attr(network, 'aria-label', words.NETWORK)
+  const chosen = element('span', 'identity', network)
+  const networkRow = field(words.NETWORK, chosen)
+  const networkIcon = () => personal(chosen, 'net:' + network.value, 'line:globe', 18, true)
+  network.addEventListener('change', networkIcon)
   const cards = element('div', 'linux-cards')
   const sizes = element('div', 'sandbox-sizes')
   const facts = element('span')
@@ -105,6 +110,7 @@ export function createSandbox(byKey, preset, created) {
         option.selected = id === previous
         return option
       }))
+      networkIcon()
       if (!seen) key = choices.images[0]?.key
       seen = signature
       cards.replaceChildren(...choices.images.filter(row => !row.more).map(row => imageCard(row, next => {

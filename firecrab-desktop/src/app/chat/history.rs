@@ -187,7 +187,7 @@ impl History {
         h: &Head,
         shown: &Shown,
         questions: &mut Questions,
-        (w, dark, revision, containers): (Words, bool, u64, &[crate::guest::podbag::Container]),
+        (w, dark, revision, containers): (Words, bool, u64, super::detail::Containers<'_>),
     ) -> Option<Action> {
         let mut result = None;
         let action = &mut result;
@@ -363,8 +363,14 @@ impl History {
                             }
                             if self.selected == Some(i) {
                                 let height = super::detail::Detail::height(ui, at.w, step, w);
-                                self.detail
-                                    .paint(ui, at.with_h(height), step, containers, w, dark);
+                                self.detail.paint(
+                                    ui,
+                                    at.with_h(height),
+                                    step,
+                                    &containers,
+                                    w,
+                                    dark,
+                                );
                                 at.y += height + 6.;
                                 if clicked {
                                     reveal =

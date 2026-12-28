@@ -135,7 +135,19 @@ impl Desktop {
         let heading = question.heading(w);
         let id = Id::of(("review", key));
         let escape = dialog(ui, id, 486., |ui, r| {
-            let mut y = r.y + title(ui, r, &heading);
+            let mut head = r;
+            let engine = matches!(&review.plan,Plan::Podbag(p) if p.setup.is_some());
+            if engine
+                && ui
+                    .text(&heading, ui.style().with_size(15.).weight(600))
+                    .width
+                    + 38.
+                    <= r.w
+            {
+                crate::icons::podbag(ui.p, head.cut_left(28.).with_h(28.), 1.);
+                head.cut_left(10.);
+            }
+            let mut y = r.y + title(ui, head, &heading);
             if question.changed {
                 let label = if matches!(review.plan, Plan::Apps(_)) {
                     "apps_changed"

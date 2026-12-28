@@ -1,4 +1,4 @@
-import { act, attr, button, copy, dialog, element, enabled, films, menuButton, rows, state, text, visible, words } from './app.js'
+import { act, attr, button, copy, dialog, element, enabled, films, mark, menuButton, rows, state, text, visible, words } from './app.js'
 import { illustration } from './ai.js'
 
 const send = (op, target) => act('ssh', { task: { op, target } })
@@ -22,6 +22,7 @@ function copyButton(read) {
 }
 
 function keyRow(id) {
+  const badge = element('span')
   const name = element('bdi')
   const detail = element('small')
   const entry = element('div', 'ssh-key', name, detail)
@@ -81,10 +82,13 @@ function githubRow(id) {
     { id: 'remove', label: label('remove'), run: byKey => remove(vm, byKey) },
   ])
   const buttons = element('div', 'ssh-actions', make, publicKey, add, check, menu)
-  const node = element('div', 'ssh-row', element('div', 'ssh-key', name, status), buttons, error, notice)
+  const node = element('div', 'ssh-row', element('div', 'ssh-key', element('div', 'ssh-name', badge, name), status), buttons, error, notice)
   node.update = value => {
     if (vm?.public !== value.public || value.connected) note(notice, '')
     vm = value
+    const sandbox = state.vms.find(row => row.id === id)
+    visible(badge, sandbox)
+    if (sandbox) mark(badge, sandbox, 16)
     text(name, vm.name)
     text(status, vm.status)
     status.classList.toggle('ssh-public', Boolean(vm.running && vm.public && !vm.connected))

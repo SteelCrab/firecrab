@@ -34,6 +34,19 @@ pub fn select(
     selected: usize,
     enabled: bool,
 ) -> Option<usize> {
+    select_with(ui, id, rect, items, selected, enabled, |_, _, _| {})
+}
+
+/// Draw a leading mark in the button and in each option. The mark takes its width from the label.
+pub fn select_with(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    items: &[Item],
+    selected: usize,
+    enabled: bool,
+    mut leading: impl FnMut(&mut Ui, usize, &mut Rect),
+) -> Option<usize> {
     let t = ui.theme;
     let open = ui.popup_open(id);
     let hovered = enabled && ui.hovered(id);
@@ -55,7 +68,9 @@ pub fn select(
     } else {
         t.ink.with_alpha(0.45)
     };
-    ui.label(rect.inset(10., 0., 30., 0.), current, style, fg);
+    let mut at = rect.inset(10., 0., 30., 0.);
+    leading(ui, selected, &mut at);
+    ui.label(at, current, style, fg);
     ui.p.icon(
         icons::CHEVRON_DOWN,
         Rect::new(rect.right() - 24., rect.y + (rect.h - 14.) / 2., 14., 14.),
@@ -158,12 +173,15 @@ pub fn select(
             }
             Item::Option(label) => {
                 let lit = i == cursor;
-                ui.p.on_layer(popup_layer, |p| {
+                ui.on_layer(popup_layer, |ui| {
                     if lit {
-                        p.rounded(r, 6., t.accent_soft);
+                        ui.p.rounded(r, 6., t.accent_soft);
                     }
                     let fg = if lit { t.accent_text } else { t.ink };
-                    p.label(r.inset(26., 0., 8., 0.), label, style, fg);
+                    let mut at = r.inset(26., 0., 8., 0.);
+                    leading(ui, i, &mut at);
+                    let p = &mut ui.p;
+                    p.label(at, label, style, fg);
                     if i == selected {
                         p.icon(
                             icons::CHECK,

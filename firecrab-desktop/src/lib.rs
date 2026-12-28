@@ -20,6 +20,7 @@ pub mod guest;
 pub mod guide;
 pub mod hints;
 pub mod host;
+pub mod identity;
 pub mod images;
 pub mod lang;
 pub mod marks;

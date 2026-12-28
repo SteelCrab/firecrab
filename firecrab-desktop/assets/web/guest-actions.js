@@ -1,5 +1,6 @@
 import { act, announce, attr, button, copy, dialog, element, failure, iconButton, newSandbox, request, state,
   text, words } from './app.js'
+import { podbagMark } from './icons.js'
 import { openTerminal } from './terminal.js'
 
 export function t(key, fields = {}) {
@@ -235,6 +236,7 @@ function confirm(plan, job) {
       ok.disabled = Boolean(plan.install?.short)
       if (!valid()) details.closest('dialog')?.close()
     })
+  if (plan.setup) details.closest('dialog').querySelector('h2').prepend(podbagMark(28))
   details.closest('dialog').addEventListener('close', () => {
     asking = null
     if (!committed && valid()) task(vm, { kind: 'cancel', id })

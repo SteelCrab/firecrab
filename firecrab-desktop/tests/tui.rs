@@ -440,7 +440,8 @@ fn help_lists_the_keys() {
     for line in [
         "g            처음 안내 보기",
         "v            그림 방식",
-        "i            언어",
+        "i            아이콘 바꾸기",
+        "? i          언어",
         "q  Ctrl+C    끝내기. 샌드박스는 그대로 켜져 있습니다.",
     ] {
         assert!(rest.contains(line), "{line}");
@@ -1507,7 +1508,13 @@ fn first_setup_shows_the_exact_commands_and_returns_to_the_steps() {
 
 #[test]
 fn delete_on_a_running_sandbox_confirms_the_whole_sequence() {
-    let (mock, mut app) = main_screen();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let settings = serde_json::json!({"guided":true,"tips":false,"icons":{
+        "vm:1":"line:bolt","container:1/db":"line:shield","vm:2":"line:box"
+    }});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    let (mock, mut app) = open(sample(|_| {}), Store::at(file.clone()), true);
     key(&mut app, Char('d'));
     assert!(screen(&mut app).contains("dev 샌드박스를 끄고 삭제할까요?"));
     key(&mut app, Char('y'));
@@ -1515,6 +1522,9 @@ fn delete_on_a_running_sandbox_confirms_the_whole_sequence() {
         mock.asked(),
         [Action::Stop("1".into()), Action::Delete("1".into())]
     );
+    let saved = Store::at(file);
+    assert_eq!(saved.icons().values().len(), 1);
+    assert!(saved.icons().chosen("vm:2").is_some());
 }
 
 #[test]

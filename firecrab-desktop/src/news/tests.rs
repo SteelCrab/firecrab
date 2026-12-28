@@ -41,6 +41,16 @@ fn every_release_since_desktop_started_has_an_entry() {
             .collect::<Vec<_>>(),
         [3, 2, 2, 4]
     );
+    let other = &original[0]["other"];
+    assert_eq!(other["film"]["key"], "icon");
+    assert_eq!(other["place"], "overview");
+    assert!(
+        original[0]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["film"] != other["film"])
+    );
     let feature = &original[0]["features"][0];
     assert_eq!(
         feature.as_object().unwrap().keys().collect::<Vec<_>>(),
@@ -60,7 +70,12 @@ fn every_release_since_desktop_started_has_an_entry() {
         let editions = read(&bytes, lang).unwrap();
         assert_eq!(editions.len(), versions.len());
         for edition in &editions {
-            for (i, item) in edition.features.iter().enumerate() {
+            if edition.version == "0.5.3" {
+                let other = edition.other.as_ref().unwrap();
+                assert_eq!(other.title, Words { lang }.t("feature.icon"));
+                assert_eq!(other.place, Some("overview"));
+            }
+            for (i, item) in edition.features.iter().chain(&edition.other).enumerate() {
                 assert!(!item.title.is_empty() && !item.sentence.is_empty());
                 // Details is a disclosure on errors, without a destination.
                 assert_eq!(
@@ -118,11 +133,15 @@ fn an_untrusted_film_can_never_take_its_text_with_it() {
             "long" => item["words"]["en"]["a"] = json!("a".repeat(301)),
             _ => scene["parts"][0]["x"] = json!({"keys":[]}),
         }
+        doc["versions"][0]["other"] = item.clone();
         doc["versions"][0]["features"][0] = item;
         let editions = read(&serde_json::to_vec(&doc).unwrap(), Lang::En).unwrap();
         let first = &editions[0].features[0];
         assert_eq!(first.title, valid["title"]["en"]);
         assert!(first.film.is_none(), "{problem}");
+        let other = editions[0].other.as_ref().unwrap();
+        assert_eq!(other.title, first.title);
+        assert!(other.film.is_none(), "{problem}");
     }
 }
 

@@ -3,6 +3,12 @@ use crate::ai::{Step, What};
 use crate::guest::podbag::{Container, State};
 use podbag_ui::widgets::logs::{LogView, log_height, log_view};
 
+pub(super) struct Containers<'a> {
+    pub vm: &'a str,
+    pub rows: &'a [Container],
+    pub icons: &'a crate::identity::Icons,
+}
+
 #[derive(Default)]
 pub(super) struct Detail {
     files: ScrollState,
@@ -59,7 +65,7 @@ impl Detail {
         ui: &mut Ui,
         mut area: Rect,
         step: &Step,
-        rows: &[Container],
+        containers: &Containers<'_>,
         w: Words,
         dark: bool,
     ) {
@@ -109,14 +115,23 @@ impl Detail {
             name,
             ..
         } = &step.what
-            && let Some(c) = rows.iter().find(|c| c.name == *name || c.id == *name)
+            && let Some(c) = containers
+                .rows
+                .iter()
+                .find(|c| c.name == *name || c.id == *name)
         {
             let mut tile = area
                 .pad(13., 6.)
                 .center((area.w - 26.).min(350.), (area.h - 12.).min(92.));
             ui.p.bordered(tile, 8., t.sunken, 1., t.line);
             tile = tile.pad(10., 0.);
-            images::logo(ui, tile.cut_left(42.).center(30., 30.), &c.image, true);
+            let target = crate::identity::Target::container(containers.vm, &c.name, &c.image);
+            containers.icons.get(&target).paint(
+                ui,
+                tile.cut_left(42.).center(30., 30.),
+                t.sunken,
+                c.state == State::Running,
+            );
             tile.cut_left(6.);
             let mut first = tile.cut_top(tile.h * 0.5);
             let state = w.t(containers::state_key(c));

@@ -365,9 +365,12 @@ fn run<'a>(
         drop(s);
         return Ok(open(host, &line, words));
     }
-    if let Err(reason) = s.session.try_run(line) {
-        s.publish();
-        return Err(Refusal::Busy(reason));
+    match s.session.try_run(line) {
+        Ok(news) => s.notices(news),
+        Err(reason) => {
+            s.publish();
+            return Err(Refusal::Busy(reason));
+        }
     }
     s.commands.next += 1;
     let id = s.commands.next;
@@ -471,7 +474,9 @@ fn table(state: &Mutex<State>, host: &dyn Host, path: &str) -> Result<Value, u16
                 json!({"name":d.name,"logo":d.logo.key(),"alias":row.alias(),
                     "version":table.get(row,"VERSION")})
             });
-            json!({"cells":cells, "image":image, "menu":menu, "more": w.fill("word.more_for", &[("item", item)])})
+            let network=(path=="network list").then_some(row.choice.value.as_str());
+            let vm=(path=="vm list").then_some(row.choice.value.as_str());
+            json!({"cells":cells, "network":network, "vm":vm, "image":image, "menu":menu, "more": w.fill("word.more_for", &[("item", item)])})
         })
         .collect();
     Ok(json!({"columns":columns,"rows":rows,"warning":table.warning,"empty":group.empty(w)}))
@@ -1062,4 +1067,56 @@ fn a_waiting_command_never_borrows_the_previous_output_and_cancel_clears_it() {
     let _ = state.session.answer_stop(number, false);
     assert!(state.runs()[path].is_null());
     assert!(state.session.commands.can_run(path));
+}
+
+#[cfg(test)]
+#[test]
+fn a_delete_from_the_command_form_reaches_the_icon_and_every_open_tab() {
+    use crate::identity::{Art, Target};
+    use crate::nav::Section;
+    let mut state = State::new(
+        Arc::new(crate::mock::Mock::sample()),
+        Jobs::Inline,
+        crate::settings::Store::sample(),
+        Words::EN,
+    );
+    let _ = state.session.refresh();
+    let _ = state.session.load_catalog();
+    let target = Target::sandbox(state.session.vm("2").unwrap());
+    state
+        .hints
+        .store_mut()
+        .set_icon(&target, Some(Art::Line("bolt")))
+        .unwrap();
+    for tab in ["a", "b"] {
+        state.tabs.open(tab.into()).show("2", Section::Images);
+    }
+    let path = "vm delete";
+    let mut form = Form::new(
+        state
+            .session
+            .commands
+            .catalog()
+            .unwrap()
+            .command(path)
+            .unwrap(),
+    );
+    form.set("<VM>", "2");
+    let input =
+        parse(&serde_json::to_vec(&json!({"path":path, "confirm":form.line().shown()})).unwrap())
+            .unwrap();
+    let state = Mutex::new(state);
+    let result = run(
+        &state,
+        lock(&state),
+        form,
+        input,
+        Instant::now() + std::time::Duration::from_secs(5),
+    );
+    assert!(result.is_ok());
+    let mut state = lock(&state);
+    assert!(state.hints.icons().chosen(&target.key).is_none());
+    for tab in ["a", "b"] {
+        assert_eq!(state.tabs.open(tab.into()).section("2"), Section::Overview);
+    }
 }

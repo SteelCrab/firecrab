@@ -77,7 +77,18 @@ impl Desktop {
                         continue;
                     }
                     let key = Id::of(("network", id, &net.id));
-                    if remove_row(ui, r, w, key, &net.name, &net.subnet, &net.members) {
+                    let mut line = r.with_h(46.);
+                    r.y += 46.;
+                    let icon = line.cut_left(44.).with_w(28.).center_v(28.);
+                    self.picker.button(
+                        ui,
+                        self.hints.icons(),
+                        w,
+                        (key.with("icon"), icon),
+                        crate::identity::Target::network(&net.id),
+                        true,
+                    );
+                    if remove_row(ui, &mut line, w, key, &net.name, &net.subnet, &net.members) {
                         remove = Some(Act::RemoveNetwork(net.name.clone()));
                     }
                 }
@@ -193,6 +204,20 @@ impl Desktop {
                             continue;
                         }
                         let mut line = r.with_h(26.).inset(14., 0., 0., 0.);
+                        let image = self
+                            .session
+                            .inside
+                            .containers(id)
+                            .known()
+                            .and_then(|rows| rows.iter().find(|c| c.name == member.name))
+                            .map_or("", |c| c.image.as_str());
+                        let target = crate::identity::Target::container(id, &member.name, image);
+                        self.hints.icons().get(&target).paint(
+                            ui,
+                            line.cut_left(24.).center(16., 16.),
+                            t.page,
+                            member.running,
+                        );
                         if member.running {
                             sidebar::dot(ui, line.cut_left(14.), self.dark(ui));
                         }
@@ -245,12 +270,13 @@ impl Desktop {
                         parts.push(w.fill(key, &[("size", &size(w, n))]));
                     }
                 }
-                ui.label(
-                    r.with_h(36.).with_w(tools.right - r.x),
-                    &parts.join("  ·  "),
-                    ui.style(),
-                    t.ink,
-                );
+                let mut at = r.with_h(36.).with_w(tools.right - r.x);
+                let details = parts.join("  ·  ");
+                if at.w >= ui.text(&details, ui.style()).width + 25. {
+                    crate::icons::podbag(ui.p, at.cut_left(18.).center_v(18.), 1.);
+                    at.cut_left(7.);
+                }
+                ui.label(at, &details, ui.style(), t.ink);
                 r.y += 42.;
                 let mut starts = engine.starts_with_sandbox;
                 if checkbox(

@@ -16,6 +16,8 @@ pub enum Switch {
     Slow,
     Asleep,
     Missing,
+    Old,
+    Unhealthy,
     Kernel,
     Changed,
 }
@@ -262,6 +264,11 @@ impl Mock {
         if sandbox.switch == Switch::Never {
             return Err(Lack::Timeout);
         }
+        if !prepare && sandbox.switch == Switch::Old {
+            return Err(Lack::Podbag {
+                found: Some("0.6.0".into()),
+            });
+        }
         if !prepare && (sandbox.switch == Switch::Missing || sandbox.rows.engine.version.is_empty())
         {
             return Err(Lack::Podbag { found: None });
@@ -411,6 +418,11 @@ impl Podbag for Mock {
         let data = self.0.lock().map_err(|_| Lack::Busy)?;
         let sandbox = data.get(&vm.name).ok_or(Lack::Invalid)?;
         let mut rows = sandbox.rows.clone();
+        if sandbox.switch == Switch::Unhealthy
+            && let Some(db) = rows.containers.get_mut(1)
+        {
+            db.health = Some("unhealthy".into());
+        }
         rows.asleep = sandbox.switch == Switch::Asleep;
         Ok(rows)
     }

@@ -20,6 +20,7 @@ pub(super) enum Change {
     Language(Choice),
     Pictures(Pictures),
     Rights(String, crate::ai::Rights),
+    Icons(crate::identity::Edit),
     Preferences(Settings, Settings),
 }
 
@@ -65,6 +66,7 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
         language: field(&data, "language"),
         last_sandbox: field(&data, "lastSandbox"),
         ai: Default::default(),
+        icons: crate::identity::Icons::read(&data["icons"], file.parent()?),
     };
     if let Some(rights) = data["ai"]["rights"].as_object() {
         for (vm, value) in rights {
@@ -173,7 +175,6 @@ impl Pending {
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
-        static WRITING: Mutex<()> = Mutex::new(());
         let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         // Keep failed writes in order without blocking a face while the disk is busy.
         loop {
@@ -190,6 +191,13 @@ impl Pending {
     }
 }
 
+static WRITING: Mutex<()> = Mutex::new(());
+
+pub(super) fn icons(file: &Path, edit: crate::identity::Edit) -> io::Result<()> {
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    save(file, Change::Icons(edit))
+}
+
 fn save(file: &Path, change: Change) -> io::Result<()> {
     let folder = file.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(folder)?;
@@ -199,7 +207,10 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
         dir.lock()?;
         dir
     };
-    let auto = matches!(change, Change::Tip | Change::Sandbox(_));
+    let auto = matches!(
+        change,
+        Change::Tip | Change::Sandbox(_) | Change::Icons(crate::identity::Edit::Forget(_))
+    );
     let (mut data, backup) = match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => (Object::new(), false),
         Err(error) => return Err(error),
@@ -209,7 +220,17 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
             Err(_) => (Object::new(), !bytes.iter().all(u8::is_ascii_whitespace)),
         },
     };
+    let mut unused = vec![];
     match change {
+        Change::Icons(edit) => {
+            let mut icons = nested(&mut data, "icons");
+            let before = icons.len();
+            unused = edit.apply(folder, &mut icons)?;
+            if auto && icons.len() == before {
+                return Ok(());
+            }
+            data.insert("icons".into(), Value::Object(icons));
+        }
         Change::Tip => {
             if !matches!(
                 data.get("language"),
@@ -262,6 +283,10 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
     })();
     if result.is_err() {
         let _ = fs::remove_file(next);
+    } else {
+        for old in unused {
+            crate::identity::Picture::remove(folder, &old);
+        }
     }
     result
 }

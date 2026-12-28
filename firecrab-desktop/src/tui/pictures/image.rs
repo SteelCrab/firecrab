@@ -5,11 +5,13 @@ use crate::ai::Provider;
 use crate::distro::Logo;
 use crate::marks::Mark;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tui) enum Picture {
     Logo(Logo, bool),
     Tab(Logo, bool),
     Crab,
+    Podbag,
+    Chosen(crate::identity::Art, bool, bool),
     Mark(&'static Mark, bool),
 }
 
@@ -25,24 +27,44 @@ impl Picture {
         Some(Self::Mark(mark, light.unwrap_or(false) == reversed))
     }
 
-    pub fn cells(self) -> (u16, u16) {
+    pub fn sandbox(
+        icons: &crate::identity::Icons,
+        vm: &crate::host::Vm,
+        on: bool,
+        large: bool,
+    ) -> Self {
+        let target = crate::identity::Target::sandbox(vm);
+        if let Some(art) = icons.chosen(&target.key) {
+            return Self::Chosen(art.clone(), on, large);
+        }
+        let logo = crate::distro::Distro::of(&vm.template).logo;
+        if large {
+            Self::Logo(logo, on)
+        } else {
+            Self::Tab(logo, on)
+        }
+    }
+
+    pub fn cells(&self) -> (u16, u16) {
         match self {
-            Self::Logo(..) => (18, 9),
-            Self::Tab(..) | Self::Mark(..) => (2, 1),
+            Self::Logo(..) | Self::Chosen(_, _, true) => (18, 9),
+            Self::Tab(..) | Self::Mark(..) | Self::Chosen(..) | Self::Podbag => (2, 1),
             Self::Crab => (24, 10),
         }
     }
 
-    pub fn id(self) -> u8 {
+    pub fn id(&self) -> u8 {
         match self {
-            Self::Logo(logo, on) => 32 + 2 * logo as u8 + u8::from(on),
-            Self::Tab(logo, on) => 64 + 2 * logo as u8 + u8::from(on),
+            Self::Logo(logo, on) => 32 + 2 * *logo as u8 + u8::from(*on),
+            Self::Tab(logo, on) => 64 + 2 * *logo as u8 + u8::from(*on),
             Self::Crab => 96,
-            Self::Mark(mark, dark) => 97 + 2 * mark.index + u8::from(dark),
+            Self::Podbag => 31,
+            Self::Chosen(..) => 0,
+            Self::Mark(mark, dark) => 97 + 2 * mark.index + u8::from(*dark),
         }
     }
 
-    fn source(self) -> &'static [u8] {
+    fn source(&self) -> &'static [u8] {
         use Logo::*;
         macro_rules! png {
             ($name:literal) => {
@@ -51,7 +73,8 @@ impl Picture {
         }
         match self {
             Self::Crab => png!("crab"),
-            Self::Mark(..) => unreachable!(),
+            Self::Podbag => png!("podbag"),
+            Self::Mark(..) | Self::Chosen(..) => unreachable!(),
             Self::Logo(Alpine, _) => png!("alpine"),
             Self::Logo(Debian, _) => png!("debian"),
             Self::Logo(Fedora, _) => png!("fedora"),
@@ -79,24 +102,47 @@ impl Picture {
         }
     }
 
-    fn ink(self) -> [u8; 3] {
+    fn ink(&self) -> [u8; 3] {
         if let Self::Logo(logo, true) | Self::Tab(logo, true) = self
-            && let Some(Color::Rgb(r, g, b)) = Colors::True.distro(logo).fg
+            && let Some(Color::Rgb(r, g, b)) = Colors::True.distro(*logo).fg
         {
             return [r, g, b];
         }
         [0x8a, 0x87, 0x7c]
     }
 
-    pub fn png(self) -> Vec<u8> {
-        if let Self::Mark(mark, dark) = self {
-            return mark
-                .draw(dark, 40, 40)
+    fn pixels(&self) -> Option<resvg::tiny_skia::Pixmap> {
+        match self {
+            Self::Mark(mark, dark) => mark.draw(*dark, 40, 40),
+            Self::Podbag => resvg::tiny_skia::Pixmap::decode_png(self.source()).ok(),
+            Self::Chosen(art, on, large) => {
+                let mut image = art.draw(
+                    !Colors::light().unwrap_or(false),
+                    if *large { 180 } else { 40 },
+                )?;
+                if !on {
+                    for byte in image.data_mut() {
+                        *byte = (f32::from(*byte) * 0.45).round() as u8;
+                    }
+                }
+                Some(image)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn png(&self) -> Vec<u8> {
+        if matches!(self, Self::Chosen(..) | Self::Mark(..)) {
+            return self
+                .pixels()
                 .and_then(|image| image.encode_png().ok())
                 .unwrap_or_default();
         }
+        if *self == Self::Podbag {
+            return self.source().to_vec();
+        }
         let mut data = self.source().to_vec();
-        if self != Self::Crab {
+        if *self != Self::Crab {
             // IHDR comes first, then the palette. Each level of opacity has the same ink.
             let end = 41 + number(&data[33..]);
             for entry in data[44..end].as_chunks_mut::<3>().0 {
@@ -108,22 +154,28 @@ impl Picture {
         data
     }
 
-    pub fn raster(self) -> (usize, usize, Vec<[u8; 3]>, Vec<u8>) {
-        if let Self::Mark(mark, dark) = self {
+    pub fn raster(&self) -> (usize, usize, Vec<[u8; 3]>, Vec<u8>) {
+        if matches!(self, Self::Mark(..) | Self::Podbag | Self::Chosen(..)) {
+            let Some(image) = self.pixels() else {
+                return (1, 1, vec![], vec![0]);
+            };
             let mut palette = Vec::new();
-            let mut pixels = vec![0; 40 * 40];
-            if let Some(image) = mark.draw(dark, 40, 40) {
-                for (ink, pixel) in pixels.iter_mut().zip(image.pixels()) {
-                    if pixel.alpha() >= 128 {
-                        let c = pixel.demultiply();
-                        *ink = swatch(&mut palette, [c.red(), c.green(), c.blue()]);
-                    }
+            let mut pixels = vec![0; image.pixels().len()];
+            for (ink, pixel) in pixels.iter_mut().zip(image.pixels()) {
+                if pixel.alpha() >= 80 {
+                    let c = pixel.demultiply();
+                    *ink = swatch(&mut palette, [c.red(), c.green(), c.blue()]);
                 }
             }
-            return (40, 40, palette, pixels);
+            return (
+                image.width() as usize,
+                image.height() as usize,
+                palette,
+                pixels,
+            );
         }
         let data = self.source();
-        let palette = if self == Self::Crab {
+        let palette = if *self == Self::Crab {
             data[44..41 + number(&data[33..])]
                 .as_chunks::<24>()
                 .0

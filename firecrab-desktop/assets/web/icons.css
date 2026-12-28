@@ -1,0 +1,35 @@
+.personal { flex: none; display: block; color: light-dark(var(--art-light),var(--art-dark)); }
+.personal.solid { fill: currentColor; stroke: none; }
+.personal:not(.on) { opacity: .45; }
+[aria-current=true] > .personal { color: light-dark(var(--art-selected),var(--art-selectedDark)); }
+.about .personal { color: var(--art-card); }
+.change-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; }
+.change-icon:not(.big):is(:hover,:focus-visible,[aria-expanded=true]) { background: var(--hover); }
+.change-icon.big { position: relative; width: 112px; height: 112px; }
+.change-icon i { position: absolute; bottom: -2px; right: -2px; display: none; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #45433b; color: #fff; }
+.change-icon:is(:hover,:focus-visible,[aria-expanded=true]) i, .ed .change-icon i { display: grid; }
+.icon-palette {
+  position: fixed; inset: auto; margin: 0; padding: 8px; width: min(304px,100vw - 20px); max-width: none;
+  max-height: calc(100vh - 20px); border: 0; border-radius: 10px; background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow);
+}
+.icon-palette::backdrop { background: transparent; }
+.icon-palette .problem { margin: 6px 2px 0; white-space: nowrap; font-size: 12px; }
+.icon-palette .problem:empty { display: none; }
+.icon-tiles {
+  display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); overflow: auto; scrollbar-width: none;
+  max-height: min(229px,100vh - 66px); overscroll-behavior: contain;
+}
+.icon-tiles button { height: 36px; border-radius: 8px; display: grid; place-items: center; }
+.icon-tiles button:hover, .icon-tiles button:focus-visible { background: var(--hover); outline-offset: -2px; }
+.icon-tiles button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
+.icon-tiles hr { grid-column: 1/-1; width: 100%; border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.chat-match-body small .personal { display: inline-block; vertical-align: middle; margin-inline-end: 5px; }
+.actions .identity, .items .identity { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 600px) {
+  .change-icon.big, .change-icon.big .personal { width: 72px; height: 72px; }
+  .change-icon.big { align-self: flex-start; margin-top: 4px; }
+}
+
+.field .identity { display: flex; align-items: center; gap: 8px; }
+.field .identity select { flex: 1; min-width: 0; }

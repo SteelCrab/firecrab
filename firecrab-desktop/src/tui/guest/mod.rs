@@ -88,6 +88,7 @@ struct Row {
     title: String,
     detail: String,
     image: String,
+    on: bool,
     address: Option<u16>,
     value: String,
     actions: Vec<(Text, Do)>,
@@ -105,6 +106,7 @@ impl Row {
             title: title.into(),
             detail: String::new(),
             image: String::new(),
+            on: true,
             address: None,
             value: String::new(),
             actions: Vec::new(),
@@ -462,6 +464,33 @@ impl Tui {
             self.show(Dialog::Guest(Box::new(Popup::Plan(key, plan))));
             self.hits.clear();
         }
+    }
+
+    fn row_icon(&self, row: &Row) -> Option<crate::identity::Target> {
+        use crate::identity::Target;
+        if row.name.starts_with('@') {
+            return None;
+        }
+        match self.guest_page()? {
+            What::Podbag(Group::Containers) => {
+                Some(Target::container(&row.vm, &row.name, &row.image))
+            }
+            What::Podbag(Group::Networks) => {
+                let net = self
+                    .session
+                    .inside
+                    .networks(&row.vm)
+                    .known()?
+                    .iter()
+                    .find(|n| n.name == row.name)?;
+                Some(Target::network(&net.id))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn guest_icon(&self) -> Option<crate::identity::Target> {
+        self.row_icon(self.guest.rows.get(self.guest.at)?)
     }
 
     pub(super) fn guest_key(&mut self, key: KeyCode) -> Option<Effect> {

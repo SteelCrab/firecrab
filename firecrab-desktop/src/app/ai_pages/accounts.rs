@@ -116,7 +116,7 @@ impl Desktop {
         let key = Id::of(("account", &vm.id, p));
         let mut row = r.with_h(44.);
         ui.p.fill(row.with_h(1.), t.line);
-        sidebar::logo(ui, row.cut_left(18.).center(16., 16.), vm, dark);
+        self.sandbox_logo(ui, row.cut_left(18.).center(16., 16.), vm);
         row.cut_left(9.);
         let name = row.cut_left((r.w * 0.21).min(122.));
         let style = ui.style().weight(500);

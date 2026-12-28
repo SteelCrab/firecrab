@@ -11,7 +11,7 @@ use super::input::Hit;
 use super::pictures::Picture;
 use super::screen::{BOLD, DIM, NORMAL, REVERSE, Screen, Width};
 use super::{Dialog, Effect, Tui};
-use crate::distro::{Distro, Logo};
+use crate::distro::Logo;
 use crate::host::VmState;
 use crate::nav::{self, Page, Section, Sidebar};
 use crate::session::CREATE;
@@ -563,7 +563,7 @@ impl Tui {
                     ("○", DIM)
                 };
                 s.put(1, y, mark, color.patch(style));
-                let x = if s.picture(3, y, Picture::Tab(Distro::of(&vm.template).logo, on)) {
+                let x = if s.picture(3, y, Picture::sandbox(self.hints.icons(), vm, on, false)) {
                     6
                 } else {
                     3

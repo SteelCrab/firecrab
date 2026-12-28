@@ -143,6 +143,7 @@ impl Messages {
         words: Words,
         dialog: bool,
         shown: &HashSet<Key>,
+        marks: impl Fn(&str) -> Option<(crate::identity::Art, bool)>,
     ) -> Option<Response> {
         self.expire(ui.now());
         let hidden = |m: &Message| m.key.as_ref().is_some_and(|key| shown.contains(key));
@@ -171,7 +172,9 @@ impl Messages {
                     continue;
                 }
                 let error = item.until.is_none();
-                let padding = if error { 14. + 8. + 24. + 6. } else { 28. };
+                let badge = item.vm.as_deref().and_then(&marks);
+                let icon_width = if badge.is_some() { 24. } else { 0. };
+                let padding = icon_width + if error { 14. + 8. + 24. + 6. } else { 28. };
                 let fallback;
                 let issue = if let Some(known) = &item.issue {
                     Some(known)
@@ -211,10 +214,13 @@ impl Messages {
                 };
                 ui.p.shadow(r, 9., 14., t.shadow);
                 ui.p.rounded(r, 9., bg);
-                if let Some(heading) = heading {
-                    ui.p.draw_text(&heading, r.x + 14., r.y + 10., fg);
+                if let Some((art, on)) = badge {
+                    art.paint(ui, Rect::new(r.x + 14., r.y + 11., 16., 16.), bg, on);
                 }
-                ui.p.draw_text(&layout, r.x + 14., r.y + 10. + extra, fg);
+                if let Some(heading) = heading {
+                    ui.p.draw_text(&heading, r.x + 14. + icon_width, r.y + 10., fg);
+                }
+                ui.p.draw_text(&layout, r.x + 14. + icon_width, r.y + 10. + extra, fg);
                 let mut x = r.x + 14.;
                 for (id, label) in actions {
                     let width = (ui.text(label, style).width.ceil() + 24.).min(r.right() - x - 8.);

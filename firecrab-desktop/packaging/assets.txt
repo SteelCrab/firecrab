@@ -9,6 +9,10 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Names and marks belong to their respective owners. They identify products
 and do not imply endorsement.
 
+Podbag is a project of the same owner. Its bag and full-colour marks
+come from desktop/icons/bulk-bag.png and make-icons.swift (Apache-2.0).
+https://github.com/SteelCrab/podbag/tree/main/desktop/icons
+
 The provider marks come from @lobehub/icons-static-svg 1.107.0 (MIT).
 Codex and GPT use the OpenAI knot (openai.svg). Copilot uses
 githubcopilot.svg and GLM uses zai.svg. The same package supplies Grok,

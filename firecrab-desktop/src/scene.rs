@@ -339,6 +339,7 @@ mod ai_work;
 mod app;
 mod container;
 mod host;
+mod icon;
 mod image;
 mod network;
 pub(crate) mod news;
@@ -354,7 +355,7 @@ mod use_ctl;
 mod use_work;
 mod volume;
 
-pub const KEYS: [&str; 22] = [
+pub const KEYS: [&str; 23] = [
     "guide/ssh",
     "use/ssh",
     "image",
@@ -366,6 +367,7 @@ pub const KEYS: [&str; 22] = [
     "service",
     "update",
     "container",
+    "icon",
     "app",
     "ai/all",
     "ai/ctl",
@@ -391,6 +393,7 @@ impl Scene {
             "service" => service::scene(),
             "update" => update::scene(),
             "container" => container::scene(),
+            "icon" => icon::scene(),
             "app" => app::scene(),
             "guide/ssh" => ssh::guide(),
             "use/ssh" => ssh::usage(),
@@ -440,8 +443,8 @@ impl Scene {
     /// Only offer scenes backed by actions available on this computer.
     pub fn ready(key: &str) -> Option<Self> {
         match key {
-            "container" | "app" | "image" | "network" | "volume" | "pool" | "schedule" | "host"
-            | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
+            "container" | "icon" | "app" | "image" | "network" | "volume" | "pool" | "schedule"
+            | "host" | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
             // Linux runs the service directly. Its sandboxes survive a service stop.
             "service" if cfg!(any(target_os = "macos", windows)) => Self::new(key),
             _ => None,
@@ -490,6 +493,7 @@ fn is_text(value: &str) -> bool {
             value,
             "command.busy"
                 | "terminal.open"
+                | "feature.icon"
                 | "state.starting"
                 | "group.service.name"
                 | "guide.browser"

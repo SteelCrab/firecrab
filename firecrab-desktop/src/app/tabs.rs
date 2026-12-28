@@ -164,14 +164,7 @@ impl Desktop {
         if vm.state == VmState::Error {
             ui.p.icon(Icon::Warning.id(), mark, t.amber);
         } else {
-            let distro = Distro::of(&vm.template);
-            let dark = self.dark(ui);
-            let color = if lit(vm) {
-                rgb(distro.color(dark))
-            } else {
-                look::faint(dark)
-            };
-            ui.p.icon(Icon::logo(distro.logo), mark, color);
+            self.sandbox_logo(ui, mark, vm);
         }
         let ink = if chosen || ui.hovered(id) {
             t.ink

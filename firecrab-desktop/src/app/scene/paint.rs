@@ -200,8 +200,10 @@ impl<T: Texts> Stage<T> {
                 lit,
             } => {
                 let at = self.rect(x, y, size, size);
-                let draw = |ui: &mut Ui, ink| {
-                    if let Some(mark) = crate::marks::Mark::named(name) {
+                let draw = |ui: &mut Ui, ink: Color| {
+                    if name == "podbag" {
+                        crate::icons::podbag(ui.p, at, ink.a);
+                    } else if let Some(mark) = crate::marks::Mark::named(name) {
                         mark.paint(ui.p, at, self.dark, ink);
                     } else if let Some(id) = marks::id(name) {
                         ui.p.icon(id, at, ink);

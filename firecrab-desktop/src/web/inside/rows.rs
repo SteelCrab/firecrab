@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
 use crate::guest::{Lack, apps, podbag};
-use crate::images;
+use crate::identity::container_logo as logo;
 use crate::nav::{Shelf, Tab};
 use crate::session::inside::{Pages, Programs, View};
 use crate::words::Words;
@@ -74,6 +74,7 @@ impl Inside {
                 let text = progress(pages, vm, name, words);
                 let id = self.events.iter().find(|e| e.key == row.key).map(|e| e.id);
                 json!({"name":name,"image":row.image,"logo":logo(&row.image),
+                "defaultIcon":crate::identity::Target::container(vm,name,&row.image).default.value(),
                 "text":text,"id":id,"error":row.error})
             })
             .collect::<Vec<_>>();
@@ -104,7 +105,7 @@ impl Inside {
             "networks": rows(pages.networks(vm), words, |n| json!({
                 "name":n.name,"id":n.id,"subnet":n.subnet,"members":n.members,"project":n.project,
             })),
-            "projects": rows(pages.projects(vm), words, project),
+            "projects": rows(pages.projects(vm), words, |p|project(p,pages.containers(vm).known().unwrap_or_default())),
             "engine": view(pages.engine(vm), words, |e| json!({
                 "version":e.version,"diskUsed":e.disk_used,"diskFree":e.disk_free,
                 "limit":e.limit,"startsWithSandbox":e.starts_with_sandbox,
@@ -134,6 +135,9 @@ pub(super) fn lack(lack: &Lack, words: Words) -> Value {
     if matches!(lack, Lack::Podbag { .. } | Lack::Windows) {
         value["button"] = json!(words.t(lack.prepare_label()));
     }
+    if let Lack::Podbag { found } = lack {
+        value["version"] = json!(found);
+    }
     if let Some(detail) = lack.kernel_parts() {
         value["detail"] = json!(detail);
     }
@@ -155,10 +159,6 @@ fn rows<T>(state: View<'_, [T]>, words: Words, row: impl Fn(&T) -> Value) -> Val
     view(state, words, |items| {
         Value::Array(items.iter().map(row).collect())
     })
-}
-
-fn logo(image: &str) -> Option<&'static str> {
-    images::known(image).map(|i| i.logo)
 }
 
 fn ports(items: Option<&[podbag::Port]>) -> Vec<Value> {
@@ -193,6 +193,7 @@ fn container(c: &podbag::Container, words: Words) -> Value {
         .collect::<Vec<_>>();
     json!({
         "id":c.id,"name":c.name,"image":c.image,"imageId":c.image_id,"logo":logo(&c.image),
+        "defaultIcon":crate::identity::Target::container("", "", &c.image).default.value(),
         "state":state,"label":words.t(label),"health":c.health,"since":words.container_time(&c.since),
         "created":c.created,"ports":ports(c.ports.as_deref()),"project":c.project,"service":c.service,
         "volumes":volumes,"networks":c.networks,"ours":c.ours,
@@ -200,12 +201,17 @@ fn container(c: &podbag::Container, words: Words) -> Value {
     })
 }
 
-fn project(project: &podbag::Project) -> Value {
+fn project(project: &podbag::Project, containers: &[podbag::Container]) -> Value {
     let members = project
         .members
         .iter()
         .map(|m| {
+            let image = containers
+                .iter()
+                .find(|c| c.name == m.name)
+                .map_or("", |c| c.image.as_str());
             json!({
+                "defaultIcon":crate::identity::Target::container("",&m.name,image).default.value(),
                 "name":m.name,"service":m.service,"running":m.running,
                 "ports":ports(m.ports.as_deref()),"health":m.health,
             })

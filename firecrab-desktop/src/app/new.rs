@@ -192,9 +192,27 @@ impl Desktop {
                             .map(|n| n.label(self.words))
                             .collect();
                         let items: Vec<_> = names.iter().map(|name| Item::Option(name)).collect();
-                        if let Some(i) =
-                            select(ui, Id::of("network"), at, &items, form.network, true)
-                        {
+                        if let Some(i) = podbag_ui::widgets::select::select_with(
+                            ui,
+                            Id::of("network"),
+                            at,
+                            &items,
+                            form.network,
+                            true,
+                            |ui, i, line| {
+                                if let Some(net) = choices.networks.get(i) {
+                                    self.hints
+                                        .icons()
+                                        .get(&crate::identity::Target::network(&net.id))
+                                        .paint(
+                                            ui,
+                                            line.cut_left(23.).center(17., 17.),
+                                            ui.theme.surface,
+                                            true,
+                                        );
+                                }
+                            },
+                        ) {
                             form.network = i;
                         }
                         y += 40.;

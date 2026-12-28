@@ -1,4 +1,5 @@
-import { attr, button, copy, element, films, icon, iconButton, mark, state, svg, text, visible, words } from './app.js'
+import { attr, button, copy, element, films, icon, iconButton, state, svg, text, visible, words } from './app.js'
+import { personal } from './icons.js'
 import { label } from './ai.js'
 import { screenView } from './screen.js'
 import { emptyTerminal } from './terminal.js'
@@ -81,9 +82,9 @@ function terminal(vm, step) {
   return node
 }
 
-function containerCard(step, item, current) {
+function containerCard(vm, step, item, current) {
   const title = element('div', 'work-target-name')
-  if (item?.logo) mark(title, { logo: item.logo, on: true }, 18)
+  if (item) personal(title, 'container:' + vm.id + '/' + item.name, item.defaultIcon, 18, item.state === 'running')
   else title.append(stepIcon(step.icon))
   title.append(element('bdi', '', step.container?.name || step.label))
   const node = element('section', 'work-target', title)
@@ -110,8 +111,8 @@ export function stepDetail(vm, step) {
   node.refresh = () => { if (previous?.container) node.update(previous) }
   node.update = next => {
     const item = next.container?.name && next.icon === 'Container'
-      ? state.inside?.vms?.[vm.id]?.containers?.rows?.find(row => row.name === next.container.name) : null
-    if (previous === next && target?.image === item?.image && target?.logo === item?.logo) return
+      ? state.inside?.vms?.[vm.id]?.containers?.rows?.find(row => row.name === next.container.name || row.id === next.container.name) : null
+    if (previous === next && target?.image === item?.image && target?.name === item?.name && target?.state === item?.state) return
     target = item
     const bottom = content.scrollHeight - content.clientHeight - content.scrollTop < 3
     const offset = content.scrollTop
@@ -121,7 +122,7 @@ export function stepDetail(vm, step) {
       header.append(element('bdi', '', next.label), control)
     }
     if (next.files?.length) content.replaceChildren(...next.files.map(fileView))
-    else if (next.container) content.replaceChildren(containerCard(next, item, next.active))
+    else if (next.container) content.replaceChildren(containerCard(vm, next, item, next.active))
     else content.replaceChildren(terminal(vm, next))
     if (next.cut) content.append(element('p', 'work-cut', label('ai.cut')))
     if (next.output || next.state === 'Waiting') {

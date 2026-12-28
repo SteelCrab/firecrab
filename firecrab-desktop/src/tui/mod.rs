@@ -37,6 +37,7 @@ use logos::Colors;
 pub use shell::{run, run_with_pictures};
 
 enum Dialog {
+    Icon(crate::identity::Target, usize),
     Help,
     Guest(Box<guest::Popup>),
     Menu(usize),
@@ -291,6 +292,7 @@ impl Tui {
         for item in news {
             match item {
                 News::Deleted(id) => {
+                    self.hints.deleted(&id);
                     self.nav.forget(&id);
                     self.guest.forget(&id);
                     self.chat.forget(&id);

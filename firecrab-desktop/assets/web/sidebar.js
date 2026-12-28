@@ -1,6 +1,7 @@
 import { act, attr, button, closeMenu, element, enabled, failure, iconButton, mark, move,
   newSandbox, remedies, request, rows, state, stopSandbox, svg, text, visible, words } from './app.js'
 import { agents, chats, chatRow, pages, touching } from './ai.js'
+import { podbagMark } from './icons.js'
 import { edge } from './edge.js'
 import { updateCard } from './updater.js'
 import { commandPage } from './commands.js'
@@ -17,7 +18,6 @@ const signs = {
   more: 'M5 9l7 7 7-7',
   toggle: 'M3 5h18v14H3zM9 5v14',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
-  containers: 'M3 6h18v12H3zM8 9v6m4-6v6m4-6v6',
   ssh: 'M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3',
   apps: 'M3 4h18v16H3zM3 9h18M6 6.5h.1M9 6.5h.1',
   image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
@@ -32,6 +32,7 @@ const signs = {
 }
 
 export function sign(key) {
+  if (key === 'containers') return podbagMark(15, true)
   const node = svg('svg', { width: 15, height: 15, viewBox: '0 0 24 24', 'aria-hidden': true })
   node.append(svg('path', { d: signs[key], 'stroke-width': 1.6 }))
   return node

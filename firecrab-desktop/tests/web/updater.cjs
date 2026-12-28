@@ -96,3 +96,28 @@ test('a terminal link opens the explanation even without a local service', () =>
   buttons.get('Open')()
   assert.equal(place, 'terminal')
 })
+
+test('the icon story stays under Other changes and opens the overview', () => {
+  const element = (tag, cls, ...children) => ({
+    tag, children, append(child) { this.children.push(child) }, replaceChildren() { this.children = [] },
+  })
+  const code = source.slice(source.indexOf('let edition,'), source.indexOf('customElements.define'))
+  const Update = vm.runInNewContext(code + '\nUpdatePage', {
+    HTMLElement: class {}, element, attr() {}, play() {}, newer: () => false, scrollY: 0,
+    words: { text: { 'update.go': 'Open' } }, state: { updates: {}, updatePanel: { notes: [] } },
+    button(label, click) { return { label, click } },
+  })
+  const page = new Update()
+  page.features = element()
+  page.tablist = element()
+  page.list = [{ version: '0.5.3', features: [{ title: 'Chat' }], other: { title: 'Icon', place: 'overview' } }]
+  let place
+  page.go = target => { place = target }
+  page.show(0)
+  const [first, details] = page.features.children
+  assert.equal(first.tag, 'div')
+  assert.equal(details.tag, 'details')
+  assert.equal(details.open, false)
+  details.children[1].children[1].click()
+  assert.equal(place, 'overview')
+})
