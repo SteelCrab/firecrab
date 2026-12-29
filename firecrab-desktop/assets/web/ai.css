@@ -48,9 +48,9 @@
 body:has(.ai-banner:not(:empty)) .messages { bottom: calc(100px + var(--tip-height, 0px)); }
 main.agent-page { display: block; }
 .ai-page { min-width: 0; }
-body:has(.ai-banner:not(:empty)) .ai-page { padding-bottom: 92px; }
-.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; margin-bottom: 16px; }
-.ai-head h1 { font-size: 15px; font-weight: 600; }
+/* A page scrolls its last row clear of the question. */
+body:has(.ai-banner:not(:empty)) #page main:not(.guide,.notice,.terminal-page,:has(> .agent-work)) { padding-bottom: 106px; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .ai-new { width: min(100%, 486px); margin: clamp(24px, 17dvh, 160px) auto 20px; }
 .ai-new h1 { flex: 1; text-align: center; font-size: 20px; font-weight: 600; margin: 0 0 14px; overflow-wrap: anywhere; }
 .ai-new .chat-compose { padding: 0; }
@@ -81,7 +81,6 @@ body:has(.ai-banner:not(:empty)) .ai-page { padding-bottom: 92px; }
 #desk .guest-status.agent-touch-label::before { display: none; }
 @media (max-width: 560px) {
   .ai-new { margin-top: 8dvh; }
-  .ai-head { margin-bottom: 10px; }
 }
 #desk:has(.agent-work) .sandbox-head { container-type: inline-size; }
 @container (width <= 685px) {

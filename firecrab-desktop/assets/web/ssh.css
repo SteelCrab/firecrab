@@ -1,7 +1,7 @@
 .ssh-page .list-rows { --control: 104px; }
 .ssh-head, .ssh-config, .ssh-name { display: flex; align-items: center; }
-.ssh-head { gap: 4px; min-height: 44px; }
-.ssh-page h1 { font-size: 16px; margin: 0; margin-inline: 0 auto; }
+.ssh-head { gap: 4px; }
+.ssh-page h1 { margin-inline-end: auto; }
 .ssh-page h2 { font-size: 13px; margin: 16px 0 0; }
 .ssh-page .row-icon { display: flex; align-items: center; justify-content: center; }
 .ssh-page .row-state, .ssh-page .row-icon, .ssh-name small, .ssh-note, .ssh-off { color: var(--muted); }

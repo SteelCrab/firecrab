@@ -47,3 +47,36 @@ fn the_table_and_overview_keep_their_columns_in_arabic_and_german_at_735() {
         assert!(h.hitbox(Id::of("usage-cpu")).is_none());
     }
 }
+
+#[test]
+fn a_host_warning_follows_the_whole_fraction_in_both_directions() {
+    use crate::{host::Host, lang::Lang};
+    for words in [Words::EN, Words { lang: Lang::Ar }] {
+        let mock = Arc::new(Mock::sample());
+        let app = Desktop::new(mock.clone(), Jobs::Inline, words);
+        let mut h = Harness::new(UiView::new(app), 735., 660.);
+        h.click_id(Id::of("all-sandboxes"));
+        let mut data = mock.usage().unwrap();
+        data.host.disk_used_mib = Some(463 * 1024);
+        data.host.disk_total_mib = Some(500 * 1024);
+        h.view_mut()
+            .app
+            .apply(crate::session::Msg::Usage(Box::new(Some(data))));
+        h.repaint();
+        let at = |label: &str| {
+            let label = crate::look::isolate(label);
+            let draw = h
+                .scene()
+                .layers
+                .iter()
+                .flat_map(|layer| &layer.texts)
+                .find(|draw| draw.layout.text() == label)
+                .unwrap_or_else(|| panic!("missing {label}"));
+            (draw.x, draw.x + draw.layout.width)
+        };
+        let used = at(&words.count("unit.gb", 463));
+        let capacity = at(&format!("/ {}", words.count("unit.gb", 500)));
+        let high = at(words.t("usage.high"));
+        assert!(used.1 <= capacity.0 && capacity.1 <= high.0 && high.1 <= 735.);
+    }
+}

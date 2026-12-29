@@ -421,6 +421,7 @@ impl Tui {
             next += 1;
             use crate::commands::search::Target as To;
             let mark = match command.target {
+                To::Page("ai.all") => crate::tui::chat::LIST_ICON,
                 To::Page(_) => "▤",
                 To::Sandbox(_) => "□",
                 To::Command(_) => "›",

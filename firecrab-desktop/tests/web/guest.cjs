@@ -353,7 +353,7 @@ test('Manage puts the guide under each container group and keeps the engine pane
     kernelFoot: () => ({ update() {} }),
     state: { inside: { vms: { dev: data } } }, element: node, button: () => node('button'),
     meter: () => ({ update() {} }), t: key => key, source: tab => tab, podbagMark: () => node('svg'),
-    busy() {}, checkingPackages() {}, text() {}, attr() {}, mark() {}, visible() {}, info() {},
+    busy() {}, checkingPackages() {}, text() {}, attr() {}, mark() {}, visible(n,on) { n.hidden = !on }, info() {},
     icon() {}, passwords() {}, rows() {}, panel: (_, key, create) => create(),
     enginePanel: () => assert.fail('unexpected engine panel'), aboutPodbag: () => about,
   })
@@ -362,6 +362,10 @@ test('Manage puts the guide under each container group and keeps the engine pane
   assert.ok(group.children[0].children.includes(about.question))
   assert.equal(group.children[1], about.film)
   assert.equal(group.children[2], about.legend)
+  const engine = render('dev', { manage:true, tab:'engine' })
+  data.engine.state = 'known'
+  engine.update({ id:'dev', can:{}, kernel:{foot:{accept:'Update now'}} })
+  assert.equal(engine.children[0].hidden,false)
   data.containers = { state: 'lack', action: 'prepare', text: 'Missing engine' }
   group.update({ id: 'dev', can: {} })
   assert.ok(group.children[0].children.includes(about.question))
@@ -408,4 +412,46 @@ test('only a kernel with container support replaces the new sandbox action', () 
   assert.equal(current.children[0].children[0], 'kernels.need')
   assert.equal(current.children.at(-1).text, 'kernels.update')
   assert.equal(current.children.at(-1).task().id, '1')
+  const pending = render({ id:'1', kernel: { containerPending:'Next start · 7.3.11' } }, missing)
+  assert.equal(pending.children[0].children[0], 'kernels.need')
+  assert.equal(pending.children.at(-1).children[0], 'Next start · 7.3.11')
+  assert.ok(!pending.children.some(n => n.text === 'New'))
+})
+
+test('a stored kernel notice leaves a stopped sandbox in its own group', () => {
+  const source = fs.readFileSync('assets/web/inside.js','utf8')
+  const grouping = source.slice(source.indexOf('const group = context.manage'),source.indexOf('rows(list, active'))
+  const stopped = {id:'dev',off:true,kernel:{foot:{log:'dev'}}}
+  const updating = {id:'running',off:true,kernel:{foot:{meter:{}}}}
+  const result = vm.runInNewContext(grouping + '\n;({active,stopped})', {
+    page:'containers', filters:{containers:{}}, context:{manage:true}, selected:[stopped, updating],
+  })
+  assert.deepEqual([...result.stopped],[stopped])
+  assert.deepEqual([...result.active],[updating])
+})
+
+test('a cancelled container repair restores the original usable keyboard action', async () => {
+  const source = fs.readFileSync('assets/web/kernels.js', 'utf8').replace(/^import .*$/gm,'').replace(/export /g,'')
+  let focused
+  const { kernelButton, kernelFoot } = vm.runInNewContext(source + '\n;({kernelButton,kernelFoot})', {
+    element: (...args) => ({...element(...args), classList:{toggle(){}}}),
+    button(label,run) {
+      return { focus() { focused=this }, press() { run(true,this,0) }, classList:{toggle(){}} }
+    },
+    text() {}, attr() {}, words:{text:{}}, meter:()=>({update(){}}), queueMicrotask,
+    enabled(node,can) { node.disabled=!can },
+    visible(node,show) { node.hidden=!show },
+    act(_command,_data,node) { node.disabled=true; focused=null },
+  })
+  const origin = kernelButton('Update kernel',()=>({kind:'offer',id:'dev'}))
+  const foot = kernelFoot()
+  origin.press()
+  foot.update({title:'Restart?',accept:'Update now',cancel:true,later:true},'dev')
+  const cancel = foot.children[1].children[0]
+  assert.equal(focused,cancel)
+  cancel.press()
+  foot.update(null,'dev')
+  await Promise.resolve()
+  assert.equal(origin.disabled,false)
+  assert.equal(focused,origin)
 })

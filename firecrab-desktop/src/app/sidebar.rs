@@ -10,7 +10,7 @@ const PINNED: &[(&str, Icon)] = &[
     ("container", Icon::Bag),
     ("app", Icon::Win),
     ("image", Icon::Box),
-    ("kernel", Icon::Chip),
+    ("kernel", Icon::Kernel),
     ("ssh", Icon::Key),
 ];
 const MANAGE: &[(&str, Icon)] = &[

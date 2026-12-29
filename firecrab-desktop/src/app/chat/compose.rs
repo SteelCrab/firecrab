@@ -230,7 +230,7 @@ impl Desktop {
             }
             at.y += 22.;
             self.ai_guide(ui, &mut at, "ai.new_chat");
-            at.y - r.y + self.guide_tail()
+            at.y - r.y + self.guide_tail() + self.foot
         });
         if reveal {
             scroll.to_bottom();

@@ -45,6 +45,9 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 h1, h2, p, dl, dd, ul { margin: 0; padding: 0; }
+/* Every page title shares the line of the sandbox name in the bar. */
+.guest-head, .ai-head, .ssh-head, .usage > header, .sandbox-images section > .image-pair:has(> h1) { min-height: 44px; margin-top: -18px; }
+.guest-head h1, .ai-head h1, .ssh-head h1, .usage > header h2, .sandbox-images h1 { font-size: 14px; font-weight: 600; }
 ul { list-style: none; }
 button, input, select { font: inherit; color: inherit; margin: 0; }
 button { padding: 0; border: 0; background: none; text-align: start; cursor: pointer; touch-action: manipulation; }

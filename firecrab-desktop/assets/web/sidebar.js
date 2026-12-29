@@ -8,6 +8,7 @@ import { updateCard } from './updater.js'
 import { commandPage } from './commands.js'
 import { cancelCheck } from './guest-actions.js'
 import { inside, count } from './inside.js'
+import { kernelIcon } from './kernels.js'
 import { kernelPage } from './kernel-page.js'
 import { imagesPage } from './sandbox-images.js'
 import { usagePage } from './usage.js'
@@ -18,7 +19,8 @@ import { terminalPage } from './terminal.js'
 
 const signs = {
   chat: 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
-  'ai/all': 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  usage: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  'ai/all': 'M4 5.5h.1M9 5.5h11M4 12h.1M9 12h11M4 18.5h.1M9 18.5h11',
   'ai/ctl': 'M12 3 4 6v5q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
   'ai/acct': 'M14 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM3 20q0-5 7-5t7 5M17 5q5 3 0 6m1 4q3 1 3 5',
   more: 'M5 9l7 7 7-7',
@@ -26,7 +28,7 @@ const signs = {
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
   ssh: 'M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3',
   apps: 'M3 4h18v16H3zM3 9h18M6 6.5h.1M9 6.5h.1',
-  kernel: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+  kernel: kernelIcon,
   image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
   network: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
   volume: 'M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0',
@@ -388,6 +390,13 @@ document.addEventListener('visibilitychange', () => look(looking ?? {}, true))
 window.addEventListener('pagehide', () => { if (!document.hidden) request('look', {}).catch(() => {}) })
 window.addEventListener('pageshow', event => { if (event.persisted) look(looking ?? {}, true) })
 
+function pageName(key, items) {
+  if (key === 'usage') return words.text['usage.all']
+  if (key === 'search') return words.FIND_COMMAND
+  if (key === 'ai/new') return words.text['ai.new_chat']
+  return items.find(item => item.key === key)?.name ?? words.COMMANDS
+}
+
 export function sidebar({ bar, menu, main, select, render, previous }) {
   const events = new AbortController()
   const { signal } = events
@@ -408,7 +417,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   attr(search, 'aria-label', words.FIND_COMMAND)
   const add = iconButton('plus', words.NEW, key => { size.close(); newSandbox(key) })
   const heading = element('div', 'side-caption', words.tabs, add)
-  const usage = button(sign('ai/all'), () => manage('usage'), 'side-row usage-link')
+  const usage = button(sign('usage'), () => manage('usage'), 'side-row usage-link')
   usage.append(element('span', 'side-label', t['usage.all']))
   attr(usage, 'aria-label', t['usage.all'])
   usage.title = t['usage.all']
@@ -470,7 +479,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const command = () => active !== 'kernel' && active !== 'image' && active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps', 'usage'].includes(active)
   const badge = sample()
 
-  let pointed, shown, fromUpdate
+  let pointed, shown, fromUpdate, title
   async function choose(vm, tab, pointer = false) {
     if (tab) ai.picked(vm)
     size.close()
@@ -616,7 +625,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     if (section === 'work' && (!work.has(vm?.id) || !hasWork(vm))) section = 'overview'
     shown = vm?.id
     const kernelPlace = active === 'sandbox' ? [active, vm?.id, section].join('/') : active
-    if (main.kernelPlace && main.kernelPlace !== kernelPlace && (state.kernels?.foot?.accept || state.vms?.some(v => v.kernel?.updated || v.kernel?.foot?.accept))) {
+    if (main.kernelPlace && main.kernelPlace !== kernelPlace && (state.kernels?.foot?.accept || state.kernels?.foot?.log || state.vms?.some(v => v.kernel?.updated || v.kernel?.foot?.accept))) {
       act('kernel', { task:{ kind:'leave' } })
     }
     main.kernelPlace = kernelPlace
@@ -702,7 +711,9 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       const item = catalog?.groups.find(group => group.key === key)
       if (item && (state.manageMore || key === current || (key === 'update' && state.hasUpdate))) others.push(item)
     }
-    rows(aiGroup, Object.entries(pages).map(([key, name]) => ({ key, name: t[name] })), item => item.key, groupRow)
+    const aiItems = Object.entries(pages).map(([key, name]) => ({ key, name: t[name] }))
+    title = active === 'sandbox' ? vm?.name : pageName(current, [...items, ...aiItems, ...(catalog?.groups ?? [])])
+    rows(aiGroup, aiItems, item => item.key, groupRow)
     rows(groups, items, item => item.key, groupRow)
     rows(extra, others, item => item.key, groupRow)
     head.update(active === 'sandbox' ? vm : null, section)
@@ -807,6 +818,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   }
   return {
     get active() { return active },
+    get title() { return title },
     get turn() { return turn },
     get section() { return section },
     get commands() { return commands },

@@ -388,6 +388,7 @@ impl Tui {
         // Leave room for four full sizes and the error next to the number.
         let wide = s.wide() && (self.edit.is_none() || s.w >= 84);
         let kernel = self.session.kernel_card(vm);
+        let foot = kernel.as_ref().and_then(|card| card.foot.as_ref());
         let info = if wide {
             3 + usize::from(Picture::Logo(logo, on).cells().1)
         } else {
@@ -464,7 +465,7 @@ impl Tui {
             && info + buttons + usize::from(!notices.is_empty()) + folder_rows > s.h;
         let info = info - if packed { 2 } else { 0 };
         let needed = info + buttons + notices.len() + folder_rows;
-        let tip = tip.filter(|_| needed + gaps + 3 <= s.h);
+        let tip = tip.filter(|_| foot.is_none() && needed + gaps + 3 <= s.h);
         if !actions.iter().any(|a| a.key == "Tab")
             && tip.is_some_and(|tip| tip.starts_with('C'))
             && buttons_width(&actions) + 4 > s.w
@@ -529,7 +530,19 @@ impl Tui {
             .max(1);
         let mut y = first;
         let usage = self.edit.is_none().then(|| self.session.vm_usage(vm));
+        let compact = !wide
+            && foot.is_some_and(|f| {
+                let reserved = if f.blocking() { 4 } else { buttons + 3 };
+                info + reserved > bottom
+            });
         for (i, (key, value)) in facts.iter().enumerate() {
+            if compact {
+                if let Some(card) = &kernel {
+                    self.kernel_line(s, x, y, indent, card);
+                    y += 1;
+                }
+                break;
+            }
             let resources = packed && (1..=3).contains(&i);
             let at = if resources {
                 let cell = (s.w - x - 1) / 3;
@@ -578,11 +591,18 @@ impl Tui {
         ) {
             return;
         }
-        if let Some(foot) = kernel.and_then(|c| c.foot) {
-            self.kernel_prompt(s, y, &foot);
-            return;
+        let mut y = if compact { y } else { info.max(y) + gap() };
+        if let Some(foot) = foot {
+            let end = if foot.blocking() {
+                bottom
+            } else {
+                bottom.saturating_sub(buttons)
+            };
+            y = self.kernel_prompt(s, y, end, foot);
+            if foot.blocking() {
+                return;
+            }
         }
-        let mut y = info.max(y) + gap();
         s.buttons(2, y, s.w - 1, &actions);
         y += buttons;
         if lines > 0 {

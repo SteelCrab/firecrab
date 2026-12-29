@@ -685,6 +685,7 @@ impl Session {
             news.extend(self.load_limits());
         }
         if let Some(id) = deleted {
+            self.forget_kernel_notice(&id);
             news.push(News::Deleted(id));
         }
         let root = path.split_whitespace().next().unwrap_or_default();
@@ -708,6 +709,7 @@ impl Session {
             lists.extend(self.commands.tables.keys().cloned());
             lists.extend(self.commands.table_ids.keys().cloned());
             if host_changed {
+                self.usage.changed_host();
                 self.commands.tables.clear();
                 self.commands.table_at.clear();
                 self.commands.choice_ids.clear();

@@ -123,6 +123,13 @@ impl Row {
             lines: Vec::new(),
         }
     }
+    fn primary(&self) -> Option<&(Text, Do)> {
+        // The installed engine has a menu, with no default action.
+        self.actions
+            .first()
+            .filter(|(_, action)| *action != Do::Storage)
+    }
+
     fn action(&mut self, key: Text, action: Do) {
         self.actions.push((key, action));
     }
@@ -540,7 +547,7 @@ impl Tui {
     pub(super) fn guest_key(&mut self, key: KeyCode) -> Option<Effect> {
         let what = self.guest_page()?;
         if matches!(what, What::Podbag(_))
-            && let Some(foot) = self.container_kernel_foot()
+            && let Some((_, foot)) = self.container_kernel_foot()
             && self.kernel_answer(key, &foot)
         {
             return Some(Effect::Redraw);
@@ -604,8 +611,8 @@ impl Tui {
                 let row = rows.get(self.guest.at).filter(|r| !r.busy)?;
                 let action = match key {
                     Char(' ') if row.name == "@stopped" => Do::OffList,
-                    Enter => row.actions.first()?.1,
-                    Char(' ' | '.') | Right => {
+                    Enter if let Some((_, action)) = row.primary() => *action,
+                    Enter | Char(' ' | '.') | Right if !row.actions.is_empty() => {
                         self.show(Dialog::Guest(Box::new(Popup::Menu {
                             vm: row.vm.clone(),
                             name: row.name.clone(),
@@ -695,7 +702,7 @@ impl Tui {
             UpdateKernel => {
                 let news = self
                     .session
-                    .kernel_action(crate::session::kernels::Action::Offer { id: vm });
+                    .kernel_action(crate::session::kernels::Action::Repair { id: vm });
                 self.hear(news);
             }
             NewSandbox => self.new_form(Default::default()),

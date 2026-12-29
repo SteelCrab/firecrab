@@ -32,7 +32,7 @@ function mount(file, component, overrides = {}) {
     return node
   }
   const context = {
-    document, element, button, clearTimeout, setTimeout, state: { vms: [] },
+    document, element, button, clearTimeout, setTimeout, queueMicrotask, state: { vms: [] },
     attr(node, key, val) { node[key] = val },
     text(node, label) { node.text = node.textContent = label },
     enabled(node, value) { node.disabled = !value },
@@ -84,7 +84,7 @@ test('a double click opens, connects or retries a port only once', () => {
 test('a double click sends one restart and disables its own control', () => {
   const { section, calls } = mount('edit', 'card')
   section.show(sandbox)
-  const restart = section.children[2].children.find(node => node?.text === 'containers.restart')
+  const restart = section.children.at(-1).children.find(node => node?.text === 'containers.restart')
   restart.click(1)
   restart.click(2)
   assert.deepEqual(calls.map(c => c[0]), ['restartEdit'])
@@ -95,7 +95,7 @@ test('a refresh with another name does not enable Save in an untouched form', ()
   const { section } = mount('edit', 'card')
   section.update = section.show
   section.show(sandbox)
-  const bar = section.children[2].children
+  const bar = section.children.at(-1).children
   bar.find(node => node?.text === 'edit.open').click()
   section.show({ ...sandbox, name: 'api', edit: { ...edit, draft: { ...edit.draft, name: 'api' } } })
   assert.equal(bar.find(node => node?.text === 'edit.save').disabled, true)
@@ -133,7 +133,7 @@ test('a stack keeps name and disk as plain values and focuses the current CPU', 
   const options = [[{ value: 2 }], [{ value: 4096 }], [{ value: 16 }]]
   section.update = section.show
   section.show({ ...sandbox, edit: { ...edit, stack, options } })
-  section.children[2].children.find(node => node?.text === 'edit.open').click()
+  section.children.at(-1).children.find(node => node?.text === 'edit.open').click()
   const cells = section.children[1].children[1].children.filter(node => node.tag === 'dd')
   for (const i of [0, 4]) {
     const [value, input] = cells[i].children
@@ -228,7 +228,7 @@ test('late limits keep keyboard focus and typed text, and invalidate an excessiv
   const cpu = document.activeElement
   cpu.value = '007'
   cpu.oninput()
-  const save = section.children[2].children.find(n => n?.text === 'edit.save')
+  const save = section.children.at(-1).children.find(n => n?.text === 'edit.save')
   assert.equal(save.disabled, false)
   section.show({ ...sandbox, edit: { ...edit, rules: [{min:1, max:4}, ...edit.rules.slice(1)] } })
   assert.equal(document.activeElement, cpu)
@@ -246,7 +246,7 @@ test('a refusal from an older service returns to the memory field once', () => {
   assert.equal(section.editing, true)
   assert.equal(document.activeElement.value, '4')
   assert.equal(document.activeElement['aria-invalid'], true)
-  section.children[2].children.find(n => n?.text === 'word.cancel').click()
+  section.children.at(-1).children.find(n => n?.text === 'word.cancel').click()
   section.show(reply)
   assert.equal(section.editing, false)
 })
@@ -313,7 +313,7 @@ test('a kernel question replaces the prompt and the next start never requests a 
   assert.equal(calls[0][2].task.id, '1')
   kernel.foot = { title: 'Restart', token: 7, later: true, accept: 'Now', cancel: true }
   section.show({ ...sandbox, kernel })
-  const [, , prompt, foot] = section.children
+  const [, , foot, prompt] = section.children
   assert.ok(prompt.hidden && !foot.hidden)
   foot.children[1].children.find(n => n.text === 'kernels.later').click(1)
   assert.equal(calls[1][2].task.token, 7)
@@ -321,4 +321,34 @@ test('a kernel question replaces the prompt and the next start never requests a 
   kernel.foot = null
   section.show({ ...sandbox, kernel })
   assert.ok(!prompt.hidden && foot.hidden)
+})
+
+test('a kernel notice sits above working controls and a question returns keyboard focus', async () => {
+  const { section, document } = mount('edit', 'card')
+  section.update = section.show
+  const kernel = { version: '7.3.7', update: 'Update', foot: { title: 'Restored', log: '1' } }
+  const show = () => section.show({ ...sandbox, kernel })
+  show()
+  const prompt = section.children.find(n => n?.style === 'prompt')
+  const foot = section.children.find(n => n?.style === 'kernel-foot')
+  assert.ok(!prompt.hidden && !foot.hidden)
+  assert.ok(section.children.indexOf(foot) < section.children.indexOf(prompt))
+  prompt.children.find(n => n?.text === 'edit.open').click()
+  assert.ok(section.editing)
+  prompt.children.find(n => n?.text === 'word.cancel').click()
+  const offer = section.children[1].children[1].children.at(-1).children[1]
+  offer.focus()
+  offer.click()
+  kernel.update = null
+  kernel.foot = { title:'Restart', token:2, accept:'Now', later:true, cancel:true }
+  show()
+  const cancel = foot.children[1].children[0]
+  assert.equal(document.activeElement, cancel)
+  cancel.click()
+  kernel.update = 'Update'
+  kernel.foot = {title:'Failed',error:true}
+  show()
+  await Promise.resolve()
+  assert.equal(document.activeElement, offer)
+  assert.ok(!prompt.hidden && !foot.hidden)
 })

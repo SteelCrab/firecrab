@@ -762,9 +762,16 @@ fn problem(
     )
 }
 
+/// The row of a page's name, level with the sandbox name above its tabs. Its buttons are taller.
+fn title_row(area: &mut Rect) -> Rect {
+    let row = area.cut_top(20.);
+    area.cut_top(12.);
+    row
+}
+
 fn heading(ui: &mut Ui, row: Rect, label: &str, path: Option<&str>, about: &str) {
     use crate::look::grid::Caption;
-    let style = ui.style().with_size(17.).weight(600).line_height(26.);
+    let style = ui.style().with_size(14.).weight(600);
     ui.caption(row, label, style, ui.theme.ink);
     if !about.is_empty() {
         let id = Id::of("command-heading");

@@ -1,16 +1,22 @@
 import { act, attr, bootLog, button, element, enabled, text, visible, words } from './app.js'
 import { meter } from './meter.js'
 
+export const kernelIcon = 'M12 2.5 3.75 7.25v9.5L12 21.5l8.25-4.75v-9.5ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z'
+
+let offer
+
 export function kernelButton(label, task, style = 'button') {
-  return button(label, (_, node, clicks) => {
+  return button(label, (byKey, node, clicks) => {
     if (clicks > 1) return
-    act('kernel', { task: task() }, node)
+    const action = task()
+    if (action.kind === 'offer') offer = { id:action.id, node, byKey }
+    act('kernel', { task: action }, node)
   }, style)
 }
 
 export function kernelFoot() {
   const t = key => words.text[key]
-  let foot
+  let foot, origin
   const title = element('span')
   const detail = element('small')
   const bar = meter()
@@ -23,7 +29,18 @@ export function kernelFoot() {
   const close = kernelButton(t('word.close'), () => ({ kind:'dismiss', id:foot.log ?? '' }))
   const controls = element('div', 'kernel-buttons', cancel, later, accept, why, close)
   const node = element('div', 'kernel-foot', message, controls)
-  node.update = value => {
+  node.update = (value, id, fallback) => {
+    if (origin && !value?.accept && !value?.meter) {
+      const { node:source, byKey } = origin
+      origin = null
+      // A container notice can keep its button while its group is hidden.
+      queueMicrotask(() => {
+        if (node.isConnected === false) return
+        const shown = source.isConnected !== false && !source.hidden && !source.closest?.('[hidden]')
+        if (shown) enabled(source, true)
+        if (byKey) (shown ? source : fallback)?.focus()
+      })
+    }
     foot = value
     visible(node, !!foot)
     if (!foot) return
@@ -41,11 +58,16 @@ export function kernelFoot() {
     visible(close, !foot.meter && !foot.accept)
     message.classList.toggle('failed', !!foot.error)
     for (const control of [cancel, later, accept, close]) enabled(control, true)
+    if (offer && offer.id === id && (foot.accept || foot.meter)) {
+      origin = offer
+      offer = null
+      if (foot.accept && origin.byKey) cancel.focus()
+    }
   }
   return node
 }
 
-export function kernelCard(facts, symbol) {
+export function kernelCard(facts, symbol, terminal) {
   let id
   const key = element('dt', '', symbol, element('span', '', words.text['kernels.name']))
   const version = element('bdi')
@@ -60,7 +82,7 @@ export function kernelCard(facts, symbol) {
     const card = !editing && vm.kernel
     visible(key, !!card)
     visible(value, !!card)
-    foot.update(card?.foot)
+    foot.update(card?.foot, id, terminal)
     if (!card) return
     text(version, card.version)
     visible(update, !!card.update)

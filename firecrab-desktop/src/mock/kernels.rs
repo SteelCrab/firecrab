@@ -25,6 +25,7 @@ impl Mock {
             kernels,
             auto_update: Some(true),
             distribution: vec![],
+            old_command: false,
         };
         self
     }
@@ -100,9 +101,11 @@ impl Mock {
                     if !next {
                         for event in [
                             Event::Restart {
+                                id: Some(vm.id.clone()),
                                 sandbox: vm.name.clone(),
                             },
                             Event::Check {
+                                id: Some(vm.id.clone()),
                                 sandbox: vm.name.clone(),
                             },
                         ] {
@@ -124,6 +127,7 @@ impl Mock {
                         }
                     }
                     send(Event::Done {
+                        id: Some(vm.id),
                         sandbox: Some(vm.name),
                         kernel: Some(version.clone()),
                         next,

@@ -965,6 +965,21 @@ impl Tui {
         buttons
     }
 
+    /// The terminal of the chosen sandbox, whatever question its card shows.
+    pub(super) fn open_shell(&mut self) -> Option<Effect> {
+        let vm = self.session.chosen()?;
+        if !self.actions(vm).iter().any(|b| b.code() == KeyCode::Enter) {
+            return None;
+        }
+        let (id, name) = (vm.id.clone(), vm.name.clone());
+        self.opening = Some(Opening::Sandbox(id.clone()));
+        Some(Effect::Shell {
+            vm: id,
+            name,
+            folder: self.folder.clone(),
+        })
+    }
+
     pub(super) fn sandbox_key(&mut self, key: KeyCode) -> Option<Effect> {
         use KeyCode::*;
         if self.kernel_card_key(key) {
@@ -979,14 +994,7 @@ impl Tui {
         }
         let id = vm.id.clone();
         match key {
-            Enter => {
-                self.opening = Some(Opening::Sandbox(id.clone()));
-                return Some(Effect::Shell {
-                    vm: id,
-                    name: vm.name.clone(),
-                    folder: self.folder.clone(),
-                });
-            }
+            Enter => return self.open_shell(),
             Char('!') => {
                 self.issue(self.words.startup_issue(vm)?, true);
                 if let Some(message) = &mut self.message {

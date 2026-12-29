@@ -131,13 +131,13 @@ impl Tui {
                                     &[("version", &data.engine.version)],
                                 ),
                             );
+                            engine.action("containers.storage", Do::Storage);
+                            engine.action("containers.settings", Do::Settings);
                             if !self.session.is_busy(id)
                                 && self.session.inside.busy(id, "@engine").is_none()
                             {
                                 engine.action("command.update.name", Do::Update);
                             }
-                            engine.action("containers.storage", Do::Storage);
-                            engine.action("containers.settings", Do::Settings);
                             rows.push(engine);
                         }
                         self.podbag_rows(&mut rows, id, tab, data);
@@ -211,13 +211,14 @@ impl Tui {
             } else if let Some((key, fault)) = self.session.inside.error(&row.vm, &name) {
                 row.detail = format!("! {}", fault.text);
                 if self.guest.kernel.as_ref() == Some(key) {
-                    let action = if self.session.container_update(&row.vm) {
+                    if let Some(pending) = self.session.container_pending(&row.vm) {
+                        row.detail = format!("{} · {pending}", self.words.t("kernels.need"));
+                    } else if self.session.container_update(&row.vm) {
                         row.detail = self.words.t("kernels.need").into();
-                        ("kernels.update", Do::UpdateKernel)
+                        row.actions.insert(0, ("kernels.update", Do::UpdateKernel));
                     } else {
-                        (label::NEW, Do::NewSandbox)
-                    };
-                    row.actions.insert(0, action);
+                        row.actions.insert(0, (label::NEW, Do::NewSandbox));
+                    }
                     if row.name == "@engine" {
                         std::mem::swap(&mut row.title, &mut row.detail);
                     }
@@ -256,7 +257,10 @@ impl Tui {
                     }
                     Lack::Kernel(_) => {
                         r.detail = lack.kernel_parts().unwrap_or_default();
-                        if self.session.container_update(vm) {
+                        if let Some(pending) = self.session.container_pending(vm) {
+                            r.title = w.t("kernels.need").into();
+                            r.detail = pending;
+                        } else if self.session.container_update(vm) {
                             r.title = w.t("kernels.need").into();
                             r.action("kernels.update", Do::UpdateKernel);
                         } else {

@@ -16,6 +16,7 @@ type Object = Map<String, Value>;
 #[derive(Clone)]
 pub(super) enum Change {
     IgnorePort(String, u16),
+    KernelNotice(String, Option<u64>),
     Tip,
     Sandbox(String),
     Language(Choice),
@@ -66,6 +67,7 @@ pub(super) fn read(file: &Path) -> Option<Saved> {
         },
         pictures: field(&data, "pictures").unwrap_or_default(),
         language: field(&data, "language"),
+        dismissed_kernels: field(&data, "dismissedKernels").unwrap_or_default(),
         ignored_ports: field(&data, "ignoredPorts").unwrap_or_default(),
         edits: field(&data, "edits").unwrap_or_default(),
         last_sandbox: field(&data, "lastSandbox"),
@@ -255,7 +257,10 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
     let _lock = lock_settings(folder)?;
     let auto = matches!(
         change,
-        Change::Tip | Change::Sandbox(_) | Change::Icons(crate::identity::Edit::Forget(_))
+        Change::Tip
+            | Change::Sandbox(_)
+            | Change::KernelNotice(_, None)
+            | Change::Icons(crate::identity::Edit::Forget(_))
     );
     let (mut data, backup) = match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => (Object::new(), false),
@@ -286,6 +291,17 @@ fn save(file: &Path, change: Change) -> io::Result<()> {
             }
             let n = data.get("nextTip").and_then(Value::as_u64).unwrap_or(0);
             data.insert("nextTip".into(), n.wrapping_add(1).into());
+        }
+        Change::KernelNotice(id, at) => {
+            let mut closed = nested(&mut data, "dismissedKernels");
+            if let Some(at) = at {
+                closed.insert(id, at.into());
+            } else {
+                closed.remove(&id);
+            }
+            if !closed.is_empty() {
+                data.insert("dismissedKernels".into(), closed.into());
+            }
         }
         Change::IgnorePort(id, port) => {
             let mut ignored = nested(&mut data, "ignoredPorts");

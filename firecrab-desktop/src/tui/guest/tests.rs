@@ -21,6 +21,25 @@ fn draw(app: &mut Tui) {
         .unwrap();
 }
 #[test]
+fn an_installed_engine_offers_its_actions_without_an_update_button() {
+    let mut app = open();
+    app.event(Event::Key(Char('2').into()));
+    draw(&mut app);
+    app.event(Event::Key(Up.into()));
+    let mut term = Terminal::new(TestBackend::new(132, 35)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let screen = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("Podbag"));
+    assert!(!screen.contains(Words::EN.t("command.update.name")));
+}
+
+#[test]
 fn the_engine_menu_opens_storage_and_settings_for_just_this_sandbox() {
     for (label, tab) in [
         ("containers.storage", Group::Images),
@@ -34,7 +53,21 @@ fn the_engine_menu_opens_storage_and_settings_for_just_this_sandbox() {
         let row = &app.guest.rows[app.guest.at];
         assert_eq!(row.name, "@engine");
         let steps = row.actions.iter().position(|(k, _)| *k == label).unwrap();
-        app.event(Event::Key(Char('.').into()));
+        app.event(Event::Key(Enter.into()));
+        let Some(Dialog::Guest(menu)) = &app.dialog else {
+            panic!("expected the engine menu")
+        };
+        let Popup::Menu { actions, .. } = menu.as_ref() else {
+            panic!("expected actions")
+        };
+        assert_eq!(
+            actions.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            [
+                "containers.storage",
+                "containers.settings",
+                "command.update.name"
+            ]
+        );
         for _ in 0..steps {
             app.event(Event::Key(Down.into()));
         }

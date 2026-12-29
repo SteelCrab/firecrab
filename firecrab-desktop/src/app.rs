@@ -205,6 +205,8 @@ pub struct Desktop {
     dialog: Option<Dialog>,
     tray_stops: VecDeque<String>,
     messages: messages::Messages,
+    /// The room that a page keeps free below its last row for the question over it.
+    foot: f32,
     menu: MenuState,
     main: ScrollState,
     /// How far the tabs are scrolled, and the tab and the room they were last scrolled for.
@@ -399,6 +401,7 @@ impl Desktop {
             controls: Default::default(),
             tray_stops: VecDeque::new(),
             messages: messages::Messages::default(),
+            foot: 0.,
             menu: MenuState::default(),
             main: ScrollState::default(),
             tabs_at: 0.,
@@ -992,9 +995,7 @@ impl Desktop {
             322.
         } else {
             let foot = self.session.kernel_card(&vm).and_then(|c| c.foot);
-            let height = foot.as_ref().map_or(PROMPT, |f| {
-                kernels::height(ui, self.words, column(area).w - 28., f) + 16.
-            });
+            let height = kernels::footer(ui, self.words, column(area).w, foot.as_ref());
             (area.h - lists).clamp(212., FACTS + PROMPT) + (height - PROMPT).max(0.)
         });
         if !self.hidden {
@@ -1009,9 +1010,9 @@ impl Desktop {
             let height = self.paint_folders(ui, column(area), &vm);
             // Avoid scrolling just for the padding below the last row.
             if height > area.h {
-                height + 14.
+                height + 14. + self.foot
             } else {
-                height
+                height + self.foot
             }
         });
         self.main = scroll;

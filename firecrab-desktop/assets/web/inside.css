@@ -14,8 +14,8 @@
 .guest-issue, .guest-summary, .guest-storage, .guest-compose {
   display: flex; align-items: center; gap: 10px;
 }
-.guest-head { min-height: 44px; margin-top: -18px; margin-bottom: 4px; }
-.guest-head h1 { flex: none; font-size: 14px; font-weight: 600; }
+.guest-head { margin-bottom: 4px; }
+.guest-head h1 { flex: none; }
 .guest-head h1 { margin-inline-end: auto; }
 .guest-head select { max-width: min(40%, 210px); width: auto; height: 28px; border-color: var(--edge); font-size: 12.5px; }
 .guest-management .film-card { margin: 10px auto 6px; }

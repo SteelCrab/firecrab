@@ -596,7 +596,7 @@ impl Desktop {
                 let dark = t.page == look::window(true).page;
                 state.films(ui, &frames, w, dark, !self.hidden && self.dialog.is_none());
             }
-            r.y + 30. - area.y
+            r.y + 30. - area.y + self.foot
         });
         self.updater.scroll = scroll;
         if self.updater.help {

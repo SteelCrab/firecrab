@@ -7,6 +7,8 @@ pub struct Card {
     pub version: String,
     pub update: Option<String>,
     pub containers: bool,
+    #[serde(rename = "containerPending")]
+    pub container_pending: Option<String>,
     pub pending: Option<String>,
     pub updated: bool,
     pub foot: Option<Foot>,
@@ -24,6 +26,12 @@ pub struct Foot {
     pub cancel: bool,
     pub log: Option<String>,
     pub error: bool,
+}
+
+impl Foot {
+    pub(crate) fn blocking(&self) -> bool {
+        self.accept.is_some() || self.meter.is_some()
+    }
 }
 
 #[derive(Serialize)]
@@ -71,14 +79,16 @@ impl Job {
                 }
                 format!("{} · {amount}", w.t("simages.kernel"))
             }
-            Some(Event::Restart { sandbox }) | Some(Event::Check { sandbox }) => {
+            Some(Event::Restart { id, sandbox }) | Some(Event::Check { id, sandbox }) => {
                 let text = w.t(if matches!(self.event, Some(Event::Restart { .. })) {
                     "scene.update.restart"
                 } else {
                     "kernels.check"
                 });
-                if self.plan.targets.len() > 1 {
-                    format!("{sandbox} · {text}")
+                if self.plan.targets.len() > 1
+                    && let Some(t) = self.plan.target(id.as_deref(), sandbox)
+                {
+                    format!("{} · {text}", t.name)
                 } else {
                     text.into()
                 }
@@ -107,9 +117,15 @@ impl Session {
             .is_some_and(|c| c.containers)
     }
 
+    pub(crate) fn container_pending(&self, id: &str) -> Option<String> {
+        self.vm(id)
+            .and_then(|vm| self.kernel_card(vm))?
+            .container_pending
+    }
+
     pub fn kernel_card(&self, vm: &Vm) -> Option<Card> {
         let k = &self.kernels;
-        if vm.kernel_updatable != Some(true) || vm.stack_managed() || k.list.auto_update.is_none() {
+        if vm.kernel_updatable != Some(true) || vm.stack_managed() {
             return None;
         }
         let version = vm.kernel_version.clone()?;
@@ -118,15 +134,24 @@ impl Session {
             .update_for(vm)
             .filter(|_| k.question.is_none() && !k.working());
         let w = self.words;
+        let pending = vm
+            .kernel_next
+            .as_deref()
+            .map(|v| w.fill("kernels.next", &[("version", v)]));
+        let container_pending = pending.clone().filter(|_| {
+            vm.kernel_next
+                .as_deref()
+                .and_then(kernel_numbers)
+                .is_some_and(|v| v >= CONTAINER_KERNEL)
+        });
         Some(Card {
             update: target.map(|v| w.fill("kernels.to", &[("version", v)])),
-            containers: target
-                .and_then(kernel_numbers)
-                .is_some_and(|v| v >= CONTAINER_KERNEL),
-            pending: vm
-                .kernel_next
-                .as_deref()
-                .map(|v| w.fill("kernels.next", &[("version", v)])),
+            containers: container_pending.is_none()
+                && target
+                    .and_then(kernel_numbers)
+                    .is_some_and(|v| v >= CONTAINER_KERNEL),
+            container_pending,
+            pending,
             updated: k.updated.get(&vm.id) == Some(&version),
             version,
             foot,
@@ -149,7 +174,7 @@ impl Session {
         }
         if let Some(plan) = &k.question {
             match (&plan.scope, vm) {
-                (Scope::One(id), Some(v)) if v.id == *id => {
+                (Scope::One(id) | Scope::Repair(id), Some(v)) if v.id == *id => {
                     foot.title = w.t("kernels.ask").into();
                     foot.later = true;
                 }
@@ -190,23 +215,27 @@ impl Session {
             foot.cancel = true;
             return Some(foot);
         }
-        if let Some((id, from, to)) = k.back.iter().find(|(id, _, to)| {
-            vm.is_none_or(|v| v.id == *id)
-                && self.vm(id).is_some_and(|row| {
-                    row.kernel_version.as_ref() == Some(to) && row.kernel_next.is_none()
+        if let Some(back) = k.back.iter().find(|back| {
+            !back.closed
+                && vm.is_none_or(|v| v.id == back.id)
+                && self.vm(&back.id).is_some_and(|row| {
+                    row.kernel_version.as_ref() == Some(&back.to) && row.kernel_next.is_none()
                 })
         }) {
-            foot.log = Some(id.clone());
-            foot.title = w.fill("kernels.back", &[("from", from), ("to", to)]);
-            if vm.is_none()
-                && let Some(row) = self.vm(id)
-            {
+            let row = self.vm(&back.id)?;
+            foot.log = Some(back.id.clone());
+            foot.title = w.fill("kernels.back", &[("from", &back.from), ("to", &back.to)]);
+            if row.state == VmState::Running {
+                foot.detail = w.t("kernels.running").into();
+            }
+            if vm.is_none() {
                 foot.title = format!("{} · {}", row.name, foot.title);
             }
             return Some(foot);
         }
         if let Some(vm) = vm
             && let Some(refused) = &vm.kernel_refused
+            && !k.back.iter().any(|back| back.closed && back.id == vm.id)
             && k.dismissed.get(&vm.id) != Some(&refused.at_ms)
             && vm.kernel_next.is_none()
         {
@@ -235,7 +264,7 @@ impl Session {
         let w = self.words;
         let online = k.list.catalog_online() == Some(true);
         let auto = k.list.auto_update;
-        let editable = auto.is_some() && !k.working() && k.question.is_none();
+        let editable = auto.is_some() && !k.unavailable && !k.working() && k.question.is_none();
         let mut used = 0;
         let mut unused = 0;
         let mut rows = vec![];
@@ -288,6 +317,8 @@ impl Session {
             Some("kernels.failed")
         } else if k.read_at.is_none() {
             Some("word.loading")
+        } else if k.list.old_command {
+            Some("update.hand")
         } else if auto.is_none() {
             Some("kernels.old")
         } else if rows.is_empty() {

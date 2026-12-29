@@ -75,7 +75,7 @@ impl Desktop {
         ui.caption(
             head,
             w.t("ssh.title"),
-            ui.style().with_size(15.).weight(600),
+            ui.style().with_size(14.).weight(600),
             ui.theme.ink,
         );
         let mut scroll = std::mem::take(&mut self.ssh.scroll);
@@ -120,7 +120,7 @@ impl Desktop {
                 self.ssh_remote(ui, grid::Row::new(rect, 104.), vm);
                 self.ssh_form(ui, &mut at, Some(&vm.id));
             }
-            at.y - area.y + 18.
+            at.y - area.y + 18. + self.foot
         });
         self.ssh.scroll = scroll;
     }

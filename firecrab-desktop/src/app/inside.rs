@@ -287,24 +287,22 @@ impl Desktop {
             let all = manage && self.nav.filter().is_none();
             let mut inactive = Vec::new();
             for vm in vms {
-                if matches!(what, What::Podbag(_))
-                    && let Some(foot) = self.session.kernel_card(vm).and_then(|card| card.foot)
+                let foot = if matches!(what, What::Podbag(_)) {
+                    self.session.kernel_card(vm).and_then(|card| card.foot)
+                } else {
+                    None
+                };
+                if !manage
+                    && foot.is_none()
+                    && let Some(text) = self.session.wait_text(vm)
                 {
-                    let h = super::kernels::height(ui, w, body.w, &foot);
-                    self.kernel_foot(ui, body.with_h(h), &foot);
-                    body.y += h + 12.;
-                    if foot.accept.is_some() || foot.meter.is_some() {
-                        continue;
-                    }
-                }
-                if !manage && let Some(text) = self.session.wait_text(vm) {
                     let width = ui.text(&text, ui.style()).width.ceil() + 2.;
                     let at = body.with_h(area.h * 0.75).center(width.min(body.w), 26.);
                     ui.label(at, &text, ui.style(), ui.theme.muted);
                     body.y += area.h * 0.75;
                     continue;
                 }
-                if all && vm.state.can_start() {
+                if all && vm.state.can_start() && foot.as_ref().is_none_or(|f| !f.blocking()) {
                     inactive.push(vm);
                     continue;
                 }
@@ -382,9 +380,17 @@ impl Desktop {
                         }
                     }
                     body.y += 42.;
-                    if what == What::Podbag(Tab::Containers) {
-                        self.podbag_guide(ui, &mut body, &vm.id);
+                }
+                if let Some(foot) = foot {
+                    let h = super::kernels::height(ui, w, body.w, &foot);
+                    self.kernel_foot(ui, body.with_h(h), &foot, Some(&vm.id));
+                    body.y += h + 12.;
+                    if foot.blocking() {
+                        continue;
                     }
+                }
+                if manage && what == What::Podbag(Tab::Containers) {
+                    self.podbag_guide(ui, &mut body, &vm.id);
                 }
                 self.guest_rows(ui, &mut body, vm, what, manage);
                 body.y += 14.;
@@ -392,7 +398,7 @@ impl Desktop {
             if !inactive.is_empty() {
                 self.off_group(ui, &mut body, &inactive, inactive.len() == vms.len());
             }
-            body.y - r.y + 12.
+            body.y - r.y + 12. + self.foot
         });
         self.guest.positions = positions;
         if let Some((dy, top)) = anchor
@@ -691,7 +697,10 @@ impl Desktop {
         let id = &vm.id;
         let t = ui.theme;
         let update = matches!(lack, Lack::Kernel(_)) && self.session.container_update(id);
-        let message = if update {
+        let pending = matches!(lack, Lack::Kernel(_))
+            .then(|| self.session.container_pending(id))
+            .flatten();
+        let message = if update || pending.is_some() {
             w.t("kernels.need").into()
         } else {
             lack.message(w)
@@ -704,6 +713,7 @@ impl Desktop {
             Lack::Off => Some(label::TURN_ON),
             Lack::Starting | Lack::Podbag { .. } => None,
             Lack::Windows => Some(lack.prepare_label()),
+            Lack::Kernel(_) if pending.is_some() => None,
             Lack::Kernel(_) if update => Some("kernels.update"),
             Lack::Kernel(_) => Some(label::NEW),
             _ => Some(label::TRY_AGAIN),
@@ -737,10 +747,9 @@ impl Desktop {
                         .inside
                         .package_plan(id, apps::Act::PrepareWindows);
                 }
-                Lack::Kernel(_) if update => self.kernel_action(
-                    ui,
-                    crate::session::kernels::Action::Offer { id: id.clone() },
-                ),
+                Lack::Kernel(_) if update => {
+                    self.repair_kernel(ui, id, Id::of(("lack", id, "kernels.update")))
+                }
                 Lack::Kernel(_) => self.open_new(Default::default()),
                 _ => self.session.inside.refresh(id),
             }
@@ -755,7 +764,7 @@ impl Desktop {
             t.muted,
         );
         r.y += (height + 18.).max(38.);
-        if let Some(detail) = lack.kernel_parts() {
+        if let Some(detail) = pending.or_else(|| lack.kernel_parts()) {
             r.y += ui.paragraph(r.x, r.y, r.w, &detail, ui.style().with_size(12.), t.muted) + 8.;
         }
         if matches!(lack, Lack::Starting | Lack::Busy) {
@@ -807,7 +816,9 @@ impl Desktop {
         let Some((key, fault)) = self.session.inside.error(vm, name) else {
             return;
         };
-        let update = self.guest.kernel.contains(key) && self.session.container_update(vm);
+        let kernel = self.guest.kernel.contains(key);
+        let update = kernel && self.session.container_update(vm);
+        let pending = kernel.then(|| self.session.container_pending(vm)).flatten();
         let (key, details) = (key.clone(), fault.details.clone());
         let top = at.y;
         // The first line is level with the close button.
@@ -815,7 +826,7 @@ impl Desktop {
             at.x,
             at.y + 5.,
             at.w - 36.,
-            if update {
+            if update || pending.is_some() {
                 self.words.t("kernels.need")
             } else {
                 &fault.text
@@ -841,7 +852,10 @@ impl Desktop {
         if !details.is_empty() {
             self.details_button(ui, &mut line, open);
         }
-        if self.guest.kernel.contains(&key) {
+        if let Some(pending) = pending {
+            ui.caption(line, &pending, ui.style(), ui.theme.muted);
+            line.cut_left(line.w);
+        } else if kernel {
             let label = self
                 .words
                 .t(if update { "kernels.update" } else { label::NEW });
@@ -855,10 +869,7 @@ impl Desktop {
                 true,
             ) {
                 if update {
-                    self.kernel_action(
-                        ui,
-                        crate::session::kernels::Action::Offer { id: vm.into() },
-                    );
+                    self.repair_kernel(ui, vm, Id::of(("kernel-new", vm, name)));
                 } else {
                     self.open_new(Default::default());
                 }

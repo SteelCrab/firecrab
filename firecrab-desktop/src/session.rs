@@ -874,7 +874,10 @@ impl Session {
                         news.extend(self.words.done(&action).map(|text| News::Said(text, false)));
                         match &action {
                             Action::Create(new) => self.awaited = Some(new.name.clone()),
-                            Action::Delete(id) => news.push(News::Deleted(id.clone())),
+                            Action::Delete(id) => {
+                                self.forget_kernel_notice(id);
+                                news.push(News::Deleted(id.clone()));
+                            }
                             _ => {}
                         }
                     }
@@ -955,6 +958,7 @@ impl Session {
             self.terminals.rename(&snapshot.vms);
             crate::guest::apps::rename(&snapshot.vms);
             self.sync_ports(&snapshot.vms);
+            self.sync_kernel_notices(&snapshot.vms);
             self.inside.sync(&snapshot.vms);
             for vm in self.terminals.sandboxes() {
                 let on = snapshot

@@ -32,7 +32,7 @@ fn result_row(
             Target::Page("sandbox.new" | "ai.new_chat") => Icon::Plus,
             Target::Page("ai.accounts") => Icon::Account,
             Target::Page("ai.scope") => Icon::Shield,
-            Target::Page("ai.all") => Icon::Dashboard,
+            Target::Page("ai.all") => Icon::BulletList,
             Target::Page(key) => crate::app::sidebar::destination_icon(key),
         };
         let at = area.cut_left(FIRST).with_w(17.).center_v(17.);
@@ -101,6 +101,7 @@ impl Page {
         found: &[Hit],
         words: Words,
         marks: (&crate::identity::Icons, &[Vm]),
+        foot: f32,
     ) -> Option<Target> {
         if !self.find.content().trim().is_empty() {
             heading(ui, area.cut_top(STEP), words.of(label::FOUND), None, "");
@@ -158,7 +159,7 @@ impl Page {
                         chosen = Some(cmd.target.clone());
                     }
                 }
-                at.y - r.y + 14.
+                at.y - r.y + 14. + foot
             },
         );
         chosen

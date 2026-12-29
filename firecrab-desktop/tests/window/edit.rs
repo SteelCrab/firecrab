@@ -472,3 +472,39 @@ fn the_pending_service_note_stays_muted_until_a_restart_would_stop_running_sandb
     h.click_id(Id::of("service-cpu").with(false));
     assert_ne!(color(&h, &Words::EN.count("sizes.stops", 2)), muted);
 }
+
+#[test]
+fn every_page_name_has_one_size_and_shares_the_line_of_the_sandbox_name() {
+    let (_, mut h) = in_language(Mock::sample().with_kernels(), false);
+    h.resize(1100., 1400.);
+    let line = |h: &Window, name: &str| {
+        let draw = h
+            .scene()
+            .layers
+            .iter()
+            .flat_map(|layer| &layer.texts)
+            .filter(|t| t.layout.text() == name && t.x > 200.)
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap_or_else(|| panic!("no page name {name}"));
+        (draw.y + draw.layout.height / 2., draw.layout.height)
+    };
+    let (middle, height) = line(&h, "dev");
+    h.click_id(Id::of("manage-more"));
+    for (page, name) in [
+        ("container", "Containers"),
+        ("app", "Linux apps"),
+        ("image", "Sandbox images"),
+        ("kernel", "Kernels"),
+        ("ssh", "SSH keys"),
+        ("network", "Networks"),
+        ("volume", "Volumes"),
+        ("schedule", "Schedules"),
+        ("host", "Hosts"),
+        ("service", "Service"),
+    ] {
+        h.click_id(Id::of(("manage", page)));
+        let (y, size) = line(&h, name);
+        assert!((y - middle).abs() < 1.5, "{page}: {y}, not {middle}");
+        assert!((size - height).abs() < 1.5, "{page}: {size}, not {height}");
+    }
+}

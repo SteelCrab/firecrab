@@ -71,16 +71,99 @@ fn the_order_changes_only_on_a_click_for_one_twelve_and_sixty_rows() {
 }
 
 #[test]
-fn the_scale_leaves_holes_for_missing_samples_and_pauses() {
+fn late_reads_and_short_hides_only_leave_gaps_where_samples_are_missing() {
+    let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
     let samples = history(60, 10.);
-    let mut state = State::default();
-    state.gaps.push((samples[43].at_ms, samples[54].at_ms));
-    let line = state.line(&samples);
-    assert_eq!(line.len(), 60);
-    assert!(line[43].is_some() && line[54].is_some());
-    assert!(line[44..54].iter().all(Option::is_none));
-    let two = vec![samples[0].clone(), samples[3].clone()];
-    assert!(state.line(&two)[57..59].iter().all(Option::is_none));
+    let mut data = UsageResponse {
+        vms: vec![],
+        host: Default::default(),
+    };
+    let start = Instant::now();
+    for (end, hide) in [(49, false), (52, true), (59, false)] {
+        let at = start + INTERVAL * end;
+        if hide {
+            session.poll_usage(at - INTERVAL, false);
+        }
+        assert!(session.usage.request(at, true));
+        data.host.usage_history = samples[..=end as usize].to_vec();
+        session.usage.receive(Some(data.clone()));
+        assert_eq!(
+            session.host_usage()[0].line.iter().flatten().count(),
+            end as usize + 1
+        );
+    }
+    data.host.usage_history.drain(44..54);
+    session.usage.receive(Some(data));
+    let [cpu, ..] = session.host_usage();
+    assert_eq!(cpu.line.len(), 60);
+    assert!(cpu.line[43].is_some() && cpu.line[54].is_some());
+    assert!(cpu.line[44..54].iter().all(Option::is_none));
+}
+
+#[test]
+fn a_lost_service_cancels_the_poll_deadline_until_a_snapshot_returns() {
+    let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let now = Instant::now();
+    assert_eq!(session.poll_usage(now, true), Some(now + INTERVAL));
+    let _ = session.apply(Msg::Snapshot(Err(crate::host::Trouble::ServiceOff)));
+    assert_eq!(session.poll_usage(now + INTERVAL * 2, true), None);
+    let _ = session.refresh();
+    assert_eq!(
+        session.poll_usage(now + INTERVAL * 2, true),
+        Some(now + INTERVAL * 3)
+    );
+}
+
+#[test]
+fn only_three_consecutive_failures_clear_host_and_sandbox_readings() {
+    let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let vm = session.vm("1").unwrap().clone();
+    for i in 0..2 {
+        session.poll_usage(Instant::now() + INTERVAL * i, true);
+        for _ in 0..2 {
+            session.usage.receive(None);
+            assert!(!session.host_usage()[0].now.is_empty());
+            assert!(!session.vm_usage(&vm)[2].now.is_empty());
+        }
+    }
+    session.usage.receive(None);
+    assert!(session.host_usage()[0].now.is_empty());
+    assert!(session.vm_usage(&vm)[2].now.is_empty());
+}
+
+#[test]
+fn changing_hosts_drops_the_numbers_and_ignores_an_outstanding_reply() {
+    use crate::{commands::Form, host::Host};
+    let mock = Arc::new(Mock::sample());
+    let mut session = Session::new(mock.clone(), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let now = Instant::now();
+    session.poll_usage(now, true);
+    assert!(!session.host_usage()[0].now.is_empty());
+    assert!(session.usage.request(now + INTERVAL, true));
+    let late = mock.usage();
+    session.load_catalog();
+    session.open_form(Form::new(
+        session
+            .commands
+            .catalog()
+            .unwrap()
+            .command("host use")
+            .unwrap(),
+    ));
+    session.set_field("<NAME>", "office");
+    let form = session.commands.form.as_mut().unwrap();
+    assert!(form.check());
+    let line = form.line();
+    session.run(line);
+    assert!(session.host_usage()[0].now.is_empty() && session.usage.vms.is_empty());
+    session.usage.receive(late);
+    assert!(session.host_usage()[0].now.is_empty());
+    session.poll_usage(now + INTERVAL, true);
+    assert!(!session.host_usage()[0].now.is_empty());
 }
 
 #[test]

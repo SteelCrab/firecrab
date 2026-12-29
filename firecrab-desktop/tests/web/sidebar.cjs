@@ -152,3 +152,29 @@ test('Chat from Manage reports unavailable AI without claiming an open chat', ()
   assert.equal(openVMs.size, 0)
   assert.deepEqual(visits, [])
 })
+
+test('the tab uses the selected page name even for a new Manage item', () => {
+  const code = src.slice(src.indexOf('function pageName('), src.indexOf('export function sidebar('))
+  const name = vm.runInNewContext(code + '\npageName', {
+    words: { FIND_COMMAND: 'Find a command', COMMANDS: 'Commands', text: { 'usage.all': 'All sandboxes', 'ai.new_chat': 'New chat' } },
+  })
+  const items = [
+    { key: 'image', name: 'Images' }, { key: 'kernel', name: 'Kernels' }, { key: 'ai/all', name: 'At a glance' },
+    { key: 'host', name: 'Hosts' }, { key: 'future', name: 'Future page' },
+  ]
+  for (const item of items) assert.equal(name(item.key, items), item.name)
+  assert.equal(name('usage', items), 'All sandboxes')
+  assert.equal(name('search', items), 'Find a command')
+  assert.equal(name('ai/new', items), 'New chat')
+})
+
+test('leaving a fresh rollback clears the running message from the browser', () => {
+  const script = src.slice(src.indexOf('const kernelPlace ='), src.indexOf('const terminals = !guide'))
+  const leave = []
+  vm.runInNewContext(script, {
+    main: {kernelPlace:'sandbox/1/overview'}, active:'containers',
+    state:{ kernels:{foot:{log:'1'}}, vms:[{kernel:{foot:{log:'1'}}}] },
+    act: (_, {task}) => leave.push(task.kind),
+  })
+  assert.deepEqual(leave, ['leave'])
+})

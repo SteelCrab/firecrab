@@ -1,4 +1,4 @@
-import { kernelCard } from './kernels.js'
+import { kernelCard, kernelIcon } from './kernels.js'
 import { usageDetail } from './usage.js'
 import { sizeFields } from './numbers.js'
 import { validName } from './sandbox.js'
@@ -12,6 +12,7 @@ const paths = [
   'M7 7h10v10H7zM10.500 10.500h3v3h-3zM9.500 7V4M14.500 7V4M9.500 20v-3M14.500 20v-3M7 9.500H4M7 14.500H4M20 9.500h-3M20 14.500h-3',
   'M3.500 7.500h17V15h-17zM7.500 10v2.500M12 10v2.500M16.500 10v2.500M6 15v2.500M10 15v2.500M14 15v2.500M18 15v2.500',
   'M5 7c0-1.400 3.100-2.500 7-2.500s7 1.100 7 2.500-3.100 2.500-7 2.500S5 8.400 5 7zM5 7v10c0 1.400 3.100 2.500 7 2.500s7-1.100 7-2.500V7M5 12c0 1.400 3.100 2.500 7 2.500s7-1.100 7-2.500',
+  kernelIcon,
 ]
 
 function drawing(i) {
@@ -74,8 +75,8 @@ export function card(more, terminal, logo, shell, log) {
     if (answer !== undefined && form === draft) close()
   }, 'button strong')
   const bar = element('div', 'prompt', message, shell, log, undo, open, restart, terminal, cancel, save)
-  const kernel = kernelCard(facts, drawing(2))
-  const section = element('section', 'screen sandbox-card', more, about, bar, kernel.foot)
+  const kernel = kernelCard(facts, drawing(5), terminal)
+  const section = element('section', 'screen sandbox-card', more, about, kernel.foot, bar)
   function startEditing() {
     draft = { ...current.edit.draft }
     name.value = draft.name
@@ -116,7 +117,7 @@ export function card(more, terminal, logo, shell, log) {
     if (refused) startEditing()
     const editing = section.editing = !!draft
     kernel.show(vm, editing)
-    visible(bar, editing || !vm.kernel?.foot)
+    visible(bar, editing || !(vm.kernel?.foot?.accept || vm.kernel?.foot?.meter))
     attr(section, 'aria-label', vm.name)
     section.classList.toggle('editing', editing)
     const data = [[words.NAME, vm.name], ...vm.facts]

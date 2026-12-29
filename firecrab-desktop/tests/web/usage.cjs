@@ -25,3 +25,32 @@ test('the line has a fixed scale and stops between samples', () => {
   assert.match(path, /^M0 26L1 2M3 14/)
   assert.equal(trace([]), '')
 })
+
+function components() {
+  const element = (tag, name, ...children) => ({
+    tag, name, children, style: {}, append(child) { children.push(child) },
+    classList: { toggle(key, on) { this[key] = on } },
+  })
+  return vm.runInNewContext(source + '\n({ bar, tile })', {
+    element, attr() {}, text(node, value) { node.textContent = value },
+    words: { text: { 'usage.high': 'High' } },
+  })
+}
+
+test('a bar moves only between known readings', () => {
+  const bar = components().bar()
+  for (const [ratio, moving] of [[undefined, false], [0.7, false], [0.1, true], [null, false], [0, false], [0.5, true]]) {
+    bar.update({ ratio })
+    assert.equal(!!bar.classList.moving, moving)
+    if (ratio != null) assert.equal(bar.children[0].style.width, ratio * 100 + '%')
+  }
+})
+
+test('the host warning follows the capacity and clears when the level drops', () => {
+  const tile = components().tile('Disk', 2)
+  const label = () => tile.children[1].children.map(child => child.textContent).join(' ').trim()
+  tile.update({ now: '463 GB', size: '500 GB', full: true })
+  assert.equal(label(), '463 GB / 500 GB High')
+  tile.update({ now: '5 GB', size: '500 GB', full: false })
+  assert.equal(label(), '5 GB / 500 GB')
+})

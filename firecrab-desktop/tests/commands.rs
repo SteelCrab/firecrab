@@ -95,6 +95,12 @@ fn every_command_and_field_of_each_version_can_be_used() {
                     {
                         continue;
                     }
+                    "--list" if path == "image import" => continue,
+                    // Optional in the help only because of `--list`.
+                    "[REFERENCE]" if path == "image import" => {
+                        fields.insert("<REFERENCE>");
+                        continue;
+                    }
                     _ => {}
                 }
                 fields.insert(name);
@@ -498,6 +504,52 @@ fn the_development_service_explains_the_source_folder_and_confirms_a_restore() {
     f.flag("--restore", true);
     assert_eq!(f.field("--restore").unwrap().kind, Value::DangerFlag);
     assert_ne!(before, f.warning(EN));
+}
+
+#[test]
+fn old_commands_keep_their_translated_options_and_input_types() {
+    let old = Catalog::from_pages("macos", OLD).unwrap();
+    let dev = Form::new(old.command("service dev").unwrap());
+    let linux = LINUX.replacen(
+        "      --no-deps ",
+        "      --dashboard-dir <DIR>  Dashboard build to install alongside --bin-dir\n      --no-frontend          Skip the dashboard\n      --no-deps ",
+        1,
+    );
+    let old_linux = Catalog::from_pages("linux", &linux).unwrap();
+    let install = Form::new(old_linux.command("service install").unwrap());
+    for (form, name, kind) in [
+        (&dev, "--dashboard-only", Value::Flag),
+        (&dev, "--connect-source", Value::Folder),
+        (&dev, "--port", Value::Number),
+        (&install, "--dashboard-dir", Value::Folder),
+        (&install, "--no-frontend", Value::Flag),
+    ] {
+        let field = form.field(name).unwrap();
+        assert_eq!(field.kind, kind);
+        assert_ne!(field.label(EN), name);
+        assert_ne!(field.label(KO), field.label(EN));
+    }
+}
+
+#[test]
+fn an_image_download_asks_for_the_image_with_an_old_or_a_new_command() {
+    for (pages, wait) in [(MAC, true), (OLD, false)] {
+        let catalog = Catalog::from_pages("macos", pages).unwrap();
+        let mut f = Form::new(catalog.command("image import").unwrap());
+        let image = f.field("<REFERENCE>").unwrap();
+        assert!(image.required);
+        assert_eq!(image.label(EN), "Image reference");
+        assert!(f.field("[REFERENCE]").is_none() && f.field("--list").is_none());
+        assert_eq!(f.field("--wait").is_some(), wait);
+        assert!(!f.check());
+        f.set("<REFERENCE>", "alpine:3.22");
+        assert!(f.check());
+        if wait {
+            assert_ne!(f.field("--wait").unwrap().label(EN), "--wait");
+            f.flag("--wait", true);
+            assert_eq!(f.line().args, ["image", "import", "--wait", "alpine:3.22"]);
+        }
+    }
 }
 
 #[test]

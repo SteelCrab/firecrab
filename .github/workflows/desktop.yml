@@ -118,7 +118,7 @@ jobs:
         run: |
           cargo build --locked --no-default-features --bin firecrab-ui
           cargo test --locked --workspace --no-fail-fast ${{ matrix.features }}
-          node --test tests/web/input.cjs tests/web/terminal.cjs
+          node --test tests/web/*.cjs
       - name: Build for a release
         if: env.PACKAGE == 'true'
         run: python packaging/build.py

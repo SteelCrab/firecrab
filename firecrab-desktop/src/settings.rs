@@ -107,6 +107,7 @@ pub enum Pictures {
 
 #[derive(Clone, Default)]
 struct Saved {
+    dismissed_kernels: std::collections::BTreeMap<String, u64>,
     ignored_ports: std::collections::HashMap<String, std::collections::BTreeSet<u16>>,
     edits: std::collections::HashMap<String, edits::Entry>,
     settings: Settings,
@@ -180,6 +181,19 @@ impl Store {
             guided: true,
             ..Settings::default()
         })
+    }
+
+    pub(crate) fn dismissed_kernels(&self) -> &std::collections::BTreeMap<String, u64> {
+        &self.now.dismissed_kernels
+    }
+
+    pub(crate) fn remember_kernel_notice(&mut self, id: &str, at: Option<u64>) {
+        if let Some(at) = at {
+            self.now.dismissed_kernels.insert(id.into(), at);
+        } else {
+            self.now.dismissed_kernels.remove(id);
+        }
+        self.save(Change::KernelNotice(id.into(), at));
     }
 
     pub(crate) fn ignored_ports(&self, id: &str) -> impl Iterator<Item = u16> {

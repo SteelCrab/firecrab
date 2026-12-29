@@ -142,7 +142,7 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
-  @ │      ▗▟█▛▀▀▘▐████▌
+ ⋮≡ │      ▗▟█▛▀▀▘▐████▌
   R │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
   L │   ▄███▄          ▐█▙      CPU       4개      ▃▂▂▁▁▂▂▃▂▁▂             18%
   C │   █████           ██      메모리    4 GB     ████───────          1.4 GB
@@ -175,7 +175,7 @@ fn the_actions_follow_the_chosen_folder() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
-  @ │      ▗▟█▛▀▀▘▐████▌
+ ⋮≡ │      ▗▟█▛▀▀▘▐████▌
   R │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
   L │   ▄███▄          ▐█▙      CPU       4개      ▃▂▂▁▁▂▂▃▂▁▂             18%
   C │   █████           ██      메모리    4 GB     ████───────          1.4 GB
@@ -210,7 +210,7 @@ fn a_failure_stays_under_the_sandbox_that_is_off() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │        ▄▄████▄▄▄          legacy  [● ] 꺼짐
-  @ │      ▗█▛▀     ▝▜█▖
+ ⋮≡ │      ▗█▛▀     ▝▜█▖
   R │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
   L │     █    ▐      ▐▌        CPU       4개
   C │     █    ▐      ▟▘        메모리    4 GB
@@ -282,7 +282,7 @@ fn a_folder_can_be_completed_from_the_list() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
-  @ │      ▗▟█▛▀▀▘▐████▌
+ ⋮≡ │      ▗▟█▛▀▀▘▐████▌
   R │   ╭─ 연결할 폴더 ────────────────────────────────────────────────╮
   L │   │                                                              │
   C │   │   ~/work/                                                    │
@@ -317,7 +317,7 @@ fn the_connection_question_shows_all_three_warnings() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │   ╭─ dev에 이 폴더를 연결할까요? ────────────────────────────────╮
-  @ │   │                                                              │
+ ⋮≡ │   │                                                              │
   R │   │   ~/work/new project                                         │
   L │   │                                                              │
   C │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
@@ -350,7 +350,7 @@ fn the_delete_question_highlights_cancel() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │        ▄▄████▄▄▄          legacy  [● ] 꺼짐
-  @ │      ▗█▛▀     ▝▜█▖
+ ⋮≡ │      ▗█▛▀     ▝▜█▖
   R │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
   L │     █    ▐      ▐▌        CPU       4개
   C │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
@@ -383,7 +383,7 @@ fn the_conflict_question_says_where_the_other_file_goes() {
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
   c │
   ▦ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
-  @ │      ▗▟█▛▀▀▘▐████▌
+ ⋮≡ │      ▗▟█▛▀▀▘▐████▌
   R │   ╭─ 어느 파일을 남길까요? ──────────────────────────────────────╮
   L │   │                                                              │
   C │   │   config.toml                                                │
@@ -416,7 +416,7 @@ fn help_lists_the_keys() {
   / │  │   Ctrl+Tab     다른 샌드박스                                   │
   c │  │   Tab          사이드바와 페이지 사이를 이동합니다.            │
   ▦ │  │   Space  .     샌드박스 메뉴                                   │
-  @ │  │   b  <  >      사이드바 너비 조절                              │
+ ⋮≡ │  │   b  <  >      사이드바 너비 조절                              │
   R │  │   A            모든 샌드박스                                   │
   L │  │   F9  ← →      CPU 사용 기록                                   │
   C │  │   1–4          섹션 선택                                       │
@@ -485,7 +485,7 @@ fn a_service_that_is_off_can_be_started() {
         r"  › │ Firecrab                                                         ? 도움말
   / │───────────────────────────────────────────────────────────────────────────
   c │
-  @ │
+ ⋮≡ │
   R │
   L │     ▄▄
   C │    ▀▀▀▄▄▀▀
@@ -1613,6 +1613,22 @@ fn ssh_keys_work_from_the_sidebar_with_keys_and_clicks() {
 
 #[path = "tui/edit.rs"]
 mod edit;
+
+#[test]
+fn the_menu_opens_a_terminal_while_the_card_asks_about_the_kernel() {
+    let (_, mut app) = open(Mock::sample().with_kernels(), Store::sample(), false);
+    draw(&mut app, 120, 40);
+    key(&mut app, Char('+'));
+    assert!(text(&draw(&mut app, 120, 40)).contains("Restart and change"));
+    // Enter belongs to the question, the entry of the menu does not.
+    assert!(!matches!(key(&mut app, Enter), Some(Effect::Shell { .. })));
+    keys(&mut app, &[Tab, Char(' ')]);
+    assert!(text(&draw(&mut app, 120, 40)).contains(Words::EN.t("controls.resources")));
+    assert!(matches!(
+        key(&mut app, Enter),
+        Some(Effect::Shell { vm, .. }) if vm == "1"
+    ));
+}
 
 #[test]
 fn kernels_and_ssh_have_distinct_sidebar_links_and_the_switch_starts_on() {
