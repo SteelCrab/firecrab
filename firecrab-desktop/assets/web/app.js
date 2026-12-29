@@ -904,11 +904,10 @@ function render() {
   current = vm
   if (vm && sessionStorage.getItem('selected') !== vm.id) sessionStorage.setItem('selected', vm.id)
   if (vm) selected = vm.id
-  const title = side.active !== 'sandbox' && !guide ? words.COMMANDS + ' - Firecrab'
-    : vm && !guide ? vm.name + ' - Firecrab' : 'Firecrab'
-  if (document.title !== title) document.title = title
   refreshRename()
   side.update(vm, tabs, Boolean(guide))
+  const title = !guide && side.title ? side.title + ' - Firecrab' : 'Firecrab'
+  if (document.title !== title) document.title = title
   visible(tip, !guide && side.overview && state.tip)
   if (!tip.hidden) tip.update()
   if (guide) {

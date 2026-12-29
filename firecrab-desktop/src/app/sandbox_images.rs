@@ -74,7 +74,7 @@ impl Desktop {
         if let Some(film) = &mut self.images.film {
             film.title_button(ui, &mut head, w);
         }
-        let title = ui.style().with_size(15.).weight(600);
+        let title = ui.style().with_size(14.).weight(600);
         ui.caption(head, w.t("sidebar.linux_images"), title, ui.theme.ink);
         let mut scroll = std::mem::take(&mut self.images.scroll);
         let mut start = None;
@@ -239,7 +239,7 @@ impl Desktop {
                     }
                     ui.caption(foot, &used, ui.style(), ui.theme.muted);
                 }
-                at.y - area.y + 20.
+                at.y - area.y + 20. + self.foot
             },
         );
         self.images.scroll = scroll;

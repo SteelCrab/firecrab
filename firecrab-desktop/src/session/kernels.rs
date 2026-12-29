@@ -4,7 +4,7 @@ use crate::commands::Stop;
 use crate::download::{Rate, Reading};
 use crate::host::kernel_numbers;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 mod view;
@@ -19,6 +19,8 @@ pub struct List {
     #[serde(default)]
     pub distribution: Vec<User>,
     pub auto_update: Option<bool>,
+    #[serde(skip)]
+    pub old_command: bool,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -83,12 +85,15 @@ pub enum Event {
         total_bytes: Option<u64>,
     },
     Restart {
+        id: Option<String>,
         sandbox: String,
     },
     Check {
+        id: Option<String>,
         sandbox: String,
     },
     Done {
+        id: Option<String>,
         sandbox: Option<String>,
         kernel: Option<String>,
         #[serde(default)]
@@ -96,19 +101,30 @@ pub enum Event {
         changed: Option<bool>,
     },
     Back {
+        id: Option<String>,
+        at_ms: Option<u64>,
         sandbox: String,
         kernel: String,
         refused: String,
     },
     Failed {
+        id: Option<String>,
         sandbox: Option<String>,
     },
+}
+
+impl Event {
+    pub(crate) fn downloading(&self) -> bool {
+        matches!(self, Self::Download { downloaded_bytes, total_bytes }
+            if total_bytes.is_none_or(|n| n == 0 || *downloaded_bytes < n))
+    }
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
     Offer { id: String },
+    Repair { id: String },
     Group { version: Option<String> },
     Auto { on: bool },
     Remove { version: Option<String> },
@@ -122,6 +138,7 @@ pub enum Action {
 #[derive(Clone, PartialEq)]
 enum Scope {
     One(String),
+    Repair(String),
     Group(Option<String>),
     Remove(Option<String>),
     Auto(bool),
@@ -132,6 +149,16 @@ struct Target {
     id: String,
     name: String,
     running: bool,
+    prior_refusal: Option<u64>,
+}
+
+struct Back {
+    id: String,
+    from: String,
+    to: String,
+    at_ms: Option<u64>,
+    prior_refusal: Option<u64>,
+    closed: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -143,20 +170,32 @@ struct Plan {
 }
 
 impl Plan {
-    fn changes(&self, restart: bool) -> Vec<Change> {
+    fn target(&self, id: Option<&str>, name: &str) -> Option<&Target> {
+        if let Some(id) = id {
+            return self.targets.iter().find(|t| t.id == id);
+        }
+        // Older commands reported the argument itself on a failed selection.
+        self.targets
+            .iter()
+            .find(|t| t.id == name)
+            .or_else(|| self.targets.iter().find(|t| t.name == name))
+    }
+
+    fn changes(&self, restart: bool, edits: &[String]) -> Vec<Change> {
         match self.scope {
             Scope::Auto(on) => vec![Change::Auto(on)],
             Scope::Remove(_) => vec![Change::Remove(self.files.clone())],
             _ => {
                 // An off sandbox may turn on while the download runs. It was never
                 // part of the restart question, so it never gets --restart.
+                // A sandbox with a saved edit restarts after this, with the edit.
                 [true, false]
                     .into_iter()
                     .filter_map(|now| {
                         let ids: Vec<_> = self
                             .targets
                             .iter()
-                            .filter(|v| (v.running && restart) == now)
+                            .filter(|v| (v.running && restart && !edits.contains(&v.id)) == now)
                             .map(|v| v.id.clone())
                             .collect();
                         (!ids.is_empty()).then(|| Change::Update {
@@ -173,7 +212,10 @@ impl Plan {
 
 struct Job {
     plan: Plan,
+    /// The sandboxes that restart with their saved edit when the kernel is marked.
+    edits: Vec<String>,
     stop: Stop,
+    cancel_requested: bool,
     event: Option<Event>,
     since: Instant,
     rate: Rate,
@@ -182,9 +224,7 @@ struct Job {
 
 impl Job {
     fn cancellable(&self) -> bool {
-        !self.stop.asked()
-            && matches!(self.event, Some(Event::Download { downloaded_bytes, total_bytes })
-            if total_bytes.is_none_or(|n| n == 0 || downloaded_bytes < n))
+        !self.stop.asked() && self.event.as_ref().is_some_and(Event::downloading)
     }
 }
 
@@ -200,8 +240,8 @@ pub struct State {
     question: Option<Plan>,
     job: Option<Job>,
     updated: HashMap<String, String>,
-    dismissed: HashMap<String, u64>,
-    back: Vec<(String, String, String)>,
+    dismissed: BTreeMap<String, u64>,
+    back: Vec<Back>,
     failure: Option<(Vec<String>, String)>,
 }
 
@@ -209,14 +249,26 @@ impl State {
     pub fn working(&self) -> bool {
         self.job.is_some()
     }
+    pub(crate) fn repair(&self) -> Option<&str> {
+        let plan = self
+            .question
+            .as_ref()
+            .or_else(|| self.job.as_ref().map(|j| &j.plan))?;
+        match &plan.scope {
+            Scope::Repair(id) => Some(id),
+            _ => None,
+        }
+    }
     pub(super) fn busy(&self, id: &str) -> bool {
         self.job
             .as_ref()
             .is_some_and(|j| j.plan.targets.iter().any(|t| t.id == id))
     }
     pub(super) fn restarting(&self, vm: &Vm) -> bool {
-        matches!(self.job.as_ref().and_then(|j| j.event.as_ref()),
-            Some(Event::Restart {sandbox} | Event::Check {sandbox}) if sandbox == &vm.name)
+        self.job.as_ref().is_some_and(|job| {
+            matches!(&job.event, Some(Event::Restart {id, sandbox} | Event::Check {id, sandbox})
+                if job.plan.target(id.as_deref(), sandbox).is_some_and(|t| t.id == vm.id))
+        })
     }
     pub(crate) fn visit(&mut self, page: &str) {
         if self.page != page {
@@ -226,13 +278,14 @@ impl State {
     }
     pub(crate) fn leave(&mut self) {
         self.updated.clear();
+        self.back.retain(|b| b.closed);
         self.question = None;
     }
 }
 
 pub enum Reply {
     List(u64, Result<List, String>),
-    Step(Event),
+    Step(Event, Stop),
     End(Vec<Event>, bool),
 }
 
@@ -243,9 +296,60 @@ impl From<Reply> for Msg {
 }
 
 impl Session {
+    /// A list of another host also lacks a sandbox, so only its deletion forgets this.
+    pub(super) fn forget_kernel_notice(&mut self, id: &str) {
+        if self.kernels.dismissed.remove(id).is_some()
+            && let Some(store) = &mut self.settings
+        {
+            store.remember_kernel_notice(id, None);
+        }
+    }
+
     pub fn open_kernels(&mut self) {
         self.kernels.opened = true;
         self.sync_kernels(true);
+    }
+
+    pub(super) fn sync_kernel_notices(&mut self, vms: &[Vm]) {
+        let k = &mut self.kernels;
+        if let Some(store) = &mut self.settings {
+            store.refresh();
+            if store.dismissed_kernels() != &k.dismissed {
+                k.dismissed.clone_from(store.dismissed_kernels());
+            }
+        }
+        k.back.retain_mut(|back| {
+            let Some(vm) = vms.iter().find(|v| v.id == back.id) else {
+                return false;
+            };
+            if vm.kernel_next.is_some() || vm.kernel_version.as_ref() != Some(&back.to) {
+                return false;
+            }
+            // Older commands omit the time. Wait for the new refusal, even
+            // when the previous start refused the very same version.
+            let Some(record) = vm
+                .kernel_refused
+                .as_ref()
+                .filter(|r| Some(r.at_ms) != back.prior_refusal)
+            else {
+                return true;
+            };
+            if record.version != back.from || back.at_ms.is_some_and(|at| at != record.at_ms) {
+                return false;
+            }
+            back.at_ms = Some(record.at_ms);
+            if k.dismissed.get(&vm.id) == Some(&record.at_ms) {
+                return false;
+            }
+            if back.closed {
+                k.dismissed.insert(vm.id.clone(), record.at_ms);
+                if let Some(store) = &mut self.settings {
+                    store.remember_kernel_notice(&vm.id, Some(record.at_ms));
+                }
+                return false;
+            }
+            vm.state == VmState::Running
+        });
     }
 
     pub(super) fn sync_kernels(&mut self, force: bool) {
@@ -321,6 +425,7 @@ impl Session {
                 for vm in &self.snapshot()?.vms {
                     let selected = match scope {
                         Scope::One(id) => *id == vm.id,
+                        Scope::Repair(id) => *id == vm.id && self.container_update(id),
                         Scope::Group(version) => version.is_none() || *version == vm.kernel_version,
                         _ => false,
                     };
@@ -329,6 +434,7 @@ impl Session {
                             id: vm.id.clone(),
                             name: vm.name.clone(),
                             running: vm.state == VmState::Running,
+                            prior_refusal: vm.kernel_refused.as_ref().map(|r| r.at_ms),
                         });
                     }
                 }
@@ -351,19 +457,33 @@ impl Session {
                 return vec![];
             }
             Action::Dismiss { id } => {
-                if let Some(refused) = self.vm(&id).and_then(|v| v.kernel_refused.as_ref()) {
-                    self.kernels.dismissed.insert(id.clone(), refused.at_ms);
+                if id.is_empty() {
+                    self.kernels.failure = None;
+                    return vec![];
                 }
-                self.kernels.back.retain(|(vm, _, _)| *vm != id);
-                self.kernels.failure = None;
+                let at = if let Some(back) = self.kernels.back.iter_mut().find(|b| b.id == id) {
+                    back.closed = true;
+                    back.at_ms
+                } else {
+                    self.vm(&id)
+                        .and_then(|v| v.kernel_refused.as_ref())
+                        .map(|r| r.at_ms)
+                };
+                if let Some(at) = at {
+                    self.kernels.dismissed.insert(id.clone(), at);
+                    if let Some(store) = &mut self.settings {
+                        store.remember_kernel_notice(&id, Some(at));
+                    }
+                }
                 return vec![];
             }
             Action::Cancel { token } => {
                 if token == self.kernels.token {
                     self.kernels.question = None;
-                    if let Some(job) = &self.kernels.job
+                    if let Some(job) = &mut self.kernels.job
                         && job.cancellable()
                     {
+                        job.cancel_requested = true;
                         job.stop.ask();
                     }
                 }
@@ -382,6 +502,7 @@ impl Session {
                 return self.start_kernel(plan, restart);
             }
             Action::Offer { id } => Scope::One(id),
+            Action::Repair { id } => Scope::Repair(id),
             Action::Group { version } => Scope::Group(version),
             Action::Remove { version } => Scope::Remove(version),
             Action::Auto { on } => Scope::Auto(on),
@@ -401,15 +522,23 @@ impl Session {
     }
 
     fn start_kernel(&mut self, plan: Plan, restart: bool) -> Vec<News> {
-        let changes = plan.changes(restart);
-        let stop = Stop::default();
+        // A read may have started while the confirmation was open.
+        self.kernels.token += 1;
+        let edits: Vec<_> = plan
+            .targets
+            .iter()
+            .filter(|t| restart && t.running && self.pending_edit(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        let changes = plan.changes(restart, &edits);
         for target in &plan.targets {
-            self.kernels.dismissed.remove(&target.id);
-            self.kernels.back.retain(|(id, _, _)| *id != target.id);
+            self.kernels.back.retain(|b| b.id != target.id);
         }
         self.kernels.job = Some(Job {
             plan,
-            stop: stop.clone(),
+            edits,
+            stop: Stop::default(),
+            cancel_requested: false,
             event: None,
             since: Instant::now(),
             rate: Rate::default(),
@@ -424,13 +553,18 @@ impl Session {
             let ok = try_job(|| {
                 let mut ok = true;
                 for change in changes {
-                    if stop.asked() {
-                        break;
-                    }
+                    // A late interrupt belongs only to the download that
+                    // offered Cancel, never to the marking-only command.
+                    let stop = Stop::default();
+                    let mut started = false;
                     let result = host.change_kernel(&change, &stop, &mut |event| {
                         if let Some(send) = &progress {
-                            send(Reply::Step(event.clone()).into());
+                            send(Reply::Step(event.clone(), stop.clone()).into());
                         }
+                        started |= !matches!(
+                            event,
+                            Event::Download { .. } | Event::Failed { sandbox: None, .. }
+                        );
                         if matches!(
                             event,
                             Event::Done { .. } | Event::Back { .. } | Event::Failed { .. }
@@ -439,8 +573,11 @@ impl Session {
                         }
                     });
                     if result.is_err() {
+                        if stop.asked() && !started {
+                            break;
+                        }
                         ok = false;
-                        if matches!(events.last(), Some(Event::Failed { sandbox: None })) {
+                        if matches!(events.last(), Some(Event::Failed { sandbox: None, .. })) {
                             break;
                         }
                     }
@@ -463,9 +600,11 @@ impl Session {
                 }
                 k.read_at = Some(Instant::now());
                 k.unavailable = result.is_err();
-                k.list = result.unwrap_or_default();
+                if let Ok(list) = result {
+                    k.list = list;
+                }
             }
-            Reply::Step(event) => {
+            Reply::Step(event, stop) => {
                 let Some(job) = &mut k.job else { return vec![] };
                 if let Event::Download {
                     downloaded_bytes,
@@ -476,60 +615,106 @@ impl Session {
                         job.rate
                             .sample(job.since.elapsed(), downloaded_bytes, total_bytes);
                 }
+                job.stop = stop;
                 job.event = Some(event);
             }
             Reply::End(events, ok) => {
                 let Some(job) = k.job.take() else {
                     return vec![];
                 };
+                let mut completed = Vec::new();
+                let mut restart = Vec::new();
                 let mut failed = Vec::new();
                 let mut rolled_back = false;
                 for event in events {
-                    let target = |name: &str| job.plan.targets.iter().find(|t| t.name == name);
+                    if let Event::Done {
+                        id,
+                        sandbox: Some(name),
+                        next: true,
+                        ..
+                    } = &event
+                        && !job.cancel_requested
+                        && let Some(t) = job.plan.target(id.as_deref(), name)
+                        && job.edits.contains(&t.id)
+                    {
+                        restart.push(t.id.clone());
+                    }
                     match event {
                         Event::Done {
+                            id,
                             sandbox: Some(name),
                             kernel: Some(version),
-                            next: false,
+                            next,
                             changed,
                         } if changed != Some(false) => {
-                            if let Some(t) = target(&name) {
+                            let Some(t) = job.plan.target(id.as_deref(), &name) else {
+                                continue;
+                            };
+                            if job.cancel_requested {
+                                let result = if next {
+                                    self.words.fill("kernels.next", &[("version", &version)])
+                                } else {
+                                    format!("{} · {version}", self.words.t("kernels.updated"))
+                                };
+                                completed.push(format!("{} · {result}", t.name));
+                            }
+                            if !next {
                                 k.updated.insert(t.id.clone(), version);
                                 self.inside.refresh(&t.id);
                             }
                         }
                         Event::Back {
+                            id,
+                            at_ms,
                             sandbox,
                             kernel,
                             refused,
                         } => {
-                            if let Some(t) = target(&sandbox) {
-                                k.back.push((t.id.clone(), refused, kernel));
+                            if let Some(t) = job.plan.target(id.as_deref(), &sandbox) {
+                                k.back.push(Back {
+                                    id: t.id.clone(),
+                                    from: refused,
+                                    to: kernel,
+                                    at_ms,
+                                    prior_refusal: t.prior_refusal,
+                                    closed: false,
+                                });
                                 rolled_back = true;
                             }
                         }
                         Event::Failed {
+                            id,
                             sandbox: Some(name),
-                        } => failed.push(name),
+                        } => {
+                            if let Some(t) = job.plan.target(id.as_deref(), &name) {
+                                failed.push(t);
+                            }
+                        }
                         _ => {}
                     }
                 }
-                if !job.stop.asked() && (!failed.is_empty() || (!ok && !rolled_back)) {
-                    let affected = job
-                        .plan
-                        .targets
-                        .into_iter()
-                        .filter(|target| {
-                            failed.is_empty()
-                                || failed.contains(&target.name)
-                                || failed.contains(&target.id)
-                        })
-                        .map(|target| target.id)
-                        .collect();
-                    k.failure = Some((affected, failed.join(", ")));
+                if !failed.is_empty() || (!ok && !rolled_back) {
+                    let names = failed
+                        .iter()
+                        .map(|t| t.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let affected = if failed.is_empty() {
+                        job.plan.targets.into_iter().map(|t| t.id).collect()
+                    } else {
+                        failed.into_iter().map(|t| t.id.clone()).collect()
+                    };
+                    k.failure = Some((affected, names));
                 }
                 self.sync_kernels(true);
-                return self.refresh();
+                let mut news = self.refresh();
+                if !completed.is_empty() {
+                    news.push(News::Said(completed.join(", "), false));
+                }
+                for id in restart {
+                    news.extend(self.restart_edit(&id));
+                }
+                return news;
             }
         }
         vec![]

@@ -611,6 +611,24 @@ fn the_question_banner_names_the_sandbox_and_reserves_room_for_its_dot() {
 }
 
 #[test]
+fn a_page_scrolls_its_last_row_clear_of_the_question_banner() {
+    let (_, mut h) = in_language(Mock::sample().with_kernels(), false);
+    load(&mut h, running());
+    h.click_id(Id::of("chat-close"));
+    h.click_id(Id::of(("manage", "kernel")));
+    h.resize(1000., 480.);
+    events(&mut h, vec![gate("printf hello")]);
+    let auto = Id::of("kernel-auto");
+    let banner = h.hitbox(Id::of(("chat-banner", id(), "check"))).unwrap();
+    h.input(Synthetic::Scroll(
+        Point::new(500., 300.),
+        ScrollDelta::Pixels(0., -4000.),
+    ));
+    let row = h.hitbox(auto).unwrap();
+    assert!(row.bottom() <= banner.y, "{row:?} {banner:?}");
+}
+
+#[test]
 fn starting_a_chat_leaves_the_right_page_in_place_and_steps_expand_inline() {
     let (_, mut h) = in_language(Mock::sample(), false);
     h.resize(1250., 970.);

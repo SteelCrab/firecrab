@@ -40,7 +40,7 @@ pub enum Icon {
     Again,
     Ext,
     Doc,
-    Dashboard,
+    BulletList,
     Shield,
     Account,
     Monitor,
@@ -55,6 +55,7 @@ pub enum Icon {
     Key,
     Tag,
     Chip,
+    Kernel,
     Memory,
     Drive,
     Bag,
@@ -236,7 +237,10 @@ pub fn install() {
         line("M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4", 1.6),
         line("M9 6H6v12h12v-3M13 5h6v6M19 5l-8 8", 1.6),
         line(crate::identity::program::DOC, 1.6),
-        line("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", 1.6),
+        line(
+            "M4 5.5h.1M9 5.5h11M4 12h.1M9 12h11M4 18.5h.1M9 18.5h11",
+            1.6,
+        ),
         line("M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6zM9 12l2 2 4-4", 1.6),
         line(
             "M16 20v-2a6 6 0 0 0-12 0v2M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4a4 4 0 0 1 0 7M18 14c2 1 3 3 3 6",
@@ -270,6 +274,10 @@ pub fn install() {
         line("M4.5 5.5h7l8 8-6 6-9-9zM8.4 9.300h.01", 1.5),
         line(
             "M7 7h10v10H7zM10.500 10.500h3v3h-3zM9.500 7V4M14.500 7V4M9.500 20v-3M14.500 20v-3M7 9.500H4M7 14.500H4M20 9.500h-3M20 14.500h-3",
+            1.5,
+        ),
+        line(
+            "M12 2.5 3.75 7.25v9.5L12 21.5l8.25-4.75v-9.5ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
             1.5,
         ),
         line(

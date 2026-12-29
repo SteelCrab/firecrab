@@ -145,7 +145,7 @@ impl Tui {
             }
             Control::Terminal => {
                 self.open_link(Link::Sandbox(id));
-                return self.sandbox_key(KeyCode::Enter).unwrap_or(Effect::Redraw);
+                return self.open_shell().unwrap_or(Effect::Redraw);
             }
             Control::Rename => {
                 let field = Edit::new(vm.name.clone());

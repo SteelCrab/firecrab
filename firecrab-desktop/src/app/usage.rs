@@ -227,25 +227,21 @@ impl Desktop {
 
     pub(super) fn usage_page(&mut self, ui: &mut Ui, mut area: Rect) {
         let t = ui.theme;
-        area.cut_top(
-            if area.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
-                TABS
-            } else {
-                14.
-            },
-        );
+        let mut title = column(area.cut_top(TABS));
+        if title.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
+            title.cut_right(CAPTION * 3.);
+        }
         let mut r = column(area);
-        let mut title = r.cut_top(34.);
         let count = self.session.usage_count();
         let width = ui.text(&count, ui.style()).width.ceil();
         ui.caption(title.cut_right(width), &count, ui.style(), t.muted);
         ui.caption(
             title,
             self.words.t("usage.all"),
-            ui.style().with_size(16.).weight(600),
+            ui.style().with_size(14.).weight(600),
             t.ink,
         );
-        r.cut_top(10.);
+        r.cut_top(6.);
         let headings = ["field.cpu", "field.memory", "field.disk"];
         let gap = if r.w < 560. { 12. } else { 22. };
         let mut tiles = r.cut_top(110.);
@@ -265,18 +261,36 @@ impl Desktop {
             } else {
                 format!("/ {}", reading.size)
             };
-            let now = reading.label(self.words, false);
+            let warning = if reading.full {
+                self.words.t("usage.high")
+            } else {
+                ""
+            };
             let mut style = ui.style().mono().with_size(19.).weight(600);
             let small = ui.style().mono().with_size(12.);
-            let room = value.w - ui.text(&size, small).width - 6.;
-            let needed = ui.text(&now, style).width;
-            if needed > room {
+            // Keep the warning in a separate run so RTL text cannot split the fraction.
+            let suffix = [size.as_str(), warning].map(|text| {
+                let width = if text.is_empty() {
+                    0.
+                } else {
+                    ui.text(text, small).width.ceil() + 5.
+                };
+                (text, width)
+            });
+            let room = value.w - suffix[0].1 - suffix[1].1;
+            let needed = ui.text(&reading.now, style).width;
+            if needed > room && needed > 0. {
                 style = style.with_size((room * 19. / needed).max(10.));
             }
-            let width = ui.text(&now, style).width.ceil();
-            ui.caption(value.cut_left(width), &now, style, t.ink);
-            value.cut_left(5.);
-            fit(ui, value, &size, 12., false, t.muted);
+            let width = ui.text(&reading.now, style).width.ceil();
+            ui.caption(value.cut_left(width), &reading.now, style, t.ink);
+            for (text, width) in suffix {
+                if !text.is_empty() {
+                    let mut part = value.cut_left(width);
+                    part.cut_left(5.);
+                    fit(ui, part, text, 12., false, t.muted);
+                }
+            }
             let graph = tile.cut_top(30.);
             if i == 0 {
                 self.usage.line(ui, graph.center_v(26.), reading);
@@ -357,7 +371,7 @@ impl Desktop {
                     self.usage.bar(ui, id.with(i), at, &reading);
                 }
             }
-            rows.len() as f32 * 44.
+            rows.len() as f32 * 44. + self.foot
         });
         self.usage.scroll = scroll;
         if let Some(vm) = open {

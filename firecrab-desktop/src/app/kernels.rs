@@ -9,6 +9,12 @@ impl Desktop {
         ui.repaint();
     }
 
+    pub(super) fn repair_kernel(&mut self, ui: &mut Ui, id: &str, origin: Id) {
+        self.kernels.repair_origin = Some(origin);
+        self.kernel_action(ui, Kernel::Repair { id: id.into() });
+        ui.focus_visibly(Id::of(("kernel-cancel", id)));
+    }
+
     pub(super) fn kernel_row(
         &mut self,
         ui: &mut Ui,
@@ -21,7 +27,7 @@ impl Desktop {
         let style = ui.style().with_size(13.);
         let mut title = row.cut_left(width);
         ui.p.icon(
-            Icon::Chip.id(),
+            Icon::Kernel.id(),
             title.cut_left(24.).with_w(16.).center_v(16.),
             t.muted,
         );
@@ -51,6 +57,9 @@ impl Desktop {
             ui.caption(at, text, style, t.ink);
             if clicked {
                 self.kernel_action(ui, Kernel::Offer { id: vm.id.clone() });
+                if vm.state == VmState::Running {
+                    ui.focus_visibly(Id::of("kernel-cancel"));
+                }
             }
         } else if let Some(text) = &card.pending {
             ui.caption(row, &format!("→ {text}"), style.with_size(12.), t.ink2);
@@ -64,7 +73,11 @@ impl Desktop {
         }
     }
 
-    pub(super) fn kernel_foot(&mut self, ui: &mut Ui, r: Rect, foot: &Foot) {
+    pub(super) fn kernel_foot(&mut self, ui: &mut Ui, r: Rect, foot: &Foot, scope: Option<&str>) {
+        let control = |key: &str| match scope {
+            Some(id) => Id::of((key, id)),
+            None => Id::of(key),
+        };
         let t = ui.theme;
         let w = self.words;
         let token = foot.token;
@@ -75,7 +88,7 @@ impl Desktop {
                 let width = look::button_width(ui, label);
                 if look::button(
                     ui,
-                    Id::of("kernel-cancel"),
+                    control("kernel-cancel"),
                     line.cut_right(width).center_v(30.),
                     label,
                     Kind::Quiet,
@@ -99,7 +112,7 @@ impl Desktop {
             let width = look::button_width(ui, label);
             let hit = look::button(
                 ui,
-                Id::of(id),
+                control(id),
                 line.cut_right(width).center_v(30.),
                 label,
                 kind,
@@ -109,6 +122,13 @@ impl Desktop {
             hit
         };
         if let Some(label) = foot.accept {
+            let after = match self.nav.page() {
+                crate::nav::Page::Containers(tab) => {
+                    Id::of(("guest-tab", crate::session::inside::What::Podbag(*tab)))
+                }
+                crate::nav::Page::Manage(_) => Id::of("kernel-all"),
+                _ => Id::of("terminal"),
+            };
             if button(
                 ui,
                 "kernel-accept",
@@ -126,6 +146,7 @@ impl Desktop {
                         restart: true,
                     },
                 );
+                ui.focus_visibly(after);
             }
             if foot.later && button(ui, "kernel-later", w.t("kernels.later"), Kind::Soft) {
                 self.kernel_action(
@@ -135,9 +156,17 @@ impl Desktop {
                         restart: false,
                     },
                 );
+                ui.focus_visibly(after);
             }
             if button(ui, "kernel-cancel", w.t("word.cancel"), Kind::Quiet) {
                 self.kernel_action(ui, Kernel::Cancel { token });
+                if foot.later {
+                    ui.focus_visibly(if scope.is_some() {
+                        self.kernels.repair_origin.take().unwrap_or(after)
+                    } else {
+                        Id::of("kernel-offer")
+                    });
+                }
             }
         } else {
             if button(ui, "kernel-close", w.t("word.close"), Kind::Quiet) {
@@ -223,8 +252,19 @@ pub(super) fn height(ui: &mut Ui, w: Words, width: f32, foot: &Foot) -> f32 {
     layout.text.max(30.) + if layout.stack { 36. } else { 0. }
 }
 
+pub(super) fn footer(ui: &mut Ui, w: Words, width: f32, foot: Option<&Foot>) -> f32 {
+    let Some(foot) = foot else { return PROMPT };
+    let h = height(ui, w, width - 28., foot) + 16.;
+    if foot.blocking() {
+        h.max(PROMPT)
+    } else {
+        h + PROMPT
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Page {
+    repair_origin: Option<Id>,
     pub film: Option<scene::Card>,
     scroll: ScrollState,
 }
@@ -267,7 +307,7 @@ impl Desktop {
         ui.caption(
             head,
             w.t("kernels.title"),
-            ui.style().with_size(15.).weight(600),
+            ui.style().with_size(14.).weight(600),
             ui.theme.ink,
         );
         let mut scroll = std::mem::take(&mut self.kernels.scroll);
@@ -288,7 +328,7 @@ impl Desktop {
             let style = ui.style().with_size(12.5).line_height(18.);
             if let Some(foot) = &data.foot {
                 let h = height(ui, w, at.w, foot);
-                self.kernel_foot(ui, at.with_h(h), foot);
+                self.kernel_foot(ui, at.with_h(h), foot, None);
                 at.y += h + 10.;
             } else {
                 at.y += look::paragraph(
@@ -496,7 +536,7 @@ impl Desktop {
                 }
                 at.y += 46.;
             }
-            at.y - area.y + 10.
+            at.y - area.y + 10. + self.foot
         });
         self.kernels.scroll = scroll;
     }

@@ -8,7 +8,7 @@ use podbag_ui::widgets::scroll::{ScrollState, scroll_view};
 use podbag_ui::widgets::text_field::text_field;
 use podbag_ui::{CursorIcon, FocusKind, Id, NamedKey, Rect, TextInput, layer, shortcut_modifier};
 
-use super::{Desktop, Form, elsewhere, heading};
+use super::{Desktop, Form, elsewhere, heading, title_row};
 use crate::commands::{Field, Run, Value};
 use crate::icons::Icon;
 use crate::look::{self, Kind};
@@ -62,7 +62,7 @@ impl Desktop {
         let mut run = false;
         let mut response = None;
         let mut show_line = self.preferences.command_line;
-        let mut row = body.cut_top(32.).inset(-8., 0., 0., 0.);
+        let mut row = title_row(&mut body).inset(-8., 0., 0., 0.);
         let back = look::icon_button(
             ui,
             Id::of("command-back"),
@@ -219,7 +219,7 @@ impl Desktop {
                 response = crate::app::messages::controls(ui, at, words, &issue);
                 at.y += 34.;
             }
-            at.y + 6. - r.y
+            at.y + 6. - r.y + self.foot
         });
         let follow = at_end
             && editor.focused.is_none()

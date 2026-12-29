@@ -85,8 +85,12 @@ function bar() {
   const programs = element('i'), cache = element('i')
   const node = element('div', 'usage-bar', programs, cache)
   attr(node, 'aria-hidden', true)
+  let known = false
   node.update = reading => {
-    node.style.visibility = reading?.ratio == null ? 'hidden' : ''
+    const next = reading?.ratio != null
+    node.classList.toggle('moving', known && next)
+    known = next
+    node.style.visibility = known ? '' : 'hidden'
     programs.style.width = (reading?.ratio ?? 0) * 100 + '%'
     cache.style.width = (reading?.cache ?? 0) * 100 + '%'
   }
@@ -122,8 +126,9 @@ function tile(label, i) {
       element('span', '', element('i'), words.text[key]))))
   }
   node.update = data => {
-    text(now, value(data))
-    text(size, data?.size ? '/ ' + data.size : '')
+    text(now, data?.now ?? '')
+    const capacity = data?.size ? '/ ' + data.size : ''
+    text(size, capacity + (data?.full ? ' ' + words.text['usage.high'] : ''))
     chart.update(data)
   }
   return node

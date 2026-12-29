@@ -310,7 +310,8 @@ export function unavailable(vm, change) {
   }
   const { action } = change
   const doing = busy(vm.id, action === 'prepareWindows' ? 'app:@packages' : '@engine')
-  const kernel = action === 'new' && vm.kernel?.containers
+  const pending = action === 'new' && vm.kernel?.containerPending
+  const kernel = pending || (action === 'new' && vm.kernel?.containers)
   line.append(element('p', '', doing?.text || (kernel ? t('kernels.need') : change.text)))
   if (doing) return line
   line.append(...details(change.details))
@@ -320,7 +321,8 @@ export function unavailable(vm, change) {
     line.append(start)
   } else if (action === 'new') {
     if (change.detail) line.append(element('small', 'muted', change.detail))
-    line.append(kernel ? kernelButton(t('kernels.update'), () => ({ kind:'offer', id:vm.id })) : button(words.NEW, byKey => newSandbox(byKey), 'button'))
+    if (pending) line.append(element('small', 'muted', pending))
+    else line.append(kernel ? kernelButton(t('kernels.update'), () => ({ kind:'offer', id:vm.id })) : button(words.NEW, byKey => newSandbox(byKey), 'button'))
   } else if (action === 'prepare' || action === 'prepareWindows') {
     line.append(button(change.button ?? t('guest.prepare'), () => task(vm.id, { kind: action }), 'button'))
   } else if (change.text === t('apps.repair_needed')) {

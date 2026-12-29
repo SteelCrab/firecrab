@@ -137,7 +137,16 @@ fn command(system: &str, group: &'static str, path: &str, mut page: Page) -> Com
         }
         _ => true,
     });
-    let (required, mut one_of) = requirements(&page.usage);
+    let (mut required, mut one_of) = requirements(&page.usage);
+    // Only `--list` goes without an image. "image import-status" shows the same list.
+    if path == "image import" && page.fields.iter().any(|f| f.name == "--list") {
+        page.fields.retain(|f| f.name != "--list");
+        for field in page.fields.iter_mut().filter(|f| f.name == "[REFERENCE]") {
+            field.name = "<REFERENCE>".into();
+            field.placeholder = field.name.clone();
+            required.push(field.name.clone());
+        }
+    }
     if path == "vm update" {
         // The help also contains a choice inside the internet value.
         for group in &mut one_of {

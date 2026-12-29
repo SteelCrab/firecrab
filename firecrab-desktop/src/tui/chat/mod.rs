@@ -36,6 +36,7 @@ pub(super) enum Page {
     Accounts,
 }
 
+pub(super) const LIST_ICON: &str = "⋮≡";
 pub(super) const WORK_KEY: &str = "0";
 
 impl Page {

@@ -467,4 +467,83 @@ fn a_kernel_update_opens_the_same_question_from_the_container_notice() {
     assert!(page.contains("At next start"), "{page}");
     key(&mut app, Esc);
     assert!(text(&draw(&mut app, 100, 36)).contains("Update kernel"));
+    key(&mut app, Enter);
+    key(&mut app, Char('p'));
+    let page = text(&draw(&mut app, 110, 36));
+    assert!(page.contains("Next start · 7.3.11"), "{page}");
+}
+
+#[test]
+fn a_kernel_notice_does_not_hide_the_terminal_or_take_container_keys() {
+    let mock = Mock::sample().with_kernels();
+    mock.state.lock().unwrap().as_mut().unwrap().vms[0].kernel_refused =
+        Some(firecrab_api_types::KernelRefusal {
+            version: "7.3.11".into(),
+            reason: "guest_ended".into(),
+            at_ms: 3,
+        });
+    let (_, mut app) = open(mock.clone(), Store::sample(), false);
+    let page = text(&draw(&mut app, 120, 42));
+    assert!(
+        page.contains("Show why") && page.contains("Enter"),
+        "{page}"
+    );
+    assert!(matches!(key(&mut app, Enter), Some(Effect::Shell { .. })));
+    let (_, mut app) = open(mock, Store::sample(), false);
+    screen(&mut app);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Down, Enter]);
+    let page = screen(&mut app);
+    assert!(
+        page.contains("nginx:1.29") && !page.contains("Show why"),
+        "{page}"
+    );
+    key(&mut app, Char('d'));
+    assert!(screen(&mut app).contains("Delete the web container?"));
+}
+
+#[test]
+fn a_kernel_question_begins_below_the_logo_and_reserves_the_button_rows() {
+    let (_, mut app) = open(Mock::sample().with_kernels(), Store::sample(), false);
+    draw(&mut app, 120, 40);
+    key(&mut app, Char('+'));
+    let page = text(&draw(&mut app, 120, 40));
+    assert!(
+        page.lines()
+            .position(|l| l.contains("Restart and change"))
+            .unwrap()
+            >= 12,
+        "{page}"
+    );
+}
+
+#[test]
+fn short_kernel_questions_never_write_through_the_buttons() {
+    let (_, mut app) = open(Mock::sample().with_kernels(), Store::sample(), false);
+    draw(&mut app, 40, 12);
+    key(&mut app, Char('+'));
+    for height in [12, 13] {
+        let page = text(&draw(&mut app, 40, height));
+        assert!(
+            page.contains("Restart")
+                && page.contains("At next start")
+                && page.contains("Update now"),
+            "{page}"
+        );
+        for line in page
+            .lines()
+            .filter(|l| l.contains("Esc Cancel") || l.contains("Update now"))
+        {
+            let body = line.split('│').next_back().unwrap().trim();
+            assert!(
+                matches!(
+                    body,
+                    "Esc Cancel   p At next start"
+                        | "y Update now"
+                        | "p At next start    y Update now"
+                        | "Esc Cancel"
+                ),
+                "{page}"
+            );
+        }
+    }
 }

@@ -171,3 +171,21 @@ test('a tap on a hidden menu selects the row and the next tap reaches its visibl
     await browser.close()
   }
 })
+
+test('an Arabic host tile keeps the used value before the slash on the right edge', async () => {
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage({ viewport: { width: 735, height: 480 } })
+    await page.setContent(`<main dir="rtl" lang="ar" class="usage">
+      <div class="usage-total"><bdi>463 GB</bdi><small>/ 500 GB مرتفع</small></div>
+    </main>`)
+    await page.addStyleTag({ path: fileURLToPath(new URL('../../assets/web/usage.css', import.meta.url)) })
+    const total = await page.locator('.usage-total').boundingBox()
+    const used = await page.locator('bdi').boundingBox()
+    const size = await page.locator('small').boundingBox()
+    assert.ok(used.x + used.width <= size.x)
+    assert.equal(size.x + size.width, total.x + total.width)
+  } finally {
+    await browser.close()
+  }
+})

@@ -9,14 +9,17 @@ fn the_kernel_question_replaces_the_card_actions_until_the_user_decides() {
         h.click_id(Id::of("kernel-offer"));
         assert!(h.shows("At next start") && h.shows("Update now"));
         assert!(h.hitbox(Id::of("terminal")).is_none());
-        h.click_id(Id::of("kernel-cancel"));
-        h.click_id(Id::of("kernel-offer"));
+        assert_eq!(h.focused(), Some(Id::of("kernel-cancel")));
+        h.press_key(KeyPress::named(NamedKey::Enter));
+        assert_eq!(h.focused(), Some(Id::of("kernel-offer")));
+        h.press_key(KeyPress::named(NamedKey::Enter));
         h.click_id(Id::of("kernel-later"));
         assert_eq!(
             mock.snapshot().unwrap().vms[0].kernel_next.as_deref(),
             Some("7.3.11")
         );
         assert!(h.shows("Next start · 7.3.11"));
+        assert_eq!(h.focused(), Some(Id::of("terminal")));
     }
 }
 
@@ -79,6 +82,15 @@ fn an_engine_check_offers_a_compatible_kernel_before_a_new_sandbox() {
     assert!(h.shows("Update kernel"));
     h.click_id(Id::of(("kernel-new", "1", "@engine")));
     assert!(h.shows("At next start"));
+    let labels = || h.scene().layers.iter().flat_map(|layer| &layer.texts);
+    let question = labels()
+        .find(|t| t.layout.text() == "Restart and change the kernel")
+        .unwrap();
+    assert!(labels().any(|t| t.layout.text() == "dev" && t.x >= question.x && t.y < question.y));
+    assert_eq!(h.focused(), Some(Id::of(("kernel-cancel", "1"))));
+    h.click_id(Id::of(("kernel-later", "1")));
+    assert!(h.shows("Next start · 7.3.11"));
+    assert!(h.hitbox(Id::of(("kernel-new", "1", "@engine"))).is_none());
 }
 
 #[test]
@@ -91,6 +103,37 @@ fn show_why_opens_the_console_of_the_rejected_kernel() {
             at_ms: 3,
         });
     let (mock, mut h) = in_language(mock, false);
+    let why = h.hitbox(Id::of("kernel-why")).unwrap();
+    let terminal = h.hitbox(Id::of("terminal")).unwrap();
+    assert!(why.bottom() <= terminal.y);
+    assert!(h.hitbox(Id::of("edit")).is_some());
     h.click_id(Id::of("kernel-why"));
     assert!(mock.lines.lock().unwrap().iter().any(|line|line.path=="vm logs" && line.args.iter().any(|s|s=="--refused-kernel")));
+}
+
+#[test]
+fn each_container_group_owns_its_kernel_notice() {
+    let mock = Mock::sample().with_kernels();
+    for vm in &mut mock.state.lock().unwrap().as_mut().unwrap().vms[..2] {
+        vm.state = VmState::Running;
+        vm.kernel_refused = Some(firecrab_api_types::KernelRefusal {
+            version: "7.3.11".into(),
+            reason: "guest_ended".into(),
+            at_ms: 3,
+        });
+    }
+    let (mock, mut h) = in_language(mock, false);
+    h.resize(1100., 1600.);
+    h.click_id(Id::of(("manage", "container")));
+    h.click_id(Id::of(("kernel-close", "2")));
+    assert!(h.hitbox(Id::of(("kernel-close", "1"))).is_some());
+    assert!(h.hitbox(Id::of(("kernel-close", "2"))).is_none());
+    h.click_id(Id::of(("kernel-why", "1")));
+    assert!(
+        mock.lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.path == "vm logs" && line.args.iter().any(|s| s == "1"))
+    );
 }

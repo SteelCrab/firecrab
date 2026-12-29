@@ -32,16 +32,17 @@ impl Desktop {
         let mut top = r;
         let card = self.session.kernel_card(vm);
         let foot = card.as_ref().and_then(|c| c.foot.as_ref());
-        let height = foot.map_or(PROMPT, |f| {
-            (kernels::height(ui, self.words, r.w - 28., f) + 16.).max(PROMPT)
-        });
-        let bar = top.cut_bottom(height);
+        let mut bar = top.cut_bottom(kernels::footer(ui, self.words, r.w, foot));
+        let actions = foot
+            .is_none_or(|f| !f.blocking())
+            .then(|| bar.cut_bottom(PROMPT));
         self.card_rows(ui, top, vm, card.as_ref());
         if let Some(foot) = foot {
             ui.p.fill(bar.with_h(1.), ui.theme.line);
-            self.kernel_foot(ui, bar.pad(14., 8.), foot);
-        } else {
-            self.card_bar(ui, bar, vm);
+            self.kernel_foot(ui, bar.pad(14., 8.), foot, None);
+        }
+        if let Some(actions) = actions {
+            self.card_bar(ui, actions, vm);
         }
 
         let at = Rect::new(r.right() - 38., r.y + 10., 28., 28.);

@@ -729,15 +729,17 @@ Options:
 ##### firecrab image import
 Start a background OCI import
 
-Usage: firecrab image import [OPTIONS] <REFERENCE>
+Usage: firecrab image import [OPTIONS] [REFERENCE]
 
 Arguments:
-  <REFERENCE>  OCI reference accepted by `docker pull`, such as `nginx:1.27`
+  [REFERENCE]  OCI reference accepted by `docker pull`, such as `nginx:1.27`
 
 Options:
       --api <URL>    Override the API base URL
-      --json         Emit the initial import snapshot as JSON
+      --wait         Follow the import to completion. With --json, emit one line per change
       --host <NAME>  Use a named host from ~/.firecrab/config.toml
+      --list         Show active and recently failed imports
+      --json         Emit import snapshots as JSON
   -h, --help         Print help
 
 ##### firecrab image import-status

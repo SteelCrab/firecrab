@@ -1,4 +1,4 @@
-use super::{At, CommandKind, Desktop, Form, Page, elsewhere, heading, problem};
+use super::{At, CommandKind, Desktop, Form, Page, elsewhere, heading, problem, title_row};
 use crate::commands::{Catalog, Command, Group, Table};
 use crate::host::Vm;
 use crate::icons::Icon;
@@ -175,7 +175,9 @@ impl Desktop {
             {
                 return;
             }
-            if let Some(target) = page.results(ui, area, &hits, words, (self.hints.icons(), vms)) {
+            if let Some(target) =
+                page.results(ui, area, &hits, words, (self.hints.icons(), vms), self.foot)
+            {
                 self.visit(ui, target);
             }
             return;
@@ -191,7 +193,7 @@ impl Desktop {
             ui.repaint();
             return;
         }
-        let mut row = area.cut_top(STEP);
+        let mut row = title_row(&mut area);
         if management {
             crate::app::scene::title(
                 ui,
@@ -224,6 +226,7 @@ impl Desktop {
             menu: &mut self.menu,
         };
         let scroll = area.inset(0., 0., -14., 0.);
+        let foot = self.foot;
         let card = management.then(|| self.session.panel(group.key)).flatten();
         let mut press = None;
         let visible = !self.hidden && !self.quitting && self.dialog.is_none();
@@ -317,7 +320,7 @@ impl Desktop {
                     }
                     at.y += ROW;
                 }
-                at.y - r.y + 14.
+                at.y - r.y + 14. + foot
             },
         );
         if let Some(button) = press.and_then(|i| card.as_ref()?.buttons.get(i)) {

@@ -468,6 +468,9 @@ impl Host for Mock {
         }
         if change.restart {
             vm.state = VmState::Running;
+            if let Some(next) = vm.kernel_next.take() {
+                vm.kernel_version = Some(next);
+            }
         }
         Ok(self.update_warnings.clone())
     }

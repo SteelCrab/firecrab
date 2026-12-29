@@ -71,6 +71,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 - All three interfaces check memory, ports and the data path before adding a container. A failed process refresh clears the previous list.
 - Browser terminals stay with their sandbox. A failed close restores the tab if the terminal is still open.
 - Late browser replies from terminals, chat and sign-in respect the current selection.
+- A question from an AI agent no longer covers the last rows of a page.
 - The service keeps an image that the Queue engine still uses.
 
 ### Improved

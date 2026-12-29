@@ -15,10 +15,8 @@ const SAMPLES: usize = 60;
 pub(crate) struct State {
     sent: Option<Instant>,
     reading: bool,
-    paused: bool,
     discard: bool,
-    last: Option<u64>,
-    gaps: Vec<(u64, u64)>,
+    failures: u8,
     host: HostStatusResponse,
     vms: HashMap<String, VmStats>,
     pub sort: Option<usize>,
@@ -28,7 +26,6 @@ pub(crate) struct State {
 impl State {
     fn request(&mut self, now: Instant, visible: bool) -> bool {
         if !visible {
-            self.paused = true;
             self.discard = self.reading;
             return false;
         }
@@ -49,38 +46,32 @@ impl State {
         if std::mem::take(&mut self.discard) {
             return;
         }
-        self.vms.clear();
         let Some(data) = usage else {
-            self.host = HostStatusResponse::default();
-            self.paused = true;
+            self.failures = self.failures.saturating_add(1);
+            if self.failures >= 3 {
+                self.host = HostStatusResponse::default();
+                self.vms.clear();
+            }
             return;
         };
-        let last = data
-            .vms
-            .iter()
-            .filter_map(|vm| vm.usage_history.last())
-            .chain(data.host.usage_history.last())
-            .map(|point| point.at_ms)
-            .max();
-        if let Some(now) = last {
-            self.gaps
-                .retain(|&(_, end)| end <= now && now - end <= 180_000);
-            if let Some(old) = self.last
-                && (self.paused || now.saturating_sub(old) > 6500)
-                && now.saturating_sub(old) > 4500
-            {
-                self.gaps.push((old, now));
-            }
-            self.last = last;
-            self.paused = false;
-        }
+        self.failures = 0;
+        self.vms.clear();
         self.host = data.host;
         for vm in data.vms {
             self.vms.insert(vm.id.clone(), vm);
         }
     }
 
-    fn line(&self, samples: &[VmUsageSample]) -> Vec<Option<Point>> {
+    pub(super) fn changed_host(&mut self) {
+        // Let an outstanding read finish before starting one on the new host.
+        *self = Self {
+            reading: self.reading,
+            discard: self.reading,
+            ..Default::default()
+        };
+    }
+
+    fn line(samples: &[VmUsageSample]) -> Vec<Option<Point>> {
         let Some(last) = samples.last() else {
             return Vec::new();
         };
@@ -88,11 +79,7 @@ impl State {
         for sample in samples.iter().rev().take(SAMPLES) {
             let age = last.at_ms.saturating_sub(sample.at_ms);
             let offset = age.saturating_add(1500) / 3000;
-            if offset >= SAMPLES as u64
-                || self.gaps.iter().any(|&(start, end)| {
-                    sample.at_ms > start && sample.at_ms.saturating_add(1500) < end
-                })
-            {
+            if offset >= SAMPLES as u64 {
                 continue;
             }
             if let Some(percent) = cpu(sample.cpu_usage_percent) {
@@ -213,10 +200,8 @@ impl Reading {
 
 impl Session {
     pub(crate) fn poll_usage(&mut self, now: Instant, visible: bool) -> Option<Instant> {
-        if self
-            .usage
-            .request(now, visible && self.snapshot().is_some())
-        {
+        let visible = visible && self.snapshot().is_some();
+        if self.usage.request(now, visible) {
             let _ = self.job(|host| Msg::Usage(Box::new(try_job(|| host.usage()).ok().flatten())));
         }
         self.usage
@@ -250,7 +235,7 @@ impl Session {
             Reading::processor(
                 h.cpu_usage_percent,
                 h.cpu_count.map(|n| w.cpus(n)).unwrap_or_default(),
-                self.usage.line(&h.usage_history),
+                State::line(&h.usage_history),
             ),
             mem,
             Reading::space(w, h.disk_used_mib, h.disk_total_mib.unwrap_or_default()),
@@ -265,7 +250,7 @@ impl Session {
         let mut processor = Reading::processor(
             live.and_then(|v| v.cpu_usage_percent),
             w.cpus(vm.cpu),
-            live.map(|v| self.usage.line(&v.usage_history))
+            live.map(|v| State::line(&v.usage_history))
                 .unwrap_or_default(),
         );
         if off {

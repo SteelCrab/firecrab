@@ -124,7 +124,7 @@ impl Desktop {
         let dark = self.dark(ui);
         let count = self.session.ai.as_ref().map_or(0, ai::Desk::waiting);
         for (key, icon) in [
-            ("ai.all", Icon::Dashboard),
+            ("ai.all", Icon::BulletList),
             ("ai.scope", Icon::Shield),
             ("ai.accounts", Icon::Account),
         ] {
@@ -412,7 +412,7 @@ impl Desktop {
                 }
                 self.ai_guide(ui, &mut at, key);
             }
-            at.y - r.y + self.guide_tail()
+            at.y - r.y + self.guide_tail() + self.foot
         });
         if reveal {
             scroll.to_bottom();

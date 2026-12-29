@@ -1,4 +1,4 @@
-use super::screen::{BOLD, Button, DIM, NORMAL, Screen, wrap};
+use super::screen::{BOLD, Button, DIM, NORMAL, Screen, Width, wrap};
 use super::{Hit, Tui};
 use crate::session::kernels::{Action, Card, Foot};
 use ratatui::crossterm::event::KeyCode;
@@ -29,26 +29,15 @@ impl Tui {
         }
     }
 
-    pub(super) fn kernel_prompt(&self, s: &mut Screen<'_>, mut y: usize, foot: &Foot) -> usize {
+    pub(super) fn kernel_prompt(
+        &self,
+        s: &mut Screen<'_>,
+        mut y: usize,
+        bottom: usize,
+        foot: &Foot,
+    ) -> usize {
         let w = self.words;
         let mut buttons = Vec::new();
-        if let Some(m) = &foot.meter {
-            let span = m.fraction.map(|v| super::gauge(v, 12)).unwrap_or_default();
-            for line in wrap(&format!("{span} {}", m.text), s.w - 4) {
-                s.put(2, y, &line, BOLD);
-                y += 1;
-            }
-        } else {
-            for (text, style) in [(&foot.title, BOLD), (&foot.detail, DIM)] {
-                if text.is_empty() {
-                    continue;
-                }
-                for line in wrap(text, s.w - 4) {
-                    s.put(2, y, &line, style);
-                    y += 1;
-                }
-            }
-        }
         if foot.cancel {
             buttons.push(Button::new("Esc", w.t("word.cancel")));
         }
@@ -65,8 +54,28 @@ impl Tui {
             buttons.push(Button::new("Esc", w.t("word.close")));
         }
         let lines = super::screen::button_rows(&buttons, s.w - 3).count();
-        s.buttons(2, y.min(s.h.saturating_sub(lines)), s.w - 1, &buttons);
-        y + lines
+        let end = bottom.saturating_sub(lines);
+        let mut paragraph = |text: &str, style| {
+            if text.is_empty() || y >= end {
+                return;
+            }
+            for line in wrap(text, s.w - 4).into_iter().take(end - y) {
+                s.put(2, y, &line, style);
+                y += 1;
+            }
+        };
+        if let Some(m) = &foot.meter {
+            let span = m.fraction.map(|v| super::gauge(v, 12)).unwrap_or_default();
+            paragraph(&format!("{span} {}", m.text), BOLD);
+        } else {
+            paragraph(&foot.title, BOLD);
+            paragraph(&foot.detail, DIM);
+        }
+        if y <= end {
+            s.buttons(2, y, s.w - 1, &buttons);
+            y += lines;
+        }
+        y
     }
 
     fn change_kernel(&mut self, action: Action) {
@@ -74,21 +83,21 @@ impl Tui {
         self.hear(news);
     }
 
-    pub(super) fn container_kernel_foot(&self) -> Option<Foot> {
-        self.session
-            .snapshot()?
-            .vms
-            .iter()
-            .filter(|v| {
-                if self.nav.page() == &crate::nav::Page::Sandbox {
-                    self.session.chosen().is_some_and(|vm| vm.id == v.id)
-                } else {
-                    self.nav.filter().is_none_or(|id| v.id == id)
-                }
-            })
-            .filter_map(|v| self.session.kernel_card(v)?.foot)
-            .max_by_key(|f| f.meter.is_some() || f.accept.is_some())
+    pub(super) fn container_kernel_foot(&self) -> Option<(String, Foot)> {
+        let id = self.session.kernels.repair()?;
+        let vm = self.session.vm(id)?;
+        let filter = if self.nav.page() == &crate::nav::Page::Sandbox {
+            Some(self.session.chosen()?.id.as_str())
+        } else {
+            self.nav.filter()
+        };
+        if filter.is_some_and(|selected| selected != id) {
+            return None;
+        }
+        let foot = self.session.kernel_card(vm)?.foot?;
+        Some((vm.short_name(), foot))
     }
+
     pub(super) fn kernel_card_key(&mut self, key: KeyCode) -> bool {
         let Some(vm) = self.session.chosen() else {
             return false;
@@ -126,10 +135,11 @@ impl Tui {
                 id: foot.log.clone().unwrap_or_default(),
             },
             _ => {
-                return matches!(
-                    key,
-                    Enter | Char('s' | 'e' | 'a' | 'd' | 'f' | 'r' | 'p' | 'o')
-                );
+                return foot.blocking()
+                    && matches!(
+                        key,
+                        Enter | Char('s' | 'e' | 'a' | 'd' | 'f' | 'r' | 'p' | 'o')
+                    );
             }
         };
         self.change_kernel(action);
@@ -204,8 +214,11 @@ impl Tui {
             let ellipsis = if r.remove { "  …" } else { "" };
             let update = if r.update { w.t("ai.update") } else { "" };
             let title = format!(
-                "{:9} {badge:9} {:>8}  {update}{ellipsis}",
-                r.version, r.size
+                "{:9} {badge}{} {}{}  {update}{ellipsis}",
+                r.version,
+                " ".repeat(9usize.saturating_sub(badge.width())),
+                " ".repeat(8usize.saturating_sub(r.size.width())),
+                r.size
             );
             let choice = if r.update {
                 Some(Choice::Send(Action::Group {
@@ -268,7 +281,7 @@ impl Tui {
             }
         }
         if let Some(foot) = &page.foot {
-            self.kernel_prompt(s, y, foot);
+            self.kernel_prompt(s, y, s.h, foot);
             return;
         }
         if self.kernels.menu.is_none() {
@@ -384,6 +397,76 @@ impl Tui {
 mod tests {
     use crate::{mock::Mock, session::Jobs, settings::Store, tui::Tui, words::Words};
     use ratatui::crossterm::event::KeyCode::Char;
+
+    #[test]
+    fn a_long_kernel_warning_leaves_a_clean_line_for_each_button() {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        let tui = Tui::new(
+            std::sync::Arc::new(Mock::sample()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        let mut screen = super::Screen {
+            left: 0,
+            w: 40,
+            h: 12,
+            buf: &mut buf,
+            colors: tui.colors,
+            pictures: None,
+            sample: None,
+            cursor: None,
+            hits: vec![],
+        };
+        let foot = super::Foot {
+            title: "Restart".into(),
+            detail: "X".repeat(180),
+            accept: Some("Update now"),
+            later: true,
+            cancel: true,
+            ..Default::default()
+        };
+        let end = tui.kernel_prompt(&mut screen, 8, 12, &foot);
+        assert!(end <= 12);
+        for y in [10, 11] {
+            assert!((0..40).all(|x| buf[(x, y)].symbol() != "X"));
+        }
+    }
+
+    #[test]
+    fn kernel_sizes_align_in_cells_after_a_wide_badge() {
+        use crate::cells::Width;
+        let mut tui = Tui::new(
+            std::sync::Arc::new(Mock::sample().with_kernels()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::KO,
+        );
+        let _ = tui.session.refresh();
+        let rows = tui.kernel_lines(&tui.session.kernel_page());
+        let column = |size: &str| {
+            rows.iter()
+                .find_map(|row| row.text.split_once(size))
+                .unwrap()
+                .0
+                .width()
+        };
+        assert_eq!(column("54 MB"), column("53 MB"));
+    }
+
+    #[test]
+    fn a_kernel_question_from_the_overview_does_not_own_container_keys() {
+        let mut tui = Tui::new(
+            std::sync::Arc::new(Mock::sample().with_kernels()),
+            Jobs::Inline,
+            Store::sample(),
+            Words::EN,
+        );
+        let _ = tui.session.refresh();
+        tui.sandbox_key(Char('+'));
+        assert!(tui.container_kernel_foot().is_none());
+    }
 
     #[test]
     fn the_terminal_can_queue_a_kernel_without_restarting() {

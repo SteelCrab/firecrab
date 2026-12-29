@@ -582,24 +582,28 @@ impl Tui {
                     s.fit(3, y, edge - 6, self.link_title(link), style);
                 }
                 s.put(if narrow { 3 } else { edge - 2 }, y, "•", style);
-            } else if let Link::Ai(super::chat::Page::All) = link
-                && self.session.ai.as_ref().is_some_and(|d| d.waiting() > 0)
-            {
-                let count = self
-                    .session
-                    .ai
-                    .as_ref()
-                    .map_or(0, |d| d.waiting())
-                    .to_string();
+            } else if let Link::Ai(super::chat::Page::All) = link {
+                let waiting = self.session.ai.as_ref().map_or(0, |d| d.waiting());
+                let x = usize::from(!narrow || waiting < 10);
+                s.put(x, y, super::chat::LIST_ICON, style);
                 if !narrow {
-                    s.fit(3, y, edge - 6, self.link_title(link), style);
+                    s.fit(4, y, edge - 7, self.link_title(link), style);
                 }
-                s.put(
-                    edge - 1 - count.width().min(edge - 1),
-                    y,
-                    &count,
-                    s.colors.attention().patch(style),
-                );
+                if waiting > 0 {
+                    let count = waiting.to_string();
+                    let right = if narrow { edge } else { edge - 1 };
+                    let count = if narrow && count.len() > 2 {
+                        "…"
+                    } else {
+                        &count
+                    };
+                    s.put(
+                        right - count.width(),
+                        y,
+                        count,
+                        s.colors.attention().patch(style),
+                    );
+                }
             } else if narrow {
                 let letter = sign(link);
                 debug_assert_eq!(letter.width(), 1);

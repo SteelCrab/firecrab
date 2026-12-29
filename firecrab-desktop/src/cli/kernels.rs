@@ -10,7 +10,10 @@ fn list(result: Output, words: Words) -> Result<List, String> {
         return Ok(list);
     }
     if result.code == Some(2) && result.err.contains("kernel") {
-        return Ok(List::default());
+        return Ok(List {
+            old_command: true,
+            ..List::default()
+        });
     }
     Err(words.t("kernels.failed").into())
 }
@@ -102,7 +105,7 @@ impl Cli {
         loop {
             match rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(event) => {
-                    downloading = matches!(event, Event::Download { .. });
+                    downloading = event.downloading();
                     finished = matches!(
                         event,
                         Event::Done { .. } | Event::Back { .. } | Event::Failed { .. }
@@ -162,7 +165,17 @@ mod tests {
         .unwrap();
         assert_eq!(old.kernels.len(), 1);
         assert_eq!(old.auto_update, None);
-        assert_eq!(read("", 2).unwrap().auto_update, None);
+        let missing = read("", 2).unwrap();
+        use crate::session::{Jobs, Session, kernels::Reply};
+        let mut s = Session::new(
+            std::sync::Arc::new(crate::mock::Mock::sample()),
+            Jobs::Inline,
+            Words::EN,
+        );
+        let _ = s.apply(Reply::List(0, Ok(old)).into());
+        assert_eq!(s.kernel_page().notice, Some(Words::EN.t("kernels.old")));
+        let _ = s.apply(Reply::List(0, Ok(missing)).into());
+        assert!(s.kernel_page().notice.unwrap().contains("command"));
         assert!(read("", 1).is_err());
     }
 }

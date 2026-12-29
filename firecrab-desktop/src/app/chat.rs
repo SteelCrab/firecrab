@@ -591,9 +591,24 @@ impl Desktop {
     }
 
     fn chat_banner(&mut self, ui: &mut Ui, r: Rect, current: Option<&ChatId>) {
-        let Some(d) = &self.session.ai else { return };
+        let foot = if self.paint_banner(ui, r, current) {
+            92.
+        } else {
+            0.
+        };
+        if self.foot != foot {
+            self.foot = foot;
+            ui.repaint();
+        }
+    }
+
+    /// Whether a question floats over the page.
+    fn paint_banner(&mut self, ui: &mut Ui, r: Rect, current: Option<&ChatId>) -> bool {
+        let Some(d) = &self.session.ai else {
+            return false;
+        };
         if d.waiting() == 0 || self.agent_page() == Some("ai.all") {
-            return;
+            return false;
         }
         let Some((vm, h, ask)) = self
             .session
@@ -609,7 +624,7 @@ impl Desktop {
                 })
             })
         else {
-            return;
+            return false;
         };
         let title = view::card(ask, &vm.name, self.words).title;
         let id = Id::of(("chat-banner", &h.chat, &ask.id));
@@ -655,6 +670,7 @@ impl Desktop {
             let chat = h.chat.clone();
             self.open_chat(ui, &vm, Some(chat));
         }
+        true
     }
 
     fn chat_column(&mut self, ui: &mut Ui, mut r: Rect, vm: &Vm) {

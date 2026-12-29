@@ -131,12 +131,13 @@ impl Tui {
             return;
         }
         if matches!(what, What::Podbag(_))
-            && let Some(foot) = self.container_kernel_foot()
+            && let Some((name, foot)) = self.container_kernel_foot()
         {
-            y = self.kernel_prompt(s, y, &foot) + 1;
-            if foot.accept.is_some() || foot.meter.is_some() {
-                return;
-            }
+            s.fit(2, y, s.w - 4, &name, BOLD);
+            let bottom =
+                s.h.saturating_sub(if self.message.is_some() { 3 } else { 0 });
+            self.kernel_prompt(s, y + 1, bottom, &foot);
+            return;
         }
         let add = match what {
             What::Podbag(Group::Images) => "sandbox.download",
@@ -356,7 +357,7 @@ impl Tui {
             .rows
             .iter()
             .filter(|r| s.w >= 56 || r.name == "@off")
-            .filter_map(|r| r.actions.first())
+            .filter_map(Row::primary)
             .map(|(key, _)| w.t(key).width())
             .filter(|n| *n < s.w / 3)
             .max()
@@ -450,7 +451,7 @@ impl Tui {
         if row.is_some_and(Row::details_key) {
             keys.insert(0, Button::new("o", w.t("word.details")));
         }
-        if let Some((key, _)) = row.filter(|r| !r.busy).and_then(|r| r.actions.first()) {
+        if let Some((key, _)) = row.filter(|r| !r.busy).and_then(Row::primary) {
             keys.insert(0, Button::enter(w.t(key)));
         }
         s.line(bottom);
@@ -508,8 +509,7 @@ impl Tui {
         let group = r.name == "@vm" && !enabled;
         let columns = if group { Columns::new(s.w, 0) } else { columns };
         let primary = r
-            .actions
-            .first()
+            .primary()
             .map(|(key, _)| self.words.t(key))
             .filter(|label| enabled && (off || s.w >= 56) && label.width() < s.w / 3);
         let right = s.list_row(
