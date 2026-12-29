@@ -224,7 +224,7 @@ pub struct AppState {
     pub(crate) registry_transfer_permits: Arc<Semaphore>,
     /// Async MicroRegistry register jobs (`POST /api/microregistry/register`).
     pub(crate) microregistry_registers: ImageInstallTracker,
-    /// Previous `/proc` jiffy samples used to derive host-process CPU %.
+    pub(crate) host_usage: Arc<AsyncMutex<Option<crate::host_usage::Sampler>>>,
     pub(crate) process_metrics: Arc<Mutex<ProcessMetricsTracker>>,
     /// Last successful `GET /api/update` result and when it was taken; GitHub's
     /// unauthenticated rate limit is 60/hour per IP, so the dashboard's poll
@@ -309,6 +309,7 @@ impl AppState {
             registry_transfers: ImageInstallTracker::default(),
             registry_transfer_permits: Arc::new(Semaphore::new(2)),
             microregistry_registers: ImageInstallTracker::default(),
+            host_usage: Arc::default(),
             process_metrics: Arc::new(Mutex::new(ProcessMetricsTracker::default())),
             update_check: Arc::new(AsyncMutex::new(None)),
             workspace_setups: Arc::new(crate::workspace_setup::Runtime::default()),

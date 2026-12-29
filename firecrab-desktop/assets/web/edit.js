@@ -1,4 +1,5 @@
 import { kernelCard } from './kernels.js'
+import { usageDetail } from './usage.js'
 import { sizeFields } from './numbers.js'
 import { validName } from './sandbox.js'
 import { act, attr, button, element, enabled, input, state, svg, text, visible, words } from './app.js'
@@ -49,9 +50,11 @@ export function card(more, terminal, logo, shell, log) {
     const cell = element('dd', '', value)
     const field = fields[i - 2]
     const control = i === 0 ? name : i === 1 ? numbers.group : numbers.fields[i - 2].row
+    const detail = field && element('div', 'usage-detail')
     if (control) cell.append(control)
+    if (detail) cell.append(detail)
     facts.append(key, cell)
-    return { label, value, control, field }
+    return { label, value, control, field, detail }
   })
   const undo = button(t('edit.undo'), (_, control, clicks) => {
     if (clicks < 2) act('undoEdit', { vm: current.id }, control)
@@ -124,7 +127,11 @@ export function card(more, terminal, logo, shell, log) {
       valid &&= values.every(n => n != null)
       fields.forEach((key, i) => { draft[key] = values[i] })
     }
-    rows.forEach(({ label, control, value, field }, i) => {
+    rows.forEach(({ label, control, value, field, detail }, i) => {
+      if (detail) {
+        visible(detail, !editing)
+        if (!editing && (state.usage || detail.updateUsage)) usageDetail(detail, state.usage?.vms[vm.id]?.[i - 2], i === 2)
+      }
       const [key, actual] = data[i]
       const pending = !!field && edit.now[i - 2] !== edit.draft[field]
       text(label, editing && i === 1 ? t('sandbox.size') : key)

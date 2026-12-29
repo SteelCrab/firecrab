@@ -796,6 +796,21 @@ impl Host for Cli {
         )
     }
 
+    fn usage(&self) -> Option<firecrab_api_types::UsageResponse> {
+        if self
+            .pages(&self.path().ok()?)
+            .ok()?
+            .command("vm stats")
+            .is_some()
+        {
+            return self.read(&["vm", "stats", "--json"]).ok();
+        }
+        Some(firecrab_api_types::UsageResponse {
+            host: Default::default(),
+            vms: self.read(&["vm", "list", "--json"]).ok()?,
+        })
+    }
+
     fn snapshot(&self) -> Result<Snapshot, Trouble> {
         let Some(path) = self.find() else {
             return Err(crate::first::Plan::check(None, self.words()));

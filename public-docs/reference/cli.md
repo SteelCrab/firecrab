@@ -95,7 +95,7 @@ These commands use normal host selection; see [Stack ownership and planning](../
 
 | Resource | Commands |
 | --- | --- |
-| VM | `vm list`, `show VM`, `update VM`, `create`, `run`, `start VM`, `pause VM`, `resume VM`, `stop VM`, `delete VM`, `logs VM`. For VMs that support kernel updates, `vm start VM` waits up to 600 seconds for `running`. It reports a rollback and exits `1` on failure or timeout. `vm start VM --json` returns as soon as the service accepts the start. `vm run --timeout` defaults to 600 seconds. |
+| VM | `vm list`, `stats [VM...]`, `show VM`, `update VM`, `create`, `run`, `start VM`, `pause VM`, `resume VM`, `stop VM`, `delete VM`, `logs VM`. For VMs that support kernel updates, `vm start VM` waits up to 600 seconds for `running`. It reports a rollback and exits `1` on failure or timeout. `vm start VM --json` returns as soon as the service accepts the start. `vm run --timeout` defaults to 600 seconds. |
 | MicroService | `microservice list`, `get ID`, `create --file JSON`, `update ID --file JSON`, `delete ID`, `deploy ID [--host-port PORT]`, `status ID`, `stop ID`; `--host-port` may be omitted only for services with a domain; see [MicroService](../guides/microservices.md) |
 | Deploy | `microservice rollout ID --file JSON`, `releases ID`, `rollback ID --release UUID`, `retry ID`; rollout and rollback accept `--strategy rolling\|blue_green`, `--operation-id UUID`, `--expected-release UUID`, `--no-wait`, and `--timeout SECONDS`; see [Deploy](../guides/deploy.md) |
 | Console | `vm console VM` (`terminal` alias) |
@@ -109,6 +109,22 @@ These commands use normal host selection; see [Stack ownership and planning](../
 Resource commands use the selected API. Use `--json` for machine-readable output.
 Success exits `0`; connection and API errors exit `1`.
 API errors retain the HTTP status, response body, and request ID.
+
+### Check resource use
+
+```sh
+firecrab vm stats
+firecrab vm stats app-1 db-1 --once
+firecrab vm stats app-1 --json
+```
+
+Use sandbox names or UUIDs. Omit them to see every sandbox. The table
+shows CPU percentage and used and total memory and disk space in MiB.
+The last row covers the host. A dash means the reading is unavailable.
+
+In a terminal the table refreshes every three seconds until you press
+`Ctrl+C`. Use `--once` for one table. Redirected output also stops after one
+table. Use `--json` to get one [object with `host` and `vms`](api.md#host).
 
 ### OCI import
 

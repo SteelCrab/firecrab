@@ -60,6 +60,30 @@ Choose **Chat** below **Find a command** to open the selected sandbox’s
 chat. Choose it again to close the chat. You can also press `Cmd+J` on
 macOS, `Ctrl+J` on other systems or `c` in the terminal interface.
 
+### Check CPU, memory and disk use
+
+Choose **All sandboxes** at the top of the sidebar. In the terminal interface,
+press `A`. The three cards show the machine that runs the sandboxes.
+On macOS and Windows this is the management machine. The memory bar
+separates programs from cache. **High** means a bar is at least 90% full.
+
+Choose a column heading to put the highest values first. Choose it again
+to restore the sidebar order. The rows keep their order as values change.
+In the terminal interface, use `1`, `2` and `3` for CPU, memory and disk.
+Select a sandbox to open **Overview**. The sizes stay visible beside the
+current readings until you choose **Edit**.
+
+The CPU line covers the last three minutes. Point at it or focus it and use
+the arrow keys for the sample time and value. In the terminal interface,
+press `F9`, then use the left and right arrows. Press `F9` again to close.
+The app checks every three seconds while the page is visible.
+Gaps mark missing samples. A blank value means the reading is unavailable.
+
+A running sandbox reports its root filesystem. For a stopped sandbox or
+an older guest, the disk figure shows the space the disk file occupies on
+the host. See [the command reference](../reference/cli.md#check-resource-use)
+for a snapshot you can use in a script.
+
 ### Choose a sandbox size
 
 **Small**, **Medium**, **Large** and **Extra large** set CPU and memory together.
@@ -173,7 +197,10 @@ Podbag?** for a four-step guide. It is available before and after you
 install Podbag. In the terminal interface, press `F6` to show or hide it.
 The Podbag panel shows the installed version.
 Choose **Install** or **Update** if that button appears. The panel menu
-opens storage and engine settings.
+opens storage and engine settings. In the terminal interface, select the
+Podbag row in the sandbox, then press `.` or `Space`. Choose **Storage** to
+manage images or **Settings** to check the engine, review an update or
+change whether Podbag starts with the sandbox.
 
 Select **+** beside **Containers**. Enter an image name and review the
 name, ports and storage. Choose **Change** to edit the settings.

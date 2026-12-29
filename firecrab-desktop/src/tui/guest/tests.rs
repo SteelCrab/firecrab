@@ -20,6 +20,43 @@ fn draw(app: &mut Tui) {
         .draw(|f| app.draw(f))
         .unwrap();
 }
+#[test]
+fn the_engine_menu_opens_storage_and_settings_for_just_this_sandbox() {
+    for (label, tab) in [
+        ("containers.storage", Group::Images),
+        ("containers.settings", Group::Engine),
+    ] {
+        let mut app = open();
+        app.event(Event::Key(Char('2').into()));
+        draw(&mut app);
+        let vm = app.session.chosen().unwrap().id.clone();
+        app.event(Event::Key(Up.into()));
+        let row = &app.guest.rows[app.guest.at];
+        assert_eq!(row.name, "@engine");
+        let steps = row.actions.iter().position(|(k, _)| *k == label).unwrap();
+        app.event(Event::Key(Char('.').into()));
+        for _ in 0..steps {
+            app.event(Event::Key(Down.into()));
+        }
+        app.event(Event::Key(Enter.into()));
+        draw(&mut app);
+        assert_eq!(app.nav.page(), &Page::Containers(tab));
+        assert_eq!(app.guest_filter(), Some(vm.as_str()));
+        if tab == Group::Engine {
+            assert!(app.guest.rows.iter().any(|r| r.name == "@start"));
+            app.perform(Do::Update);
+            assert!(plan(&app).is_some());
+        } else {
+            assert!(
+                app.guest
+                    .rows
+                    .iter()
+                    .any(|r| r.actions.iter().any(|(_, a)| *a == Do::DropImage))
+            );
+        }
+    }
+}
+
 fn review() -> Tui {
     let mut app = open();
     app.event(Event::Key(Char('2').into()));

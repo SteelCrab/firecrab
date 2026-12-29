@@ -30,6 +30,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 
 ### Added
 
+- See CPU, memory and disk use in **All sandboxes**, on **Overview** or with `firecrab vm stats [VM...]`.
 - Manage sandbox images in the window, browser and terminal. Create a sandbox from an image or review and delete unused images.
 - Manage kernels in the window, browser and terminal. Update now or at the next start, switch off automatic updates and remove unused kernels.
 - Update a sandbox kernel with `firecrab kernel update`. After a rollback, inspect the failed boot with **Show why** or `firecrab vm logs NAME --refused-kernel`.
@@ -37,6 +38,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 - Create Ed25519 or RSA 4096 keys with an optional passphrase. Connect a dedicated key to GitHub from a sandbox or confirm copying an existing private key.
 - Open the same sandbox menu from the sidebar and Overview. Rename a sandbox in its row, or open its log below **Restart**.
 - Choose **What is Podbag?** in Containers for a four-step guide before or after installation.
+- Open Podbag storage and settings from the engine row in the terminal interface.
 - Follow image downloads with `firecrab image import REF --wait`. Add `--json` for one snapshot per change. Use `image import --list` to find running and recently failed imports.
 
 ### Changed

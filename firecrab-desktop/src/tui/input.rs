@@ -25,6 +25,7 @@ use crate::nav::{Page as Route, Section};
 #[derive(Clone)]
 pub(super) enum Hit {
     Link(Link),
+    Usage(String),
     Power,
     Control(crate::session::controls::Control),
     Chat(super::chat::Act),
@@ -249,6 +250,7 @@ impl Tui {
             return None;
         }
         match self.dialog {
+            None if self.nav.page() == &Route::Usage => return self.usage_key(key),
             None if self.guest_page().is_some() => return self.guest_key(key),
             None if self.kernel_page() => return self.kernel_key(key),
             None if self.image_page() => return self.image_key(key),
@@ -418,6 +420,7 @@ impl Tui {
         let code = match key.code {
             Tab if shift => BackTab,
             Char(c) if !self.editing() => match shortcut(c) {
+                Char('a') if shift || c == 'A' => Char('A'),
                 Char('t') if shift => Char('T'),
                 Char('s')
                     if (shift || c == 'S') && self.ai_page() == Some(super::chat::Page::All) =>
@@ -475,6 +478,7 @@ impl Tui {
         match hit {
             Hit::Chat(action) => return self.chat_action(action),
             Hit::Link(link) => self.open_link(link),
+            Hit::Usage(id) => self.open_usage_row(id),
             Hit::Control(item) => return Some(self.run_control(item)),
             Hit::Power => {
                 let id = &self.session.chosen()?.id;
@@ -691,6 +695,10 @@ impl Tui {
         if self.hints.guide().is_none() {
             if !self.editing() {
                 match key {
+                    Char('A') if self.session.snapshot().is_some() => {
+                        self.open_link(Link::Usage);
+                        return Some(Effect::Redraw);
+                    }
                     Char('u')
                         if self.nav.page() == &Route::Sandbox
                             && self.section() == Section::Overview
@@ -750,6 +758,9 @@ impl Tui {
             if self.kernel_page()
                 && let Some(effect) = self.kernel_key(key)
             {
+                return Some(effect);
+            }
+            if let Some(effect) = self.usage_key(key) {
                 return Some(effect);
             }
             if self.image_page()

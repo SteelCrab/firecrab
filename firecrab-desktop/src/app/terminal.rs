@@ -248,6 +248,7 @@ impl Desktop {
             return;
         }
         match back.page {
+            Page::Usage => self.nav.usage(),
             Page::Sandbox => {
                 if let Some((id, section)) = back.section {
                     if self.session.vm(&id).is_some() {

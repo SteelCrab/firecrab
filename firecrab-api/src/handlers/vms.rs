@@ -41,6 +41,8 @@ pub(crate) mod cards;
 mod kernel;
 pub use kernel::{get_refused_kernel_log, update_vm_kernel};
 mod networks;
+mod usage;
+pub(crate) use usage::usage;
 
 pub async fn list_vms(State(state): State<AppState>) -> Json<Vec<VmResponse>> {
     let vms = {
@@ -2877,6 +2879,8 @@ pub(crate) async fn lease_for(state: &AppState, vm_id: Uuid) -> Option<Lease> {
 
 pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>) -> VmResponse {
     let usage = host_process_usage(state, vm);
+    let vms_dir = state.vms_dir_for(&vm.storage_root);
+    let paths = crate::artifacts::VmArtifactPaths::for_vm(&vms_dir, vm.id);
     let image_kernel = crate::kernel_manager::image_version(state, vm);
     let updatable =
         image_kernel.is_some() && crate::kernel_manager::can_update(state, vm).unwrap_or(false);
@@ -2959,15 +2963,15 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
         memory_used_mib: usage.memory_used_mib,
         memory_total_mib: usage.memory_total_mib,
         memory_used_percent: usage.memory_used_percent,
+        memory_cached_mib: usage.memory_cached_mib,
+        disk_used_mib: usage.disk_used_mib,
+        disk_total_mib: usage.disk_total_mib,
+        disk_held_mib: usage::held_mib(&paths, vm.disk_generation),
         usage_history: usage.history,
         shell_refs,
         port_forwards,
         env: vm.env.clone(),
-        ssh_host_fingerprint: {
-            let vms_dir = state.vms_dir_for(&vm.storage_root);
-            let paths = crate::artifacts::VmArtifactPaths::for_vm(&vms_dir, vm.id);
-            crate::guest_ssh::host_fingerprint(&paths)
-        },
+        ssh_host_fingerprint: crate::guest_ssh::host_fingerprint(&paths),
     }
 }
 
@@ -3956,6 +3960,40 @@ mod tests {
         assert_eq!(body.len(), 1);
         assert_eq!(body[0].ipv4, Some(lease.ipv4.to_string()));
         assert_eq!(body[0].mac, Some(lease.mac.to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_vm_reports_only_allocated_blocks_of_its_current_disk() {
+        use std::os::unix::fs::MetadataExt;
+        let directory = tempdir().unwrap();
+        let state = test_state(directory.path()).await;
+        let mut vm = record("stopped", Uuid::new_v4());
+        vm.state = VmState::Stopped;
+        let generation = Uuid::new_v4();
+        vm.disk_generation = Some(generation);
+        let paths =
+            crate::artifacts::VmArtifactPaths::for_vm(&state.vms_dir_for(&vm.storage_root), vm.id);
+        assert_eq!(vm_response(&state, &vm, None).disk_held_mib, None);
+        fs::create_dir_all(&paths.disks).unwrap();
+        let path = paths.rootfs(generation);
+        fs::write(&path, vec![1; 1024 * 1024]).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(32 << 20)
+            .unwrap();
+        state.process_metrics.lock().unwrap().ingest_console(
+            vm.id,
+            b"FIRECRAB_USAGE cpu_pct=30 disk_used_mib=4 disk_total_mib=32\n",
+        );
+        let body = vm_response(&state, &vm, None);
+        assert_eq!(
+            body.disk_held_mib,
+            Some(fs::metadata(path).unwrap().blocks() / 2048)
+        );
+        assert_eq!(body.disk_used_mib, None);
+        assert_eq!(body.cpu_usage_percent, None);
     }
 
     #[tokio::test]

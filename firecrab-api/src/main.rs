@@ -18,6 +18,7 @@ mod guest_shutdown;
 mod guest_ssh;
 mod handlers;
 mod host_platform;
+mod host_usage;
 mod image_install;
 mod ipam;
 mod kernel_manager;

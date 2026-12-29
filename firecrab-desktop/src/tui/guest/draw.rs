@@ -268,7 +268,7 @@ impl Tui {
             if self.guest.about.is_some() {
                 y = self.podbag_guide(s, y, s.h - 2);
             } else {
-                let link = format!("Podbag  F6 ▷ {}", w.t("about.what"));
+                let link = format!("F6 ▷ {}", w.t("about.what"));
                 let end = s.fit(2, y, s.w.saturating_sub(4), &link, DIM);
                 s.hit(2, y, end, Hit::Key(F(6)));
                 y += 1;

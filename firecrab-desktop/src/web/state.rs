@@ -349,6 +349,7 @@ impl State {
             "quitting":self.quitting,
             "unfinished":unfinished,
             "vms": vms,
+            "usage": self.inside.usage(s),
             "chosen": self.session.chosen().map(|vm| &vm.id),
             "sample": s.sample_label(),
             "terminalsHere": s.terminals.ready(),

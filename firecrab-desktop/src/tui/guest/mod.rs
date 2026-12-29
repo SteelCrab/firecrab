@@ -70,6 +70,8 @@ pub(super) enum Do {
     DropData,
     Starts(bool),
     Update,
+    Storage,
+    Settings,
     App,
     Close,
     Launcher(bool),
@@ -677,6 +679,14 @@ impl Tui {
                 self.guest.off = Some(!expanded);
                 self.hits.clear();
                 self.guest.detail = None;
+            }
+            Storage | Settings => {
+                self.nav.containers(if action == Storage {
+                    Group::Images
+                } else {
+                    Group::Engine
+                });
+                self.nav.narrow_to(Some(&vm));
             }
             Measure | Retry => inside.refresh(&vm),
             Check => {

@@ -14,7 +14,7 @@ use firecrab_api_types::VmUsageSample;
 use uuid::Uuid;
 
 /// How many samples to keep per VM (dashboard polls ~3s → ~3 minutes).
-const HISTORY_CAP: usize = 60;
+pub(crate) const HISTORY_CAP: usize = 60;
 
 /// Prefix of every agent report line (must stay stable for parsers).
 pub const USAGE_LINE_PREFIX: &str = "FIRECRAB_USAGE";
@@ -30,6 +30,9 @@ pub struct UsageSnapshot {
     pub memory_total_mib: Option<u64>,
     /// Guest used memory percent of MemTotal.
     pub memory_used_percent: Option<f32>,
+    pub memory_cached_mib: Option<u64>,
+    pub disk_used_mib: Option<u64>,
+    pub disk_total_mib: Option<u64>,
     /// Oldest-first recent samples.
     pub history: Vec<VmUsageSample>,
 }
@@ -40,6 +43,9 @@ struct GuestSample {
     memory_used_mib: Option<u64>,
     memory_total_mib: Option<u64>,
     memory_used_percent: Option<f32>,
+    memory_cached_mib: Option<u64>,
+    disk_used_mib: Option<u64>,
+    disk_total_mib: Option<u64>,
 }
 
 /// Per-VM latest guest sample and ring buffer for graphs.
@@ -69,6 +75,9 @@ impl ProcessMetricsTracker {
             memory_used_mib: sample.memory_used_mib,
             memory_total_mib: sample.memory_total_mib,
             memory_used_percent: sample.memory_used_percent,
+            memory_cached_mib: sample.memory_cached_mib,
+            disk_used_mib: sample.disk_used_mib,
+            disk_total_mib: sample.disk_total_mib,
             history: self
                 .history
                 .get(&id)
@@ -134,7 +143,7 @@ impl ProcessMetricsTracker {
     }
 }
 
-fn unix_ms_now() -> u64 {
+pub(crate) fn unix_ms_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -167,6 +176,9 @@ fn parse_usage_line(line: &str) -> Option<GuestSample> {
     let mut memory_used_mib = None;
     let mut memory_total_mib = None;
     let mut memory_used_percent = None;
+    let mut memory_cached_mib = None;
+    let mut disk_used_mib = None;
+    let mut disk_total_mib = None;
 
     for token in rest.split_whitespace() {
         let Some((key, value)) = token.split_once('=') else {
@@ -176,6 +188,9 @@ fn parse_usage_line(line: &str) -> Option<GuestSample> {
             "cpu_pct" => cpu_usage_percent = value.parse().ok(),
             "mem_used_mib" => memory_used_mib = value.parse().ok(),
             "mem_total_mib" => memory_total_mib = value.parse().ok(),
+            "mem_cached_mib" => memory_cached_mib = value.parse().ok(),
+            "disk_used_mib" => disk_used_mib = value.parse().ok(),
+            "disk_total_mib" => disk_total_mib = value.parse().ok(),
             "mem_used_pct" => memory_used_percent = value.parse().ok(),
             _ => {}
         }
@@ -185,6 +200,9 @@ fn parse_usage_line(line: &str) -> Option<GuestSample> {
         && memory_used_mib.is_none()
         && memory_total_mib.is_none()
         && memory_used_percent.is_none()
+        && memory_cached_mib.is_none()
+        && disk_used_mib.is_none()
+        && disk_total_mib.is_none()
     {
         return None;
     }
@@ -194,12 +212,45 @@ fn parse_usage_line(line: &str) -> Option<GuestSample> {
         memory_used_mib,
         memory_total_mib,
         memory_used_percent,
+        memory_cached_mib,
+        disk_used_mib,
+        disk_total_mib,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_and_new_agents_can_share_the_same_reader() {
+        let mut tracker = ProcessMetricsTracker::default();
+        let id = Uuid::nil();
+        tracker.ingest_console(id, b"FIRECRAB_USAGE cpu_pct=9 mem_cached_mib=33 disk_used_mib=2 disk_total_mib=8 future=42\n");
+        let snap = tracker.snapshot(id);
+        assert_eq!(
+            (
+                snap.memory_cached_mib,
+                snap.disk_used_mib,
+                snap.disk_total_mib
+            ),
+            (Some(33), Some(2), Some(8))
+        );
+        tracker.ingest_console(
+            id,
+            b"FIRECRAB_USAGE cpu_pct=8 mem_used_mib=0 mem_total_mib=8 mem_used_pct=0\n",
+        );
+        let snap = tracker.snapshot(id);
+        assert_eq!(snap.cpu_usage_percent, Some(8.0));
+        assert_eq!(
+            (
+                snap.memory_cached_mib,
+                snap.disk_used_mib,
+                snap.disk_total_mib
+            ),
+            (None, None, None)
+        );
+    }
 
     #[test]
     fn parse_usage_line_full() {

@@ -202,6 +202,9 @@ impl Mock {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let snapshot = state.as_mut().map_err(|e| format!("{e:?}"))?;
         let path = line.path.as_str();
+        if path == "vm stats" {
+            return Ok(super::usage::output(&snapshot.vms, &line.args[2..], json));
+        }
         let mut id = line.args.last().cloned().unwrap_or_default();
         if matches!(path, "vm create" | "vm run") {
             id = self.next_id("vm-");

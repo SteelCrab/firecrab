@@ -39,6 +39,7 @@ Usage: firecrab vm [OPTIONS] <COMMAND>
 
 Commands:
   list     List every MicroVM on the host
+  stats    Show CPU, memory and disk use. Refresh every three seconds until Ctrl+C
   show     Show a MicroVM, including each attached network
   create   Create a MicroVM from an installed image
   run      Create a MicroVM and start it in one step
@@ -66,6 +67,21 @@ Options:
       --api <URL>    Override the API base URL
       --json         Emit the API response as JSON
       --host <NAME>  Use a named host from ~/.firecrab/config.toml
+  -h, --help         Print help
+
+##### firecrab vm stats
+Show CPU, memory and disk use. Refresh every three seconds until Ctrl+C
+
+Usage: firecrab vm stats [OPTIONS] [VM]...
+
+Arguments:
+  [VM]...  MicroVM names or UUIDs. Show all when omitted
+
+Options:
+      --api <URL>    Override the API base URL
+      --once         Print a single table, including in a terminal
+      --host <NAME>  Use a named host from ~/.firecrab/config.toml
+      --json         Print a single JSON object with the host and selected VMs
   -h, --help         Print help
 
 ##### firecrab vm create

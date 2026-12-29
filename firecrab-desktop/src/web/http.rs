@@ -222,6 +222,8 @@ impl App {
             file!("kernel-page.js", "text/javascript; charset=utf-8"),
             file!("kernels.js", "text/javascript; charset=utf-8"),
             file!("kernels.css", "text/css; charset=utf-8"),
+            file!("usage.js", "text/javascript; charset=utf-8"),
+            file!("usage.css", "text/css; charset=utf-8"),
             file!("meter.js", "text/javascript; charset=utf-8"),
             file!("ssh.js", "text/javascript; charset=utf-8"),
             file!("ssh.css", "text/css; charset=utf-8"),

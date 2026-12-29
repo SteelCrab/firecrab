@@ -28,6 +28,7 @@ pub(super) const SECTIONS: [Section; 4] = [
 pub(super) enum Link {
     Search,
     Talk,
+    Usage,
     Chat(String, crate::ai::ChatId),
     More(String, String),
     Ai(super::chat::Page),
@@ -62,6 +63,7 @@ fn sign(link: &Link) -> &'static str {
     match link {
         Link::Search => "/",
         Link::Talk => "c",
+        Link::Usage => "▦",
         Link::ManageMore => "…",
         Link::Ai(page) => page.sign(),
         Link::Containers => "C",
@@ -186,6 +188,7 @@ impl Tui {
         }
         let page = self.nav.origin().unwrap_or(self.nav.page());
         match page {
+            Page::Usage => Some(Link::Usage),
             Page::Sandbox => self.session.chosen().map(|vm| Link::Sandbox(vm.id.clone())),
             Page::Containers(_) => Some(Link::Containers),
             Page::Apps(_) => Some(Link::Apps),
@@ -205,6 +208,9 @@ impl Tui {
 
     fn links(&self) -> Vec<Link> {
         let mut links = vec![Link::Search, Link::Talk];
+        if self.session.snapshot().is_some() {
+            links.push(Link::Usage);
+        }
         if self.bar.width != 5
             && let Some(s) = self.session.snapshot()
         {
@@ -255,6 +261,7 @@ impl Tui {
         match link {
             Link::Search => w.of(label::FIND_COMMAND),
             Link::Talk => w.t("ai.chat"),
+            Link::Usage => w.t("usage.all"),
             Link::Chat(..) => w.t("ai.chat"),
             Link::More(_, title) => title,
             Link::ManageMore => w.t(if self.hints.store().get().manage_more {
@@ -295,6 +302,11 @@ impl Tui {
         match link {
             Link::Search => self.open_commands(),
             Link::Talk => self.toggle_chat(),
+            Link::Usage => {
+                self.cmd.active = false;
+                self.nav.usage();
+                self.usage = Default::default();
+            }
             Link::Chat(vm, id) => self.open_chat(&vm, Some(id)),
             Link::More(vm, _) => self.more_chats(&vm),
             Link::ManageMore => {
@@ -631,6 +643,9 @@ impl Tui {
                     if style == REVERSE { style } else { color },
                 );
             } else {
+                if matches!(link, Link::Usage) {
+                    s.put(1, y, sign(link), style);
+                }
                 s.fit(3, y, edge - 4, self.link_title(link), style);
             }
             s.hit(0, y, edge, Hit::Link((*link).clone()));

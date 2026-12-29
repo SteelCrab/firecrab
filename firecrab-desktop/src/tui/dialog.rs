@@ -454,6 +454,8 @@ impl Tui {
             ("Tab", w.t("sidebar.focus")),
             ("Space  .", w.t("keys.controls")),
             ("b  <  >", w.t("sidebar.handle")),
+            ("A", w.t("usage.all")),
+            ("F9  ← →", w.t("usage.history")),
             ("1–4", w.t("sidebar.sections")),
             ("m", w.of(label::MENU)),
             ("↑ ↓", w.t("keys.folder")),

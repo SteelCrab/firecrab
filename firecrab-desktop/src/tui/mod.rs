@@ -23,6 +23,7 @@ mod screen;
 mod shell;
 mod sidebar;
 mod ssh;
+mod usage;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -107,6 +108,7 @@ pub struct Tui {
     session: Session,
     chat: chat::State,
     guest: guest::State,
+    usage: usage::PageState,
     scene: Option<scene::Card>,
     ssh: ssh::Page,
     kernels: kernels::Page,
@@ -155,6 +157,7 @@ impl Tui {
             pictures: pictures::Pictures::new(store.pictures()),
             hints: Hints::new(store),
             guest: guest::State::default(),
+            usage: usage::PageState::default(),
             scene: None,
             kernels: Default::default(),
             ssh: ssh::Page::default(),
@@ -454,6 +457,7 @@ impl Tui {
             || self.session.start_tick(now)
             || self.chat_tick(now)
             || self.film_tick(now)
+            || self.usage.next.is_some_and(|at| now >= at)
             || self.guest_tick(now)
             || self
                 .scene

@@ -48,6 +48,7 @@ pub enum Shelf {
 pub enum Page {
     #[default]
     Sandbox,
+    Usage,
     Containers(Tab),
     Apps(Shelf),
     Manage(String),
@@ -91,6 +92,10 @@ impl Nav {
 
     pub fn section(&self, vm: &str) -> Section {
         self.sections.get(vm).copied().unwrap_or_default()
+    }
+
+    pub fn usage(&mut self) {
+        self.open(Page::Usage);
     }
 
     pub fn open_sandbox(&mut self, vm: &str) {

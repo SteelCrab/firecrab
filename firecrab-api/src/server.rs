@@ -379,7 +379,8 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             get(handlers::vms::check_ssh_host_key),
         )
         .route("/api/network", get(handlers::network::get_network_info))
-        .route("/api/host", get(handlers::network::get_host_status))
+        .route("/api/host", get(crate::host_usage::status))
+        .route("/api/usage", get(handlers::vms::usage))
         .route("/api/shell-access", get(handlers::shell_access::list))
         .route(
             "/api/micromanager/activity",

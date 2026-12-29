@@ -129,7 +129,7 @@ fn the_guide_in_manage_is_optional_and_the_engine_uses_its_product_name() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     let show = |app: &mut Tui| text(&draw(app, 135, 46));
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Down, Enter]);
     let page = show(&mut app);
     let header = page
         .lines()

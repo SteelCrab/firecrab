@@ -49,6 +49,7 @@ impl Desktop {
                 card.leave(&self.preferences);
             }
         }
+        self.watch_usage(ui);
         let working = self.work_open();
         let section = self
             .session
@@ -156,6 +157,7 @@ impl Desktop {
             return;
         }
         match self.nav.page() {
+            Page::Usage => self.usage_page(ui, area),
             Page::Search | Page::Manage(_) | Page::Command { .. } => {
                 area.cut_top(
                     if area.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
