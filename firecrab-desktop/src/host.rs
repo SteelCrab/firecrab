@@ -46,6 +46,16 @@ pub struct Vm {
     pub startup_step: Option<String>,
 }
 
+#[test]
+fn an_older_command_lists_former_members_as_ordinary_sandboxes() {
+    let vm: Vm = serde_json::from_value(serde_json::json!({
+        "id":"1", "name":"worker", "purpose":"pool", "state":"running",
+        "template":"linux", "cpu":1, "ram":512, "diskGb":2
+    }))
+    .unwrap();
+    assert_eq!(vm.purpose, Purpose::Instance);
+}
+
 impl Vm {
     pub(crate) fn stack_managed(&self) -> bool {
         self.network_lock
@@ -78,6 +88,7 @@ fn startup_error<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<S
 #[serde(rename_all = "camelCase")]
 pub enum Purpose {
     #[default]
+    #[serde(alias = "pool")]
     Instance,
     /// Runs for another Firecrab feature.
     #[serde(other)]
@@ -403,7 +414,6 @@ pub trait Host: Send + Sync + 'static {
         None
     }
     fn table(&self, path: &str, at: &At) -> Result<Table, String>;
-    fn leases(&self, pool: &str, at: &At) -> Result<Table, String>;
     fn choices_of(&self, kind: Value, at: &At, form: &Form) -> Result<Vec<Choice>, String> {
         commands::choices(self, kind, at, form).map(|(choices, _)| choices)
     }

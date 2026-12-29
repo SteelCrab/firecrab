@@ -14,8 +14,6 @@ impl Value {
             Self::Image => "image list",
             Self::Network => "network list",
             Self::Volume => "volume list",
-            Self::Pool => "pool list",
-            Self::Lease => "pool leases",
             Self::Schedule => "schedule list",
             Self::Host => "host list",
             _ => return None,
@@ -242,8 +240,6 @@ impl Table {
                     .map(|n| format!("{n} GB"))
                     .unwrap_or_default(),
             ),
-            "pool list" => (Value::Pool, get("ID"), get("NAME"), get("IMAGE").into()),
-            "pool leases" => (Value::Lease, get("ID"), get("VM"), get("IPV4").into()),
             "schedule list" => (Value::Schedule, get("ID"), get("NAME"), get("VM").into()),
             "image list" => (Value::Image, get("ALIAS"), get("ALIAS"), String::new()),
             "host list" => (Value::Host, get("NAME"), get("NAME"), get("URL").into()),
@@ -315,20 +311,9 @@ pub(crate) fn choices(
     {
         return Ok((Vec::new(), None));
     }
-    let table = if kind == Value::Lease {
-        let pool = form.value("<POOL>");
-        if pool.is_empty() {
-            return Ok((Vec::new(), None));
-        }
-        host.leases(pool, at)?
-    } else {
-        host.table(path, at)?
-    };
-    let installed = kind == Value::Image
-        && matches!(
-            form.command.path.as_str(),
-            "vm create" | "vm run" | "pool create"
-        );
+    let table = host.table(path, at)?;
+    let installed =
+        kind == Value::Image && matches!(form.command.path.as_str(), "vm create" | "vm run");
     let mut choices: Vec<_> = table
         .items
         .iter()

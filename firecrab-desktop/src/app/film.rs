@@ -398,7 +398,6 @@ fn things(ui: &mut Ui, area: Rect, scene: &demo::Scene, dark: bool) {
             ThingKind::Folder => Icon::Folder,
             ThingKind::Volume => Icon::Disk,
             ThingKind::Internet | ThingKind::Network => Icon::Net,
-            ThingKind::Pool => Icon::Pool,
             ThingKind::Clock => Icon::Clock,
             ThingKind::Host | ThingKind::Computer => Icon::Host,
             ThingKind::Service => Icon::Gear,

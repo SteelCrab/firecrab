@@ -16,10 +16,11 @@ mod program;
 const EN: Words = Words::EN;
 const KO: Words = Words::KO;
 const MAC: &str = include_str!("help/macos-next.txt");
+const OLD: &str = include_str!("help/macos-0.4.3.txt");
 const LINUX: &str = include_str!("help/linux.txt");
 const HELP: [(&str, &str); 4] = [
     ("macos", MAC),
-    ("macos", include_str!("help/macos-0.4.3.txt")),
+    ("macos", OLD),
     ("windows", include_str!("help/windows.txt")),
     ("linux", LINUX),
 ];
@@ -38,6 +39,11 @@ fn every_command_and_field_of_each_version_can_be_used() {
             let (path, body) = page.split_once('\n').unwrap();
             let path = path.trim();
             if path.is_empty() || (body.contains("Commands:") && path != "service dev") {
+                continue;
+            }
+            if pages == OLD && path.starts_with("pool ") {
+                assert!(catalog.group("pool").is_none());
+                assert!(catalog.command(path).is_none());
                 continue;
             }
             expected.insert(path);
@@ -611,16 +617,8 @@ fn only_json_with_a_sandbox_needs_a_terminal() {
         ("vm stop", true),
         ("vm pause", true),
         ("vm resume", true),
-        ("pool acquire", true),
-        ("pool leases", true),
-        ("pool release", true),
         ("vm delete", false),
         ("vm logs", false),
-        ("pool list", false),
-        ("pool create", false),
-        ("pool show", false),
-        ("pool update", false),
-        ("pool delete", false),
     ] {
         let mut f = Form::new(catalog.command(path).unwrap());
         assert!(!f.needs_terminal(), "{path}");

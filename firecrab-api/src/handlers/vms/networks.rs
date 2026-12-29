@@ -79,7 +79,7 @@ fn editable(state: &AppState, vm: &VmRecord, request: Uuid) -> Result<(), AppErr
             VmNetworkLockKind::Setup => setup_running(request),
             _ => AppError::conflict(
                 "vm_managed",
-                "Change this VM through its owning service or pool",
+                "Change this VM through its owning service",
                 request,
             ),
         });

@@ -26,14 +26,6 @@ interface NetworkRow {
   ipv6Egress?: string | null;
 }
 
-interface PoolSummary {
-  id: string;
-  name: string;
-  deleting: boolean;
-  minReady: number;
-  members: number;
-}
-
 interface CatalogImageRow {
   alias: string;
   version: string;
@@ -267,38 +259,5 @@ export class ApiCleanup {
       throw new Error(`POST /api/micro-networks ${status}: ${JSON.stringify(json)}`);
     }
     return { id: row.id, name: row.name, subnetCidr: row.subnetCidr };
-  }
-
-  async listPools(): Promise<PoolSummary[]> {
-    const { status, json } = await this.request("GET", "/api/pools");
-    if (status >= 400 || !Array.isArray(json)) {
-      throw new Error(`GET /api/pools ${status}: ${JSON.stringify(json)}`);
-    }
-    const pools: PoolSummary[] = [];
-    for (const item of json) {
-      if (!item || typeof item !== "object") continue;
-      const row = item as {
-        id?: unknown;
-        name?: unknown;
-        deleting?: unknown;
-        minReady?: unknown;
-        members?: unknown;
-      };
-      if (typeof row.id !== "string" || typeof row.name !== "string") continue;
-      pools.push({
-        id: row.id,
-        name: row.name,
-        deleting: row.deleting === true,
-        minReady: typeof row.minReady === "number" ? row.minReady : Number.NaN,
-        members: Array.isArray(row.members) ? row.members.length : 0,
-      });
-    }
-    return pools;
-  }
-
-  async deletePool(id: string): Promise<void> {
-    const { status, json } = await this.request("DELETE", `/api/pools/${id}`);
-    if (status === 404 || (status >= 200 && status < 300)) return;
-    throw new Error(`DELETE /api/pools/${id} ${status}: ${JSON.stringify(json)}`);
   }
 }

@@ -391,7 +391,7 @@ mod tests {
 
     fn player(reduced: bool) -> Player {
         let catalog = Mock::sample().catalog().unwrap();
-        let form = Form::new(catalog.command("pool create").unwrap());
+        let form = Form::new(catalog.command("vm create").unwrap());
         Player::new(&form, Words::EN, true, reduced)
     }
 

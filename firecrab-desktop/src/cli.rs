@@ -740,11 +740,7 @@ impl Host for Cli {
     }
 
     fn table(&self, path: &str, at: &At) -> Result<Table, String> {
-        self.list(path, at, None)
-    }
-
-    fn leases(&self, pool: &str, at: &At) -> Result<Table, String> {
-        self.list("pool leases", at, Some(pool))
+        self.list(path, at)
     }
 
     fn run(&self, line: &Line, stop: &Stop, send: &mut dyn FnMut(Transcript)) -> End {
@@ -884,8 +880,7 @@ impl Host for Cli {
         for image in &mut images {
             image.pinned_ubuntu = image.installed && self.pinned_ubuntu(&image.alias);
         }
-        let pools = self.read(&["pool", "list", "--json"]).unwrap_or_default();
-        Ok(crate::session::imports::Library { images, pools })
+        Ok(crate::session::imports::Library { images })
     }
 
     fn image_imports(&self) -> Result<Vec<crate::session::imports::Job>, String> {

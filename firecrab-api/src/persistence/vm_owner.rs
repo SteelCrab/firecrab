@@ -21,7 +21,6 @@ impl Store {
         match vm.purpose {
             VmPurpose::Instance => {}
             VmPurpose::Builder => return Ok(Some(VmOwner::Builder)),
-            VmPurpose::Pool => return Ok(Some(VmOwner::Pool)),
             VmPurpose::Queue => return Ok(Some(VmOwner::Queue)),
         }
         if self.has_cluster_worker_receipt(vm.id)? {
@@ -99,11 +98,10 @@ mod tests {
     }
 
     #[test]
-    fn builder_pool_and_queue_vms_are_not() {
+    fn builder_and_queue_vms_are_not() {
         let (_directory, store) = open();
         for (purpose, owner) in [
             (VmPurpose::Builder, VmOwner::Builder),
-            (VmPurpose::Pool, VmOwner::Pool),
             (VmPurpose::Queue, VmOwner::Queue),
         ] {
             let mut vm = record(purpose.id(), Uuid::new_v4());

@@ -36,11 +36,11 @@ struct Reader {
 
 impl Reader {
     fn fits(&self, form: &Form) -> bool {
-        self.session.commands.form.as_ref().is_some_and(|open| {
-            open.command.path == form.command.path
-                && open.at() == form.at()
-                && open.value("<POOL>") == form.value("<POOL>")
-        })
+        self.session
+            .commands
+            .form
+            .as_ref()
+            .is_some_and(|open| open.command.path == form.command.path && open.at() == form.at())
     }
 }
 
@@ -55,17 +55,13 @@ struct Started {
 struct List {
     path: String,
     at: At,
-    pool: String,
     kind: Input,
     choices: Result<Vec<Choice>, String>,
 }
 
 impl List {
     fn fits(&self, form: &Form, kind: Input) -> bool {
-        self.path == form.command.path
-            && self.kind == kind
-            && self.at == form.at()
-            && (kind != Input::Lease || self.pool == form.value("<POOL>"))
+        self.path == form.command.path && self.kind == kind && self.at == form.at()
     }
 }
 
@@ -299,7 +295,6 @@ fn remember(
     lists.push_back(List {
         path: form.command.path.clone(),
         at: form.at(),
-        pool: form.value("<POOL>").into(),
         kind,
         choices,
     });
@@ -654,8 +649,8 @@ impl State {
         {
             input.values.clone_from(&run.values);
         }
-        // Set the destination and pool first. Changing either clears dependent values.
-        for name in ["--api", "--host", "<POOL>"] {
+        // Set the destination before fields that depend on it.
+        for name in ["--api", "--host"] {
             if let Some(value) = input.values.get(name) {
                 form.set(name, value);
             }
@@ -681,7 +676,7 @@ impl State {
         let command = catalog.command(&form.command.path).ok_or(400_u16)?;
         // Only these inputs affect a read. Keep all other edits in the tab.
         let mut target = Form::new(command);
-        for name in ["--api", "--host", "<POOL>"] {
+        for name in ["--api", "--host"] {
             target.set(name, form.value(name));
         }
         let catalog = catalog.clone();

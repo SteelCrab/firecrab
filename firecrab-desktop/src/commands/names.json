@@ -57,14 +57,6 @@
    "about": "group.volume.about"
   },
   {
-   "key": "pool",
-   "commands": [
-    "pool"
-   ],
-   "title": "group.pool.name",
-   "about": "group.pool.about"
-  },
-  {
    "key": "schedule",
    "commands": [
     "schedule"
@@ -328,56 +320,6 @@
    "title": "command.volume delete.name",
    "about": "command.volume delete.about",
    "warning": "command.volume delete.warning"
-  },
-  {
-   "path": "pool list",
-   "kind": "read",
-   "title": "command.pool list.name",
-   "about": "command.pool list.about"
-  },
-  {
-   "path": "pool create",
-   "kind": "change",
-   "title": "command.pool create.name",
-   "about": "command.pool create.about"
-  },
-  {
-   "path": "pool show",
-   "kind": "read",
-   "title": "command.pool show.name",
-   "about": "command.pool show.about"
-  },
-  {
-   "path": "pool update",
-   "kind": "change",
-   "title": "command.pool update.name",
-   "about": "command.pool update.about"
-  },
-  {
-   "path": "pool delete",
-   "kind": "danger",
-   "title": "command.pool delete.name",
-   "about": "command.pool delete.about",
-   "warning": "command.pool delete.warning"
-  },
-  {
-   "path": "pool acquire",
-   "kind": "change",
-   "title": "command.pool acquire.name",
-   "about": "command.pool acquire.about"
-  },
-  {
-   "path": "pool leases",
-   "kind": "read",
-   "title": "command.pool leases.name",
-   "about": "command.pool leases.about"
-  },
-  {
-   "path": "pool release",
-   "kind": "danger",
-   "title": "command.pool release.name",
-   "about": "command.pool release.about",
-   "warning": "command.pool release.warning"
   },
   {
    "path": "schedule list",
@@ -1016,46 +958,6 @@
    "help": "option.--mount-path.help"
   },
   {
-   "name": "--min-ready",
-   "kind": "number",
-   "required": false,
-   "title": "option.--min-ready.label",
-   "help": "option.--min-ready.help"
-  },
-  {
-   "name": "--max-size",
-   "kind": "number",
-   "required": false,
-   "title": "option.--max-size.label",
-   "help": "option.--max-size.help"
-  },
-  {
-   "name": "--lease-ttl",
-   "kind": "number",
-   "required": false,
-   "title": "option.--lease-ttl.label",
-   "help": "option.--lease-ttl.help"
-  },
-  {
-   "name": "<POOL>",
-   "kind": "pool",
-   "required": false,
-   "title": "option.<POOL>.label"
-  },
-  {
-   "name": "<LEASE>",
-   "kind": "lease",
-   "required": false,
-   "title": "option.<LEASE>.label"
-  },
-  {
-   "name": "--idempotency-key",
-   "kind": "text",
-   "required": false,
-   "title": "option.--idempotency-key.label",
-   "help": "option.--idempotency-key.help"
-  },
-  {
    "name": "schedule:<ID>",
    "kind": "schedule",
    "required": false,
@@ -1490,67 +1392,6 @@
     "title": "column.volume list.MOUNT"
    }
   ],
-  "pool list": [
-   {
-    "column": "ID",
-    "kind": "key"
-   },
-   {
-    "column": "NAME",
-    "kind": "",
-    "title": "column.pool list.NAME"
-   },
-   {
-    "column": "IMAGE",
-    "kind": "",
-    "title": "column.pool list.IMAGE"
-   },
-   {
-    "column": "READY/MIN",
-    "kind": "",
-    "title": "column.pool list.READY/MIN"
-   },
-   {
-    "column": "LEASED",
-    "kind": "",
-    "title": "column.pool list.LEASED"
-   },
-   {
-    "column": "MEMBERS/MAX",
-    "kind": "less",
-    "title": "column.pool list.MEMBERS/MAX"
-   },
-   {
-    "column": "LEASE_TTL_S",
-    "kind": "less seconds",
-    "title": "column.pool list.LEASE_TTL_S"
-   }
-  ],
-  "pool leases": [
-   {
-    "column": "ID",
-    "kind": "key"
-   },
-   {
-    "column": "STATE",
-    "kind": "word",
-    "title": "column.pool leases.STATE"
-   },
-   {
-    "column": "VM",
-    "kind": "vm",
-    "title": "column.pool leases.VM"
-   },
-   {
-    "column": "IPV4",
-    "kind": "",
-    "title": "column.pool leases.IPV4"
-   },
-   {
-    "column": "EXPIRES_AT_MS",
-    "kind": "key"
-   }
-  ],
   "schedule list": [
    {
     "column": "ID",
@@ -1612,9 +1453,6 @@
   "false": "cell.false",
   "available": "cell.available",
   "attached": "cell.attached",
-  "active": "cell.active",
-  "released": "cell.released",
-  "expired": "cell.expired",
   "start": "cell.start",
   "stop": "cell.stop",
   "running": "cell.running",

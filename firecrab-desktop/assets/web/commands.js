@@ -562,10 +562,9 @@ function commandForm(detail, cmd, preset, current, translate, changed, openGroup
     editing = true
     if (typeof name === 'object') Object.assign(values, name)
     else values[name] = value
-    const destination = name === '--api' || name === '--host'
-    if (destination || name === '<POOL>') {
+    if (name === '--api' || name === '--host') {
       for (const item of preview.fields) {
-        if (destination ? item.source && item.source !== 'host list' : item.source === 'pool leases') {
+        if (item.source && item.source !== 'host list') {
           delete values[item.name]
         }
       }

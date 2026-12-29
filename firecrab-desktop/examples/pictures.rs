@@ -545,12 +545,9 @@ fn commands(out: &Path, korean: bool, dark: bool) {
     w.click_id(menu);
     w.click_id(menu.with("volume inspect"));
     picture(&mut w, "read");
-    w.click_id(group("pool"));
+    w.click_id(group("volume"));
     w.click_id(Id::of("primary-command"));
-    input(&mut w, "--name", "workers");
-    choose(&mut w, "--template", 1);
-    choose(&mut w, "--network", 1);
-    input(&mut w, "--min-ready", "2");
+    input(&mut w, "--size", "invalid");
     picture(&mut w, "form");
     w.resize(800., 720.);
     picture(&mut w, "full-form");
@@ -736,7 +733,7 @@ fn design(out: &Path, stage: &str) {
                 settings.sidebar.narrow = narrow;
                 settings
                     .seen_films
-                    .extend(["pool create".to_owned(), "image import".to_owned()]);
+                    .extend(["vm create".to_owned(), "image import".to_owned()]);
                 let desktop = Desktop::with_store(
                     Arc::new(mock),
                     Jobs::Inline,
@@ -809,7 +806,7 @@ fn design(out: &Path, stage: &str) {
                 shot(&mut w, "new-search");
                 for (path, name) in [
                     ("volume attach", "command"),
-                    ("pool create", "pool"),
+                    ("vm create", "sandbox"),
                     ("image import", "search"),
                     ("schedule create", "when"),
                 ] {
@@ -817,7 +814,7 @@ fn design(out: &Path, stage: &str) {
                     w.press_key(KeyPress::shortcut('k'));
                     w.press_key(KeyPress::char(path));
                     w.press_key(KeyPress::named(NamedKey::Enter));
-                    if name == "pool" {
+                    if name == "sandbox" {
                         w.click_id(Id::of(("plan", "--template", "ubuntu-26.04")));
                     }
                     if name == "search" {
@@ -961,9 +958,7 @@ fn design(out: &Path, stage: &str) {
                 w.click_id(Id::of(("manage", "network")));
                 last_step(&mut w, "network");
                 shot(&mut w, "network");
-                for group in [
-                    "image", "volume", "pool", "schedule", "host", "service", "update",
-                ] {
+                for group in ["image", "volume", "schedule", "host", "service", "update"] {
                     let id = Id::of(("manage", group));
                     if w.hitbox(id).is_none() {
                         continue;

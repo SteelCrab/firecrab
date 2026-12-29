@@ -681,7 +681,6 @@ test.describe("dashboard frame", () => {
     }
     for (const name of [
       "MicroVM",
-      "Pools",
       "MicroService",
       "Schedules",
       "Networks",
@@ -729,7 +728,7 @@ test.describe("dashboard frame", () => {
   }) => {
     await openDashboard(page, { vms: VMS, routes: { "/api/host": HOST } });
     const items = nav(page).locator(".sidebar-item");
-    await expect(items).toHaveCount(19);
+    await expect(items).toHaveCount(18);
     await expect(
       nav(page).getByRole("link", { name: "VS Code", exact: true }),
     ).toHaveAttribute("href", "#/code");

@@ -16,8 +16,6 @@ pub use workspace_setup::*;
 
 mod queues;
 pub use queues::*;
-mod pool;
-pub use pool::*;
 mod cluster;
 pub use cluster::*;
 mod cluster_services;
@@ -509,18 +507,17 @@ pub struct StartupStepRun {
 
 /// What a VM record represents.
 ///
-/// Wire values are `instance`, `builder`, `pool`, and `queue`.
 /// `GET /api/vms` excludes image builders.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VmPurpose {
     /// A user-created MicroVM.
     #[default]
+    // Older services still list former members with this purpose.
+    #[serde(alias = "pool")]
     Instance,
     /// An image-build VM. `GET /api/vms` does not list it.
     Builder,
-    /// A warm-pool member. `GET /api/vms` lists it.
-    Pool,
     /// Stateful RabbitMQ engine, managed through Queue lifecycle controls.
     Queue,
 }
@@ -2223,7 +2220,7 @@ mod tests {
         for (purpose, wire) in [
             (VmPurpose::Instance, "instance"),
             (VmPurpose::Builder, "builder"),
-            (VmPurpose::Pool, "pool"),
+            (VmPurpose::Queue, "queue"),
         ] {
             assert_eq!(serde_json::to_value(purpose).unwrap(), wire);
             assert_eq!(
@@ -2236,6 +2233,18 @@ mod tests {
 
         let decoded: VmResponse = serde_json::from_value(legacy_vm_json()).unwrap();
         assert_eq!(decoded.purpose, VmPurpose::Instance);
+    }
+
+    #[test]
+    fn older_services_can_list_former_members_as_instances() {
+        let mut vm = legacy_vm_json();
+        vm["purpose"] = serde_json::json!("pool");
+        let list: Vec<VmResponse> = serde_json::from_value(serde_json::json!([vm])).unwrap();
+        assert_eq!(list[0].purpose, VmPurpose::Instance);
+        assert_eq!(
+            serde_json::to_value(&list[0]).unwrap()["purpose"],
+            "instance"
+        );
     }
 
     #[test]

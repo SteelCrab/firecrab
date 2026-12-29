@@ -30,7 +30,6 @@ pub struct ShellAccessVm {
 #[serde(rename_all = "camelCase")]
 pub enum VmOwner {
     Builder,
-    Pool,
     Queue,
     Cluster,
     AiEnvironment,

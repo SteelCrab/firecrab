@@ -10,7 +10,7 @@ Requirements:
 - At least 6,400 MiB available RAM, including VMM overhead and host reserve.
 - At least 16 GiB free on the installed image/replica filesystem.
 - A source installation with the API/helper services running and `busybox-static`.
-- No existing VMs, MicroServices, pools, Auth credentials or Pipe configuration.
+- No existing VMs, MicroServices, Auth credentials or Pipe configuration.
 
 The standard four-CPU GitHub runner cannot run this acceptance. Do not override
 CPU accounting or distribute the services across hosts to obtain a pass.

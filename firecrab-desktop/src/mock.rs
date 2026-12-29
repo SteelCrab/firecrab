@@ -493,14 +493,6 @@ impl Host for Mock {
         self.sample_table(path)
     }
 
-    fn leases(&self, pool: &str, at: &At) -> Result<Table, String> {
-        let mut leases = self.table("pool leases", at)?;
-        if pool != "p1" {
-            leases.items.clear();
-        }
-        Ok(leases)
-    }
-
     fn run(&self, line: &Line, stop: &Stop, send: &mut dyn FnMut(Output)) -> End {
         self.sample_run(line, stop, send)
     }
@@ -544,10 +536,7 @@ impl Host for Mock {
                 _ => 192,
             } * 1_000_000;
         }
-        Ok(crate::session::imports::Library {
-            images,
-            pools: vec![],
-        })
+        Ok(crate::session::imports::Library { images })
     }
 
     fn image_imports(&self) -> Result<Vec<crate::session::imports::Job>, String> {

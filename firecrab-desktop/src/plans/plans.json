@@ -52,24 +52,6 @@
   },
   "volume detach": {"ask": [{"field":"<TARGET>","as":"list"}]},
   "volume delete": {"ask": [{"field":"<TARGET>","as":"list"}]},
-  "pool list": {},
-  "pool create": {
-    "ask": [{"field":"--template","as":"cards"}],
-    "fill": {"--name":"free:pool","--cpu":"2","--ram":"4096","--disk-gb":"disk","--network":"network","--min-ready":"2","--max-size":"4"}
-  },
-  "pool show": {"ask": [{"field":"<POOL>","as":"list"}]},
-  "pool update": {
-    "ask": [
-      {"field":"<POOL>","as":"list"},
-      {"field":"--min-ready","as":"chips","of":["0","1","2","3","4","8"]},
-      {"field":"--max-size","as":"chips","of":["1","2","4","6","8","16"]}
-    ],
-    "fill": {"--min-ready":"READY/MIN","--max-size":"MEMBERS/MAX"}
-  },
-  "pool delete": {"ask": [{"field":"<POOL>","as":"list"}]},
-  "pool acquire": {"ask": [{"field":"<POOL>","as":"list"}]},
-  "pool leases": {"ask": [{"field":"<POOL>","as":"list"}]},
-  "pool release": {"ask": [{"field":"<LEASE>","as":"list"}], "fill": {"<POOL>":"owner"}},
   "schedule list": {},
   "schedule get": {"ask": [{"field":"<ID>","as":"list"}]},
   "schedule create": {

@@ -216,7 +216,7 @@ def atomic_json(path, value):
 
 
 def require_empty_host(api):
-    for resource in ["vms", "micro-services", "pools", "pipe/auth"]:
+    for resource in ["vms", "micro-services", "pipe/auth"]:
         assert not api.call("GET", "/api/" + resource), f"refusing existing {resource}"
     unit = "firecrab-ingress.service"
     assert subprocess.check_output(["systemctl", "show", "--property=LoadState", "--value", unit], text=True).strip() == "not-found", "refusing existing ingress"

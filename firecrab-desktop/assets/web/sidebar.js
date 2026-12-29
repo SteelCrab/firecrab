@@ -27,7 +27,6 @@ const signs = {
   image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
   network: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
   volume: 'M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0',
-  pool: 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
   schedule: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
   host: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h.1M7 17h.1',
   service: 'M3 7h11m4 0h3M16 4v6M3 17h3m4 0h11M8 14v6',
@@ -517,7 +516,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       else {
         const translate = !catalog && commands
         catalog = value
-        if (translate) commands.language(value, changed, ai.open, visit)
+        if (command() && active !== 'search' && !catalog.groups.some(item => item.key === active)) {
+          active = catalog.groups.some(item => item.key === 'image') ? 'image' : 'search'
+          commands?.dispose()
+          commands = null
+        } else if (translate) commands.language(value, changed, ai.open, visit)
         else commands?.refresh(value)
       }
     } catch (reason) {
@@ -679,7 +682,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     attr(more, 'aria-expanded', Boolean(state.manageMore))
     text(moreLabel, t[state.manageMore ? 'scene.card.fold' : 'word.more'])
     attr(more, 'aria-label', moreLabel.textContent)
-    for (const key of ['network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
+    for (const key of ['network', 'volume', 'schedule', 'host', 'service', 'check', 'update']) {
       const item = catalog?.groups.find(group => group.key === key)
       if (item && (state.manageMore || key === current || (key === 'update' && state.hasUpdate))) others.push(item)
     }

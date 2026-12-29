@@ -517,8 +517,12 @@ impl Desktop {
         let chat = matches!(message, Msg::Ai(_) | Msg::Panel(_) | Msg::Update(_));
         let catalog = matches!(&message, Msg::Commands(reply) if matches!(**reply, crate::session::Reply::Catalog(..)));
         let news = self.session.apply(message);
-        if catalog && let Some(catalog) = self.session.commands.catalog() {
-            self.nav.keep(|page| page.exists(catalog));
+        if catalog
+            && let Some(catalog) = self.session.commands.catalog()
+            && let Some(group) = self.nav.keep(|page| page.exists(catalog))
+        {
+            self.session.commands.form = None;
+            self.open_group(group);
         }
         self.hear(news);
         if chat {

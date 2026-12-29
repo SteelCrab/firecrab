@@ -527,7 +527,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixed_pool_specs_keep_every_unit_with_its_number() {
+    fn mixed_sandbox_specs_keep_every_unit_with_its_number() {
         assert_eq!(
             isolate("Ubuntu 26.04 · معالج واحد · 512 MB"),
             "\u{2067}\u{2068}Ubuntu 26.04\u{2069} · \u{2068}معالج واحد\u{2069} · \u{2068}512 MB\u{2069}\u{2069}"

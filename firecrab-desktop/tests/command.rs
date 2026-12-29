@@ -1049,7 +1049,6 @@ fn reopening_the_image_page_matches_only_the_pinned_ubuntu_digest_without_a_kern
         r#"case "$*" in
     "image import --help") echo "--wait --list" ;;
     "image list --json") echo '[{"alias":"ubuntu-sha256-0123456789ab","installed":true},{"alias":"ubuntu-sha256-ffffffffffff","installed":true}]' ;;
-    "pool list --json") echo '[]' ;;
     "image inspect ubuntu:26.04 --json") echo '{"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}' ;;
     "image import --list --json") echo '[{"reference":"docker.io/library/ubuntu@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","alias":"ubuntu-sha256-0123456789ab","status":"running","step":"downloading","downloadedBytes":3,"totalBytes":4}]' ;;
     *) exit 2 ;;

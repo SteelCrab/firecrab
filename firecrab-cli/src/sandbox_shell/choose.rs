@@ -103,7 +103,6 @@ pub(super) fn choose(
 fn managed(name: &str, owner: VmOwner) -> Failure {
     let feature = match owner {
         VmOwner::Builder => "the image builder",
-        VmOwner::Pool => "a pool",
         VmOwner::Queue => "a queue",
         VmOwner::Cluster => "a cluster",
         VmOwner::AiEnvironment => "an AI environment",
@@ -211,7 +210,7 @@ mod tests {
             vm("web", None),
             vm("dev", None),
             vm("web", None),
-            vm("runner", Some(VmOwner::Pool)),
+            vm("runner", Some(VmOwner::Queue)),
         ];
         let message = refusal(&vms, Some("nope"), None);
         assert!(message.contains("sandboxes: dev, web;"), "{message}");
@@ -242,7 +241,6 @@ mod tests {
     fn a_vm_another_feature_owns_is_refused_with_the_reason() {
         for (owner, reason) in [
             (VmOwner::Builder, "the image builder"),
-            (VmOwner::Pool, "a pool"),
             (VmOwner::Queue, "a queue"),
             (VmOwner::Cluster, "a cluster"),
             (VmOwner::AiEnvironment, "an AI environment"),
@@ -270,7 +268,7 @@ mod tests {
     #[test]
     fn a_user_vm_wins_over_a_managed_vm_with_the_same_name() {
         let own = vm("dev", None);
-        let vms = [vm("dev", Some(VmOwner::Pool)), own.clone()];
+        let vms = [vm("dev", Some(VmOwner::Queue)), own.clone()];
         assert_eq!(open(&vms, Some("dev")), own);
     }
 

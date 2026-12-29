@@ -61,7 +61,7 @@ impl Cli {
             return rows;
         }
         let deadline = Instant::now() + READ_LIMIT;
-        let Ok(table) = self.list("image list", at, None) else {
+        let Ok(table) = self.list("image list", at) else {
             return vec![];
         };
         let aliases = table.items.iter().map(|row| row.choice.value.as_str());

@@ -523,11 +523,56 @@ async fn cancelled_http_waiter_cannot_release_the_move_guard_before_commit_and_s
 }
 
 #[tokio::test]
-async fn managed_pool_members_cannot_be_moved_through_vm_resource_updates() {
+async fn a_former_member_can_be_edited_moved_and_deleted_and_protects_its_image() {
+    let root = short_tempdir();
+    std::fs::create_dir(root.path().join("data")).unwrap();
+    rusqlite::Connection::open(root.path().join("data/firecrab.db"))
+        .unwrap()
+        .execute_batch(include_str!("../../persistence/retire_pools/0.5.3.sql"))
+        .unwrap();
+    let state = test_state(root.path()).await;
+    let vm = state
+        .store
+        .load_all()
+        .unwrap()
+        .into_values()
+        .next()
+        .unwrap();
+    assert_eq!(vm.state, VmState::Stopped);
+    assert!(keeps_its_files(&vm));
+    let request_id = Extension(RequestId(Uuid::new_v4()));
+    let error = crate::handlers::images::delete_image(
+        State(state.clone()),
+        Path(vm.template.clone()),
+        request_id,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "in_use");
+    assert!(error.field_names().contains(&"vms".to_owned()));
+
+    let target = network(&state, "10.57.0.0/24");
+    let mut edit = request(&vm, Some(target));
+    edit.name = Some("my-work".into());
+    edit.egress_policy = EgressPolicy::Isolated;
+    let changed = update(&state, &vm, edit).await.unwrap().0;
+    assert_eq!(changed.name, "my-work");
+    assert_eq!(changed.micro_network_id, target);
+    assert_eq!(changed.egress_policy, EgressPolicy::Isolated);
+    assert_eq!(changed.storage_root, vm.storage_root);
+    delete_vm(State(state.clone()), request_id, Path(vm.id.to_string()))
+        .await
+        .unwrap();
+    assert!(!state.store.load_all().unwrap().contains_key(&vm.id));
+    assert!(state.store.active_lease(vm.id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn queue_engines_cannot_be_moved_through_vm_resource_updates() {
     let root = short_tempdir();
     let state = test_state(root.path()).await;
-    let mut vm = record("pool-member", Uuid::new_v4());
-    vm.purpose = crate::model::VmPurpose::Pool;
+    let mut vm = record("engine", Uuid::new_v4());
+    vm.purpose = crate::model::VmPurpose::Queue;
     seed_vm(&state, &vm);
     let target = network(&state, "10.57.0.0/24");
     let error = update(&state, &vm, request(&vm, Some(target)))
@@ -575,8 +620,8 @@ async fn two_renames_to_one_name_have_one_winner_and_a_managed_name_is_reserved_
     let state = test_state(root.path()).await;
     let a = record("one", Uuid::new_v4());
     let b = record("two", Uuid::new_v4());
-    let mut c = record("pool", Uuid::new_v4());
-    c.purpose = crate::model::VmPurpose::Pool;
+    let mut c = record("engine", Uuid::new_v4());
+    c.purpose = crate::model::VmPurpose::Queue;
     for vm in [&a, &b, &c] {
         seed_vm(&state, vm);
     }
@@ -590,7 +635,10 @@ async fn two_renames_to_one_name_have_one_winner_and_a_managed_name_is_reserved_
         .err()
         .unwrap();
     assert!(bad.field_names().contains(&"name".into()));
-    let taken = update(&state, &a, rename(&a, "pool")).await.err().unwrap();
+    let taken = update(&state, &a, rename(&a, "engine"))
+        .await
+        .err()
+        .unwrap();
     assert_eq!(taken.code(), "name_taken");
     let (one, two) = tokio::join!(
         update(&state, &a, rename(&a, "dev")),

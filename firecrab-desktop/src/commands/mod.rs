@@ -116,8 +116,6 @@ pub enum Value {
     Image,
     Network,
     Volume,
-    Pool,
-    Lease,
     Schedule,
     Host,
 }

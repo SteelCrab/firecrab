@@ -69,7 +69,6 @@ fn render(out: &mut String, frame: Frame, button: &str) -> std::fmt::Result {
                         ThingKind::Internet | ThingKind::Network => "◎",
                         ThingKind::Volume => "▤",
                         ThingKind::Terminal => "❯_",
-                        ThingKind::Pool => "⧉",
                         ThingKind::Container => "◇",
                         _ => "▦",
                     };

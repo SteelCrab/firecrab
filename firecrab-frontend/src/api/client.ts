@@ -1,9 +1,5 @@
 import type {
   ApiError,
-  CreatePoolRequest,
-  PoolLeaseResponse,
-  PoolResponse,
-  UpdatePoolRequest,
   ScheduleSpec,
   ScheduleResponse,
   ScheduleRun,
@@ -765,53 +761,6 @@ export async function deleteSchedule(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!response.ok) throw await fail(response);
-}
-
-export function listPools(): Promise<PoolResponse[]> {
-  return fetchJson("/api/pools");
-}
-export function createPool(request: CreatePoolRequest): Promise<PoolResponse> {
-  return fetchJson("/api/pools", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-  });
-}
-export function updatePool(
-  id: string,
-  request: UpdatePoolRequest,
-): Promise<PoolResponse> {
-  return fetchJson(`/api/pools/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-  });
-}
-export function deletePool(id: string): Promise<PoolResponse> {
-  return fetchJson(`/api/pools/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-}
-export function acquirePoolLease(
-  id: string,
-  key?: string,
-): Promise<PoolLeaseResponse> {
-  return fetchJson(`/api/pools/${encodeURIComponent(id)}/acquire`, {
-    method: "POST",
-    headers: key ? { "Idempotency-Key": key } : undefined,
-  });
-}
-export function listPoolLeases(id: string): Promise<PoolLeaseResponse[]> {
-  return fetchJson(`/api/pools/${encodeURIComponent(id)}/leases`);
-}
-export function releasePoolLease(
-  id: string,
-  leaseId: string,
-): Promise<PoolLeaseResponse> {
-  return fetchJson(
-    `/api/pools/${encodeURIComponent(id)}/leases/${encodeURIComponent(leaseId)}`,
-    { method: "DELETE" },
-  );
 }
 
 export function getSecurityGroup(id: string): Promise<SecurityGroupResponse> {

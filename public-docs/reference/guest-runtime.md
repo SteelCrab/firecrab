@@ -56,7 +56,7 @@ Both init paths publish one network result on the console:
 
 `OFFLINE` needs `/etc/firecrab/offline-ok`. The host writes or removes that file before each start.
 Only VMs that a user or a stack created may use it, and only on networks without private DNS.
-VMs of databases, services, queues, pools, image builds, clusters, and AI environments still fail without DNS.
+VMs of databases, services, queues, image builds, clusters, and AI environments still fail without DNS.
 The host decides this itself; creating the file inside a guest has no effect.
 The guest must already have OpenSSH (`/usr/sbin/sshd`); its DNS check then takes only a few seconds.
 An image without OpenSSH downloads it on its first boot. That boot makes up to 15 DNS tries and fails without DNS.

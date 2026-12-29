@@ -187,8 +187,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
     // HTTP vs. WebSocket handling per configured path prefix, not by
     // inspecting each request's Upgrade header, so an HTTP-proxied `/api`
     // prefix and a WS-proxied path can't overlap.
-    // Every route that can change a VM, grouped so a pool member (#291) can
-    // be refused in one place; reads on the same paths pass through.
+    // Only Queue controls can change a VM that hosts a Queue engine.
     let vm_mutations = Router::new()
         .route(
             "/api/vms/{id}",
@@ -223,7 +222,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
-            crate::pool::guard::reject_pool_owned,
+            crate::queue_guard::reject_queue_owned,
         ));
 
     let rest = Router::new()
@@ -674,28 +673,6 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             post(handlers::queues::reveal),
         )
         .route(
-            "/api/pools",
-            get(handlers::pools::list_pools).post(handlers::pools::create_pool),
-        )
-        .route(
-            "/api/pools/{id}",
-            get(handlers::pools::get_pool)
-                .patch(handlers::pools::update_pool)
-                .delete(handlers::pools::delete_pool),
-        )
-        .route(
-            "/api/pools/{id}/acquire",
-            post(handlers::pools::acquire_pool_lease),
-        )
-        .route(
-            "/api/pools/{id}/leases",
-            get(handlers::pools::list_pool_leases),
-        )
-        .route(
-            "/api/pools/{id}/leases/{lease_id}",
-            get(handlers::pools::get_pool_lease).delete(handlers::pools::release_pool_lease),
-        )
-        .route(
             "/api/micro-networks",
             get(handlers::micro_networks::list_micro_networks)
                 .post(handlers::micro_networks::create_micro_network),
@@ -783,7 +760,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         .route("/api/vms/{id}/stop", post(handlers::vms::stop_vm))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
-            crate::pool::guard::reject_pool_owned,
+            crate::queue_guard::reject_queue_owned,
         ))
         .merge(crate::cluster::handlers::placement_router())
         .layer(cors.clone())
@@ -1424,14 +1401,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_stop_route_still_refuses_pool_members() {
+    async fn the_stop_route_still_refuses_queue_engines() {
         use crate::handlers::vms::test_support;
         use tower::ServiceExt;
 
         let directory = tempfile::tempdir().unwrap();
         let state = test_support::test_state(directory.path()).await;
-        let mut vm = test_support::record("pooled", Uuid::new_v4());
-        vm.purpose = crate::model::VmPurpose::Pool;
+        let mut vm = test_support::record("engine", Uuid::new_v4());
+        vm.purpose = crate::model::VmPurpose::Queue;
         vm.state = firecrab_api_types::VmState::Running;
         test_support::seed_vm(&state, &vm);
         let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
@@ -1451,7 +1428,7 @@ mod tests {
         let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
             .await
             .unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("pool_owned"));
+        assert!(String::from_utf8_lossy(&body).contains("queue_owned"));
     }
 
     #[tokio::test]
@@ -1538,18 +1515,15 @@ mod tests {
         }
     }
 
-    /// #291: a pool member is only reachable through its lease. Reads,
-    /// console, and SSH keep working; nothing may start, stop, edit, or
-    /// delete it behind the pool's back.
     #[tokio::test]
-    async fn mutating_routes_refuse_a_pool_owned_vm_but_reads_still_work() {
+    async fn mutating_routes_refuse_a_queue_owned_vm_but_reads_still_work() {
         use tower::ServiceExt;
 
         let directory = tempfile::tempdir().unwrap();
         let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
         let state = test_state(directory.path()).await;
-        let mut vm = crate::handlers::vms::test_support::record("pool-ci-1", uuid::Uuid::new_v4());
-        vm.purpose = crate::model::VmPurpose::Pool;
+        let mut vm = crate::handlers::vms::test_support::record("engine", uuid::Uuid::new_v4());
+        vm.purpose = crate::model::VmPurpose::Queue;
         state.store.insert(&vm).unwrap();
         state.vms.lock().unwrap().insert(vm.id, vm.clone());
         let app = build_router(state, &config);
@@ -1584,7 +1558,7 @@ mod tests {
                 .unwrap();
             assert_eq!(status, axum::http::StatusCode::CONFLICT, "{method} {path}");
             assert!(
-                String::from_utf8_lossy(&body).contains("pool_owned"),
+                String::from_utf8_lossy(&body).contains("queue_owned"),
                 "{method} {path}: {}",
                 String::from_utf8_lossy(&body)
             );

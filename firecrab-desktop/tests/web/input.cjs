@@ -631,7 +631,7 @@ test('a sandbox with an old kernel opens the new sandbox form', () => {
   assert.deepEqual(clicks, [[true]])
 })
 
-test('the Arabic pool diagram keeps each size and version together', () => {
+test('an Arabic diagram keeps each size and version together', () => {
   const source = require('node:fs').readFileSync('assets/web/scene.js', 'utf8')
   const mixed = vm.runInNewContext(source.slice(source.indexOf('function mixedLabels'), source.indexOf('export const Film')) + '\nmixedLabels')
   const line = 'Ubuntu 26.04 · معالج واحد · 512 MB'

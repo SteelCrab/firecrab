@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to firecrab are documented in this file.
-Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**; version headings match the Cargo workspace version.
+Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and **Improved**. Version headings match the Cargo workspace version.
 
 ## Releases
 
@@ -39,6 +39,10 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 - Turn a sandbox on or off with the switch next to its name.
 - Open the selected sandbox’s chat from the sidebar or with Cmd+J on macOS and Ctrl+J elsewhere.
+
+### Removed
+
+- Removed warm sandbox pools. Their sandboxes stay as ordinary sandboxes, so delete any you no longer need.
 
 ### Fixed
 

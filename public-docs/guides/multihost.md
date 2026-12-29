@@ -9,7 +9,7 @@ This is the VM placement foundation in [#455](https://github.com/SteelCrab/firec
 Controller services add shared MicroService identity and release generations in [#456](https://github.com/SteelCrab/firecrab/issues/456).
 [Application state and credentials](service-state.md) define stateless and external-state
 services with version-pinned controller PipeSecrets.
-Networks, storage, VM processes, and pools remain host-local. Placement does not
+Networks, storage, and VM processes remain host-local. Placement does not
 provide service load balancing, application-state replication, or VM migration.
 
 ## Configure the controller and workers

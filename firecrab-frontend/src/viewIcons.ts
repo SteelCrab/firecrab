@@ -13,15 +13,6 @@ export const VIEW_ICONS: Record<ViewId, LucideIcon> = {
       },
     ],
   ]),
-  pools: createLucideIcon("dashboard-pools", [
-    [
-      "path",
-      {
-        d: "m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5",
-        key: "path",
-      },
-    ],
-  ]),
   schedules: createLucideIcon("dashboard-schedules", [
     [
       "path",

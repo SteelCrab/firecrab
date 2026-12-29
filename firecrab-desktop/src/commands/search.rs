@@ -46,7 +46,6 @@ const PAGES: &[(&str, &str, &[&str])] = &[
     ),
     ("network", "group.network.name", &["network"]),
     ("volume", "group.volume.name", &["volume"]),
-    ("pool", "group.pool.name", &["pool"]),
     ("schedule", "group.schedule.name", &["schedule"]),
     ("host", "group.host.name", &["host"]),
     ("service", "group.service.name", &["service"]),
@@ -215,7 +214,7 @@ mod tests {
     fn a_missing_command_group_never_appears_as_a_search_destination() {
         let catalog = Catalog::default();
         for key in [
-            "network", "volume", "pool", "schedule", "host", "service", "check", "update",
+            "network", "volume", "schedule", "host", "service", "check", "update",
         ] {
             let (_, name, _) = PAGES.iter().find(|p| p.0 == key).unwrap();
             let hits = catalog.results(Words::EN, Words::EN.t(name), &[]);

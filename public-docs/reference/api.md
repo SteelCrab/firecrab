@@ -95,7 +95,7 @@ CPU, RAM, disk, and egress edits require `created`, `stopped`, or `error`.
 `POST /api/vms/{id}/stop` asks the guest to shut itself down and waits up to 15 seconds.
 Firecracker is ended by force when the guest does not answer or needs longer.
 Allow the request at least a minute.
-Paused VMs, pool members, and image builders are always ended by force.
+Paused VMs and image builders are always ended by force.
 
 VM responses carry these optional fields:
 
@@ -138,7 +138,7 @@ Retry with the original setup request. The service resumes with the edited sandb
 
 Send `microNetworkId` in `PUT /api/vms/{id}` with the current CPU, RAM, disk, and egress values.
 A different UUID requires an inactive VM with no surviving runtime; otherwise the response is `409`.
-Service-owned replicas and pool-managed VMs also return `409` for direct network changes.
+Service-owned replicas also return `409` for direct network changes.
 An unchanged UUID does not rotate the lease and can accompany an otherwise valid running environment update.
 Unknown networks and exhausted destination subnets return `400` with a `microNetworkId` field error.
 To move a card with a security group, include `securityGroupId: null` on its replacement.
@@ -254,7 +254,7 @@ See [Deploy](../guides/deploy.md#rest) for running updates, release history, rol
 
 The list is sorted by name, then ID.
 `owner` is `null` for a user's own VM, including a VM that a stack made.
-Else it is `builder`, `pool`, `queue`, `cluster`, `aiEnvironment`, `microService` or `messageBroker`.
+Else it is `builder`, `queue`, `cluster`, `aiEnvironment`, `microService` or `messageBroker`.
 Accept unknown values; a newer API can send them.
 If an owner cannot be read, the request returns `500` and does not guess.
 
@@ -603,57 +603,3 @@ Use `requestId` to locate the server log.
 - [Guest runtime](guest-runtime.md)
 - [CLI](cli.md)
 - [Troubleshooting](../guides/troubleshooting.md)
-
-## Pools
-
-A pool keeps booted, never-used VMs ready to lease. A released or expired member is stopped,
-deleted, and replaced; its disk is never handed to another caller. Pools are host-local.
-
-| Method | Path | Job |
-| --- | --- | --- |
-| `GET`, `POST` | `/api/pools` | List or create pools |
-| `GET`, `PATCH`, `DELETE` | `/api/pools/{id}` | Read, resize, or delete a pool |
-| `POST` | `/api/pools/{id}/acquire` | Lease one ready VM |
-| `GET` | `/api/pools/{id}/leases` | List leases, newest first |
-| `GET`, `DELETE` | `/api/pools/{id}/leases/{leaseId}` | Read or release a lease |
-
-`POST /api/pools`:
-
-- `name` (1–40 characters), `template`, `cpu`, `ram`, `diskGb`, `microNetworkId`
-- optional `egressPolicy`, `storageRoot`
-- `minReady` (0 to `maxSize`), `maxSize` (1–32), `leaseTtlSeconds` (60–604800)
-- The VM spec is validated like `POST /api/vms`
-- The pool pins the image version `template` resolves to at creation; image and spec stay fixed
-- Image deletion and kernel replacement return `409 in_use` while any pool references the image,
-  including a pool with no members. Delete the pool first
-
-`PATCH /api/pools/{id}` changes `minReady`, `maxSize`, and `leaseTtlSeconds`. A new TTL applies to
-later leases. Lowering a limit drains the newest unleased members.
-
-Acquire:
-
-- `201` with the lease, including its `vm` (address, hostname, state)
-- `Idempotency-Key` header (1–255 visible ASCII characters): a retry returns the original lease
-  with `200`. Keys are per pool and kept until 24 hours after the lease ends
-- `409 pool_exhausted` when no member is ready. The pool keeps booting replacements up to
-  `maxSize`; retry with the same key
-- `409 pool_deleting` once the pool is being deleted
-
-Release (`DELETE /api/pools/{id}/leases/{leaseId}`) returns the ended lease; a repeat returns it
-unchanged.
-
-Members:
-
-- `provisioning` → `ready` → `leased` → `draining` → deleted
-- Members are listed on `GET /api/vms` with `purpose` `pool`.
-- `GET /api/vms/{id}`, the console, and the SSH key still work for a member.
-- `PUT`/`DELETE /api/vms/{id}`, start, stop, storage, shells, and port forwards answer `409 pool_owned` for a member.
-- `maxSize` counts every member, draining ones included
-- A lease ends as `expired` when its TTL passes or its VM stops. API startup reconnects surviving
-  VM shims before pool reconciliation. Ready members and unexpired active leases survive a restart;
-  missing or stopped VMs are replaced and their active leases expire
-- `lastError` names the most recent member that failed to create or boot; the pool waits 30
-  seconds before trying again
-
-`DELETE /api/pools/{id}` answers `409 pool_in_use` while a lease is active. Otherwise it returns
-`202` with `deleting: true`, and the pool disappears once its members are deleted.

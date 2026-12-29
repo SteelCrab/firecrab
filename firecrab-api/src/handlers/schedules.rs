@@ -82,12 +82,6 @@ fn validate(
         None => {
             fields.insert("vmId".to_owned(), "target VM does not exist".to_owned());
         }
-        Some(crate::model::VmPurpose::Pool) => {
-            fields.insert(
-                "vmId".to_owned(),
-                "pool members are managed automatically".to_owned(),
-            );
-        }
         Some(crate::model::VmPurpose::Queue) => {
             fields.insert(
                 "vmId".to_owned(),

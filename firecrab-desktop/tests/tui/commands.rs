@@ -124,10 +124,10 @@ fn commands_open_without_sandboxes_or_a_service_but_need_the_program() {
 fn escape_returns_to_search_and_keeps_the_selected_sandbox() {
     let (_, mut app) = main_screen();
     keys(&mut app, &[Tab, Char('2')]);
-    find(&mut app, "pool create");
+    find(&mut app, "vm create");
     key(&mut app, F(7));
     let page = screen(&mut app);
-    assert!(page.contains("firecrab pool create"), "{page}");
+    assert!(page.contains("firecrab vm create"), "{page}");
     key(&mut app, Esc);
     assert!(screen(&mut app).contains("찾은 것"));
     keys(&mut app, &[Esc, Esc]);
@@ -185,17 +185,17 @@ fn enter_and_escape_cancel_a_deletion_and_only_y_runs_the_line_shown() {
 #[test]
 fn enter_marks_the_first_problem_and_the_preview_follows_each_value() {
     let (mock, mut app) = main_screen();
-    find(&mut app, "pool create");
+    find(&mut app, "vm create");
     key(&mut app, F(7));
     let defaults = screen(&mut app);
     assert!(
-        defaults.contains("--name pool") && defaults.contains("[Ubuntu 26.04]"),
+        defaults.contains("--name dev-2") && defaults.contains("[Ubuntu 26.04]"),
         "{defaults}"
     );
     keys(
         &mut app,
         &[
-            Right, Down, Enter, Down, Backspace, Backspace, Backspace, Backspace, Enter,
+            Right, Down, Backspace, Backspace, Backspace, Backspace, Backspace, Enter,
         ],
     );
     let missing = screen(&mut app);
@@ -204,17 +204,20 @@ fn enter_marks_the_first_problem_and_the_preview_follows_each_value() {
         "{missing}"
     );
     paste(&mut app, "workers");
-    keys(&mut app, &[Down, Down, Down, Backspace, Char('a'), Enter]);
+    keys(
+        &mut app,
+        &[Down, Enter, Down, Down, Backspace, Char('a'), Enter],
+    );
     let page = screen(&mut app);
     assert!(
-        page.contains("숫자를 넣으세요.") && page.contains("--min-ready 2"),
+        page.contains("숫자를 넣으세요.") && page.contains("--disk-gb 16"),
         "{page}"
     );
-    keys(&mut app, &[Backspace, Char('4'), Enter]);
+    keys(&mut app, &[Backspace, Char('2'), Enter]);
     assert_eq!(
         mock.lines()[0].args,
         [
-            "pool",
+            "vm",
             "create",
             "--name",
             "workers",
@@ -222,10 +225,6 @@ fn enter_marks_the_first_problem_and_the_preview_follows_each_value() {
             "debian-13",
             "--network",
             "n1",
-            "--min-ready",
-            "2",
-            "--max-size",
-            "4",
             "--cpu",
             "2",
             "--ram",
@@ -694,7 +693,7 @@ fn opening_a_running_command_again_shows_the_same_line_and_values() {
 #[test]
 fn slash_finds_another_command_even_from_a_name() {
     let (_, mut app) = main_screen();
-    find(&mut app, "pool create");
+    find(&mut app, "vm create");
     key(&mut app, Char('/'));
     paste(&mut app, "volume");
     assert!(screen(&mut app).contains("찾은 것"));
@@ -825,7 +824,7 @@ fn the_smallest_screen_reaches_the_guest_groups_from_search() {
 #[test]
 fn clicking_a_linux_card_selects_the_displayed_template() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
-    find(&mut app, "pool create");
+    find(&mut app, "vm create");
     key(&mut app, F(7));
     let page = screen(&mut app);
     let (y, line) = page
@@ -842,12 +841,12 @@ fn clicking_a_linux_card_selects_the_displayed_template() {
 #[test]
 fn the_first_available_template_is_ready_and_a_missing_name_keeps_run_off() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
-    find(&mut app, "pool create");
+    find(&mut app, "vm create");
     key(&mut app, F(7));
     let page = text(&draw(&mut app, 130, 32));
     assert!(page.contains("--template ubuntu-26.04"), "{page}");
     assert!(page.contains("Options "));
-    key(&mut app, Down);
+    keys(&mut app, &[Down, Down, Enter]);
     let page = text(&draw(&mut app, 130, 32));
     assert!(
         page.contains("Memory 4 GB") && !page.contains("(MiB) 4 GB"),
@@ -855,16 +854,21 @@ fn the_first_available_template_is_ready_and_a_missing_name_keeps_run_off() {
     );
     keys(
         &mut app,
-        &[Enter, Down, Backspace, Backspace, Backspace, Backspace],
+        &[Up, Backspace, Backspace, Backspace, Backspace, Backspace],
     );
     let missing = screen(&mut app);
     assert!(
-        missing.contains("Enter a value.") && !missing.contains("Enter Create a pool"),
+        missing.contains("Enter a value.") && !missing.contains("Enter Create a sandbox"),
         "{missing}"
     );
-    keys(&mut app, &[Up, Enter]);
+    keys(&mut app, &[Down, Enter]);
     let hidden = screen(&mut app);
-    assert!(hidden.contains("Enter a value."), "{hidden}");
+    assert!(
+        hidden.contains("!Name") && !hidden.contains("Enter Create a sandbox"),
+        "{hidden}"
+    );
+    key(&mut app, Up);
+    assert!(screen(&mut app).contains("Enter a value."));
     control(&mut app, Enter);
     assert!(mock.lines().is_empty());
 }

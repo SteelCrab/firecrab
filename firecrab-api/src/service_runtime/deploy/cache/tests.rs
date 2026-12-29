@@ -112,7 +112,7 @@ async fn pinned_configuration_is_retained_but_clean_failed_attempts_do_not_pin_g
 }
 
 #[tokio::test]
-async fn durable_vm_and_pool_users_and_inflight_template_readers_block_collection() {
+async fn durable_vms_and_inflight_template_readers_block_collection() {
     let root = tempfile::tempdir().unwrap();
     let state = state(root.path()).await;
     let record = release(Uuid::new_v4(), 2);
@@ -126,26 +126,8 @@ async fn durable_vm_and_pool_users_and_inflight_template_readers_block_collectio
     let handle = state.templates.resolve_alias(&spec.alias).unwrap();
     assert_eq!(collect(&state).await.unwrap(), 0);
     drop(handle);
-    let pool = crate::persistence::PoolRow {
-        id: Uuid::new_v4(),
-        name: "cached-pool".into(),
-        template: spec.alias.clone(),
-        template_version: spec.version.clone(),
-        cpu: 1,
-        ram: 128,
-        disk_gb: 1,
-        egress_policy: EgressPolicy::Internet,
-        micro_network_id: Uuid::new_v4(),
-        storage_root: "default".into(),
-        min_ready: 0,
-        max_size: 1,
-        lease_ttl_seconds: 60,
-        deleting: false,
-        created_at_ms: 0,
-    };
-    state.store.insert_pool(&pool).unwrap();
-    assert_eq!(collect(&state).await.unwrap(), 0);
-    assert!(root.path().join(&spec.rootfs).exists());
+    assert_eq!(collect(&state).await.unwrap(), 1);
+    assert!(!root.path().join(&spec.rootfs).exists());
 }
 
 #[tokio::test]

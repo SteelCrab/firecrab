@@ -18,7 +18,7 @@ pub(crate) fn owned_rootfs(path: &Path) -> bool {
 }
 
 impl TemplateRegistry {
-    /// The callback reads durable VM, pool and release references under these
+    /// The callback reads durable VM and release references under these
     /// locks. A creator that resolved earlier retains an Arc until persistence.
     pub(crate) fn prune_deploy_image(
         &self,
