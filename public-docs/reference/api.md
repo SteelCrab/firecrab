@@ -231,7 +231,7 @@ See [immutable inputs and controller ownership](../guides/stack-git-source.md#im
 | Kernels | `/api/kernels`, `/settings`, `/{version}/install`, `/{version}` |
 | OCI | `GET /api/oci/inspect`, `GET /api/oci/import`, `POST /api/oci/import`, `GET /api/oci/import/{alias}` |
 | Registry | `/api/microregistry`, `/register`, `/register/{alias}`, `/local/{alias}`, `/docker-hub` |
-| Host | `/api/host`, `/api/network`, `/api/info` |
+| Host | `/api/host`, `/api/usage`, `/api/network`, `/api/info` |
 | Shell access | `GET /api/shell-access`; see [Shell access](#shell-access) |
 | Workspace setups | `GET, POST /api/workspace-setups`, `GET, PATCH /api/workspace-setups/{id}`; see [Workspace setups](#workspace-setups) |
 | Update | GET / POST `/api/update`, GET `/api/update/progress` |
@@ -314,6 +314,22 @@ Native Linux uses os-release `PRETTY_NAME` for `name`/`system` and null `version
 Under microManager, `system`/`kernel` describe Debian; outer-host fields come from `/etc/firecrab/host-platform.json`.
 Disk figures describe the filesystem holding the VM directory.
 Older APIs omit `platform`.
+
+`GET /api/usage` returns one object. Its `host` field contains the host
+status. Its `vms` array contains sandbox identifiers, names, states, sizes,
+current readings and history. It excludes sandbox environment variables.
+
+The host reports `cpuUsagePercent` across all processors, `cpuCount`,
+`memoryFreeMib`, `diskUsedMib`, `diskTotalMib` and `usageHistory`. Each
+sample covers a three-second interval. The service keeps up to 60 samples
+and stops sampling after two minutes without a reader. CPU usage needs
+two readings. Free memory excludes cache. Available memory includes memory
+that the kernel can reclaim.
+
+VM responses also support `memoryCachedMib`, `diskUsedMib`, `diskTotalMib`
+and `diskHeldMib`. The first three come from the guest. Disk use and capacity
+refer to `/`. The last field counts blocks allocated to the disk file on the
+host, even when the guest is off. Treat absent or null values as unknown.
 
 `GET /api/info` reports:
 

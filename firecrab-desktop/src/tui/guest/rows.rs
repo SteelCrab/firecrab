@@ -122,6 +122,24 @@ impl Tui {
                                 ),
                             ));
                         }
+                        if tab == Group::Containers && self.nav.page() == &Page::Sandbox {
+                            let mut engine = Row::new(
+                                id,
+                                "@engine",
+                                self.words.fill(
+                                    "containers.service",
+                                    &[("version", &data.engine.version)],
+                                ),
+                            );
+                            if !self.session.is_busy(id)
+                                && self.session.inside.busy(id, "@engine").is_none()
+                            {
+                                engine.action("command.update.name", Do::Update);
+                            }
+                            engine.action("containers.storage", Do::Storage);
+                            engine.action("containers.settings", Do::Settings);
+                            rows.push(engine);
+                        }
                         self.podbag_rows(&mut rows, id, tab, data);
                     }
                     other => self.guest_notice(&mut rows, id, other, waiting),
@@ -188,7 +206,7 @@ impl Tui {
                     row.actions.clear();
                     row.action(label::CANCEL, Do::CancelCheck);
                 } else {
-                    row.busy = true;
+                    row.busy = !row.actions.iter().any(|(_, a)| *a == Do::Storage);
                 }
             } else if let Some((key, fault)) = self.session.inside.error(&row.vm, &name) {
                 row.detail = format!("! {}", fault.text);

@@ -12,6 +12,7 @@ mod kernels;
 mod service;
 #[cfg(unix)]
 mod terminals;
+pub(crate) mod usage;
 mod workloads;
 
 #[cfg(unix)]
@@ -519,6 +520,10 @@ impl Host for Mock {
     fn open_command(&self, line: &Line) -> Result<(), String> {
         self.outside.fetch_add(1, Ordering::Relaxed);
         self.record_line(line)
+    }
+
+    fn usage(&self) -> Option<firecrab_api_types::UsageResponse> {
+        Some(usage::sample(&self.snapshot().ok()?.vms))
     }
 
     fn snapshot(&self) -> Result<Snapshot, Trouble> {

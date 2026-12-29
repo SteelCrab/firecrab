@@ -25,6 +25,14 @@ const HELP: [(&str, &str); 4] = [
     ("linux", LINUX),
 ];
 
+#[test]
+fn stats_has_local_names_and_json_stays_in_the_app() {
+    let mut stats = form("vm stats");
+    assert_eq!(stats.command.name(KO), "사용량 보기");
+    stats.set("--json", "true");
+    assert!(!stats.line().needs_terminal());
+}
+
 fn form(path: &str) -> Form {
     let catalog = Mock::sample().catalog().unwrap();
     Form::new(catalog.command(path).unwrap())

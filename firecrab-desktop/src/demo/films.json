@@ -13,6 +13,21 @@
       "links": []
     }
   },
+  "vm stats": {
+    "values": {"--once": "true"},
+    "out": [
+      "NAME       CPU          MEMORY (MiB)            DISK (MiB)",
+      "dev      18.0%           1433 / 4096          6389 / 16384",
+      "legacy       -              - / 4096           304 / 16384",
+      "HOST     26.0%           5837 / 8192         27648 / 63488"
+    ],
+    "after": {
+      "things": [
+        {"key": "vm stats", "kind": "Table", "name": "vm stats", "state": "On"}
+      ],
+      "links": []
+    }
+  },
   "vm create": {
     "values": {"--template": "ubuntu-26.04", "--name": "dev", "--network": "00000004-0000-4000-8000-000000000004", "--cpu": "2", "--ram": "4096", "--disk-gb": "16"},
     "out": [

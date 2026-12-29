@@ -14,6 +14,7 @@ use crate::api_client::{ApiClient, ApiError, DEFAULT_REQUEST_TIMEOUT, VM_STOP_TI
 use crate::vm_console;
 
 mod networks;
+mod stats;
 mod update;
 
 /// How often `vm run` rereads a VM that is still starting.
@@ -68,6 +69,18 @@ pub enum Command {
     /// List every MicroVM on the host.
     List {
         /// Emit the API response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show CPU, memory and disk use. Refresh every three seconds until Ctrl+C.
+    Stats {
+        /// MicroVM names or UUIDs. Show all when omitted.
+        #[arg(value_name = "VM")]
+        targets: Vec<String>,
+        /// Print a single table, including in a terminal.
+        #[arg(long)]
+        once: bool,
+        /// Print a single JSON object with the host and selected VMs.
         #[arg(long)]
         json: bool,
     },
@@ -206,6 +219,9 @@ pub enum Error {
     /// selection is not possible.
     #[error("multiple VMs named {0:?}: pipe a UUID or run interactively")]
     AmbiguousNonInteractive(String),
+    /// A continuously refreshed selection must identify one VM.
+    #[error("multiple VMs named {name:?}, pass one of these IDs instead: {ids}")]
+    AmbiguousStats { name: String, ids: String },
     /// The user entered a selection that is out of range.
     #[error("selection {0} is out of range")]
     InvalidSelection(usize),
@@ -247,6 +263,11 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
                 }
             }
         }
+        Command::Stats {
+            targets,
+            once,
+            json,
+        } => stats::run(client, &targets, once, json)?,
         Command::Show { target, json } => {
             let id = resolve_vm_target(client, &target)?;
             let vm: VmResponse = client.get(&format!("/api/vms/{id}"))?;
@@ -317,6 +338,9 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
                 print!("{text}");
                 if !text.is_empty() && !text.ends_with('\n') {
                     println!();
+                }
+                if refused_kernel && log.console_log.is_empty() {
+                    eprintln!("note: this sandbox has no log of a refused kernel");
                 }
                 if log.truncated {
                     eprintln!(
@@ -744,6 +768,10 @@ mod tests {
             memory_used_mib: None,
             memory_total_mib: None,
             memory_used_percent: None,
+            memory_cached_mib: None,
+            disk_used_mib: None,
+            disk_total_mib: None,
+            disk_held_mib: None,
             usage_history: Vec::new(),
             shell_refs: Vec::new(),
             port_forwards: Vec::new(),

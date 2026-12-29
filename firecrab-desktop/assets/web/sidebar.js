@@ -10,6 +10,7 @@ import { cancelCheck } from './guest-actions.js'
 import { inside, count } from './inside.js'
 import { kernelPage } from './kernel-page.js'
 import { imagesPage } from './sandbox-images.js'
+import { usagePage } from './usage.js'
 import { showMeter } from './meter.js'
 import { sshPage } from './ssh.js'
 import { scene } from './scenes.js'
@@ -407,6 +408,10 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   attr(search, 'aria-label', words.FIND_COMMAND)
   const add = iconButton('plus', words.NEW, key => { size.close(); newSandbox(key) })
   const heading = element('div', 'side-caption', words.tabs, add)
+  const usage = button(sign('ai/all'), () => manage('usage'), 'side-row usage-link')
+  usage.append(element('span', 'side-label', t['usage.all']))
+  attr(usage, 'aria-label', t['usage.all'])
+  usage.title = t['usage.all']
   const vms = element('div', 'side-vms')
   let expanded = false
   const all = button('', () => {
@@ -422,7 +427,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const management = element('div', 'side-caption side-manage', element('span', '', t['sidebar.manage']))
   const extra = element('div', 'side-groups')
   const aiGroup = element('div', 'side-groups side-ai')
-  const scroll = element('div', 'side-scroll', heading, vms, all, creating,
+  const scroll = element('div', 'side-scroll', heading, usage, vms, all, creating,
     element('div', 'side-caption', t['sidebar.ai']), aiGroup, management, groups, toggleGroups, extra)
   function fade() {
     scroll.classList.toggle('above', scroll.scrollTop > 0)
@@ -461,8 +466,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   })
   let active = previous?.active ?? 'sandbox', section = previous?.section ?? 'overview'
   let commands = previous?.commands, catalog, loading, error, turn = 0
-  let ssh, images, kernels
-  const command = () => active !== 'kernel' && active !== 'image' && active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
+  let ssh, images, kernels, overview, editing = false
+  const command = () => active !== 'kernel' && active !== 'image' && active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps', 'usage'].includes(active)
   const badge = sample()
 
   let pointed, shown, fromUpdate
@@ -593,6 +598,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       beforeSearch = null
     }
     active = key
+    if (key === 'usage') navigate(key).catch(() => {})
     if (key === 'ssh' || key === 'image' || key === 'kernel') navigate('manage', { key }).catch(() => {})
     if (command()) {
       if (key === 'search') navigate(key).catch(() => {})
@@ -650,6 +656,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     }
     visible(search, state.commands)
     attr(search, 'aria-current', (commands?.current ?? active) === 'search')
+    visible(usage, state.vms)
+    attr(usage, 'aria-current', active === 'usage')
     visible(add, state.vms)
     enabled(add, !state.creating)
     const itemsByVM = []
@@ -719,6 +727,17 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       kernels.update()
       return
     }
+    if (active === 'usage') {
+      guest.hide()
+      look({ page: 'usage' })
+      main.className = 'usage-page'
+      main.id = 'usage'
+      main.removeAttribute('role')
+      overview ??= usagePage(choose)
+      if (main.firstChild !== overview.node) main.replaceChildren(overview.node)
+      overview.update()
+      return
+    }
     if (active === 'image') {
       guest.hide()
       look({})
@@ -775,7 +794,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     }
     if (active === 'sandbox' && (!vm || section === 'overview')) {
       guest.hide()
-      look(vm ? { page: 'sandbox', vm: vm.id, tab: 'overview' } : {})
+      look(vm ? { page: 'sandbox', vm: vm.id, tab: 'overview', editing } : {})
       return
     }
     main.className = 'guest'
@@ -791,6 +810,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     get turn() { return turn },
     get section() { return section },
     get commands() { return commands },
+    editing(value) {
+      if (editing === value) return
+      editing = value
+      if (looking?.tab === 'overview') look({ ...looking, editing })
+    },
     get overview() { return active === 'sandbox' && section === 'overview' },
     ai, work, choose, manage, update, read, back, flip: size.flip,
     close: () => size.close() || desk.classList.contains('chat-over') && ai.close(),

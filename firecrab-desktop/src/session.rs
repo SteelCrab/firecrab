@@ -32,6 +32,7 @@ pub mod ssh;
 mod starting;
 mod stopping;
 pub mod updates;
+pub(crate) mod usage;
 mod work;
 pub use commands::{CommandNews, CommandState, Reply, Run, Shutdown};
 
@@ -70,6 +71,7 @@ pub enum MenuChoice {
 }
 
 pub enum Msg {
+    Usage(Box<Option<firecrab_api_types::UsageResponse>>),
     Ssh(Box<ssh::Reply>),
     Update(updates::Event),
     Networks(Box<networks::Reply>),
@@ -213,6 +215,7 @@ pub fn key_of(action: &Action) -> String {
 }
 
 pub struct Session {
+    pub(crate) usage: usage::State,
     work: Arc<std::sync::Mutex<work::Face>>,
     pub ssh: ssh::State,
     pub kernels: kernels::State,
@@ -353,6 +356,7 @@ impl Session {
             Jobs::Inline => Arc::new(|| {}),
         };
         Self {
+            usage: usage::State::default(),
             work: hub.work.join(),
             ssh: ssh::State::default(),
             kernels: kernels::State::default(),
@@ -793,6 +797,10 @@ impl Session {
                 .flatten()
                 .map(News::Ai)
                 .collect(),
+            Msg::Usage(usage) => {
+                self.usage.receive(*usage);
+                Vec::new()
+            }
             Msg::Snapshot(state) => self.read(state),
             Msg::Refreshed(request, state) => {
                 self.release(request);

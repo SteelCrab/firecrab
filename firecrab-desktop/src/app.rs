@@ -41,6 +41,7 @@ mod ssh;
 mod tabs;
 mod terminal;
 mod updater;
+mod usage;
 mod work;
 
 use std::collections::VecDeque;
@@ -198,6 +199,7 @@ pub struct Desktop {
     ssh: ssh::Page,
     kernels: kernels::Page,
     images: sandbox_images::Page,
+    usage: usage::Charts,
     appearance: Option<bool>,
     words: Words,
     dialog: Option<Dialog>,
@@ -389,6 +391,7 @@ impl Desktop {
             kernels: Default::default(),
             ssh: ssh::Page::default(),
             images: Default::default(),
+            usage: Default::default(),
             appearance: None,
             words,
             dialog: None,
@@ -1543,6 +1546,11 @@ impl UiApp for Desktop {
 
     fn tick(&mut self, cx: &mut Cx) -> bool {
         let now = std::time::Instant::now();
+        let visibility_changed = self.usage.hidden == cx.window_seen();
+        self.usage.hidden = !cx.window_seen();
+        if self.usage.hidden {
+            self.session.poll_usage(now, false);
+        }
         if self.session.ai.is_some() {
             cx.wake_at(now + std::time::Duration::from_millis(100));
         }
@@ -1551,7 +1559,11 @@ impl UiApp for Desktop {
             .ai
             .as_mut()
             .is_some_and(|desk| self.chats.screen.tick(cx, desk));
-        screen | self.advance_chats(now) | self.advance_stop(now) | self.messages.expire(now)
+        visibility_changed
+            | screen
+            | self.advance_chats(now)
+            | self.advance_stop(now)
+            | self.messages.expire(now)
     }
 
     fn theme(&self, system_dark: bool) -> Theme {

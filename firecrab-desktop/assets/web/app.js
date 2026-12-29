@@ -666,6 +666,7 @@ function makeScreen() {
   const section = card(more, terminal, badge, shell, log)
   section.update = vm => {
     section.show(vm)
+    side.editing?.(section.editing)
     badge.update('vm:' + vm.id, vm.defaultIcon, vm.on)
     const prompt = vm.prompt && !section.editing && !(vm.edit.error || vm.edit.pending || vm.edit.working)
     visible(shell, prompt)

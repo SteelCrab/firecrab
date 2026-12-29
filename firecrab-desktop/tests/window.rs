@@ -634,9 +634,9 @@ fn with_replies(mock: Mock, korean: bool) -> (Arc<Mock>, Window, std::sync::mpsc
     let mock = Arc::new(mock);
     let (send, read) = channel();
     let jobs = Jobs::Threads {
-        // Linux reads the motion setting in the background, so its answer has no fixed place.
+        // Background readings have no fixed place among the requested replies.
         send: Arc::new(move |msg| {
-            if !matches!(msg, Msg::ReducedMotion(_)) {
+            if !matches!(msg, Msg::ReducedMotion(_) | Msg::Usage(_)) {
                 let _ = send.send(msg);
             }
         }),
@@ -3250,6 +3250,7 @@ fn an_update_shows_the_app_and_both_versions() {
 #[test]
 fn the_delete_question_names_the_selected_volume_without_its_id() {
     let (_, mut h) = open(Mock::sample());
+    h.resize(1000., 900.);
     h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "volume")));
     let menu = Id::of(("item", "volume", "v2")).with("more");
@@ -3264,6 +3265,7 @@ fn the_delete_question_names_the_selected_volume_without_its_id() {
 #[test]
 fn a_successful_deletion_returns_to_the_updated_volume_list_with_a_notice() {
     let (_, mut h) = open(Mock::sample());
+    h.resize(1000., 900.);
     h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "volume")));
     let menu = Id::of(("item", "volume", "v2")).with("more");

@@ -11,6 +11,7 @@ use super::State;
 #[derive(Deserialize)]
 #[serde(tag = "page", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Destination {
+    Usage {},
     Sandbox { vm: String, tab: Option<String> },
     Manage { key: String },
     Updates {},
@@ -70,6 +71,7 @@ impl State {
         let nav = self.tabs.open(tab);
         let catalog = self.session.commands.catalog();
         match to {
+            Destination::Usage {} => nav.usage(),
             Destination::Sandbox { vm, tab } => {
                 self.session.vm(&vm).ok_or(409_u16)?;
                 match tab.as_deref() {
@@ -166,6 +168,7 @@ impl State {
         }
         let current = nav.origin().unwrap_or(nav.page());
         Ok(match current {
+            Page::Usage => json!({"page":"usage"}),
             Page::Sandbox => {
                 let vm = self.session.chosen().ok_or(409_u16)?;
                 let tab = match nav.section(&vm.id) {

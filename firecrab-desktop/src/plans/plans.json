@@ -1,5 +1,6 @@
 {
   "vm list": {},
+  "vm stats": {"ask": [{"field":"[VM]","as":"text"}]},
   "vm create": {
     "ask": [{"field":"--template","as":"cards"}, {"field":"--name","as":"text"}],
     "fill": {"--name":"free:dev","--cpu":"2","--ram":"4096","--disk-gb":"disk","--network":"network"}

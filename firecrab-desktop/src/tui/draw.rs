@@ -94,6 +94,7 @@ impl Tui {
             self.hear(news);
         }
         self.read_guest(self.now);
+        self.watch_usage(area.width as usize);
         if self.covered || self.small || self.dialog.is_some() || !self.in_form() {
             self.pause_film();
         }
@@ -145,6 +146,8 @@ impl Tui {
                 self.header(&mut s);
                 if self.kernel_page() {
                     self.draw_kernels(&mut s);
+                } else if self.nav.page() == &crate::nav::Page::Usage {
+                    self.draw_usage(&mut s);
                 } else if self.image_page() {
                     self.draw_images(&mut s);
                 } else if self.ssh_page() {
@@ -525,6 +528,7 @@ impl Tui {
             .min(s.w.saturating_sub(x) / 2)
             .max(1);
         let mut y = first;
+        let usage = self.edit.is_none().then(|| self.session.vm_usage(vm));
         for (i, (key, value)) in facts.iter().enumerate() {
             let resources = packed && (1..=3).contains(&i);
             let at = if resources {
@@ -552,6 +556,12 @@ impl Tui {
                     NORMAL
                 },
             );
+            if !resources
+                && (1..=3).contains(&i)
+                && let Some(readings) = &usage
+            {
+                self.usage_detail(s, at + 9, y, &readings[i - 1], i == 1);
+            }
             if !resources || i == 3 {
                 y += 1;
             }

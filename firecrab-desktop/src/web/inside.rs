@@ -4,6 +4,7 @@ mod action;
 mod logs;
 mod news;
 mod rows;
+mod usage;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
@@ -33,6 +34,8 @@ struct Visit {
     container: Option<String>,
     #[serde(default)]
     chat_container: bool,
+    #[serde(default)]
+    editing: bool,
 }
 
 struct Watch {
@@ -51,7 +54,7 @@ impl Visit {
         let chat_container = self.chat_container && page == "sandbox" && self.vm.is_some();
         let what = match (page, tab) {
             ("sandbox", "overview") if chat_container => What::Podbag(Tab::Containers),
-            ("", "") | ("sandbox", "overview") | ("manage" | "command" | "search", _) => {
+            ("" | "usage", "") | ("sandbox", "overview") | ("manage" | "command" | "search", _) => {
                 return Ok(None);
             }
             ("sandbox", _) if self.vm.is_none() => return Err(400),
@@ -98,7 +101,7 @@ struct Event {
 
 #[derive(Default)]
 pub(super) struct Inside {
-    overview: BTreeMap<String, (String, Instant)>,
+    overview: BTreeMap<String, usage::Overview>,
     tabs: BTreeMap<String, Watch>,
     next: Option<Instant>,
     icons: rows::Icons,
@@ -113,8 +116,8 @@ pub(super) struct Inside {
 
 impl Inside {
     pub fn touch(&mut self, tab: &str, now: Instant) {
-        if let Some((_, seen)) = self.overview.get_mut(tab) {
-            *seen = now;
+        if let Some(view) = self.overview.get_mut(tab) {
+            view.seen = now;
         }
         if let Some(watch) = self.tabs.get_mut(tab) {
             watch.seen = now;
@@ -123,14 +126,23 @@ impl Inside {
 
     fn visit(&mut self, tab: &str, look: Visit, now: Instant) -> Result<(), u16> {
         self.overview.remove(tab);
-        if look.page.as_deref() == Some("sandbox")
-            && look.tab.as_deref() == Some("overview")
-            && let Some(id) = &look.vm
+        let all = look.page.as_deref() == Some("usage");
+        if all
+            || (look.page.as_deref() == Some("sandbox")
+                && look.tab.as_deref() == Some("overview")
+                && look.vm.is_some())
         {
-            if self.overview.len() >= 96 || id.len() > 128 {
+            if self.overview.len() >= 96 || look.vm.as_ref().is_some_and(|id| id.len() > 128) {
                 return Err(400);
             }
-            self.overview.insert(tab.into(), (id.clone(), now));
+            self.overview.insert(
+                tab.into(),
+                usage::Overview {
+                    vm: if all { None } else { look.vm.clone() },
+                    seen: now,
+                    editing: look.editing,
+                },
+            );
         }
         if let Some(watch) = look.watch(now)? {
             if self.tabs.len() >= 96 && !self.tabs.contains_key(tab) {
@@ -150,8 +162,10 @@ impl Inside {
         self.next = Some(now + TICK);
         let opened = self.opened(session.words);
         self.overview
-            .retain(|_, (_, seen)| now.saturating_duration_since(*seen) < EXPIRY);
-        for (id, _) in self.overview.values() {
+            .retain(|_, view| now.saturating_duration_since(view.seen) < EXPIRY);
+        let visible = self.overview.values().any(|view| !view.editing);
+        session.poll_usage(now, visible);
+        for id in self.overview.values().filter_map(|v| v.vm.as_ref()) {
             let _ = session.watch_networks(id, now);
             let _ = session.watch_ports(id, now);
         }
@@ -310,6 +324,44 @@ mod tests {
     use crate::session::Jobs;
     use crate::words::Words;
     use std::sync::Arc;
+
+    #[test]
+    fn usage_is_shared_until_the_last_visible_page_hides_or_edits() {
+        let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+        let _ = session.refresh();
+        let mut inside = Inside::default();
+        let now = Instant::now();
+        let visit = |v| serde_json::from_value(v).unwrap();
+        inside
+            .visit(
+                "one",
+                visit(json!({"page":"sandbox","tab":"overview","vm":"1"})),
+                now,
+            )
+            .unwrap();
+        inside
+            .visit("all", visit(json!({"page":"usage"})), now)
+            .unwrap();
+        inside.tick(&mut session, now);
+        let data = inside.usage(&session);
+        assert_eq!(data["vms"]["1"][0]["line"].as_array().unwrap().len(), 60);
+        assert_eq!(data["vms"]["2"][0]["now"], "Off");
+        inside.visit("all", visit(json!({})), now).unwrap();
+        assert!(inside.usage(&session)["vms"]["2"].is_null());
+        inside
+            .visit(
+                "one",
+                visit(json!({"page":"sandbox","vm":"1","tab":"overview","editing":true})),
+                now,
+            )
+            .unwrap();
+        assert!(inside.usage(&session).is_null());
+        inside
+            .visit("all", visit(json!({"page":"usage"})), now)
+            .unwrap();
+        inside.tick(&mut session, now + EXPIRY);
+        assert!(inside.usage(&session).is_null());
+    }
 
     #[test]
     fn the_last_poll_keeps_only_its_own_tab_visible_for_another_twenty_five_seconds() {

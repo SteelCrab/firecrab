@@ -120,7 +120,7 @@ pub(crate) fn host_interface_exists(name: &str) -> bool {
     Path::new("/sys/class/net").join(name).is_dir()
 }
 
-/// `GET /api/host`: a point-in-time snapshot of host resource usage.
+/// Get fresh data for internal capacity checks, independent of polling.
 pub async fn get_host_status(State(state): State<AppState>) -> Json<HostStatusResponse> {
     let vms_dir = state.runtime.vms_dir.clone();
     let status = tokio::task::spawn_blocking(move || read_host_status(&vms_dir))
@@ -129,20 +129,24 @@ pub async fn get_host_status(State(state): State<AppState>) -> Json<HostStatusRe
     Json(status)
 }
 
-fn read_host_status(vms_dir: &Path) -> HostStatusResponse {
+pub(crate) fn read_host_status(vms_dir: &Path) -> HostStatusResponse {
     // A fresh install has no VM directory yet; size the filesystem it will live on.
-    let (disk_total_gib, disk_available_gib) =
-        read_disk_usage_gib(&crate::storage::nearest_existing(vms_dir)).unwrap_or((0, 0));
+    let disk = read_disk_usage_kib(&crate::storage::nearest_existing(vms_dir));
+    let (disk_total_gib, disk_available_gib) = disk.map(Disk::gib).unwrap_or_default();
     HostStatusResponse {
         load_average_1m: read_load_average().unwrap_or(0.0),
         memory_total_mib: read_meminfo_kib("MemTotal").map(kib_to_mib).unwrap_or(0),
         memory_available_mib: read_meminfo_kib("MemAvailable")
             .map(kib_to_mib)
             .unwrap_or(0),
+        memory_free_mib: read_meminfo_kib("MemFree").map(kib_to_mib),
+        disk_used_mib: disk.map(|d| kib_to_mib(d.used)),
+        disk_total_mib: disk.map(|d| kib_to_mib(d.total)),
         disk_total_gib,
         disk_available_gib,
         uptime_seconds: read_uptime().unwrap_or(0),
         platform: Some(crate::host_platform::read_host_platform()),
+        ..Default::default()
     }
 }
 
@@ -188,18 +192,38 @@ fn read_meminfo_kib(field: &str) -> Option<u64> {
         })
 }
 
+#[derive(Clone, Copy)]
+struct Disk {
+    total: u64,
+    used: u64,
+    available: u64,
+}
+
+impl Disk {
+    fn gib(self) -> (u64, u64) {
+        const KIB_PER_GIB: u64 = 1024 * 1024;
+        (self.total / KIB_PER_GIB, self.available / KIB_PER_GIB)
+    }
+}
+
+#[cfg(test)]
+fn read_disk_usage_gib(path: &Path) -> Option<(u64, u64)> {
+    read_disk_usage_kib(path).map(Disk::gib)
+}
+
 /// `df -kP` (1024-byte blocks, POSIX single-line output — plain `df -k` can
 /// wrap onto two lines for a long device name) for the filesystem backing
 /// `path`. `None` if `path` doesn't exist yet (a fresh install with no VM
 /// ever created) or `df` isn't available.
-fn read_disk_usage_gib(path: &Path) -> Option<(u64, u64)> {
+fn read_disk_usage_kib(path: &Path) -> Option<Disk> {
     let output = Command::new("df").arg("-kP").arg(path).output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let fields: Vec<&str> = text.lines().nth(1)?.split_whitespace().collect();
-    let total_kib: u64 = fields.get(1)?.parse().ok()?;
-    let available_kib: u64 = fields.get(3)?.parse().ok()?;
-    const KIB_PER_GIB: u64 = 1024 * 1024;
-    Some((total_kib / KIB_PER_GIB, available_kib / KIB_PER_GIB))
+    Some(Disk {
+        total: fields.get(1)?.parse().ok()?,
+        used: fields.get(2)?.parse().ok()?,
+        available: fields.get(3)?.parse().ok()?,
+    })
 }
 
 #[cfg(test)]

@@ -99,6 +99,7 @@ impl Desktop {
             .min(rows.w * 0.4);
         let step = rows.h / (labels.len() + usize::from(kernel.is_some())) as f32;
         let draft = self.session.draft(vm);
+        let readings = self.session.vm_usage(vm);
         for (index, key) in labels.into_iter().enumerate() {
             let mut row = rows.cut_top(step).center_v(32_f32.min(step - 1.));
             let mut title = row.cut_left(width);
@@ -137,6 +138,19 @@ impl Desktop {
                     ui.tooltip(id, at, &value);
                     value = field.text(draft.get(field), self.words);
                 }
+            }
+            let mut at = at;
+            if (2..=4).contains(&index) {
+                let capacity = at.cut_left(if at.w < 220. { 65. } else { 81. });
+                self.usage.detail(
+                    ui,
+                    at,
+                    id.with(&vm.id),
+                    &readings[index - 2],
+                    index == 2,
+                    self.words,
+                );
+                at = capacity;
             }
             let short = cut(ui, &value, at.w, mono);
             ui.caption(at, &short, mono, ink);

@@ -447,6 +447,10 @@ pub trait Host: Send + Sync + 'static {
     fn command(&self, line: &Line) -> Result<Command, String>;
     fn open_command(&self, line: &Line) -> Result<(), String>;
     fn snapshot(&self) -> Result<Snapshot, Trouble>;
+
+    fn usage(&self) -> Option<firecrab_api_types::UsageResponse> {
+        None
+    }
     fn choices(&self) -> Result<Choices, String>;
     fn act(&self, action: &Action) -> Result<(), String> {
         self.act_with_progress(action, &mut |_| {})

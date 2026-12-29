@@ -11,6 +11,8 @@ use uuid::Uuid;
 pub mod download;
 mod kernels;
 pub use kernels::*;
+mod usage;
+pub use usage::{UsageResponse, VmStats};
 mod vm_networks;
 pub use vm_networks::*;
 mod workspace_setup;
@@ -694,6 +696,18 @@ pub struct VmResponse {
     pub memory_total_mib: Option<u64>,
     /// Guest used memory as a percent of MemTotal. `None` until reported.
     pub memory_used_percent: Option<f32>,
+    /// Reclaimable guest memory (available less free), in MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_cached_mib: Option<u64>,
+    /// Used space on the guest root filesystem, in MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_used_mib: Option<u64>,
+    /// Size of the guest root filesystem, in MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_total_mib: Option<u64>,
+    /// Blocks allocated to the disk file on the host, in MiB, even when stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_held_mib: Option<u64>,
     /// Recent guest-agent samples for sparklines (oldest first, bounded).
     /// Empty when the VM is not running or has never been sampled.
     pub usage_history: Vec<VmUsageSample>,
@@ -1167,6 +1181,18 @@ pub struct MicroNetworkVm {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatusResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_usage_percent: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_free_mib: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_used_mib: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_total_mib: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage_history: Vec<VmUsageSample>,
     /// 1-minute load average (`/proc/loadavg`'s first field).
     pub load_average_1m: f64,
     /// Total RAM, in MiB.
@@ -2319,6 +2345,10 @@ mod tests {
             memory_used_mib: Some(180),
             memory_total_mib: Some(512),
             memory_used_percent: Some(35.2),
+            memory_cached_mib: None,
+            disk_used_mib: None,
+            disk_total_mib: None,
+            disk_held_mib: None,
             usage_history: vec![VmUsageSample {
                 at_ms: 1_700_000_000_000,
                 cpu_usage_percent: Some(12.5),
@@ -2503,6 +2533,10 @@ mod tests {
             memory_used_mib: None,
             memory_total_mib: None,
             memory_used_percent: None,
+            memory_cached_mib: None,
+            disk_used_mib: None,
+            disk_total_mib: None,
+            disk_held_mib: None,
             usage_history: Vec::new(),
             shell_refs: Vec::new(),
             port_forwards: Vec::new(),
@@ -2755,6 +2789,21 @@ mod tests {
                    \"diskTotalGib\":1,\"diskAvailableGib\":1,\"uptimeSeconds\":9}";
         let status: HostStatusResponse = serde_json::from_str(old).unwrap();
         assert_eq!(status.platform, None);
+    }
+
+    #[test]
+    fn older_hosts_have_no_usage_samples_or_estimates() {
+        let status: HostStatusResponse = serde_json::from_str(r#"{"loadAverage1m":1.0,"memoryTotalMib":512,"memoryAvailableMib":123,"diskTotalGib":40,"diskAvailableGib":12,"uptimeSeconds":1234}"#).unwrap();
+        assert!(status.usage_history.is_empty());
+        assert_eq!(status.cpu_count, None);
+        assert_eq!(status.memory_free_mib, None);
+        assert_eq!(status.disk_used_mib, None);
+        assert!(
+            serde_json::to_value(status)
+                .unwrap()
+                .get("diskUsedMib")
+                .is_none()
+        );
     }
 
     #[test]

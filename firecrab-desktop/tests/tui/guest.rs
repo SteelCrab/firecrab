@@ -38,7 +38,7 @@ fn a_container_can_be_reviewed_and_cancelled_without_removing_it() {
 fn management_shows_a_group_for_each_sandbox_and_can_filter() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Down, Enter]);
     let page = screen(&mut app);
     assert!(
         page.contains("nginx:1.29")
@@ -139,7 +139,7 @@ fn a_program_search_is_scoped_to_the_chosen_sandbox() {
 fn removing_the_filtered_sandbox_restores_the_other_groups() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Down, Enter]);
     screen(&mut app);
     keys(&mut app, &[Char('f'), Down, Enter]);
     assert!(screen(&mut app).contains("nginx:1.29"));
@@ -201,7 +201,7 @@ fn a_refresh_keeps_the_draft_and_the_last_sandbox_in_view() {
     });
     let (mock, mut app) = open(mock, Store::sample(), false);
     draw(&mut app, 80, 24);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Down, Enter]);
     draw(&mut app, 80, 24);
     key(&mut app, End);
     let before = screen(&mut app);
@@ -242,7 +242,7 @@ fn a_project_review_names_the_services_without_an_internal_identifier() {
     screen(&mut app);
     keys(
         &mut app,
-        &[Tab, Down, Down, Down, Down, Down, Enter, Char('5')],
+        &[Tab, Down, Down, Down, Down, Down, Down, Enter, Char('5')],
     );
     assert!(screen(&mut app).contains("shop"));
     key(&mut app, Enter);
@@ -269,7 +269,7 @@ fn management_folds_the_stopped_sandboxes_unless_every_sandbox_is_off() {
             });
             let (_, mut app) = open(mock, Store::sample(), false);
             draw(&mut app, 80, 24);
-            let mut nav = vec![Tab, Down, Down, Down, Down, Down];
+            let mut nav = vec![Tab, Down, Down, Down, Down, Down, Down];
             if apps {
                 nav.push(Down);
             }
@@ -408,7 +408,7 @@ fn a_kernel_check_failure_wraps_above_the_new_sandbox_action() {
     screen(&mut app);
     keys(
         &mut app,
-        &[Tab, Down, Down, Down, Down, Down, Enter, Char('6')],
+        &[Tab, Down, Down, Down, Down, Down, Down, Enter, Char('6')],
     );
     draw(&mut app, 88, 36);
     guests.sample_podbag().unwrap().set(&vm, Switch::Kernel);

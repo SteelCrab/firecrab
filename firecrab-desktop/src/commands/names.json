@@ -107,6 +107,12 @@
    "about": "command.vm list.about"
   },
   {
+   "path": "vm stats",
+   "kind": "read",
+   "title": "command.vm stats.name",
+   "about": "command.vm stats.about"
+  },
+  {
    "path": "vm create",
    "kind": "change",
    "title": "command.vm create.name",
@@ -746,6 +752,25 @@
    "kind": "vm",
    "required": false,
    "title": "option.vm:<VM>.label"
+  },
+  {
+   "name": "vm stats:[VM]",
+   "kind": "list",
+   "required": false,
+   "title": "group.sandbox.name",
+   "help": "option.vm stats:[VM].help"
+  },
+  {
+   "name": "vm stats:--once",
+   "kind": "flag",
+   "required": false,
+   "title": "option.vm stats:--once.label"
+  },
+  {
+   "name": "vm stats:--json",
+   "kind": "flag",
+   "required": false,
+   "title": "option.--json.label"
   },
   {
    "name": "vm console:<TARGET>",

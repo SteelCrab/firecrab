@@ -1,4 +1,4 @@
-//! Firecrab **Metrics Agent** — guest-side CPU/memory reporter.
+//! Firecrab **Metrics Agent** — guest-side CPU, memory and disk reporter.
 //!
 //! Installed into each VM rootfs at specialize time (not baked into templates).
 //! Reports `FIRECRAB_USAGE …` lines on the serial console for
@@ -73,14 +73,25 @@ read_cpu() {
 read_mem() {
   tool awk '
     /^MemTotal:/ { t=$2+0 }
-    /^MemAvailable:/ { a=$2+0 }
+    /^MemAvailable:/ { a=$2+0; available=1 }
+    /^MemFree:/ { f=$2+0; free_seen=1 }
     END {
       if (t <= 0) { print "0 0 0.0"; exit }
       u = t - a
       if (u < 0) u = 0
-      printf "%d %d %.1f\n", int(u/1024), int(t/1024), (u*100)/t
+      printf "%d %d %.1f", int(u/1024), int(t/1024), (u*100)/t
+      if (available && free_seen && a >= f) printf " mem_cached_mib=%d", int((a-f)/1024)
+      print ""
     }
   ' /proc/meminfo 2>/dev/null
+}
+
+read_disk() {
+  tool df -kP / 2>/dev/null | tool awk '
+    $NF == "/" && NF >= 5 && $(NF-4) ~ /^[0-9]+$/ && $(NF-3) ~ /^[0-9]+$/ && $(NF-4) > 0 {
+      printf " disk_used_mib=%.0f disk_total_mib=%.0f", int($(NF-3)/1024), int($(NF-4)/1024)
+    }
+  ' 2>/dev/null
 }
 
 read_cpu >"$STATE" 2>/dev/null || echo "0 0" >"$STATE"
@@ -99,7 +110,7 @@ while true; do
   if [ "$total" -gt "$prev_total" ] 2>/dev/null; then
     dt=$((total - prev_total))
     di=$((idle - prev_idle))
-    if [ "$dt" -gt 0 ] 2>/dev/null; then
+    if [ "$dt" -gt 0 ] && [ "$di" -ge 0 ]; then
       busy=$((dt - di))
       if [ "$busy" -lt 0 ] 2>/dev/null; then busy=0; fi
       cpu_pct=$(tool awk -v b="$busy" -v d="$dt" 'BEGIN { printf "%.1f", (b*100)/d }' 2>/dev/null) || cpu_pct="0.0"
@@ -110,10 +121,12 @@ while true; do
   mem_used_mib=${1:-0}
   mem_total_mib=${2:-0}
   mem_used_pct=${3:-0.0}
+  extra=${4:+ $4}
+  extra="$extra$(read_disk)"
 
   # Host console reader parses this; WebSocket terminal strips the line.
-  printf 'FIRECRAB_USAGE cpu_pct=%s mem_used_mib=%s mem_total_mib=%s mem_used_pct=%s\n' \
-    "$cpu_pct" "$mem_used_mib" "$mem_total_mib" "$mem_used_pct" >/dev/console 2>/dev/null || true
+  printf 'FIRECRAB_USAGE cpu_pct=%s mem_used_mib=%s mem_total_mib=%s mem_used_pct=%s%s\n' \
+    "$cpu_pct" "$mem_used_mib" "$mem_total_mib" "$mem_used_pct" "$extra" >/dev/console 2>/dev/null || true
 
   tool sleep "$INTERVAL" || exit 1
 done
@@ -308,29 +321,77 @@ mod tests {
     #[test]
     fn reports_usage_with_only_the_toolbox_and_with_native_tools() {
         for toolbox_available in [true, false] {
-            let directory = tempdir().unwrap();
-            let root = directory.path();
-            let tools = root.join("tools");
-            std::fs::create_dir(&tools).unwrap();
-            std::fs::write(root.join("stat"), "cpu 100 0 50 850 0 0 0 0\n").unwrap();
-            std::fs::write(
-                root.join("meminfo"),
-                "MemTotal: 262144 kB\nMemAvailable: 196608 kB\n",
-            )
-            .unwrap();
-            // Run real awk/cat/mkdir with no utilities in PATH. The sleep
-            // fixture advances CPU counters, then stops after one report.
-            let dispatch = tools.join("dispatch");
-            std::fs::write(
-                &dispatch,
-                format!(
-                    r#"#!/bin/sh
+            assert_eq!(
+                run_report(toolbox_available, "", ""),
+                "FIRECRAB_USAGE cpu_pct=50.0 mem_used_mib=64 mem_total_mib=256 mem_used_pct=25.0\n",
+                "toolbox_available={toolbox_available}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_df_formats_append_root_usage_without_changing_the_original_fields() {
+        let original =
+            "FIRECRAB_USAGE cpu_pct=50.0 mem_used_mib=64 mem_total_mib=256 mem_used_pct=25.0";
+        for (toolbox, output) in [
+            (
+                true,
+                "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 1048576 131072 917504 13% /",
+            ),
+            (
+                false,
+                "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/mapper/very-long-device-name 1048576 131072 917504 13% /",
+            ),
+            (
+                true,
+                "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/mapper/long-device-name\n 1048576 131072 917504 13% /",
+            ),
+        ] {
+            let line = run_report(toolbox, output, "MemFree: 131072 kB\n");
+            assert_eq!(
+                line,
+                format!("{original} mem_cached_mib=64 disk_used_mib=128 disk_total_mib=1024\n")
+            );
+            let old: Vec<_> = line.split_whitespace().take(5).collect();
+            assert_eq!(old.join(" "), original);
+        }
+        assert_eq!(
+            run_report(false, "unavailable", "MemFree: 131072 kB\n"),
+            format!("{original} mem_cached_mib=64\n")
+        );
+    }
+
+    fn run_report(toolbox_available: bool, df: &str, extra_mem: &str) -> String {
+        let directory = tempdir().unwrap();
+        let root = directory.path();
+        let tools = root.join("tools");
+        std::fs::create_dir(&tools).unwrap();
+        std::fs::write(root.join("stat"), "cpu 100 0 50 850 0 0 0 0\n").unwrap();
+        std::fs::write(
+            root.join("meminfo"),
+            format!("MemTotal: 262144 kB\nMemAvailable: 196608 kB\n{extra_mem}"),
+        )
+        .unwrap();
+        // Run real awk/cat/mkdir with no utilities in PATH. The sleep
+        // fixture advances CPU counters, then stops after one report.
+        std::fs::write(root.join("disk"), df).unwrap();
+        let dispatch = tools.join("dispatch");
+        std::fs::write(
+            &dispatch,
+            format!(
+                r#"#!/bin/sh
 tool=${{0##*/}}
 if [ "$tool" = busybox ]; then tool=$1; shift; fi
 case "$tool" in
   awk) exec /usr/bin/awk "$@" ;;
   cat) exec /bin/cat "$@" ;;
   mkdir) exec /bin/mkdir "$@" ;;
+  df)
+    [ "$*" = "-kP /" ] || exit 2
+    [ -s "{root}/disk" ] || exit 127
+    /bin/cat "{root}/disk"
+    printf '\n'
+    ;;
   sleep)
     printf '%s\n' "$1" >>"{root}/sleeps"
     [ "$1" = 1 ] || exit 1
@@ -339,58 +400,53 @@ case "$tool" in
   *) exit 127 ;;
 esac
 "#,
-                    root = root.display()
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&dispatch, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let toolbox = root.join("busybox");
-            if toolbox_available {
-                symlink(&dispatch, &toolbox).unwrap();
-            } else {
-                for name in ["awk", "cat", "mkdir", "sleep"] {
-                    symlink(&dispatch, tools.join(name)).unwrap();
-                }
+                root = root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&dispatch, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let toolbox = root.join("busybox");
+        if toolbox_available {
+            symlink(&dispatch, &toolbox).unwrap();
+        } else {
+            for name in ["awk", "cat", "mkdir", "sleep", "df"] {
+                symlink(&dispatch, tools.join(name)).unwrap();
             }
-            let mut script = AGENT_SCRIPT.to_string();
-            for (guest, fixture) in [
-                ("/run", root.join("run")),
-                (crate::oci::provision::GUEST_TOOLBOX, toolbox),
-                ("/proc/stat", root.join("stat")),
-                ("/proc/meminfo", root.join("meminfo")),
-                ("/dev/console", root.join("console")),
-            ] {
-                script = script.replace(guest, fixture.to_str().unwrap());
-            }
-            let mut child = Command::new("/bin/sh")
-                .args(["-c", &script])
-                .env("PATH", &tools)
-                .env("FIRECRAB_GUEST_AGENT_INTERVAL", "3")
-                .spawn()
-                .unwrap();
-            let started = Instant::now();
-            let status = loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    break status;
-                }
-                if started.elapsed() > Duration::from_secs(2) {
-                    child.kill().unwrap();
-                    child.wait().unwrap();
-                    panic!("agent did not stop after sleep failed");
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            };
-            assert_eq!(status.code(), Some(1));
-            assert_eq!(
-                std::fs::read_to_string(root.join("sleeps")).unwrap(),
-                "1\n3\n"
-            );
-            assert_eq!(
-                std::fs::read_to_string(root.join("console")).unwrap(),
-                "FIRECRAB_USAGE cpu_pct=50.0 mem_used_mib=64 mem_total_mib=256 mem_used_pct=25.0\n",
-                "toolbox_available={toolbox_available}"
-            );
         }
+        let mut script = AGENT_SCRIPT.to_string();
+        for (guest, fixture) in [
+            ("/run", root.join("run")),
+            (crate::oci::provision::GUEST_TOOLBOX, toolbox),
+            ("/proc/stat", root.join("stat")),
+            ("/proc/meminfo", root.join("meminfo")),
+            ("/dev/console", root.join("console")),
+        ] {
+            script = script.replace(guest, fixture.to_str().unwrap());
+        }
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("PATH", &tools)
+            .env("FIRECRAB_GUEST_AGENT_INTERVAL", "3")
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(2) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("agent did not stop after sleep failed");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(1));
+        assert_eq!(
+            std::fs::read_to_string(root.join("sleeps")).unwrap(),
+            "1\n3\n"
+        );
+        std::fs::read_to_string(root.join("console")).unwrap()
     }
 
     /// Alpine-like layout: `/usr/local` without `sbin`, OpenRC only.

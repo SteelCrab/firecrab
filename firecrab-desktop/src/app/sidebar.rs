@@ -256,6 +256,8 @@ impl Desktop {
                     self.sandbox_list(ui, &mut list);
                     list.y += 8.;
                     caption(ui, &mut list, self.words.t("sidebar.ai"));
+                } else {
+                    self.usage_link(ui, &mut list, true);
                 }
                 self.agent_links(ui, &mut list, narrow);
                 let open = self.preferences.manage_more;
@@ -449,6 +451,7 @@ impl Desktop {
         ) {
             self.open_new(Size::default());
         }
+        self.usage_link(ui, list, false);
         let dark = self.dark(ui);
         let mut choice = None;
         let mut conversation = None;
