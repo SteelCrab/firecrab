@@ -98,6 +98,7 @@ impl Session {
             lasting: lasting as u64,
             tasks: (jobs
                 + probes
+                + usize::from(self.kernels.working())
                 + self.busy.len()
                 + self.edits.working.len()
                 + self.saving.len()
@@ -112,7 +113,8 @@ impl Session {
         if let Some(Action::Create(new)) = self.doing(CREATE) {
             counts.creating = Some(new.name.clone());
         }
-        let mut power = probes > 0
+        let mut power = self.kernels.working()
+            || probes > 0
             || !self.edits.working.is_empty()
             || !self.saving.is_empty()
             || self.busy.values().any(|a| {

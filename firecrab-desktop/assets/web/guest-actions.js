@@ -1,3 +1,4 @@
+import { kernelButton } from './kernels.js'
 import { act, announce, attr, button, copy, dialog, element, failure, iconButton, newSandbox, request,
   samePage, state, text, words } from './app.js'
 import { podbagMark } from './icons.js'
@@ -309,7 +310,8 @@ export function unavailable(vm, change) {
   }
   const { action } = change
   const doing = busy(vm.id, action === 'prepareWindows' ? 'app:@packages' : '@engine')
-  line.append(element('p', '', doing?.text || change.text))
+  const kernel = action === 'new' && vm.kernel?.containers
+  line.append(element('p', '', doing?.text || (kernel ? t('kernels.need') : change.text)))
   if (doing) return line
   line.append(...details(change.details))
   if (action === 'start') {
@@ -318,7 +320,7 @@ export function unavailable(vm, change) {
     line.append(start)
   } else if (action === 'new') {
     if (change.detail) line.append(element('small', 'muted', change.detail))
-    line.append(button(words.NEW, byKey => newSandbox(byKey), 'button'))
+    line.append(kernel ? kernelButton(t('kernels.update'), () => ({ kind:'offer', id:vm.id })) : button(words.NEW, byKey => newSandbox(byKey), 'button'))
   } else if (action === 'prepare' || action === 'prepareWindows') {
     line.append(button(change.button ?? t('guest.prepare'), () => task(vm.id, { kind: action }), 'button'))
   } else if (change.text === t('apps.repair_needed')) {

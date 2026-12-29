@@ -129,6 +129,7 @@ async fn the_first_interrupt_finishes_this_restart_and_the_second_leaves_the_ser
                 let line = out.next_line().await.unwrap().unwrap();
                 let event: Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(event["step"], step);
+                assert_eq!(event["id"], vm("running")["id"]);
                 assert_eq!(event["sandbox"], "dev");
             }
             interrupt().await;
@@ -149,6 +150,7 @@ async fn the_first_interrupt_finishes_this_restart_and_the_second_leaves_the_ser
                 let line = out.next_line().await.unwrap().unwrap();
                 let event: Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(event["step"], "done");
+                assert_eq!(event["id"], vm("running")["id"]);
                 assert_eq!(event["sandbox"], "dev");
             }
             assert!(out.next_line().await.unwrap().is_none());
@@ -159,4 +161,54 @@ async fn the_first_interrupt_finishes_this_restart_and_the_second_leaves_the_ser
         assert_eq!(status.code(), Some(if force { 130 } else { 1 }));
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn only_a_confirmed_catalog_marks_the_newest_release_in_the_table() {
+    use axum::{Json, routing::get};
+    use serde_json::json;
+    for online in [None, Some(false), Some(true)] {
+        let api=Router::new()
+            .route("/api/kernels/settings", get(async || Json(json!({"autoUpdate":true}))))
+            .route("/api/vms", get(async || Json(json!([]))))
+            .route("/api/kernels", get(async move || Json(json!([{
+                "version":"7.4","newest":true,"catalogOnline":online,"installed":true,"inUse":false,
+                "architecture":"aarch64","image":"Image","imageSha256":"","packageSha256":""
+            }]))));
+        let (base, server) = serve(api).await;
+        let result = Command::new(env!("CARGO_BIN_EXE_firecrab"))
+            .args(["--api", &base, "kernel", "list"])
+            .output()
+            .await
+            .unwrap();
+        server.abort();
+        assert!(result.status.success());
+        let table = String::from_utf8(result.stdout).unwrap();
+        assert!(table.contains("7.4"));
+        assert_eq!(table.contains("newest"), online == Some(true));
+    }
+}
+
+#[tokio::test]
+async fn a_vanished_sandbox_is_identified_in_the_failure_event() {
+    use axum::{Json, routing::get};
+    use serde_json::{Value, json};
+    let api = Router::new()
+        .route(
+            "/api/kernels/settings",
+            get(async || Json(json!({"autoUpdate":true}))),
+        )
+        .route("/api/vms", get(async || Json(json!([]))));
+    let (base, server) = serve(api).await;
+    let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let result = Command::new(env!("CARGO_BIN_EXE_firecrab"))
+        .args(["--api", &base, "kernel", "update", "--json", id])
+        .output()
+        .await
+        .unwrap();
+    server.abort();
+    assert_eq!(result.status.code(), Some(1));
+    let event: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(event["step"], "failed");
+    assert_eq!(event["id"], id);
 }

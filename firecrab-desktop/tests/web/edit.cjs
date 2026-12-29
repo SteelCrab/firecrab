@@ -53,7 +53,7 @@ function mount(file, component, overrides = {}) {
   vm.runInNewContext(app.slice(app.indexOf('function rows('), app.indexOf('// ----- Connection')), context)
   const src = fs.readFileSync('assets/web/' + file + '.js', 'utf8')
     .replace(/^import .*$/gm, '').replace(/export /g, '')
-  const controls = ['edit','sandbox','plan'].includes(file) ? ['amount','numbers', 'meter'].map(name =>
+  const controls = ['edit','sandbox','plan'].includes(file) ? ['amount','numbers', 'meter', 'kernels'].map(name =>
     fs.readFileSync('assets/web/' + name + '.js', 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '')
   ).join('\n') : ''
   const section = vm.runInNewContext(controls + '\n' + src + '\n' + '(' + component + ')()', context)
@@ -302,4 +302,23 @@ test('new sandbox options immediately swap the size summary and field errors', (
   assert.equal(options.hidden, true)
   assert.equal(summary.hidden, false)
   assert.equal(ok.disabled, true)
+})
+
+test('a kernel question replaces the prompt and the next start never requests a restart', () => {
+  const { section, calls } = mount('edit', 'card')
+  const kernel = { version: '7.3.7', update: 'Update to 7.3.11' }
+  section.show({ ...sandbox, kernel })
+  const [, facts] = section.children[1].children
+  facts.children.at(-1).children[1].click(1)
+  assert.equal(calls[0][2].task.id, '1')
+  kernel.foot = { title: 'Restart', token: 7, later: true, accept: 'Now', cancel: true }
+  section.show({ ...sandbox, kernel })
+  const [, , prompt, foot] = section.children
+  assert.ok(prompt.hidden && !foot.hidden)
+  foot.children[1].children.find(n => n.text === 'kernels.later').click(1)
+  assert.equal(calls[1][2].task.token, 7)
+  assert.equal(calls[1][2].task.restart, false)
+  kernel.foot = null
+  section.show({ ...sandbox, kernel })
+  assert.ok(!prompt.hidden && foot.hidden)
 })

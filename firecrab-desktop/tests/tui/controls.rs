@@ -70,7 +70,7 @@ fn the_right_button_renames_another_sandbox_without_selecting_it() {
         row: row as u16,
         modifiers: KeyModifiers::NONE,
     }));
-    keys(&mut app, &[Home, Down, Down, Enter]);
+    keys(&mut app, &[Home, Down, Down, Down, Enter]);
     app.event(Event::Paste("renamed".into()));
     key(&mut app, Enter);
     assert_eq!(mock.snapshot().unwrap().vms[1].name, "renamed");
@@ -97,7 +97,10 @@ fn the_menu_entry_for_the_size_keeps_an_edit_that_is_open() {
         .position(|line| line.contains("● dev"))
         .unwrap();
     let cpu = |page: &str| {
-        let line = page.lines().find(|line| line.contains("−")).unwrap();
+        let line = page
+            .lines()
+            .find(|line| line.contains("−"))
+            .unwrap_or_else(|| panic!("{page}"));
         line.split_once('−')
             .unwrap()
             .1
@@ -114,7 +117,7 @@ fn the_menu_entry_for_the_size_keeps_an_edit_that_is_open() {
     }));
     let menu = text(&draw(&mut app, 130, 35));
     assert!(menu.contains(Words::EN.t("controls.resources")), "{menu}");
-    keys(&mut app, &[Home, Down, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Home, Down, Down, Down, Down, Down, Down, Enter]);
     let page = text(&draw(&mut app, 130, 35));
     assert_eq!(cpu(&page).as_deref(), Some("3"), "{page}");
     key(&mut app, Down);

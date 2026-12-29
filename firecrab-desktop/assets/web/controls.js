@@ -1,4 +1,4 @@
-import { act, attr, button, copy, deleteSandbox, editResources, element, input, menuButton, state, stopSandbox, svg, text, words } from './app.js'
+import { bootLog, act, attr, button, copy, deleteSandbox, editResources, element, input, menuButton, state, stopSandbox, svg, text, words } from './app.js'
 import { choose } from './icons.js'
 import { validName } from './sandbox.js'
 
@@ -6,6 +6,7 @@ const marks = {
   terminal: 'M5 7l5 5-5 5M13 17h6',
   start: 'M12 3v9M6.5 6.5a8 8 0 1 0 11 0',
   stop: 'M12 3v9M6.5 6.5a8 8 0 1 0 11 0',
+  log: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
   restart: 'M20 11a8 8 0 1 0-2.3 6M20 5v6h-6',
   rename: 'M4 20l1-4L16 5l3 3L8 19z',
   icon: 'M4 4h16v16H4zM8 9h2M5 18l5-5 3 3 3-3 3 3',
@@ -34,6 +35,7 @@ function run(name, vm, byKey) {
     case 'resources': return editResources(id)
     case 'copy': return copy(state.ssh.vms.find(s => s.id === id).command)
     case 'delete': return deleteSandbox(vm, byKey)
+    case 'log': return bootLog(id)
     case 'restart': return act('restartSandbox', { vm: id })
     case 'stop': if (vm.stopQuestion) return stopSandbox(vm, byKey)
   }

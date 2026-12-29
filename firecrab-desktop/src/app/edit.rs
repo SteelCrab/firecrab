@@ -30,16 +30,32 @@ impl Desktop {
             return;
         }
         let mut top = r;
-        let bar = top.cut_bottom(PROMPT);
-        self.card_rows(ui, top, vm);
-        self.card_bar(ui, bar, vm);
+        let card = self.session.kernel_card(vm);
+        let foot = card.as_ref().and_then(|c| c.foot.as_ref());
+        let height = foot.map_or(PROMPT, |f| {
+            (kernels::height(ui, self.words, r.w - 28., f) + 16.).max(PROMPT)
+        });
+        let bar = top.cut_bottom(height);
+        self.card_rows(ui, top, vm, card.as_ref());
+        if let Some(foot) = foot {
+            ui.p.fill(bar.with_h(1.), ui.theme.line);
+            self.kernel_foot(ui, bar.pad(14., 8.), foot);
+        } else {
+            self.card_bar(ui, bar, vm);
+        }
 
         let at = Rect::new(r.right() - 38., r.y + 10., 28., 28.);
         self.controls.more(ui, vm, at, self.words, true);
         ui.theme = window;
     }
 
-    fn card_rows(&mut self, ui: &mut Ui, r: Rect, vm: &Vm) {
+    fn card_rows(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        vm: &Vm,
+        kernel: Option<&crate::session::kernels::Card>,
+    ) {
         let t = ui.theme;
         let mono = ui.style().mono().with_size(13.).line_height(19.);
         let compact = r.w < 560.;
@@ -77,10 +93,11 @@ impl Desktop {
         let style = ui.style().with_size(13.);
         let width = labels
             .iter()
+            .chain(kernel.map(|_| self.words.t("kernels.name")).iter())
             .map(|key| ui.text(key, style).width.ceil() + 34.)
             .fold(78., f32::max)
             .min(rows.w * 0.4);
-        let step = rows.h / labels.len() as f32;
+        let step = rows.h / (labels.len() + usize::from(kernel.is_some())) as f32;
         let draft = self.session.draft(vm);
         for (index, key) in labels.into_iter().enumerate() {
             let mut row = rows.cut_top(step).center_v(32_f32.min(step - 1.));
@@ -126,6 +143,9 @@ impl Desktop {
             if !locked && short != value {
                 ui.tooltip(id, at, &value);
             }
+        }
+        if let Some(card) = kernel {
+            self.kernel_row(ui, rows, width, vm, card);
         }
     }
 

@@ -148,6 +148,7 @@ fn item(vm: &str, entry: &Command, words: Words) -> Entry<'static> {
         Control::Terminal => (Id::of("menu-terminal"), Icon::Prompt),
         Control::Start => (Id::of("menu-start"), Icon::Power),
         Control::Stop => (Id::of("menu-stop"), Icon::Power),
+        Control::Log => (Id::of("menu-log"), Icon::Prompt),
         Control::Restart => (Id::of("menu-restart"), Icon::Again),
         Control::Rename => (Id::of("menu-rename"), Icon::Pencil),
         Control::Icon => (Id::of(("sandbox-icon", vm)).with("change"), Icon::Image),
@@ -381,6 +382,7 @@ impl Desktop {
             }
             Control::Start => self.act(Action::Start(vm.id)),
             Control::Stop => self.stop_from_card(&vm),
+            Control::Log => self.open_console(ui, &vm.id, false),
             Control::Restart => {
                 let news = self.session.restart_sandbox(&vm.id);
                 self.hear(news);

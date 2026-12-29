@@ -38,6 +38,7 @@ const PAGES: &[(&str, &str, &[&str])] = &[
         &["podbag", "docker", "도커", "container"],
     ),
     ("apps", "sidebar.apps", &["gui", "앱", "프로그램", "app"]),
+    ("kernel", "kernels.title", &["kernel", "커널"]),
     ("ssh", "ssh.title", &["ssh", "key", "키", "github", "git"]),
     (
         "image",
@@ -135,7 +136,7 @@ impl Catalog {
             if !page.starts_with("ai.")
                 && !matches!(
                     page,
-                    "containers" | "apps" | "ssh" | "image" | "sandbox.new"
+                    "containers" | "apps" | "ssh" | "image" | "kernel" | "sandbox.new"
                 )
                 && self.group(page).is_none()
             {

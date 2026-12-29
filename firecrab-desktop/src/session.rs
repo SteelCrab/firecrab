@@ -23,6 +23,7 @@ pub mod edit;
 mod files;
 pub mod imports;
 pub mod inside;
+pub mod kernels;
 mod launcher;
 pub mod networks;
 pub mod panel;
@@ -95,6 +96,7 @@ pub enum Msg {
         after: stopping::After,
         saved: bool,
     },
+    Kernels(Box<kernels::Reply>),
     Images(Box<imports::Reply>),
     Downloaded,
     /// The stop was verified and the delete request can begin.
@@ -213,6 +215,7 @@ pub fn key_of(action: &Action) -> String {
 pub struct Session {
     work: Arc<std::sync::Mutex<work::Face>>,
     pub ssh: ssh::State,
+    pub kernels: kernels::State,
     pub imports: imports::State,
     networks: networks::Networks,
     ports: HashMap<String, ports::Page>,
@@ -352,6 +355,7 @@ impl Session {
         Self {
             work: hub.work.join(),
             ssh: ssh::State::default(),
+            kernels: kernels::State::default(),
             imports: imports::State::default(),
             terminals: crate::terminals::Terminals::join(&hub.terminals, source, wake),
             inside: inside::Pages::new(host.guests(), &jobs, words),
@@ -460,7 +464,8 @@ impl Session {
     }
 
     pub fn is_busy(&self, key: &str) -> bool {
-        self.busy.contains_key(key)
+        self.kernels.busy(key)
+            || self.busy.contains_key(key)
             || self.saving.contains(key)
             || self.stop_check.busy(key)
             || self.edits.working.contains_key(key)
@@ -542,6 +547,9 @@ impl Session {
     }
 
     pub fn state_text(&self, vm: &Vm) -> &'static str {
+        if self.kernels.restarting(vm) {
+            return self.words.t("kernels.restarting");
+        }
         if self.saving.contains(&vm.id) {
             return self.words.t("sandbox.saving");
         }
@@ -796,6 +804,7 @@ impl Session {
             Msg::Choices(..) => Vec::new(),
             Msg::CheckedStop { number, active } => self.checked_stop(number, active),
             Msg::FilesSaved { vms, after, saved } => self.after_save(vms, after, saved),
+            Msg::Kernels(reply) => self.kernel_reply(*reply),
             Msg::Images(reply) => {
                 self.image_reply(*reply);
                 vec![]
@@ -955,6 +964,7 @@ impl Session {
         self.observe_starts();
         if self.snapshot().is_some() {
             self.sync_images();
+            self.sync_kernels(false);
         }
         self.sync_ssh();
         self.sync_abilities();

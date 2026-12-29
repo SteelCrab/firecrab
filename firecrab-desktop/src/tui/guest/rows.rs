@@ -193,7 +193,13 @@ impl Tui {
             } else if let Some((key, fault)) = self.session.inside.error(&row.vm, &name) {
                 row.detail = format!("! {}", fault.text);
                 if self.guest.kernel.as_ref() == Some(key) {
-                    row.actions.insert(0, (label::NEW, Do::NewSandbox));
+                    let action = if self.session.container_update(&row.vm) {
+                        row.detail = self.words.t("kernels.need").into();
+                        ("kernels.update", Do::UpdateKernel)
+                    } else {
+                        (label::NEW, Do::NewSandbox)
+                    };
+                    row.actions.insert(0, action);
                     if row.name == "@engine" {
                         std::mem::swap(&mut row.title, &mut row.detail);
                     }
@@ -232,7 +238,12 @@ impl Tui {
                     }
                     Lack::Kernel(_) => {
                         r.detail = lack.kernel_parts().unwrap_or_default();
-                        r.action(label::NEW, Do::NewSandbox);
+                        if self.session.container_update(vm) {
+                            r.title = w.t("kernels.need").into();
+                            r.action("kernels.update", Do::UpdateKernel);
+                        } else {
+                            r.action(label::NEW, Do::NewSandbox);
+                        }
                     }
                     Lack::Windows => {
                         r.name = "@packages".into();

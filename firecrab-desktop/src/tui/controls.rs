@@ -138,6 +138,7 @@ impl Tui {
         match control {
             Control::Start => self.act(Action::Start(id)),
             Control::Stop => self.turn_off(&id),
+            Control::Log => self.open_console(&id, false),
             Control::Restart => {
                 let news = self.session.restart_sandbox(&id);
                 self.hear(news);

@@ -18,6 +18,7 @@ mod guide;
 mod icon_choice;
 mod images;
 mod inside;
+mod kernels;
 mod language;
 #[cfg(all(target_os = "linux", feature = "linux-tray"))]
 pub(crate) mod linux;
@@ -195,6 +196,7 @@ pub struct Desktop {
     nav: Nav,
     guest: inside::State,
     ssh: ssh::Page,
+    kernels: kernels::Page,
     images: sandbox_images::Page,
     appearance: Option<bool>,
     words: Words,
@@ -384,6 +386,7 @@ impl Desktop {
             sidebar,
             nav: Nav::default(),
             guest: inside::State::default(),
+            kernels: Default::default(),
             ssh: ssh::Page::default(),
             images: Default::default(),
             appearance: None,
@@ -985,7 +988,11 @@ impl Desktop {
         let screen = area.cut_top(if self.edit.is_some() {
             322.
         } else {
-            (area.h - lists).clamp(212., FACTS + PROMPT)
+            let foot = self.session.kernel_card(&vm).and_then(|c| c.foot);
+            let height = foot.as_ref().map_or(PROMPT, |f| {
+                kernels::height(ui, self.words, column(area).w - 28., f) + 16.
+            });
+            (area.h - lists).clamp(212., FACTS + PROMPT) + (height - PROMPT).max(0.)
         });
         if !self.hidden {
             let news = self.session.watch_networks(&vm.id, ui.now());

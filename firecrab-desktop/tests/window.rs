@@ -19,6 +19,8 @@ use podbag_ui::{
 
 #[path = "window/controls.rs"]
 mod controls;
+#[path = "window/kernels.rs"]
+mod kernels;
 
 type Window = Harness<UiView<Desktop>>;
 

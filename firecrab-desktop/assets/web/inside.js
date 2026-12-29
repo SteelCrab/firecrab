@@ -1,5 +1,6 @@
 import { meter } from './meter.js'
 import { controlWidth } from './edit.js'
+import { kernelFoot } from './kernels.js'
 import { act, attr, button, closeMenu, element, mark, move, newSandbox, rows, state, text, visible,
   words } from './app.js'
 import { busy, cancelCheck, checkingPackages, events, hear, info, issue, panel, size, t, task, unavailable } from './guest-actions.js'
@@ -65,7 +66,8 @@ function sandboxGroup(id, context) {
   const body = element('div')
   const node = element('section', 'guest-sandbox list-rows', label)
   if (about) node.append(about.film, about.legend)
-  node.append(asleep, message, bar, body)
+  const prompt = kernelFoot()
+  node.append(asleep, message, bar, prompt, body)
   node.update = vm => {
     const data = state.inside?.vms[id]
     const { tab, apps } = context
@@ -91,6 +93,10 @@ function sandboxGroup(id, context) {
     if (about) info(linux, version ? t('containers.service', { version }) : 'Podbag')
     else info(linux, apps ? vm.facts[0][1] : version || '')
     info(use, apps ? heading(vm, data, apps) : '')
+    const question = !apps && vm.kernel?.foot
+    prompt.update(question)
+    visible(body, !(question?.meter || question?.accept))
+    if (body.hidden) return
     if (!context.manage && vm.progress) {
       body.replaceChildren(element('p', 'guest-progress', [vm.progress, vm.step].filter(Boolean).join(' · ')))
       return
@@ -107,7 +113,7 @@ function sandboxGroup(id, context) {
       return
     }
     if (view?.state !== 'known') {
-      const status = JSON.stringify([view, vm.can.start, busy(id, '@engine')?.text, busy(id, 'app:@packages')?.text])
+      const status = JSON.stringify([view, vm.kernel?.containers, vm.can.start, busy(id, '@engine')?.text, busy(id, 'app:@packages')?.text])
       panel(body, status, () => unavailable(vm, view))
       return
     }
@@ -120,7 +126,7 @@ function sandboxGroup(id, context) {
 function noticesFor(id) {
   const notices = element('div')
   notices.update = ({ vm, messages, apps }) => {
-    rows(notices, messages, e => e.id, () => {
+    rows(notices, messages, e => e.id + '/' + !!vm.kernel?.containers, () => {
       const line = element('div')
       line.update = entry => {
         if (line.firstChild) return
@@ -359,8 +365,8 @@ export function inside({ scene, look, section, manage, signal }) {
     }
     attr(list, 'role', context.manage ? 'tabpanel' : 'region')
     const group = context.manage && !filters[page].vm
-    const stopped = group ? selected.filter(vm => vm.off) : []
-    const active = group ? selected.filter(vm => !vm.off) : selected
+    const stopped = group ? selected.filter(vm => vm.off && !vm.kernel?.foot) : []
+    const active = group ? selected.filter(vm => !vm.off || vm.kernel?.foot) : selected
     rows(list, active, vm => vm.id, id => sandboxGroup(id, context))
     // Use the failures the current view actually drew. Filtered, asleep
     // and unavailable rows can still report an error at the foot.

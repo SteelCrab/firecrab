@@ -1,3 +1,4 @@
+import { kernelCard } from './kernels.js'
 import { sizeFields } from './numbers.js'
 import { validName } from './sandbox.js'
 import { act, attr, button, element, enabled, input, state, svg, text, visible, words } from './app.js'
@@ -70,7 +71,8 @@ export function card(more, terminal, logo, shell, log) {
     if (answer !== undefined && form === draft) close()
   }, 'button strong')
   const bar = element('div', 'prompt', message, shell, log, undo, open, restart, terminal, cancel, save)
-  const section = element('section', 'screen sandbox-card', more, about, bar)
+  const kernel = kernelCard(facts, drawing(2))
+  const section = element('section', 'screen sandbox-card', more, about, bar, kernel.foot)
   function startEditing() {
     draft = { ...current.edit.draft }
     name.value = draft.name
@@ -110,6 +112,8 @@ export function card(more, terminal, logo, shell, log) {
     current = vm
     if (refused) startEditing()
     const editing = section.editing = !!draft
+    kernel.show(vm, editing)
+    visible(bar, editing || !vm.kernel?.foot)
     attr(section, 'aria-label', vm.name)
     section.classList.toggle('editing', editing)
     const data = [[words.NAME, vm.name], ...vm.facts]

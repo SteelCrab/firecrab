@@ -278,10 +278,19 @@ impl Session {
     pub(crate) fn boot_log(&self, id: &str) -> Option<Form> {
         self.vm(id)
             .filter(|vm| vm.state == crate::host::VmState::Error)?;
+        self.console_log(id, false)
+    }
+
+    pub(crate) fn console_log(&self, id: &str, refused: bool) -> Option<Form> {
+        self.vm(id)?;
         let command = self.commands.catalog()?.command("vm logs")?;
         let mut form = Form::new(command);
         form.field("<VM>")?;
         form.set("<VM>", id);
+        if refused {
+            form.field("--refused-kernel")?;
+            form.set("--refused-kernel", "true");
+        }
         Some(form)
     }
 

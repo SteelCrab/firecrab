@@ -61,7 +61,7 @@ impl Page {
     pub(crate) fn exists(&self, catalog: &crate::commands::Catalog) -> bool {
         match self {
             Self::Manage(key) => {
-                matches!(key.as_str(), "ssh" | "image")
+                matches!(key.as_str(), "ssh" | "image" | "kernel")
                     || key.starts_with("ai.")
                     || catalog.group(key).is_some()
             }

@@ -35,6 +35,17 @@ impl Tui {
     }
 
     pub fn draw_at(&mut self, frame: &mut Frame<'_>, now: std::time::Instant) {
+        let page = match self.nav.page() {
+            crate::nav::Page::Sandbox if !self.work_open() => self
+                .session
+                .chosen()
+                .map(|v| format!("{}-{:?}", v.id, self.section()))
+                .unwrap_or_default(),
+            crate::nav::Page::Manage(key) if key == "kernel" => "kernel".into(),
+            crate::nav::Page::Containers(_) => "containers".into(),
+            _ => String::new(),
+        };
+        self.session.kernels.visit(&page);
         let area = frame.area();
         let mut s = Screen {
             left: 0,
@@ -132,7 +143,9 @@ impl Tui {
             }
             if s.w > 0 {
                 self.header(&mut s);
-                if self.image_page() {
+                if self.kernel_page() {
+                    self.draw_kernels(&mut s);
+                } else if self.image_page() {
                     self.draw_images(&mut s);
                 } else if self.ssh_page() {
                     self.draw_ssh(&mut s);
@@ -371,10 +384,11 @@ impl Tui {
         let on = lit(vm);
         // Leave room for four full sizes and the error next to the number.
         let wide = s.wide() && (self.edit.is_none() || s.w >= 84);
+        let kernel = self.session.kernel_card(vm);
         let info = if wide {
             3 + usize::from(Picture::Logo(logo, on).cells().1)
         } else {
-            2 + 1 + facts.len()
+            2 + 1 + facts.len() + usize::from(kernel.is_some())
         };
         let mut actions = if self.dialog.is_none() {
             self.actions(vm)
@@ -541,11 +555,21 @@ impl Tui {
             if !resources || i == 3 {
                 y += 1;
             }
+            if i == 3
+                && let Some(card) = &kernel
+            {
+                self.kernel_line(s, x, y, indent, card);
+                y += 1;
+            }
         }
         if matches!(
             self.dialog,
             Some(Dialog::Delete(_) | Dialog::Stop(_) | Dialog::StopJob(_))
         ) {
+            return;
+        }
+        if let Some(foot) = kernel.and_then(|c| c.foot) {
+            self.kernel_prompt(s, y, &foot);
             return;
         }
         let mut y = info.max(y) + gap();

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 mod answers;
 mod commands;
+mod kernels;
 mod service;
 #[cfg(unix)]
 mod terminals;
@@ -25,6 +26,7 @@ use crate::words::Words;
 
 #[derive(Clone)]
 pub struct Mock {
+    kernel_list: Arc<Mutex<crate::session::kernels::List>>,
     pub available: Arc<Mutex<Vec<crate::session::networks::Network>>>,
     pub listeners: String,
     pub update_warnings: Vec<String>,
@@ -83,6 +85,10 @@ pub fn vm(id: &str, name: &str, template: &str, state: VmState) -> Vm {
         network_warning: None,
         startup_error: None,
         startup_step: None,
+        kernel_version: None,
+        kernel_next: None,
+        kernel_refused: None,
+        kernel_updatable: None,
     }
 }
 
@@ -128,6 +134,7 @@ impl Mock {
             ..ImageRow::default()
         };
         Self {
+            kernel_list: Arc::default(),
             available: Arc::new(Mutex::new(
                 [
                     ("n1", "sandbox", "172.31.240.0/24", true),
@@ -197,7 +204,7 @@ impl Mock {
                 "news":crate::news::export(),"appManaged":true,"commandManaged":true}),
             ),
             ..Self::sample()
-        }
+        }.with_kernels()
     }
 
     pub fn chats(words: crate::words::Words) -> crate::ai::Desk {
@@ -525,6 +532,17 @@ impl Host for Mock {
     fn follows_imports(&self) -> bool {
         false
     }
+    fn kernels(&self) -> Result<crate::session::kernels::List, String> {
+        self.sample_kernels()
+    }
+    fn change_kernel(
+        &self,
+        change: &crate::session::kernels::Change,
+        stop: &Stop,
+        send: &mut dyn FnMut(crate::session::kernels::Event),
+    ) -> Result<(), String> {
+        self.run_kernel(change, stop, send)
+    }
     fn image_library(&self) -> Result<crate::session::imports::Library, String> {
         let mut images = self.choices()?.images;
         for image in &mut images {
@@ -629,6 +647,13 @@ impl Host for Mock {
             };
             match action {
                 Action::Start(id) | Action::Terminal { vm: id, .. } => {
+                    if let Some(vm) = snapshot.vms.iter_mut().find(|v| &v.id == id)
+                        && vm.state.can_start()
+                        && let Some(next) = vm.kernel_next.take()
+                    {
+                        vm.kernel_version = Some(next);
+                        vm.kernel_refused = None;
+                    }
                     set(&mut snapshot.vms, id, VmState::Running)
                 }
                 Action::Stop(id) => set(&mut snapshot.vms, id, VmState::Stopped),

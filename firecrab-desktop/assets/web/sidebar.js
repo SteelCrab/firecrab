@@ -8,6 +8,7 @@ import { updateCard } from './updater.js'
 import { commandPage } from './commands.js'
 import { cancelCheck } from './guest-actions.js'
 import { inside, count } from './inside.js'
+import { kernelPage } from './kernel-page.js'
 import { imagesPage } from './sandbox-images.js'
 import { showMeter } from './meter.js'
 import { sshPage } from './ssh.js'
@@ -24,6 +25,7 @@ const signs = {
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
   ssh: 'M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3',
   apps: 'M3 4h18v16H3zM3 9h18M6 6.5h.1M9 6.5h.1',
+  kernel: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
   image: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
   network: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
   volume: 'M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0',
@@ -459,8 +461,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   })
   let active = previous?.active ?? 'sandbox', section = previous?.section ?? 'overview'
   let commands = previous?.commands, catalog, loading, error, turn = 0
-  let ssh, images
-  const command = () => active !== 'image' && active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
+  let ssh, images, kernels
+  const command = () => active !== 'kernel' && active !== 'image' && active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
   const badge = sample()
 
   let pointed, shown, fromUpdate
@@ -591,7 +593,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       beforeSearch = null
     }
     active = key
-    if (key === 'ssh' || key === 'image') navigate('manage', { key }).catch(() => {})
+    if (key === 'ssh' || key === 'image' || key === 'kernel') navigate('manage', { key }).catch(() => {})
     if (command()) {
       if (key === 'search') navigate(key).catch(() => {})
       else navigate('manage', { key }).catch(() => {})
@@ -607,6 +609,11 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   function update(vm, tabs, guide) {
     if (section === 'work' && (!work.has(vm?.id) || !hasWork(vm))) section = 'overview'
     shown = vm?.id
+    const kernelPlace = active === 'sandbox' ? [active, vm?.id, section].join('/') : active
+    if (main.kernelPlace && main.kernelPlace !== kernelPlace && (state.kernels?.foot?.accept || state.vms?.some(v => v.kernel?.updated || v.kernel?.foot?.accept))) {
+      act('kernel', { task:{ kind:'leave' } })
+    }
+    main.kernelPlace = kernelPlace
     const terminals = !guide && active === 'sandbox' && vm && section === 'terminal'
     if (!terminals) term.hide()
     ai.update(guide ? 'guide' : active, vm, section, pointed === vm?.id)
@@ -614,6 +621,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     size.update()
     release.refresh()
     desk.classList.toggle('plain', guide)
+    if ((guide || active !== 'kernel') && kernels) { kernels.dispose(); kernels = null }
     if ((guide || active !== 'image') && images) { images.dispose(); images = null }
     if ((guide || active !== 'ssh') && ssh) { ssh.dispose(); ssh = null }
     if (guide) {
@@ -672,7 +680,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     }
     showMeter(creating, state.making ?? '', state.makingMeter)
     const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] },
-      { key: 'image', name: t['sidebar.linux_images'] }, { key: 'ssh', name: t['ssh.title'] }]
+      { key: 'image', name: t['sidebar.linux_images'] }, { key: 'kernel', name: t['kernels.title'] }, { key: 'ssh', name: t['ssh.title'] }]
     const others = []
     const current = commands?.current ?? active
     visible(toggleGroups, Boolean(catalog))
@@ -698,6 +706,17 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       main.id = active === 'sandbox' ? 'sandbox' : 'ai'
       if (active === 'sandbox') attr(main, 'role', 'tabpanel')
       else main.removeAttribute('role')
+      return
+    }
+    if (active === 'kernel') {
+      guest.hide()
+      look({})
+      main.className = 'sandbox-images kernel-page'
+      main.id = 'kernels'
+      main.removeAttribute('role')
+      kernels ??= kernelPage()
+      if (main.firstChild !== kernels.node) main.replaceChildren(kernels.node)
+      kernels.update()
       return
     }
     if (active === 'image') {

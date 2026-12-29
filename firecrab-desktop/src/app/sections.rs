@@ -54,6 +54,20 @@ impl Desktop {
             .session
             .chosen()
             .map_or(Section::Overview, |vm| self.nav.section(&vm.id));
+        let kernel_page = match self.nav.page() {
+            Page::Sandbox
+                if !working && matches!(section, Section::Overview | Section::Containers) =>
+            {
+                self.session
+                    .chosen()
+                    .map(|v| format!("{}-{section:?}", v.id))
+                    .unwrap_or_default()
+            }
+            Page::Manage(key) if key == "kernel" => "kernel".to_owned(),
+            Page::Containers(_) => "containers".to_owned(),
+            _ => String::new(),
+        };
+        self.session.kernels.visit(&kernel_page);
         let what = match self.nav.page() {
             Page::Containers(tab) => Some(What::Podbag(*tab)),
             Page::Apps(shelf) => Some(What::Apps(*shelf)),
@@ -115,6 +129,13 @@ impl Desktop {
             self.session.inside.observe(ui.now(), &looks);
         } else {
             self.session.inside.frame(ui.now(), &looks);
+        }
+        if matches!(self.nav.page(), Page::Manage(key) if key == "kernel") {
+            self.kernel_page(ui, area);
+            return;
+        }
+        if let Some(card) = &mut self.kernels.film {
+            card.leave(&self.preferences);
         }
         if matches!(self.nav.page(), Page::Manage(key) if key == "ssh") {
             self.ssh_page(ui, area);

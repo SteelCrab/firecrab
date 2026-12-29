@@ -147,9 +147,9 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
   C │   ▄███▄          ▐█▙      CPU       4개
   A │   █████           ██      메모리    4 GB
   I │    ▀▀▀           ▐█▛      디스크    16 GB
-  K │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
-  … │      ▝▜██▄▄ █████
-    │         ▀▀▀▘▝▜█▛▀
+  k │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
+  K │      ▝▜██▄▄ █████
+  … │         ▀▀▀▘▝▜█▛▀
     │
     │   Enter 터미널    a 네트워크   p 포트   e 수정   f 폴더 연결
     │  d 끄고 삭제…   C 주소 복사   Tab 다른 샌드박스
@@ -180,9 +180,9 @@ fn the_actions_follow_the_chosen_folder() {
   C │   ▄███▄          ▐█▙      CPU       4개
   A │   █████           ██      메모리    4 GB
   I │    ▀▀▀           ▐█▛      디스크    16 GB
-  K │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
-  … │      ▝▜██▄▄ █████
-    │         ▀▀▀▘▝▜█▛▀
+  k │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
+  K │      ▝▜██▄▄ █████
+  … │         ▀▀▀▘▝▜█▛▀
     │
     │   Enter 여기서 터미널    r 해결하기   d 연결 해제   Esc 뒤로
     │  Tab 다른 샌드박스
@@ -215,9 +215,9 @@ fn a_failure_stays_under_the_sandbox_that_is_off() {
   C │     █    ▐      ▐▌        CPU       4개
   A │     █    ▐      ▟▘        메모리    4 GB
   I │     █▖    ▀▄▄▄▞▀          디스크    16 GB
-  K │     ▝█▖                   네트워크  sandbox
-  … │      ▝▜▖
-    │        ▝▀▄
+  k │     ▝█▖                   네트워크  sandbox
+  K │      ▝▜▖
+  … │        ▝▀▄
     │
     │   Enter 켜고 터미널    a 네트워크   p 포트   e 수정   f 폴더 연결
     │  d 삭제   Tab 다른 샌드박스
@@ -287,9 +287,9 @@ fn a_folder_can_be_completed_from_the_list() {
   C │   │                                                              │
   A │   │   ~/work/                                                    │
   I │   │                                                              │
-  K │   │   ~/work/api/                                                │
-  … │   │   ~/work/hello/                                              │
-    │   │   ~/work/shop-api/                                           │
+  k │   │   ~/work/api/                                                │
+  K │   │   ~/work/hello/                                              │
+  … │   │   ~/work/shop-api/                                           │
     │   │   ~/work/site/                                               │
     │   │   ~/work/tools/                                              │
     │   │   2개 더 있습니다                                            │
@@ -322,9 +322,9 @@ fn the_connection_question_shows_all_three_warnings() {
   C │   │                                                              │
   A │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
   I │   │   계속됩니다.                                                │
-  K │   │                                                              │
-  … │   │   샌드박스의 프로그램이 이 폴더의 파일을 읽고 바꿀 수        │
-    │   │   있습니다. 비밀번호나 키 파일은 폴더 밖으로 옮기세요.       │
+  k │   │                                                              │
+  K │   │   샌드박스의 프로그램이 이 폴더의 파일을 읽고 바꿀 수        │
+  … │   │   있습니다. 비밀번호나 키 파일은 폴더 밖으로 옮기세요.       │
     │   │                                                              │
     │   │   폴더를 통째로 바꾸거나 백업에서 복원하기 전에는 연결을     │
     │   │   해제하세요. 반대쪽 파일이 삭제될 수 있습니다.              │
@@ -355,9 +355,9 @@ fn the_delete_question_highlights_cancel() {
   C │     █    ▐      ▐▌        CPU       4개
   A │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
   I │     │                                                          │
-  K │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
-  … │     │   연결된 폴더의 파일은 이 컴퓨터에 남습니다.             │
-    │     │                                                          │
+  k │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
+  K │     │   연결된 폴더의 파일은 이 컴퓨터에 남습니다.             │
+  … │     │                                                          │
     │     │                                                          │
     │     │   y 삭제    Esc 취소                                     │
     │     │                                                          │
@@ -388,9 +388,9 @@ fn the_conflict_question_says_where_the_other_file_goes() {
   C │   │                                                              │
   A │   │   config.toml                                                │
   I │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
-  K │   │                                                              │
-  … │   │   › 이 컴퓨터의 파일                                         │
-    │   │     샌드박스의 파일                                          │
+  k │   │                                                              │
+  K │   │   › 이 컴퓨터의 파일                                         │
+  … │   │     샌드박스의 파일                                          │
     │   │                                                              │
     │   │   샌드박스의 파일은 샌드박스 안 보관 폴더                    │
     │   │   (~/.local/share/firecrab/replaced)로 옮깁니다.             │
@@ -421,9 +421,9 @@ fn help_lists_the_keys() {
   C │  │   m            메뉴                                            │
   A │  │   ↑ ↓          폴더 고르기                                     │
   I │  │   Enter        터미널 열기                                     │
-  K │  │   s            켜기, 끄기                                      │
-  … │  │   n            새 샌드박스                                     │
-    │  │   f            폴더 연결                                       │
+  k │  │   s            켜기, 끄기                                      │
+  K │  │   n            새 샌드박스                                     │
+  … │  │   f            폴더 연결                                       │
     │  │   r            양쪽에서 고친 파일 해결                         │
     │  │   d            샌드박스 삭제, 폴더 연결 해제                   │
     │  │   c            대화                                            │
@@ -491,9 +491,9 @@ fn a_service_that_is_off_can_be_started() {
   C │    ▀▀▀▄▄▀▀
   A │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
   I │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
-  K │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
-  … │      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ 몇 분 걸릴 수 있습니다.
-    │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  k │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
+  K │      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ 몇 분 걸릴 수 있습니다.
+  … │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
     │     ▄▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
     │       ▄▀▀   ▀▀▀▀  ▀▀  ▀▀      Enter 서비스 시작    q 끝내기
     │
@@ -1613,3 +1613,28 @@ fn ssh_keys_work_from_the_sidebar_with_keys_and_clicks() {
 
 #[path = "tui/edit.rs"]
 mod edit;
+
+#[test]
+fn kernels_and_ssh_have_distinct_sidebar_links_and_the_switch_starts_on() {
+    let (_, mut app) = open(Mock::sample().with_kernels(), Store::sample(), false);
+    let row = screen(&mut app)
+        .lines()
+        .position(|line| line.starts_with("  k │"))
+        .unwrap();
+    click(&mut app, 2, row as u16);
+    let page = text(&draw(&mut app, 125, 65));
+    assert!(
+        page.contains("Update all") && page.contains("[●] Automatically"),
+        "{page}"
+    );
+    key(&mut app, Enter);
+    let page = text(&draw(&mut app, 125, 65));
+    assert!(
+        page.contains("Restart dev") && !page.contains("Restart legacy"),
+        "{page}"
+    );
+    key(&mut app, Esc);
+    keys(&mut app, &[End, Up, Enter]);
+    let page = text(&draw(&mut app, 125, 65));
+    assert!(page.contains("[ ] Automatically"), "{page}");
+}

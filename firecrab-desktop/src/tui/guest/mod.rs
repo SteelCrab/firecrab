@@ -40,6 +40,7 @@ pub(super) enum Do {
     Prepare,
     PrepareApps,
     NewSandbox,
+    UpdateKernel,
     Open,
     Address,
     Restart,
@@ -536,6 +537,12 @@ impl Tui {
 
     pub(super) fn guest_key(&mut self, key: KeyCode) -> Option<Effect> {
         let what = self.guest_page()?;
+        if matches!(what, What::Podbag(_))
+            && let Some(foot) = self.container_kernel_foot()
+            && self.kernel_answer(key, &foot)
+        {
+            return Some(Effect::Redraw);
+        }
         let manage = self.nav.page() != &Page::Sandbox;
         if let Some((lines, top)) = &mut self.guest.report {
             match key {
@@ -674,6 +681,12 @@ impl Tui {
             Measure | Retry => inside.refresh(&vm),
             Check => {
                 inside.act(&vm, Pod::Check);
+            }
+            UpdateKernel => {
+                let news = self
+                    .session
+                    .kernel_action(crate::session::kernels::Action::Offer { id: vm });
+                self.hear(news);
             }
             NewSandbox => self.new_form(Default::default()),
             CancelCheck => {

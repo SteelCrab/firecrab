@@ -17,6 +17,7 @@ mod catalog;
 mod distro;
 mod images;
 mod issue;
+mod kernels;
 pub use issue::Issue;
 pub(crate) use issue::{Repair, explain};
 
@@ -882,6 +883,17 @@ impl Host for Cli {
         Ok(choices.ordered())
     }
 
+    fn kernels(&self) -> Result<crate::session::kernels::List, String> {
+        self.read_kernels()
+    }
+    fn change_kernel(
+        &self,
+        change: &crate::session::kernels::Change,
+        stop: &Stop,
+        send: &mut dyn FnMut(crate::session::kernels::Event),
+    ) -> Result<(), String> {
+        self.run_kernel(change, stop, send)
+    }
     fn image_library(&self) -> Result<crate::session::imports::Library, String> {
         let mut images: Vec<ImageRow> = self.read(&["image", "list", "--json"])?;
         for image in &mut images {

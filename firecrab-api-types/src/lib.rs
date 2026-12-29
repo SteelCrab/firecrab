@@ -1579,6 +1579,9 @@ pub struct KernelResponse {
     pub in_use: bool,
     #[serde(default)]
     pub newest: bool,
+    /// False when newest is a local fallback. Older services omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_online: Option<bool>,
     #[serde(default)]
     pub sandboxes: Vec<KernelSandbox>,
     /// Registry package URL when available.
@@ -2582,6 +2585,7 @@ mod tests {
             installed: true,
             in_use: false,
             newest: false,
+            catalog_online: None,
             sandboxes: Vec::new(),
             package_url: Some(
                 "https://registry.example/kernel/7.2.2/x86_64/vmlinux-7.2.2.tar.zst".to_owned(),
