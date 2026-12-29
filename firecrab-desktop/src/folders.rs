@@ -22,6 +22,13 @@ pub fn typed(text: &str) -> PathBuf {
 /// The folders that `text` can go on to, each as a whole text to type, in order. Hidden
 /// ones only when their dot is typed.
 pub fn inside(text: &str) -> Vec<String> {
+    complete(text, false)
+}
+pub fn key_paths(text: &str) -> Vec<String> {
+    complete(text, true)
+}
+
+fn complete(text: &str, files: bool) -> Vec<String> {
     let text = if text.trim() == "~" {
         format!("~{MAIN_SEPARATOR}")
     } else {
@@ -35,15 +42,27 @@ pub fn inside(text: &str) -> Vec<String> {
     let lower = start.to_lowercase();
     let mut names: Vec<String> = entries
         .flatten()
-        .filter(|entry| is_folder(&entry.path()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if name.chars().any(char::is_control) {
+                return None;
+            }
+            let path = entry.path();
+            if is_folder(&path) {
+                Some(format!("{name}{MAIN_SEPARATOR}"))
+            } else if files && path.is_file() {
+                Some(name)
+            } else {
+                None
+            }
+        })
         .filter(|name| name.to_lowercase().starts_with(&lower))
         .filter(|name| start.starts_with('.') || !name.starts_with('.'))
         .collect();
     names.sort_by_key(|name| name.to_lowercase());
     names
         .into_iter()
-        .map(|name| format!("{before}{name}{MAIN_SEPARATOR}"))
+        .map(|name| format!("{before}{name}"))
         .collect()
 }
 
@@ -87,4 +106,16 @@ mod tests {
         assert!(found("no/").is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn key_paths_complete_file_names_without_reading_file_contents() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("desk.pub"), "sample").unwrap();
+    let prefix = format!("{}{MAIN_SEPARATOR}", root.path().display());
+    assert_eq!(
+        key_paths(&format!("{prefix}de")),
+        vec![format!("{prefix}desk.pub")]
+    );
+    assert!(inside(&prefix).is_empty());
 }

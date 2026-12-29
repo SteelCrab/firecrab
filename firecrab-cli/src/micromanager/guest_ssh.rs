@@ -273,7 +273,7 @@ impl Target {
         let writer = input.map(|bytes| {
             use std::io::Write;
             let mut stdin = child.stdin.take().unwrap();
-            let bytes = bytes.to_vec();
+            let bytes = zeroize::Zeroizing::new(bytes.to_vec());
             std::thread::spawn(move || {
                 let _ = stdin.write_all(&bytes);
             })

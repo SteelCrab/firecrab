@@ -198,6 +198,24 @@
    "about": "ssh.off"
   },
   {
+   "path": "ssh-key add",
+   "kind": "change",
+   "title": "ssh.import",
+   "about": "ssh.new_help"
+  },
+  {
+   "path": "ssh-key rename",
+   "kind": "change",
+   "title": "ssh.rename",
+   "about": "ssh.rename_help"
+  },
+  {
+   "path": "ssh-key remove",
+   "kind": "change",
+   "title": "ssh.forget",
+   "about": "ssh.remove_help"
+  },
+  {
    "path": "ssh-key new",
    "kind": "change",
    "title": "ssh.new",
@@ -761,6 +779,66 @@
    "kind": "text",
    "required": true,
    "title": "ssh.file"
+  },
+  {
+   "name": "ssh-key add:<FILE>",
+   "kind": "text",
+   "required": true,
+   "title": "scene.ctl.file"
+  },
+  {
+   "name": "ssh-key rename:<NAME>",
+   "kind": "text",
+   "required": true,
+   "title": "field.name"
+  },
+  {
+   "name": "ssh-key on:--all",
+   "kind": "flag",
+   "required": false,
+   "title": "containers.all"
+  },
+  {
+   "name": "ssh-key:--sandbox",
+   "kind": "list",
+   "required": false,
+   "title": "ssh.scope"
+  },
+  {
+   "name": "ssh-key:--type",
+   "kind": "choice",
+   "required": false,
+   "title": "ssh.type"
+  },
+  {
+   "name": "ssh-key:--passphrase",
+   "kind": "flag",
+   "required": false,
+   "title": "ssh.pass"
+  },
+  {
+   "name": "ssh-key:--passphrase-stdin",
+   "kind": "flag",
+   "required": false,
+   "title": "ssh.stdin"
+  },
+  {
+   "name": "ssh-key github:--import",
+   "kind": "text",
+   "required": false,
+   "title": "ssh.import"
+  },
+  {
+   "name": "ssh-key github:--rename",
+   "kind": "text",
+   "required": false,
+   "title": "ssh.rename"
+  },
+  {
+   "name": "ssh-key github:--yes",
+   "kind": "danger flag",
+   "required": false,
+   "title": "ssh.yes"
   },
   {
    "name": "ssh-key new:[NAME]",

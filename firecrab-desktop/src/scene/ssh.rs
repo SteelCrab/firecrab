@@ -80,19 +80,24 @@ fn connections() -> Vec<Part> {
 }
 
 pub(super) fn usage() -> Scene {
-    let on = out(1.28, 1.55);
-    let made = after(8.35);
-    let done = after(12.5);
+    let on = out(4.65, 4.92);
+    let imported = after(2.22);
+    let made = after(12.1);
     let parts = vec![
         rect(34, 12, 532, 266, 14.),
-        text(56, 42, "ssh.title", "h", 490.),
-        text(56, 69, "ssh.into", "t2", 490.),
-        rect(56, 80, 488, 40, 9.),
-        text(72, 105, "id_ed25519", "m", 210.),
-        bar(492, 90, 36, 20, 10., "wire"),
-        bar(492, 90, 36, 20, 10., "on").alpha(&on),
-        dot(on.range(502., 518.), 100, 7, "white"),
-        click(1.28, 506., 101., 2.1),
+        text(56, 42, "ssh.title", "h", 340.),
+        button(414, 25, 130, "ai.add", true),
+        text(56, 73, "ssh.into", "t2", 490.),
+        layer(
+            imported,
+            vec![
+                text(72, 107, "id_ed25519", "m", 210.),
+                text(310, 107, "Ed25519", "t2", 110.),
+                bar(492, 91, 36, 20, 10., "wire"),
+                bar(492, 91, 36, 20, 10., "on").alpha(&on),
+                dot(on.range(502., 518.), 101, 7, "white"),
+            ],
+        ),
         layer(
             on,
             vec![
@@ -102,48 +107,59 @@ pub(super) fn usage() -> Scene {
             ],
         ),
         text(56, 190, "ssh.out", "t2", 490.),
-        rect(56, 202, 488, 56, 9.),
-        text(72, 234, "dev", "b", 50.),
-        button(392, 218, 136, "ssh.make", true).alpha(made.inv()),
+        text(72, 234, "dev", "b", 70.),
+        button(368, 218, 160, "ssh.connect", false).alpha(made.inv()),
         layer(
-            made * done.inv(),
+            made,
             vec![
-                text(121, 234, "ssh-ed25519 AAAA…", "m", 129.),
-                button(262, 218, 130, "ssh.add", false),
-                button(398, 218, 130, "ssh.check", true),
+                text(160, 234, "ssh.github", "t2", 195.),
+                button(368, 218, 160, "ssh.add", false),
             ],
         ),
         layer(
-            done,
-            vec![dot(132, 230, 4., "on"), text(146, 234, "ssh.ok", "b", 360.)],
+            vis(0.55, 2.22),
+            vec![
+                rect(284, 54, 260, 82, 9.),
+                button(292, 62, 244, "ssh.import", false),
+                button(292, 98, 244, "ssh.paste_key", false),
+            ],
         ),
-        click(4.05, 462., 146., 4.5),
+        pointer(&[(0.54, 473., 37., true), (2.03, 406., 72., true)], 2.28),
+        click(4.65, 506., 101., 5.5),
+        click(7.28, 462., 146., 7.72),
         layer(
-            vis(4.58, 6.79),
+            vis(7.81, 10.18),
             vec![
                 bar(125, 88, 350, 120, 10., "term"),
                 text(148, 134, "$ ssh dev.firecrab", "m", 302.)
                     .tint("terminalText")
-                    .typed(4.78, 19., 2.),
+                    .typed(7.94, 19., 2.),
                 text(148, 167, "dev:~$ ▏", "m", 302.)
                     .tint("terminalTitle")
-                    .alpha(after(5.95)),
+                    .alpha(after(9.18)),
             ],
         ),
-        click(7.95, 460., 230., 8.65),
+        layer(
+            vis(10.85, 12.1),
+            vec![
+                rect(284, 131, 260, 82, 9.),
+                button(292, 139, 244, "ssh.import", false),
+                button(292, 175, 244, "ssh.new", false),
+            ],
+        ),
         pointer(
-            &[(10.87, 315., 230., true), (12.08, 451., 230., true)],
-            12.54,
+            &[(10.85, 460., 230., true), (11.96, 404., 187., true)],
+            12.2,
         ),
     ];
     Scene {
         key: "use/ssh",
         length: 13.6,
         steps: vec![
-            (0., "ssh.enable"),
-            (3.4, "ssh.terminal"),
-            (6.8, "ssh.generate"),
-            (10.2, "ssh.verify"),
+            (0., "ssh.choose_file"),
+            (3.4, "ssh.enable"),
+            (6.8, "ssh.terminal"),
+            (10.2, "ssh.generate"),
         ],
         parts,
     }

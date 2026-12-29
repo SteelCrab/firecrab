@@ -128,6 +128,7 @@ pub enum WindowEvent {
 enum Dialog {
     DeleteImages(Vec<crate::session::imports::Row>, ScrollState),
     DeleteSshKey(String),
+    Ssh(Box<crate::session::ssh::Change>),
     RemoveScreen(String, Option<crate::words::Text>),
     StopChats,
     Details(String, ScrollState),
@@ -610,6 +611,7 @@ impl Desktop {
             Some(Dialog::Review(review)) => self.session.inside.question(&review.key).is_none(),
             Some(
                 Dialog::DeleteImages(..)
+                | Dialog::Ssh(_)
                 | Dialog::Details(..)
                 | Dialog::StopChats
                 | Dialog::Language
@@ -1031,6 +1033,7 @@ impl Desktop {
         };
         let keep = match current {
             Dialog::DeleteImages(rows, scroll) => self.image_question(ui, rows, scroll),
+            Dialog::Ssh(change) => self.ssh_dialog(ui, change),
             Dialog::DeleteSshKey(vm) => self.delete_ssh_key(ui, vm),
             Dialog::RemoveScreen(vm, problem) => self.remove_screen(ui, vm, problem),
             Dialog::StopChats => self.stop_chats(ui),

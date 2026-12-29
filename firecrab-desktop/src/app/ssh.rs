@@ -1,12 +1,19 @@
 use super::*;
 use crate::look::grid::{self, Caption};
-use crate::session::ssh::{self as keys, Act, Sandbox};
+use crate::session::ssh::{self as keys, Act, Change, Op, Sandbox};
 use podbag_ui::Color;
+use std::time::{Duration, Instant};
+mod editor;
+use editor::Editor;
 
 #[derive(Default)]
 pub(super) struct Page {
     pub film: Option<scene::Card>,
     scroll: ScrollState,
+    edit: Option<Editor>,
+    picking: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    flash: Option<(String, Instant)>,
+    scope_scroll: ScrollState,
 }
 
 fn text(ui: &mut Ui, at: &mut Rect, message: &str, color: Color) {
@@ -45,21 +52,13 @@ impl Desktop {
         if head.y == 0. && matches!(ui.p.window_frame(), WindowFrame::Client { .. }) {
             head.cut_right(CAPTION * 3.);
         }
-        let at = head.cut_right(28.).center_v(28.);
-        let id = Id::of("ssh-new");
-        if self.session.ssh.busy == Some(Act::New) {
-            work::spinner(ui, at);
-        } else if look::icon_button(
-            ui,
-            id,
-            at,
-            Icon::Plus,
-            w.t("ssh.new"),
-            false,
-            self.session.ssh.busy.is_none(),
-        ) {
-            self.session.ssh_act(Act::New);
-            ui.repaint();
+        self.ssh_updates(ui);
+        if self.session.ssh.data.version >= 2 {
+            let label = format!("＋ {}", w.t("ai.add"));
+            let width = look::button_width(ui, &label);
+            let at = head.cut_right(width).center_v(28.);
+            self.ssh_add_menu(ui, at, None, &label);
+            head.cut_right(6.);
         }
         if self.ssh.film.is_none()
             && let Some(film) = crate::scene::Scene::new("guide/ssh")
@@ -96,13 +95,21 @@ impl Desktop {
                     self.save(menu::Preference::Fold(key, folded));
                 }
             }
+            self.ssh_form(ui, &mut at, None);
+            let heading = ui.style().with_size(13.).weight(600);
+            ui.caption(
+                at.cut_top(grid::HEAD),
+                w.t("ssh.into"),
+                heading,
+                ui.theme.ink,
+            );
+            text(ui, &mut at, &self.session.ssh.data.intro(w), ui.theme.muted);
             self.ssh_local(ui, &mut at);
             at.y += grid::HEAD_GAP;
-            let row = grid::Row::new(at.cut_top(grid::HEAD), 104.);
-            let heading = ui.style().with_size(13.).weight(600);
-            ui.caption(row.title(), w.t("scene.all.sandbox"), heading, ui.theme.ink);
-            ui.caption(row.state, "GitHub", heading, ui.theme.ink);
-            hint(ui, Id::of("ssh-warning"), row.state, w.t("ssh.warning"));
+            let title = at.cut_top(grid::HEAD);
+            ui.caption(title, w.t("ssh.out"), heading, ui.theme.ink);
+            hint(ui, Id::of("ssh-warning"), title, w.t("ssh.warning"));
+            text(ui, &mut at, w.t("ssh.push"), ui.theme.muted);
             let rows = self.session.ssh.data.sandboxes.clone();
             if rows.is_empty() {
                 text(ui, &mut at, w.t("plan.vm logs.none"), ui.theme.muted);
@@ -111,6 +118,7 @@ impl Desktop {
                 let rect = at.cut_top(grid::PICTURE_ROW);
                 ui.p.fill(rect.with_h(1.), ui.theme.line);
                 self.ssh_remote(ui, grid::Row::new(rect, 104.), vm);
+                self.ssh_form(ui, &mut at, Some(&vm.id));
             }
             at.y - area.y + 18.
         });
@@ -128,13 +136,40 @@ impl Desktop {
             let row = grid::Row::new(rect, 104.);
             let info = Id::of(("ssh-fingerprint", &key.path));
             ui.p.icon(Icon::Key.id(), row.icon.center(18., 18.), t.muted);
-            cell(ui, row.title(), &key.name, t.ink);
-            let details = [key.name.as_str(), &key.detail(w), &key.fingerprint]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            hint(ui, info, row.title(), &details);
+            if let Some((id, until)) = &self.ssh.flash
+                && *id == key.id
+                && *until > Instant::now()
+            {
+                ui.p.rounded(rect, 6., t.green.with_alpha(0.11));
+                ui.wake_at(*until);
+            }
+            let mut cells = row.with_detail();
+            if !self.ssh_rename(ui, cells.name, &key.path) {
+                let style = ui.style().with_size(12.5).weight(600);
+                let file = if key.file.is_empty() && self.session.ssh.data.version >= 2 {
+                    w.t("ssh.pasted")
+                } else {
+                    &key.file
+                };
+                let title = if file == key.name || file.is_empty() {
+                    cells.name
+                } else {
+                    let width =
+                        (ui.text(&key.name, style).width.ceil() + 9.).min(cells.name.w * 0.72);
+                    let title = cells.name.cut_left(width);
+                    cell(ui, cells.name, file, t.muted);
+                    title
+                };
+                let shown = cut(ui, &key.name, title.w - 3., style);
+                ui.caption(title, &shown, style, t.ink);
+                hint(ui, info, row.name, &key.tooltip(w));
+            }
+            cell(ui, cells.detail, &key.kind, t.muted);
+            let switch = row.button.inset(row.button.w - 36., 0., 0., 0.);
+            let status = row.state.with_w(switch.x - row.state.x);
+            if self.session.ssh.data.version >= 2 {
+                self.ssh_key_menu(ui, row.end, key);
+            }
             let id = Id::of(("ssh-key", &key.path));
             if let Some(act) = self
                 .session
@@ -143,12 +178,12 @@ impl Desktop {
                 .as_ref()
                 .filter(|a| a.id() == key.path)
             {
-                work::spinner(ui, row.end);
+                work::spinner(ui, switch);
                 cell(ui, row.state, w.t(act.word()), t.muted);
             } else {
                 let mut on = key.on;
-                ui.tooltip(id, row.end, w.t("ssh.private"));
-                if grid::switch(ui, id, row.end, &mut on, free && key.usable()) {
+                ui.tooltip(id, switch, &key.name);
+                if grid::switch(ui, id, switch, &mut on, free && key.usable()) {
                     self.session.ssh_act(key.switch());
                     ui.repaint();
                 }
@@ -172,7 +207,9 @@ impl Desktop {
                         &mut self.dialog,
                     );
                 } else {
-                    cell(ui, row.state, &key.kind, t.muted);
+                    let scope = key.scope(&self.session.ssh.data, w);
+                    cell(ui, status, &scope, t.muted);
+                    hint(ui, id.with("scope"), status, &scope);
                 }
             }
         }
@@ -226,7 +263,8 @@ impl Desktop {
         if let Some(sandbox) = self.session.vm(id) {
             self.sandbox_logo(ui, row.icon, sandbox);
         }
-        let mut name = row.title();
+        let cells = row.with_detail();
+        let mut name = cells.name;
         let style = ui
             .style()
             .with_size(if name.w < 134. { 11.5 } else { 12.5 });
@@ -236,7 +274,7 @@ impl Desktop {
             return;
         }
         if let Some(command) = self.session.ssh.command(id) {
-            let suffix = ".firecrab";
+            let suffix = if name.w > 152. { ".firecrab" } else { "" };
             let width = ui.text(suffix, style).width.ceil() + 1.;
             let wanted = ui.text(&vm.name, style).width.ceil() + 1.;
             let mut copy = name.with_w(name.w.min(wanted + width + 28.));
@@ -267,6 +305,13 @@ impl Desktop {
         hint(ui, Id::of(("ssh-name", id)), name, &vm.name);
         let key = vm.github.as_ref();
         let connected = key.is_some_and(|k| k.connected());
+        if !self.ssh_rename(ui, cells.detail, id) {
+            let label = key.map_or(w.t("ssh.none"), |k| {
+                k.label.as_deref().unwrap_or(w.t("ssh.github"))
+            });
+            cell(ui, cells.detail, label, t.muted);
+            hint(ui, Id::of(("ssh-label", id)), cells.detail, label);
+        }
         let free = self.session.ssh.busy.is_none();
         if let Some(act) = self.session.ssh.busy.as_ref().filter(|a| a.id() == id) {
             let mut state = row.state;
@@ -284,13 +329,17 @@ impl Desktop {
                 3.5,
                 if connected { t.green } else { t.amber },
             );
-            let word = if connected {
+            let word = if key.encrypted {
+                w.t("ssh.encrypted")
+            } else if connected {
                 key.name.as_deref().unwrap_or_default()
             } else {
                 w.t("ssh.unchecked")
             };
             cell(ui, state, word, if connected { t.ink } else { t.muted });
-            let tip = if connected {
+            let tip = if key.encrypted {
+                key.status(w)
+            } else if connected {
                 format!("{}\n{}", key.status(w), w.t("ssh.git"))
             } else {
                 w.t("ssh.check").to_owned()
@@ -301,15 +350,25 @@ impl Desktop {
             let remove = Id::of(("ssh-remove", id));
             let public = Id::of(("ssh-public", id));
             let check = Id::of(("ssh-check", id));
-            let entries = [
-                Entry::new(
+            let rename = Id::of(("ssh-label-edit", id));
+            let replace = Id::of(("ssh-replace", id));
+            let mut entries = vec![];
+            if !key.encrypted {
+                entries.push(Entry::new(
                     check,
                     w.t(if connected { "ssh.again" } else { "ssh.check" }),
                     free,
-                ),
-                Entry::new(public, w.t("ssh.copy_public"), free),
-                Entry::new(remove, w.t("ssh.remove"), free),
-            ];
+                ));
+            }
+            entries.push(Entry::new(public, w.t("ssh.copy_public"), free));
+            if self.session.ssh.data.version >= 2 {
+                entries.push(Entry::new(rename, w.t("ssh.rename"), free));
+                entries.push(Entry::new(replace, w.t("ssh.replace"), free));
+            }
+            entries.push(Entry {
+                line_above: true,
+                ..Entry::new(remove, w.t("ssh.remove"), free)
+            });
             let result = look::menu(
                 ui,
                 Id::of(("ssh-more", id)),
@@ -319,7 +378,16 @@ impl Desktop {
                 self.appearance,
                 &mut self.menu,
             );
-            if result == Some(remove) {
+            if result == Some(rename) {
+                self.ssh_edit(
+                    ui,
+                    Op::Label,
+                    id,
+                    key.label.as_deref().unwrap_or(w.t("ssh.github")),
+                );
+            } else if result == Some(replace) {
+                self.ssh_edit(ui, Op::Generate, id, &vm.name);
+            } else if result == Some(remove) {
                 self.dialog = Some(Dialog::DeleteSshKey(id.clone()));
                 ui.repaint();
             } else if result == Some(public) {
@@ -350,7 +418,9 @@ impl Desktop {
                 row.button,
                 &format!("{}\n{}", w.t("ssh.push"), w.t("ssh.warning")),
             );
-            if look::button(ui, make, row.button, w.t("ssh.make"), Kind::Soft, free) {
+            if self.session.ssh.data.version >= 2 {
+                self.ssh_add_menu(ui, row.button, Some(vm), w.t("ssh.connect"));
+            } else if look::button(ui, make, row.button, w.t("ssh.make"), Kind::Soft, free) {
                 self.session.ssh_act(Act::Make(id.clone()));
                 ui.repaint();
             }

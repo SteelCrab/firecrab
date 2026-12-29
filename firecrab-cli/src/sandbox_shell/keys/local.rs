@@ -4,13 +4,13 @@ use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use firecrab_api_types::{ShellAccessVm, VmState};
+use firecrab_api_types::ShellAccessVm;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 const INCLUDE: &str = "Include ~/.firecrab/ssh/config";
 const MARK: &str = "# Firecrab";
-const INVALID: Error = Error("invalid", "This file is not a public key.");
+pub(super) const INVALID: Error = Error("invalid", "This file is not a public key.");
 const CONFIG: Error = Error(
     "config",
     "Could not change ~/.ssh/config. Add this line at the top by hand: Include ~/.firecrab/ssh/config",
@@ -19,7 +19,7 @@ const NAME: Error = Error(
     "name",
     "Use a file name without line breaks or folder names.",
 );
-const TOOL: Error = Error("keygen", "Install OpenSSH with ssh-keygen and try again.");
+pub(super) const TOOL: Error = Error("keygen", "Install OpenSSH with ssh-keygen and try again.");
 
 impl From<io::Error> for Error {
     fn from(_: io::Error) -> Self {
@@ -37,7 +37,7 @@ pub(super) struct Files {
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct State {
-    pub keys: BTreeMap<PathBuf, String>,
+    pub keys: Vec<catalog::Entry>,
     created_config: bool,
     #[serde(default)]
     added_include: bool,
@@ -134,6 +134,12 @@ impl Drop for VmLock<'_> {
 
 #[derive(Serialize)]
 pub(super) struct Key {
+    pub id: Uuid,
+    pub file: String,
+    pub identity: Option<PathBuf>,
+    pub public: Option<String>,
+    pub sandboxes: Option<Vec<Uuid>>,
+    pub label: Option<String>,
     pub name: String,
     pub path: PathBuf,
     pub kind: String,
@@ -153,7 +159,7 @@ pub(super) fn mkdir(path: &Path) -> Result<()> {
     Ok(builder.recursive(true).create(path)?)
 }
 
-fn remove(path: &Path) -> Result<()> {
+pub(super) fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => Ok(other?),
@@ -238,7 +244,7 @@ pub(super) fn read_public(path: &Path) -> Result<String> {
     Ok(line.to_owned())
 }
 
-fn keygen() -> Command {
+pub(super) fn keygen() -> Command {
     Command::new(if cfg!(windows) {
         "ssh-keygen.exe"
     } else {
@@ -357,7 +363,53 @@ impl Files {
     }
 
     pub fn state(&self) -> Result<State> {
-        let mut state: State = read_json(&self.dir.join("keys.json"))?;
+        let path = self.dir.join("keys.json");
+        let mut state = if path.try_exists()? {
+            let damaged = Error("files", "The saved SSH settings are damaged.");
+            let mut data: serde_json::Value = read_json(&path)?;
+            match data.get("version") {
+                None => {
+                    let old: BTreeMap<PathBuf, String> =
+                        serde_json::from_value(data.get_mut("keys").ok_or(damaged)?.take())
+                            .map_err(|_| damaged)?;
+                    let keys = old
+                        .into_iter()
+                        .map(|(path, line)| {
+                            let mut key = catalog::Entry::from_file(self.ssh.join(path), line);
+                            key.on = true;
+                            key
+                        })
+                        .collect::<Vec<_>>();
+                    data["keys"] = json!(keys);
+                }
+                Some(v) if v == 2 => {}
+                _ => return Err(damaged),
+            }
+            let state: State = serde_json::from_value(data).map_err(|_| damaged)?;
+            let mut ids = std::collections::BTreeSet::new();
+            let mut paths = std::collections::BTreeSet::new();
+            for key in &state.keys {
+                if !ids.insert(key.id)
+                    || !paths.insert(&key.file)
+                    || !key.file.is_absolute()
+                    || key_name(&key.file).is_err()
+                    || key
+                        .identity
+                        .as_ref()
+                        .is_some_and(|file| !file.is_absolute() || valid_path(file).is_err())
+                    || key
+                        .name
+                        .as_ref()
+                        .is_some_and(|n| catalog::label(n).is_err())
+                    || key.hidden && key.on
+                {
+                    return Err(damaged);
+                }
+            }
+            state
+        } else {
+            State::default()
+        };
         if state.keys.is_empty() {
             let grants: BTreeMap<Uuid, String> = read_json(&self.dir.join("grants.json"))?;
             state.granted.extend(grants.keys().copied());
@@ -383,29 +435,57 @@ impl Files {
         Ok(self.ssh.join(format!("{key}.pub")))
     }
 
+    #[cfg(test)]
     pub fn generate(&self, name: &str) -> Result<PathBuf> {
+        self.generate_pair(
+            &State::default(),
+            name,
+            "firecrab",
+            secret::Kind::Ed25519,
+            &[],
+        )
+    }
+
+    pub fn create(
+        &self,
+        state: &State,
+        label: &str,
+        kind: secret::Kind,
+        answers: &[u8],
+    ) -> Result<PathBuf> {
+        let name = catalog::file_name(label);
+        self.generate_pair(state, &name, label, kind, answers)
+    }
+
+    fn generate_pair(
+        &self,
+        state: &State,
+        name: &str,
+        comment: &str,
+        kind: secret::Kind,
+        answers: &[u8],
+    ) -> Result<PathBuf> {
         let path = Path::new(name);
-        if path.file_name() != Some(path.as_os_str())
-            || name.ends_with(".pub")
-            || name.eq_ignore_ascii_case("config")
-        {
+        if path.file_name() != Some(path.as_os_str()) {
             return Err(NAME);
         }
         valid_path(path)?;
         mkdir(&self.ssh)?;
         let temp = tempfile::tempdir_in(&self.ssh)?;
         let pair = temp.path().join("pair");
-        let output = keygen()
-            .args(["-q", "-t", "ed25519", "-N", "", "-C", "firecrab", "-f"])
-            .arg(&pair)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| TOOL)?;
-        if !output.status.success() {
-            return Err(TOOL);
+        let mut cmd = keygen();
+        cmd.args(["-q", "-C", comment, "-f"]).arg(&pair);
+        match kind {
+            secret::Kind::Ed25519 => cmd.args(["-t", "ed25519"]),
+            secret::Kind::Rsa => cmd.args(["-t", "rsa", "-b", "4096"]),
+        };
+        secret::run(&mut cmd, answers)?;
+        if !answers.is_empty() && import::derive(&pair).is_ok() {
+            return Err(secret::BAD);
         }
         // Link both files without ever opening the private half or replacing a name.
-        for i in 1..=10000 {
+        let start = if catalog::reserved(name) { 2 } else { 1 };
+        for i in start..=10000 {
             let base = if i == 1 {
                 name.to_owned()
             } else {
@@ -413,6 +493,9 @@ impl Files {
             };
             let private = self.ssh.join(&base);
             let public = self.ssh.join(format!("{base}.pub"));
+            if state.keys.iter().any(|key| key.file == public) {
+                continue;
+            }
             match fs::hard_link(&pair, &private) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 other => other?,
@@ -433,8 +516,8 @@ impl Files {
     pub fn list(&self, state: &State) -> Result<Vec<Key>> {
         let mut paths = state
             .keys
-            .keys()
-            .cloned()
+            .iter()
+            .map(|k| k.file.clone())
             .collect::<std::collections::BTreeSet<_>>();
         if self.ssh.try_exists()? {
             for entry in fs::read_dir(&self.ssh)? {
@@ -446,8 +529,24 @@ impl Files {
         }
         let mut list = Vec::new();
         for path in paths {
-            let name = key_name(&path)?.to_owned();
-            let saved = state.keys.get(&path);
+            let saved = state.keys.iter().find(|k| k.file == path && !k.replaced());
+            if saved.is_some_and(|k| k.hidden) {
+                continue;
+            }
+            let file = if let Some(k) = saved
+                && path == self.dir.join("keys").join(format!("{}.pub", k.id))
+            {
+                k.identity
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                    .map(catalog::clean)
+                    .unwrap_or_default()
+            } else {
+                catalog::clean(key_name(&path)?)
+            };
+            let label = saved.and_then(|k| k.name.clone());
+            let name = label.clone().unwrap_or_else(|| file.clone());
             let public = read_public(&path);
             let (kind, comment, fingerprint, problem) =
                 match public.as_deref().map_err(|e| *e).and_then(inspect) {
@@ -456,7 +555,7 @@ impl Files {
                         c,
                         f,
                         saved
-                            .filter(|s| Some(*s) != public.as_ref().ok())
+                            .filter(|s| Some(&s.public) != public.as_ref().ok())
                             .map(|_| "changed"),
                     ),
                     Err(TOOL) => return Err(TOOL),
@@ -471,40 +570,55 @@ impl Files {
                         }),
                     ),
                 };
+            let private = path.with_extension("");
             list.push(Key {
+                id: saved.map_or_else(|| catalog::id(&path), |k| k.id),
+                identity: match saved {
+                    Some(k) => k.identity.clone(),
+                    None => private.is_file().then_some(private),
+                },
+                file,
+                label,
+                public: public.ok().filter(|_| problem.is_none()),
+                sandboxes: saved.and_then(|k| k.sandboxes.clone()),
                 name,
                 path,
                 kind,
                 comment,
                 fingerprint,
-                on: saved.is_some() && problem.is_none(),
+                on: saved.is_some_and(|k| k.on) && problem.is_none(),
                 problem,
             });
         }
         Ok(list)
     }
 
-    pub fn active(&self, state: &State) -> BTreeMap<PathBuf, String> {
+    pub fn active(&self, state: &State, id: Uuid) -> Vec<String> {
         state
             .keys
             .iter()
-            .filter(|(p, line)| {
-                read_public(p).as_ref().ok() == Some(*line) && inspect(line).is_ok()
-            })
-            .map(|(p, line)| (p.clone(), line.clone()))
+            .filter(|k| k.opens(id) && k.valid())
+            .map(|k| k.public.clone())
             .collect()
     }
 
+    #[cfg(test)]
     pub fn switch(&self, state: &mut State, path: &Path, on: bool) -> Result<bool> {
-        let mut next = state.clone();
-        if on {
-            let line = read_public(path)?;
-            inspect(&line)?;
-            next.keys.insert(path.to_path_buf(), line);
-        } else if next.keys.remove(path).is_none() {
+        let edit = if on {
+            catalog::Edit::On(None)
+        } else {
+            catalog::Edit::Off(Vec::new())
+        };
+        self.change(state, valid_path(path)?, edit, &[])
+    }
+
+    pub fn commit(&self, state: &mut State, mut next: State) -> Result<bool> {
+        let enabled = next.keys.iter().any(|k| k.on);
+        if !enabled && !state.added_include {
+            self.save(&next)?;
+            *state = next;
             return Ok(false);
         }
-        let enabled = !next.keys.is_empty();
         if enabled {
             mkdir(&self.ssh)?;
         }
@@ -542,6 +656,10 @@ impl Files {
         }
         if enabled && metadata.is_none() {
             next.created_config = true;
+        }
+        if !enabled {
+            next.created_config = false;
+            next.added_include = false;
         }
         self.save(&next)?;
         if changed {
@@ -590,7 +708,13 @@ impl Files {
         }
         mkdir(&self.dir)?;
         self.repair(state)?;
-        save_json(&self.dir.join("keys.json"), state)?;
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            version: u8,
+            #[serde(flatten)]
+            state: &'a State,
+        }
+        save_json(&self.dir.join("keys.json"), &Saved { version: 2, state })?;
         remove(&self.dir.join("grants.json"))
     }
 
@@ -660,23 +784,42 @@ impl Files {
             .accounts
             .by_id
             .retain(|id, _| current.contains_key(id));
-        state.granted.retain(|id| {
-            current
-                .get(id)
-                .is_some_and(|vm| vm.state != VmState::Stopped)
-        });
+        state.granted.retain(|id| current.contains_key(id));
+        let mut next = state.clone();
+        let mut pruned = false;
+        for k in &mut next.keys {
+            if let Some(ids) = &mut k.sandboxes {
+                let before = ids.len();
+                ids.retain(|id| current.contains_key(id));
+                pruned |= ids.len() != before;
+                if ids.is_empty() {
+                    k.on = false;
+                }
+            }
+        }
         let names = vms
             .iter()
             .filter(|v| {
-                state.names.contains_key(&v.id)
+                next.keys
+                    .iter()
+                    .any(|k| k.sandboxes.as_ref().is_some_and(|ids| ids.contains(&v.id)))
+                    || state.names.contains_key(&v.id)
                     || state.granted.contains(&v.id)
                     || state.accounts.by_id.contains_key(&v.id)
             })
             .map(|v| (v.id, v.name.clone()))
             .collect();
-        if state.names != names || count != state.granted.len() + state.accounts.by_id.len() {
-            state.names = names;
-            self.save(state)?;
+        if pruned
+            || state.names != names
+            || count != state.granted.len() + state.accounts.by_id.len()
+        {
+            next.names = names;
+            if pruned {
+                self.commit(state, next)?;
+            } else {
+                *state = next;
+                self.save(state)?;
+            }
         } else {
             self.repair(state)?;
         }
@@ -684,7 +827,9 @@ impl Files {
     }
 
     pub fn repair(&self, state: &State) -> Result<()> {
-        if state.keys.is_empty() {
+        if !state.keys.iter().any(|k| k.on) {
+            remove(&self.dir.join("config"))?;
+            remove(&self.dir.join("known_hosts"))?;
             return Ok(());
         }
         let mut body = String::new();
@@ -702,6 +847,34 @@ impl Files {
             }
             body.push_str(&format!("Host {id}.firecrab\n  User {user}\n"));
         }
+        let mut general = String::new();
+        let mut limited = BTreeMap::<Uuid, String>::new();
+        for key in state.keys.iter().filter(|k| k.valid()) {
+            let identity = key
+                .identity
+                .as_ref()
+                .filter(|p| p.is_file())
+                .unwrap_or(&key.file);
+            let line = format!("  IdentityFile \"{}\"\n", option_path(identity)?);
+            if let Some(ids) = &key.sandboxes {
+                for id in ids {
+                    limited.entry(*id).or_default().push_str(&line);
+                }
+            } else {
+                general.push_str(&line);
+            }
+        }
+        for (id, lines) in limited {
+            body.push_str("Host ");
+            if let Some(name) = state
+                .names
+                .get(&id)
+                .filter(|s| super::super::choose::valid_vm_name(s))
+            {
+                body.push_str(&format!("{}.firecrab ", name.to_ascii_lowercase()));
+            }
+            body.push_str(&format!("{id}.firecrab\n{lines}"));
+        }
         let exe = std::env::current_exe()?;
         let exe = option_path(&exe)?
             .replace('$', "\\$")
@@ -710,16 +883,11 @@ impl Files {
             "Host *.firecrab\n  User {}\n  ProxyCommand \"{exe}\" ssh-proxy %n %r\n",
             wanted()
         ));
-        let mut count = 0;
-        for public in self.active(state).keys() {
-            let private = public.with_extension("");
-            let identity = if private.is_file() { &private } else { public };
-            body.push_str(&format!("  IdentityFile \"{}\"\n", option_path(identity)?));
-            count += 1;
-        }
-        if count == 0 {
-            body.push_str("  IdentityFile none\n");
-        }
+        body.push_str(if general.is_empty() {
+            "  IdentityFile none\n"
+        } else {
+            &general
+        });
         let known = option_path(&self.dir.join("known_hosts"))?;
         let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
         body.push_str(&format!("  IdentitiesOnly yes\n  UserKnownHostsFile \"{known}\"\n  GlobalKnownHostsFile {null}\n  StrictHostKeyChecking yes\n"));

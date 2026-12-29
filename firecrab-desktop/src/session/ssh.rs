@@ -4,6 +4,8 @@ use crate::words::{Text, Words};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod edit;
+pub use edit::{Change, Op, new_key_file};
 pub const CONFIG_LINE: &str = "Include ~/.firecrab/ssh/config";
 pub const ADD: &str = "https://github.com/settings/ssh/new";
 pub const SETTINGS: &str = "https://github.com/settings/keys";
@@ -17,7 +19,7 @@ pub const SETTINGS: &str = "https://github.com/settings/keys";
 )]
 pub enum Act {
     List,
-    New,
+    Edit(Box<Change>),
     On(String),
     Off(String),
     Make(String),
@@ -29,7 +31,7 @@ impl Act {
     pub fn id(&self) -> &str {
         match self {
             Self::List => "list",
-            Self::New => "new",
+            Self::Edit(change) => change.id(),
             Self::On(id) | Self::Off(id) | Self::Make(id) | Self::Check(id) | Self::Remove(id) => {
                 id
             }
@@ -38,7 +40,14 @@ impl Act {
     pub fn word(&self) -> Text {
         match self {
             Self::List => "word.loading",
-            Self::New | Self::Make(_) => "sandbox.creating_short",
+            Self::Edit(change) => match change.mode {
+                Op::Create | Op::Generate => "sandbox.creating_short",
+                Op::Rename | Op::Label | Op::Scope => "edit.saving",
+                Op::Forget => "ssh.forgetting",
+                Op::Inspect | Op::Suggest => "guest.checking",
+                Op::Import | Op::Paste | Op::Connect => "word.loading",
+            },
+            Self::Make(_) => "sandbox.creating_short",
             Self::On(_) => "power.turning_on",
             Self::Off(_) => "power.turning_off",
             Self::Check(_) => "guest.checking",
@@ -49,7 +58,7 @@ impl Act {
         let mut args = vec!["ssh-key", "--json"];
         match self {
             Self::List => args.push("list"),
-            Self::New => args.push("new"),
+            Self::Edit(change) => return change.args(),
             Self::On(id) => args.extend(["on", "--", id]),
             Self::Off(id) => args.extend(["off", "--", id]),
             Self::Make(id) => args.extend(["github", id, "--new"]),
@@ -62,6 +71,13 @@ impl Act {
 
 #[derive(Default, Clone, Deserialize, Serialize)]
 pub struct Key {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub file: String,
+    pub identity: Option<String>,
+    pub public: Option<String>,
+    pub sandboxes: Option<Vec<String>>,
     pub path: String,
     pub name: String,
     pub kind: String,
@@ -72,6 +88,38 @@ pub struct Key {
 }
 
 impl Key {
+    pub fn scope(&self, data: &Data, w: Words) -> String {
+        if !self.on {
+            return w.t("state.off").into();
+        }
+        match &self.sandboxes {
+            None => w.t("containers.all").into(),
+            Some(ids) if ids.len() > 2 => w.count("ssh.count", ids.len() as u64),
+            Some(ids) => ids
+                .iter()
+                .map(|id| {
+                    data.sandboxes
+                        .iter()
+                        .find(|v| v.id == *id)
+                        .map_or(id.as_str(), |vm| vm.name.as_str())
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+    pub fn tooltip(&self, w: Words) -> String {
+        [
+            self.name.clone(),
+            self.detail(w),
+            self.fingerprint.clone(),
+            self.identity.clone().unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+
     pub fn detail(&self, w: Words) -> String {
         match self.problem.as_deref() {
             Some("changed") => w.t("ssh.changed").into(),
@@ -95,6 +143,11 @@ impl Key {
 
 #[derive(Default, Clone, Deserialize, Serialize)]
 pub struct Github {
+    pub label: Option<String>,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default)]
+    pub imported: bool,
     pub public: String,
     pub name: Option<String>,
     pub checked: Option<u64>,
@@ -110,9 +163,12 @@ fn now() -> u64 {
 
 impl Github {
     pub fn connected(&self) -> bool {
-        self.result.as_deref() == Some("connected") && self.name.is_some()
+        !self.encrypted && self.result.as_deref() == Some("connected") && self.name.is_some()
     }
     pub fn status(&self, w: Words) -> String {
+        if self.encrypted {
+            return w.t("ssh.encrypted").into();
+        }
         if self.connected() {
             let seconds = now().saturating_sub(self.checked.unwrap_or_default());
             let (unit, size) = match seconds {
@@ -170,15 +226,33 @@ impl Sandbox {
 
 #[derive(Default, Clone, Deserialize)]
 pub struct Data {
+    #[serde(default)]
+    pub version: u8,
+    pub id: Option<String>,
+    pub inspected: Option<bool>,
+    pub suggested: Option<String>,
     pub keys: Vec<Key>,
     pub sandboxes: Vec<Sandbox>,
     pub added: bool,
     #[serde(default)]
+    pub already_listed: bool,
+    #[serde(default)]
     pub pending: Vec<String>,
+}
+
+impl Data {
+    pub fn intro(&self, w: Words) -> String {
+        let name = self.sandboxes.first().map_or("dev", |v| v.name.as_str());
+        w.fill(
+            "ssh.purpose",
+            &[("command", &format!("ssh {name}.firecrab"))],
+        )
+    }
 }
 
 #[derive(Default)]
 pub struct State {
+    pub revision: u64,
     pub data: Data,
     pub busy: Option<Act>,
     pub error: Option<(String, Text)>,
@@ -204,7 +278,12 @@ impl State {
         self.data.keys.iter().any(|k| k.on)
     }
     pub fn command(&self, id: &str) -> Option<String> {
-        if !self.enabled() {
+        if !self.data.keys.iter().any(|k| {
+            k.on && k
+                .sandboxes
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|s| s == id))
+        }) {
             return None;
         }
         let vm = self.data.sandboxes.iter().find(|v| v.id == id)?;
@@ -232,7 +311,7 @@ impl State {
     }
     pub fn notice_text(&self, w: Words) -> Option<String> {
         self.notice.map(|key| {
-            if key == "ssh.off" && !self.data.pending.is_empty() {
+            if !self.data.pending.is_empty() {
                 format!(
                     "{} {} · {}",
                     w.t(key),
@@ -251,12 +330,13 @@ impl State {
             .filter(|(key, _)| key == id)
             .map(|(_, t)| *t)
     }
-    fn accepts(&self, act: &Act) -> bool {
+    fn validate(&self, act: &Act) -> Result<(), Text> {
         if self.busy.is_some() {
-            return false;
+            return Err("web.changed");
         }
-        match act {
-            Act::List | Act::New => true,
+        let allowed = match act {
+            Act::List => true,
+            Act::Edit(change) => return change.validate(&self.data),
             Act::On(path) | Act::Off(path) => self
                 .data
                 .keys
@@ -264,19 +344,40 @@ impl State {
                 .any(|k| k.path == *path && k.usable() && k.switch() == *act),
             Act::Make(id) | Act::Check(id) | Act::Remove(id) => {
                 self.data.sandboxes.iter().any(|v| {
-                    v.id == *id && v.running() && v.github.is_none() == matches!(act, Act::Make(_))
+                    v.id == *id
+                        && v.running()
+                        && !(matches!(act, Act::Check(_))
+                            && v.github.as_ref().is_some_and(|k| k.encrypted))
+                        && v.github.is_none() == matches!(act, Act::Make(_))
                 })
             }
-        }
+        };
+        allowed.then_some(()).ok_or("web.changed")
     }
 
     pub(super) fn finish(&mut self, answer: Reply) {
         let Some(act) = self.busy.take() else { return };
+        self.revision = self.revision.wrapping_add(1);
         match answer.0 {
             Ok(data) => {
-                self.notice = if data.added {
+                if data.suggested.is_some() {
+                    self.data.suggested = data.suggested;
+                    return;
+                }
+                if data.inspected.is_some() {
+                    self.data.inspected = data.inspected;
+                    return;
+                }
+                self.notice = if data.already_listed {
+                    Some("ssh.already_listed")
+                } else if matches!(&act, Act::Remove(id) if self.github(id).is_some_and(|key| key.imported))
+                {
+                    Some("ssh.sandbox_only")
+                } else if data.added {
                     Some("ssh.added")
-                } else if matches!(act, Act::Off(_)) {
+                } else if matches!(&act,Act::Edit(c) if c.mode==Op::Forget) {
+                    Some("ssh.removed")
+                } else if matches!(act, Act::Off(_)) || !data.pending.is_empty() {
                     Some("ssh.off")
                 } else {
                     None
@@ -291,24 +392,12 @@ impl State {
         let mut data = self.data.clone();
         let first = !self.enabled();
         data.added = false;
+        data.already_listed = false;
+        data.id = None;
+        data.inspected = None;
+        data.suggested = None;
         match act {
-            Act::New => {
-                let mut name = "firecrab".to_owned();
-                let mut n = 1;
-                while data.keys.iter().any(|k| k.name == name) {
-                    n += 1;
-                    name = format!("firecrab-{n}");
-                }
-                data.keys.push(Key {
-                    path: name.clone(),
-                    name,
-                    kind: "ED25519".into(),
-                    comment: "firecrab".into(),
-                    on: true,
-                    ..Key::default()
-                });
-                data.added = first;
-            }
+            Act::Edit(change) => change.example(&mut data),
             Act::On(path) | Act::Off(path) => {
                 data.keys
                     .retain(|k| k.path != *path || k.problem.as_deref() != Some("changed"));
@@ -353,6 +442,15 @@ pub struct Reply(Result<Data, Text>);
 
 fn problem(code: &str) -> Text {
     match code {
+        "scope" => "ssh.scope_error",
+        "duplicate" => "ssh.duplicate",
+        "permissions" => "ssh.permissions",
+        "putty" => "ssh.putty",
+        "private" => "ssh.invalid_private",
+        "no_public" => "ssh.no_public",
+        "hardware" => "ssh.hardware",
+        "passphrase" => "ssh.pass_limit",
+        "encrypted" => "ssh.encrypted",
         "changed" => "ssh.changed",
         "invalid" => "ssh.invalid",
         "config" => "ssh.config",
@@ -378,13 +476,24 @@ fn problem(code: &str) -> Text {
 
 fn run(host: &dyn crate::host::Host, act: &Act) -> Result<Data, Text> {
     let call = |args: &[String]| {
-        let output = host.ssh_key(args).ok_or("ssh.service")?;
+        let input = match act {
+            Act::Edit(c) if args.get(2).is_some_and(|v| v != "list") && c.mode == Op::Paste => {
+                Some(c.public.as_str())
+            }
+            Act::Edit(c) if args.iter().any(|v| v == "--passphrase-stdin") => {
+                Some(c.passphrase.as_str())
+            }
+            _ => None,
+        };
+        let output = host.ssh_key(args, input).ok_or("ssh.service")?;
         if let Some(code) = output["error"].as_str() {
             return Err(problem(code));
         }
         Ok(output)
     };
     let mut value = match (act, call(&act.args())) {
+        // The guest already deleted the key. The command pruned its cache.
+        (Act::Remove(_), Err("ssh.no_key")) => call(&Act::List.args())?,
         (Act::Make(id), Err("ssh.exists")) => {
             // Another window may have created the key since our last list.
             let args = [
@@ -400,18 +509,45 @@ fn run(host: &dyn crate::host::Host, act: &Act) -> Result<Data, Text> {
         }
         (_, result) => result?,
     };
+    if matches!(act,Act::Edit(c) if c.mode==Op::Suggest) {
+        return Ok(Data {
+            suggested: Some(value["suggested"].as_str().ok_or("ssh.failed")?.into()),
+            ..Data::default()
+        });
+    }
+    if matches!(act,Act::Edit(c) if c.mode==Op::Inspect) {
+        return Ok(Data {
+            inspected: Some(value["encrypted"].as_bool().ok_or("ssh.failed")?),
+            ..Data::default()
+        });
+    }
     if value.get("keys").is_none() {
+        let already_listed = value["already_listed"] == true;
         value = call(&Act::List.args())?;
+        if already_listed {
+            value["already_listed"] = true.into();
+        }
     }
     serde_json::from_value(value).map_err(|_| "ssh.failed")
 }
 
 impl Session {
     pub fn ssh_act(&mut self, act: Act) -> bool {
-        if !self.ssh.accepts(&act) {
+        if let Err(issue) = self.ssh.validate(&act) {
+            if let Act::Edit(change) = &act {
+                self.ssh.error = Some((change.id().to_owned(), issue));
+            }
             return false;
         }
-        self.ssh.busy = Some(act.clone());
+        self.ssh.data.inspected = None;
+        self.ssh.data.suggested = None;
+        let mut busy = act.clone();
+        if let Act::Edit(c) = &mut busy {
+            use zeroize::Zeroize;
+            c.passphrase.zeroize();
+            c.public.clear();
+        }
+        self.ssh.busy = Some(busy);
         self.ssh.error = None;
         self.ssh.notice = None;
         if self.sample {
@@ -437,10 +573,14 @@ impl Session {
             .unwrap_or_default();
         let changed = self.ssh.refresh_needed(vms);
         if self.sample && first {
+            self.ssh.data.version = 2;
             self.ssh.data.keys = [("id_ed25519", "ED25519"), ("work", "RSA 4096")]
                 .into_iter()
                 .map(|(name, kind)| Key {
                     name: name.into(),
+                    file: name.into(),
+                    id: name.into(),
+                    public: Some("ssh-ed25519 AAAA…".into()),
                     path: name.into(),
                     kind: kind.into(),
                     comment: "dev@example.org".into(),

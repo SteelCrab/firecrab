@@ -116,8 +116,21 @@ impl Form {
         for field in &mut self.command.fields {
             field.problem = field.check(&self.command.path);
         }
+        if self.command.path.starts_with("ssh-key ") {
+            for (flag, option) in [
+                ("--passphrase", "--passphrase-stdin"),
+                ("--all", "--sandbox"),
+            ] {
+                if !self.value(flag).is_empty()
+                    && !self.value(option).is_empty()
+                    && let Some(field) = self.command.fields.iter_mut().find(|f| f.name == flag)
+                {
+                    field.problem = Some(label::ONE_OF);
+                }
+            }
+        }
         if self.command.path == "ssh-key github"
-            && ["--check", "--new", "--remove"]
+            && ["--check", "--new", "--remove", "--rename", "--import"]
                 .iter()
                 .filter(|name| !self.value(name).is_empty())
                 .count()
@@ -203,6 +216,13 @@ impl Form {
     }
 
     pub fn warning(&self, words: Words) -> Option<String> {
+        if self.command.path == "ssh-key github" && !self.value("--import").is_empty() {
+            return Some(format!(
+                "{}\n{}",
+                words.fill("ssh.copy_title", &[("name", self.value("<SANDBOX>"))]),
+                words.t("ssh.copy_warning")
+            ));
+        }
         if self.command.path == "ssh-key github" && !self.value("--remove").is_empty() {
             return Some(words.fill("ssh.confirm", &[("name", self.value("<SANDBOX>"))]));
         }
@@ -274,6 +294,13 @@ impl Form {
             // These JSON responses carry the sandbox's environment, including secrets.
             "vm list" | "vm show" | "vm update" | "vm create" | "vm run" | "vm start"
             | "vm stop" | "vm pause" | "vm resume" => args.iter().any(|a| a == "--json"),
+            "ssh-key new" | "ssh-key github" => {
+                args.iter()
+                    .any(|a| matches!(a.as_str(), "--passphrase" | "--passphrase-stdin"))
+                    || (self.value("--yes").is_empty()
+                        && (!self.value("--import").is_empty() || !self.value("--new").is_empty()))
+            }
+            "ssh-key add" => self.value("<FILE>") == "-",
             "service settings" => !args
                 .iter()
                 .any(|a| a == "--json" || a == "--set" || a.starts_with("--set=")),

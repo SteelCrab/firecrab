@@ -3,6 +3,12 @@ umask 077
 export LC_ALL=C
 action=$1
 box=$2
+kind=${3:-ed25519}
+comment=${4:-Firecrab $box}
+locked=${5:-false}
+replace=${6:-false}
+public=${7:-}
+expected=${8:-}
 case $answer in
     unsupported) user=root ;;
     'ready '*) user=${answer#ready } ;;
@@ -99,14 +105,24 @@ rollback() {
     if [ -f "$tmp/fallback-$2" ]; then unmark "$1" "$2" "$tmp/fallback"; fi
     if [ -f "$tmp/new-$2" ]; then rmdir "$1" 2>/dev/null || :; fi
 }
+digest() {
+    if command -v sha256sum >/dev/null; then sha256sum | awk '{print $1}'
+    else shasum -a 256 | awk '{print $1}'; fi
+}
 check_pair() {
     [ ! -L "$1" ] && [ ! -L "$1/$key" ] && [ ! -L "$1/$key.pub" ] || exit 34
     if absent "$1/$key" && absent "$1/$key.pub"; then return; fi
     [ -f "$1/$key.pub" ] && cmp -s "$record" "$1/$key.pub" || exit 34
     if ! absent "$1/$key"; then
-        # Only remove a private file that still matches our public record.
-        as_user "$2" ssh-keygen -y -P "" -f "$1/$key" </dev/null 2>/dev/null |
-            awk '{print $1, $2}' | cmp -s - "$tmp/public" || exit 34
+        [ -f "$1/$key" ] || exit 34
+        # The digest also identifies encrypted keys, without asking for a passphrase.
+        if grep -q '^digest ' "$dir/github_fallback" 2>/dev/null; then
+            saved=$(sed -n 's/^digest //p' "$dir/github_fallback")
+            [ -n "$saved" ] && [ "$(digest < "$1/$key")" = "$saved" ] || exit 34
+        else
+            as_user "$2" ssh-keygen -y -P "" -f "$1/$key" </dev/null 2>/dev/null |
+                awk '{print $1, $2}' | cmp -s - "$tmp/public" || exit 34
+        fi
     fi
 }
 remove_key() {
@@ -122,41 +138,131 @@ if [ "$action" = remove ]; then
     visit check_pair
     visit remove_key
     if [ -f "$conf" ] && grep -Fqx "$mark" "$conf"; then rm "$conf"; fi
-    rm -f "$hosts" "$record" "$dir/github_fallback"
     echo removed
+    if grep -qx imported "$dir/github_fallback" 2>/dev/null; then echo imported; fi
+    rm -f "$hosts" "$record" "$dir/github_fallback"
     exit 0
 fi
-if [ "$action" = new ] && [ -f "$record" ] && [ ! -L "$record" ] &&
-    [ -f "$account/$key.pub" ] && [ ! -L "$account/$key.pub" ] && cmp -s "$record" "$account/$key.pub"; then
-    action=show
+restore() {
+    for part in '' .pub; do
+        if [ -f "$tmp/old-$2$part" ]; then
+            rm -f "$1/$key$part"
+            cp -p "$tmp/old-$2$part" "$1/$key$part"
+        fi
+    done
+}
+backup() {
+    for part in '' .pub; do
+        [ -f "$1/$key$part" ] || exit 34
+        cp -p "$1/$key$part" "$tmp/copy"
+        mv "$tmp/copy" "$tmp/old-$2$part"
+        rm "$1/$key$part"
+    done
+}
+finish() {
+    if [ ! -f "$tmp/ok" ]; then
+        if [ -f "$tmp/replacing" ]; then
+            visit restore
+            cp "$tmp/record" "$record"
+            cp "$tmp/settings" "$dir/github_fallback"
+        elif [ -f "$tmp/creating" ]; then
+            visit rollback
+            rm -f "$hosts" "$conf" "$record" "$dir/github_fallback"
+        fi
+    fi
+    rm -rf "$tmp"
+}
+# A copied guest can have a record without a local cache, or vice versa.
+existing=false
+if [ "$action" = new ] || [ "$action" = import ]; then
+    if absent "$record"; then
+        replace=false
+    elif [ "$replace" != true ]; then
+        [ -f "$record" ] && [ ! -L "$record" ] && [ -f "$account/$key.pub" ] && [ ! -L "$account/$key.pub" ] && cmp -s "$record" "$account/$key.pub" || exit 34
+        existing=true
+        action=show
+    fi
 fi
-if [ "$action" = new ]; then
+if [ "$action" = new ] || [ "$action" = import ]; then
     command -v ssh >/dev/null && command -v ssh-keygen >/dev/null || exit 33
-    visit check_paths
-    absent "$record" && absent "$hosts" && absent "$conf" && absent "$dir/github_fallback" || exit 34
-    mkdir -p -m 755 /etc/ssh/ssh_config.d
     tmp=$(mktemp -d "$dir/github.XXXXXXXX")
-    trap 'if [ ! -f "$tmp/ok" ]; then visit rollback; rm -f "$hosts" "$conf" "$record" "$dir/github_fallback"; fi; rm -rf "$tmp"' EXIT
-    ssh-keygen -q -t ed25519 -C "Firecrab $box" -N '' -f "$tmp/key" </dev/null >/dev/null
+    trap finish EXIT
+    if [ "$replace" = true ]; then
+        [ -f "$record" ] && [ ! -L "$record" ] && [ -f "$dir/github_fallback" ] && [ ! -L "$dir/github_fallback" ] || exit 34
+        [ -n "$expected" ] && [ "$(awk '{print $2}' "$record")" = "$expected" ] || exit 34
+        awk '{print $1, $2}' "$record" > "$tmp/public"
+        visit check_pair
+    else
+        visit check_paths
+        absent "$record" && absent "$hosts" && absent "$conf" && absent "$dir/github_fallback" || exit 34
+        mkdir -p -m 755 /etc/ssh/ssh_config.d
+    fi
+    if [ "$action" = import ]; then
+        cat > "$tmp/key"
+        printf '%s %s\n' "$public" "$comment" > "$tmp/key.pub.new"
+        if [ "$locked" = true ]; then
+            actual=$(ssh-keygen -l -E sha256 -f "$tmp/key" 2>/dev/null | awk '{print $2}')
+            wanted=$(ssh-keygen -l -E sha256 -f "$tmp/key.pub.new" 2>/dev/null | awk '{print $2}')
+            [ -n "$actual" ] && [ "$actual" = "$wanted" ] || exit 38
+        else
+            actual=$(ssh-keygen -y -P "" -f "$tmp/key" </dev/null 2>/dev/null | awk '{print $1, $2}')
+            [ "$actual" = "$public" ] || exit 38
+        fi
+        mv "$tmp/key.pub.new" "$tmp/key.pub"
+    else
+        set -- -q -C "$comment" -f "$tmp/key"
+        if [ "$kind" = rsa ]; then set -- "$@" -t rsa -b 4096; else set -- "$@" -t ed25519; fi
+        if [ "$locked" = true ]; then
+            printf '%s\n' '#!/bin/sh' 'IFS= read -r line && printf "%s\n" "$line"' > "$tmp/ask"
+            chmod 700 "$tmp/ask"
+            SSH_ASKPASS_REQUIRE=force DISPLAY=firecrab SSH_ASKPASS="$tmp/ask" ssh-keygen "$@" >/dev/null
+            if ssh-keygen -y -P '' -f "$tmp/key" </dev/null >/dev/null 2>&1; then exit 38; fi
+        else
+            ssh-keygen "$@" -N '' </dev/null >/dev/null
+        fi
+    fi
+    if [ "$replace" = true ]; then
+        cp "$record" "$tmp/record"
+        cp "$dir/github_fallback" "$tmp/settings"
+        sed -e '/^digest /d' -e '/^locked$/d' -e '/^imported$/d' "$tmp/settings" > "$tmp/fallback"
+        touch "$tmp/replacing"
+        visit backup
+    else
+        touch "$tmp/creating"
+    fi
     visit make_pair
     cp "$tmp/key.pub" "$record"
-    printf '%s' @hosts@ > "$hosts"
-    printf '%s\n' "$mark" 'Host github.com' '  User git' '  IdentityFile ~/.ssh/firecrab_github' \
-        '  IdentitiesOnly yes' "  GlobalKnownHostsFile $hosts" '  StrictHostKeyChecking yes' > "$conf"
-    chmod 644 "$conf" "$hosts"
-    touch "$tmp/fallback"
-    visit fallback
-    for owner in root "$user"; do
-        if [ -f "$tmp/new-$owner" ]; then echo "dir-$owner" >> "$tmp/fallback"; fi
-    done
+    if [ "$replace" != true ]; then
+        printf '%s' @hosts@ > "$hosts"
+        printf '%s\n' "$mark" 'Host github.com' '  User git' '  IdentityFile ~/.ssh/firecrab_github' \
+            '  IdentitiesOnly yes' "  GlobalKnownHostsFile $hosts" '  StrictHostKeyChecking yes' > "$conf"
+        chmod 644 "$conf" "$hosts"
+        touch "$tmp/fallback"
+        visit fallback
+        for owner in root "$user"; do
+            if [ -f "$tmp/new-$owner" ]; then echo "dir-$owner" >> "$tmp/fallback"; fi
+        done
+    fi
+    sum=$(digest < "$tmp/key")
+    [ -n "$sum" ] || exit 34
+    echo "digest $sum" >> "$tmp/fallback"
+    if [ "$locked" = true ]; then echo locked >> "$tmp/fallback"; fi
+    if [ "$action" = import ]; then echo imported >> "$tmp/fallback"; fi
     mv "$tmp/fallback" "$dir/github_fallback"
     touch "$tmp/ok"
 fi
 [ -f "$record" ] && [ ! -L "$record" ] && [ -f "$account/$key.pub" ] && [ ! -L "$account/$key.pub" ] && cmp -s "$record" "$account/$key.pub" || exit 35
 read -r kind data rest < "$record"
-case $data in AAAAC3NzaC1lZDI1NTE5AAAAI*) ;; *) exit 35;; esac
-[ "$kind" = ssh-ed25519 ] && [ "${#data}" -eq 68 ] || exit 35
-printf 'ssh-ed25519 %s Firecrab %s\n' "$data" "$box"
+case $kind in ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521) ;; *) exit 35;; esac
+printf '%s %s %s\n' "$kind" "$data" "$rest"
+if grep -qx locked "$dir/github_fallback" 2>/dev/null; then
+    echo locked
+    [ "$action" != check ] || exit 37
+else
+    echo plain
+fi
+if grep -qx imported "$dir/github_fallback" 2>/dev/null; then echo imported; fi
+if [ "$existing" = true ]; then echo existing; fi
 if [ "$action" = check ]; then
     command -v ssh >/dev/null || exit 33
     as_user "$user" timeout 10 sh -c @check@ sh "$conf" "$account/$key" || echo network

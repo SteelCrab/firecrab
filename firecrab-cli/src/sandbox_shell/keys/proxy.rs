@@ -219,10 +219,6 @@ pub(super) fn target(context: &Context, vm: &ShellAccessVm) -> Result<(Target, L
     }
 }
 
-fn active(files: &Files, state: &local::State) -> Vec<String> {
-    files.active(state).into_values().collect()
-}
-
 // An off can race an account installation or a previous off. Never restore the
 // snapshot sent before the remote call. Re-read, then correct a stale block.
 fn synchronize(
@@ -236,10 +232,15 @@ fn synchronize(
         let keys = {
             let _lock = files.lock()?;
             let mut state = files.state()?;
-            let keys = active(files, &state);
+            let keys = files.active(&state, vm.id);
             if sent.as_ref() == Some(&keys) {
                 if keys.is_empty() && state.granted.remove(&vm.id) {
-                    if !state.accounts.by_id.contains_key(&vm.id) {
+                    if !state.accounts.by_id.contains_key(&vm.id)
+                        && !state
+                            .keys
+                            .iter()
+                            .any(|k| k.sandboxes.as_ref().is_some_and(|ids| ids.contains(&vm.id)))
+                    {
                         state.names.remove(&vm.id);
                     }
                     files.save(&state)?;
@@ -336,7 +337,7 @@ fn prepare(
     let keys = {
         let _lock = files.lock()?;
         let mut state = files.state()?;
-        let keys = active(files, &state);
+        let keys = files.active(&state, vm.id);
         if keys.is_empty() && !state.granted.contains(&vm.id) {
             return Err(DISABLED);
         }
@@ -386,7 +387,7 @@ fn prepare(
     }
     let _lock = files.lock()?;
     let mut state = files.state()?;
-    if state.keys.is_empty() {
+    if files.active(&state, vm.id).is_empty() {
         return Err(DISABLED);
     }
     state.record(vm, account, context.account());

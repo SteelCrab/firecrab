@@ -495,7 +495,7 @@ impl Scene {
 fn is_text(value: &str) -> bool {
     value.starts_with("scene.")
         || value.starts_with("ssh.")
-        || value == "word.copy"
+        || matches!(value, "word.copy" | "ai.add")
         || matches!(
             value,
             "command.busy"

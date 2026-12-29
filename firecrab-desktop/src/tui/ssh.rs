@@ -2,13 +2,15 @@
 use super::pictures::Picture;
 use super::screen::{BOLD, Columns, DIM, NORMAL, REVERSE, Screen, wrap};
 use super::{Effect, Hit, Tui};
-use crate::session::ssh::Act;
+use crate::session::ssh::{Act, Change, Op};
+mod editor;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 
 #[derive(Default)]
 pub(super) struct Page {
     selected: usize,
+    edit: Option<editor::Editor>,
     deleting: Option<String>,
     usage: bool,
     help: bool,
@@ -18,6 +20,11 @@ pub(super) struct Page {
 #[derive(Clone)]
 enum Choice {
     Request(Act),
+    Start(Change),
+    Field(editor::Field),
+    Toggle(String),
+    Save,
+    Back,
     Copy(String),
     Add(String),
     Delete(String),
@@ -60,6 +67,10 @@ impl Tui {
         let w = self.words;
         let state = &self.session.ssh;
         let mut rows = Rows::default();
+        if let Some(edit) = &self.ssh.edit {
+            edit.rows(self, &mut rows);
+            return rows;
+        }
         if let Some(id) = &self.ssh.deleting
             && let Some(vm) = state
                 .data
@@ -98,6 +109,9 @@ impl Tui {
                 DIM,
             );
         }
+        let modern = state.data.version >= 2;
+        rows.label(w.t("ssh.into"), BOLD);
+        rows.label(&state.data.intro(w), DIM);
         for key in &state.data.keys {
             let mark = if key.on { "[x]" } else { "[ ]" };
             let kind = if key.problem.is_some() {
@@ -105,11 +119,41 @@ impl Tui {
             } else {
                 &key.kind
             };
-            let line = grid.line(&key.name, kind, mark);
+            let file = if modern && key.file.is_empty() {
+                w.t("ssh.pasted")
+            } else {
+                &key.file
+            };
+            let label = if key.name == file || file.is_empty() {
+                key.name.clone()
+            } else {
+                format!("{} · {}", key.name, file)
+            };
+            let line = grid.line(
+                &label,
+                kind,
+                &format!("{} {mark}", key.scope(&state.data, w)),
+            );
             if key.usable() {
                 rows.choice(line, Choice::Request(key.switch()));
             } else {
                 rows.label(&line, DIM);
+            }
+            if modern {
+                let mut name = Change::new(Op::Rename, &key.path);
+                name.name = key.name.clone();
+                rows.choice(w.t("ssh.rename"), Choice::Start(name));
+                if let Some(line) = &key.public {
+                    rows.choice(w.t("ssh.copy_public"), Choice::Copy(line.clone()));
+                }
+                let mut scope = Change::new(Op::Scope, &key.path);
+                scope.all = key.sandboxes.is_none();
+                scope.sandboxes = key.sandboxes.clone().unwrap_or_default();
+                rows.choice(w.t("ssh.scope"), Choice::Start(scope));
+                rows.choice(
+                    w.t("ssh.forget"),
+                    Choice::Request(Change::new(Op::Forget, &key.path).action()),
+                );
             }
             if let Some(issue) = state.issue(&key.path) {
                 rows.label(w.t(issue), BOLD);
@@ -124,13 +168,18 @@ impl Tui {
                 rows.label(&key.detail(w), DIM);
             }
         }
-        rows.choice(w.t("ssh.new"), Choice::Request(Act::New));
+        if modern {
+            for mode in [Op::Import, Op::Paste, Op::Create] {
+                rows.choice(w.t(mode.title()), Choice::Start(Change::new(mode, "")));
+            }
+        }
         if let Some(note) = state.notice_text(w) {
             rows.label(&note, DIM);
         } else if let Some(issue) = state.issue("new") {
             rows.label(w.t(issue), DIM);
         }
-        rows.label(&grid.line(w.t("scene.all.sandbox"), "GitHub", ""), BOLD);
+        rows.label(w.t("ssh.out"), BOLD);
+        rows.label(w.t("ssh.push"), DIM);
         if state.data.sandboxes.is_empty() {
             rows.label(w.t("plan.vm logs.none"), DIM);
         }
@@ -143,7 +192,9 @@ impl Tui {
             let github = vm.github.as_ref();
             let status = github
                 .map(|key| {
-                    if key.connected() {
+                    if key.encrypted {
+                        w.t("ssh.encrypted")
+                    } else if key.connected() {
                         key.name.as_deref().unwrap_or_default()
                     } else if key.issue().is_some() {
                         w.t("cell.failed")
@@ -154,7 +205,14 @@ impl Tui {
                 .unwrap_or_default();
             let command = state.command(&vm.id);
             let line = grid.line(
-                &vm.name,
+                &format!(
+                    "{} · {}",
+                    vm.name,
+                    github.map_or(w.t("ssh.none"), |k| k
+                        .label
+                        .as_deref()
+                        .unwrap_or(w.t("ssh.github")))
+                ),
                 status,
                 if command.is_some() {
                     w.t("word.copy")
@@ -182,10 +240,32 @@ impl Tui {
                 } else {
                     "ssh.check"
                 };
-                rows.choice(w.t(check), Choice::Request(Act::Check(vm.id.clone())));
+                if !key.encrypted {
+                    rows.choice(w.t(check), Choice::Request(Act::Check(vm.id.clone())));
+                }
+                if modern {
+                    let mut name = Change::new(Op::Label, &vm.id);
+                    name.name = key.label.as_deref().unwrap_or(w.t("ssh.github")).into();
+                    rows.choice(w.t("ssh.rename"), Choice::Start(name));
+                }
                 rows.choice(w.t("ssh.remove"), Choice::Delete(vm.id.clone()));
-            } else {
+            } else if !modern {
                 rows.choice(w.t("ssh.make"), Choice::Request(Act::Make(vm.id.clone())));
+            }
+            if modern {
+                let purpose = w.t(if github.is_some() {
+                    "ssh.replace"
+                } else {
+                    "ssh.connect"
+                });
+                for mode in [Op::Inspect, Op::Generate] {
+                    let mut change = Change::new(mode, &vm.id);
+                    change.name = vm.name.clone();
+                    rows.choice(
+                        format!("{} · {}", purpose, w.t(mode.title())),
+                        Choice::Start(change),
+                    );
+                }
             }
             if let Some(issue) = state.issue(&vm.id).or_else(|| vm.github.as_ref()?.issue()) {
                 rows.label(w.t(issue), BOLD);
@@ -196,9 +276,11 @@ impl Tui {
 
     pub(super) fn draw_ssh(&mut self, s: &mut Screen<'_>) {
         let w = self.words;
+        self.ssh_finished();
         let end = s.put(2, 2, w.t("ssh.title"), BOLD);
         let mut y = 3;
-        if self.hints.store().get().films && self.ssh.deleting.is_none() {
+        if self.hints.store().get().films && self.ssh.deleting.is_none() && self.ssh.edit.is_none()
+        {
             let (key, title) = if self.ssh.usage {
                 ("use/ssh", "scene.card.usage")
             } else {
@@ -271,6 +353,9 @@ impl Tui {
 
     pub(super) fn ssh_key(&mut self, key: KeyCode) -> Option<Effect> {
         use KeyCode::*;
+        if self.ssh.edit.is_some() {
+            return self.ssh_edit_key(key);
+        }
         match key {
             Up | Down | Home | End | PageUp | PageDown => {
                 let count = self.ssh_rows(80).choices.len();
@@ -293,6 +378,23 @@ impl Tui {
         let rows = self.ssh_rows(80);
         self.ssh.selected = index;
         match rows.choices.get(index)?.clone() {
+            Choice::Start(change) => {
+                self.ssh.previous = index;
+                self.ssh.selected = 0;
+                let mut editor = editor::Editor::new(change);
+                let path = editor.change.mode.file();
+                if path {
+                    editor.path.edit = super::form::Edit::new("~/.ssh/".into());
+                }
+                self.session.ssh.error = None;
+                self.ssh.edit = Some(editor);
+                if path {
+                    return Some(Effect::Inside("~/.ssh/".into()));
+                }
+            }
+            choice @ (Choice::Field(_) | Choice::Toggle(_) | Choice::Save | Choice::Back) => {
+                return self.ssh_edit_click(choice);
+            }
             Choice::Request(act) => {
                 self.ssh.deleting = None;
                 self.session.ssh_act(act);
@@ -333,4 +435,44 @@ fn the_keyboard_offers_to_forget_a_missing_public_key() {
         rows.choices.first(),
         Some(Choice::Request(Act::Off(path))) if path == "lost.pub"
     ));
+}
+
+#[test]
+fn the_terminal_masks_both_passphrases_and_requires_them_to_match() {
+    let mut form = editor::Editor::new(Change::new(Op::Create, ""));
+    form.pass = super::form::Edit::new("test-only".into());
+    form.repeat = super::form::Edit::new("different".into());
+    assert!(!form.matches());
+    let mut rows = Rows::default();
+    form.fields(&mut rows, crate::words::Words::EN);
+    assert!(
+        rows.lines
+            .iter()
+            .all(|(v, _, _)| !v.contains("test-only") && !v.contains("different"))
+    );
+}
+
+#[test]
+fn file_choices_use_arrows_and_clicking_a_field_keeps_it_selected() {
+    use crate::{mock::Mock, session::Jobs, settings::Store, words::Words};
+    let mut app = Tui::new(
+        std::sync::Arc::new(Mock::sample()),
+        Jobs::Inline,
+        Store::sample(),
+        Words::EN,
+    );
+    app.open_ssh();
+    app.session.ssh.data.version = 2;
+    let choices = app.ssh_rows(90).choices;
+    let import = choices
+        .iter()
+        .position(|c| matches!(c, Choice::Start(change) if change.mode==Op::Import))
+        .unwrap();
+    app.ssh_click(import);
+    app.ssh_paths("~/.ssh/", vec!["~/.ssh/one".into(), "~/.ssh/two".into()]);
+    app.ssh_key(KeyCode::Down);
+    assert_eq!(app.ssh.selected, 0);
+    assert!(matches!(app.ssh_key(KeyCode::Tab),Some(Effect::Inside(path)) if path=="~/.ssh/two"));
+    app.ssh_click(1);
+    assert_eq!(app.ssh.selected, 1);
 }

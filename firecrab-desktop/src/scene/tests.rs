@@ -491,6 +491,9 @@ fn ssh_films_have_four_equal_steps_and_keep_the_private_keys_in_place() {
             assert!(!film.at(film.still(i)).is_empty());
         }
     }
+    let usage = Scene::new("use/ssh").unwrap();
+    assert!(usage.labels().contains(&"ssh.import"));
+    assert!(usage.labels().contains(&"ssh.connect"));
     let film = Scene::new("guide/ssh").unwrap();
     for frame in 0..=136 {
         for shape in film.at(frame as f64 / 10.) {
