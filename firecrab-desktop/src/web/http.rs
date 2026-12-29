@@ -634,6 +634,13 @@ struct Incoming {
     head: Option<Head>,
 }
 
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.bytes.zeroize();
+    }
+}
+
 impl Incoming {
     fn push(
         &mut self,
@@ -932,7 +939,13 @@ mod tests {
         });
         let until = Instant::now() + TIMEOUT;
         let _listing = app
-            .action(Ask::Folders { path: "~/".into() }, until)
+            .action(
+                Ask::Folders {
+                    keys: false,
+                    path: "~/".into(),
+                },
+                until,
+            )
             .unwrap();
         let _checking = app
             .action(

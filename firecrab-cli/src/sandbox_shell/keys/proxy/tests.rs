@@ -84,9 +84,14 @@ esac"#,
         scope.spawn(move || {
             let list = apply(current, Action::List, |_| Err(SERVICE)).unwrap();
             assert!(list.keys[0].on);
-            let off = apply(current, Action::Off { key: "work".into() }, |_| {
-                Err(SERVICE)
-            })
+            let off = apply(
+                current,
+                Action::Off {
+                    sandbox: vec![],
+                    key: "work".into(),
+                },
+                |_| Err(SERVICE),
+            )
             .unwrap();
             let _ = send.send(off.pending);
         });
@@ -97,4 +102,42 @@ esac"#,
     });
     assert!(root.join("ssh.revoked").is_file());
     assert!(!files.dir.exists());
+}
+
+#[test]
+fn disabling_and_reenabling_a_scoped_key_offline_keeps_its_host_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let files = Files::new(temp.path().into());
+    let vm = vm();
+    let mut state = State::default();
+    files.generate("laptop").unwrap();
+    files
+        .change(
+            &mut state,
+            "laptop",
+            catalog::Edit::On(Some(vec![vm.id])),
+            std::slice::from_ref(&vm),
+        )
+        .unwrap();
+    state.granted.insert(vm.id);
+    files
+        .change(&mut state, "laptop", catalog::Edit::Off(vec![]), &[])
+        .unwrap();
+    let target = Target::fixture(
+        temp.path().into(),
+        vm.id,
+        "127.0.0.1".parse().unwrap(),
+        temp.path().join("unused"),
+    );
+    assert!(!synchronize(&files, &target, &vm, Some(vec![]), Instant::now()).unwrap());
+    let mut saved = files.state().unwrap();
+    assert!(!saved.granted.contains(&vm.id));
+    files
+        .change(&mut saved, "laptop", catalog::Edit::On(None), &[])
+        .unwrap();
+    assert!(
+        fs::read_to_string(files.dir.join("config"))
+            .unwrap()
+            .contains("Host dev.firecrab")
+    );
 }

@@ -175,7 +175,7 @@ export function samePage() {
 
 function act(action, fields = {}, control) {
   const body = { action, ...fields }
-  const id = JSON.stringify(body)
+  const id = action === 'ssh' ? Symbol() : JSON.stringify(body)
   if (sending.has(id)) return sending.get(id)
   if (control) {
     waiting.add(control)
@@ -191,6 +191,7 @@ function act(action, fields = {}, control) {
     if (action !== 'dismiss' && action !== 'folders' && error.status === 503) failure(words.busy)
     else if (action !== 'dismiss' && (error.status === 400 || error.status === 409)) failure(words.changed)
     else if (control && !disconnected) render()
+    if (action === 'ssh') return false
   }).finally(() => sending.delete(id))
   sending.set(id, answer)
   return answer

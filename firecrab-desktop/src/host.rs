@@ -398,7 +398,7 @@ pub trait Host: Send + Sync + 'static {
     fn ssh_available(&self) -> bool {
         false
     }
-    fn ssh_key(&self, _args: &[String]) -> Option<serde_json::Value> {
+    fn ssh_key(&self, _args: &[String], _input: Option<&str>) -> Option<serde_json::Value> {
         None
     }
     fn details(&self, path: &str, at: &At) -> crate::plans::Around;

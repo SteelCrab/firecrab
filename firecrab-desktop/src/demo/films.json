@@ -251,15 +251,15 @@
   },
   "ssh-key list": {
     "values": {},
-    "out": ["id_ed25519\ton\tED25519", "dev\trunning\tGitHub key ready."],
+    "out": ["id_ed25519\ton\tdev\tED25519", "dev\trunning\tGitHub key · GitHub key ready."],
     "after": {
       "things": [{"key": "ssh-key list", "kind": "Table", "name": "ssh-key list", "state": "On"}],
       "links": []
     }
   },
   "ssh-key on": {
-    "values": {"<KEY>": "id_ed25519"},
-    "out": ["id_ed25519\ton\tED25519"],
+    "values": {"<KEY>": "id_ed25519", "--sandbox": "dev"},
+    "out": ["id_ed25519\ton\tdev\tED25519"],
     "after": {
       "things": [
         {"key": "id_ed25519", "kind": "Computer", "name": "id_ed25519", "state": "On"},
@@ -270,7 +270,7 @@
   },
   "ssh-key off": {
     "values": {"<KEY>": "id_ed25519"},
-    "out": ["id_ed25519\toff\tED25519", "Open connections stay open."],
+    "out": ["id_ed25519\toff\tdev\tED25519", "Open connections stay open."],
     "after": {
       "things": [
         {"key": "id_ed25519", "kind": "Computer", "name": "id_ed25519", "state": "Off"},
@@ -279,9 +279,33 @@
       "links": [{"from": 0, "to": 1, "state": "Cut"}]
     }
   },
+  "ssh-key add": {
+    "values": {"<FILE>": "~/.ssh/id_ed25519.pub", "--name": "Work"},
+    "out": ["Work\toff\tall\tED25519", "Turn it on with firecrab ssh-key on Work"],
+    "after": {
+      "things": [{"key": "Work", "kind": "Computer", "name": "Work", "state": "Off"}],
+      "links": []
+    }
+  },
+  "ssh-key rename": {
+    "values": {"<KEY>": "Work", "<NAME>": "Laptop"},
+    "out": ["Laptop\toff\tall\tED25519"],
+    "after": {
+      "things": [{"key": "Laptop", "kind": "Computer", "name": "Laptop", "state": "Off"}],
+      "links": []
+    }
+  },
+  "ssh-key remove": {
+    "values": {"<KEY>": "Laptop"},
+    "out": ["Removed the key from the list. Your files are unchanged."],
+    "after": {
+      "things": [{"key": "Laptop", "kind": "Computer", "name": "Laptop", "state": "Gone"}],
+      "links": []
+    }
+  },
   "ssh-key new": {
     "values": {"[NAME]": "firecrab"},
-    "out": ["firecrab\ton\tED25519 firecrab"],
+    "out": ["firecrab\toff\tall\tED25519 firecrab", "Turn it on with firecrab ssh-key on firecrab"],
     "after": {
       "things": [{"key": "firecrab", "kind": "Computer", "name": "firecrab", "state": "New"}],
       "links": []

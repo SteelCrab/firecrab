@@ -13,6 +13,7 @@ impl State {
             .map(|k| {
                 json!({
                     "id":k.path, "name":k.name,"on":k.on,"fingerprint":k.fingerprint,
+                    "file":k.file,"tip":k.tooltip(w),"scope":k.scope(&ssh.data,w),"sandboxes":k.sandboxes,"public":k.public,"uid":k.id,
                     "kind":k.kind, "detail":k.detail(w),"usable":k.usable(),
                     "error":message(&k.path).map(str::to_owned).or_else(||k.problem.as_ref().map(|_| k.detail(w))),
                     "action": k.switch()
@@ -24,13 +25,17 @@ impl State {
             let issue = key.filter(|_| v.running()).and_then(|k| k.issue());
             json!({
                 "id": v.id, "name": v.name, "running": v.running(),
+                "label":key.map(|k|k.label.as_deref().unwrap_or(w.t("ssh.github"))),
+                "encrypted":key.is_some_and(|k|k.encrypted),
                 "command": ssh.command(&v.id), "status": v.status(w),
                 "account":key.filter(|k|k.connected()).and_then(|k|k.name.as_deref()),
                 "public": key.map(|k| &k.public), "connected": key.is_some_and(|k| k.connected()),
                 "error": message(&v.id).or_else(|| issue.map(|t| w.t(t)))
             })
         }).collect::<Vec<_>>();
-        json!({"keys":keys,"vms":vms,"config":crate::session::ssh::CONFIG_LINE,"notice":ssh.notice_text(w),
+        json!({"version":ssh.data.version,"revision":ssh.revision,"intro":ssh.data.intro(w),
+            "suggested":ssh.data.suggested,"created":ssh.data.id,"inspected":ssh.data.inspected,"problem":ssh.error.as_ref().map(|(_,key)|w.t(key)),
+            "keys":keys,"vms":vms,"config":crate::session::ssh::CONFIG_LINE,"notice":ssh.notice_text(w),
             "busy":ssh.busy.as_ref().map(|act|json!({"id":act.id(),"word":w.t(act.word())})),
             "error":message("new").or_else(||message("list"))})
     }
@@ -67,4 +72,28 @@ fn only_a_key_offered_by_the_page_can_be_switched() {
         super::lock(&state).view["ssh"]["vms"][0]["command"],
         "ssh dev.firecrab"
     );
+}
+
+#[test]
+fn the_page_shows_local_scopes_and_keeps_private_paths_in_tooltips() {
+    use crate::{mock::Mock, session::Jobs, settings::Store, words::Words};
+    let mut state = State::new(
+        std::sync::Arc::new(Mock::interactive()),
+        Jobs::Inline,
+        Store::sample(),
+        Words::EN,
+    );
+    let key = &mut state.session.ssh.data.keys[0];
+    key.on = true;
+    key.identity = Some("/tmp/example/desk".into());
+    key.sandboxes = Some(vec!["1".into()]);
+    let view = state.ssh_view();
+    assert_eq!(view["keys"][0]["scope"], "dev");
+    assert!(
+        view["keys"][0]["tip"]
+            .as_str()
+            .unwrap()
+            .contains("/tmp/example/desk")
+    );
+    assert!(view["vms"][1]["command"].is_null());
 }

@@ -298,7 +298,7 @@ fn events(
                 });
             }
             Effect::Inside(text) => {
-                let _ = paths.send(text);
+                let _ = paths.send((text, app.ssh_typing()));
             }
             Effect::Check(text) => {
                 thread::spawn(move || {
@@ -458,13 +458,19 @@ fn copied(app: &mut Tui, address: &str, ok: bool, mut output: impl Write) {
     app.say(words.fill(key, &[("address", address)]), failed);
 }
 
-fn paths(send: Sender<Answer>) -> Sender<String> {
-    let (ask, requests) = channel::<String>();
+fn paths(send: Sender<Answer>) -> Sender<(String, bool)> {
+    let (ask, requests) = channel::<(String, bool)>();
     thread::spawn(move || {
         while let Ok(text) = requests.recv() {
-            let text = requests.try_iter().last().unwrap_or(text);
-            let result =
-                try_job(|| folders::inside(&text)).map(|names| Answer::Inside(text, names));
+            let (text, keys) = requests.try_iter().last().unwrap_or(text);
+            let result = try_job(|| {
+                if keys {
+                    folders::key_paths(&text)
+                } else {
+                    folders::inside(&text)
+                }
+            })
+            .map(|names| Answer::Inside(text, names));
             if send.send(result.unwrap_or_else(Answer::Failed)).is_err() {
                 break;
             }

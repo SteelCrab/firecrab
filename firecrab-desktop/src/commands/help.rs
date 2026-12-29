@@ -131,7 +131,7 @@ fn command(system: &str, group: &'static str, path: &str, mut page: Page) -> Com
     let mut yes = false;
     page.fields.retain(|f| match f.name.as_str() {
         "--host" | "--api" => !alone,
-        "--yes" if kind != Kind::Terminal => {
+        "--yes" if kind != Kind::Terminal && path != "ssh-key github" => {
             yes = path == "folder add";
             false
         }

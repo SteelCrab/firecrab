@@ -690,3 +690,49 @@ fn updating_a_sandbox_repeats_networks_and_never_captures_json_with_guest_enviro
         assert!(form.line().needs_terminal());
     }
 }
+
+#[test]
+fn ssh_forms_keep_interactive_inputs_out_of_command_previews() {
+    let mut f = form("ssh-key new");
+    f.set("[NAME]", "-work");
+    f.flag("--passphrase", true);
+    assert!(f.needs_terminal());
+    assert!(f.line().args.ends_with(&["--".into(), "-work".into()]));
+    let mut gh = form("ssh-key github");
+    gh.set("<SANDBOX>", "dev");
+    gh.set("--import", "desk");
+    assert!(gh.needs_terminal());
+    assert!(gh.warning(EN).unwrap().contains("dev"));
+    gh.flag("--new", true);
+    assert!(!gh.check());
+}
+
+#[test]
+fn ssh_forms_repeat_sandbox_names_and_reject_conflicting_choices() {
+    let mut on = form("ssh-key on");
+    on.set("<KEY>", "Laptop");
+    on.set("--sandbox", "dev\nweb-test");
+    assert!(on.check());
+    assert_eq!(
+        on.line().args,
+        [
+            "ssh-key",
+            "on",
+            "--sandbox",
+            "dev",
+            "--sandbox",
+            "web-test",
+            "Laptop"
+        ]
+    );
+    on.flag("--all", true);
+    assert!(!on.check());
+    let mut make = form("ssh-key new");
+    make.flag("--passphrase", true);
+    make.flag("--passphrase-stdin", true);
+    assert!(!make.check());
+    let mut github = form("ssh-key github");
+    github.set("<SANDBOX>", "dev");
+    github.flag("--new", true);
+    assert!(github.needs_terminal());
+}

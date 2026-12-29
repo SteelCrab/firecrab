@@ -32,3 +32,33 @@
 .ssh-page button.row-state { text-align: start; }
 .ssh-page button.row-state:disabled { opacity: 1; cursor: default; }
 .ssh-page button.ssh-error:hover { text-decoration: underline; }
+.ssh-page .ssh-name { gap: 7px; }
+.ssh-name :is(small,bdi) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ssh-name bdi { font-weight: 600; }
+.ssh-rows .list-row > .row-state { grid-column: 4 / 6; grid-row: 1; margin-inline-end: 42px; display: block; text-align: end; }
+.ssh-rows .ssh-toggle { grid-column: 5; grid-row: 1; justify-self: end; }
+.ssh-sandboxes .row-action .button { width: 100%; padding-inline: 5px; font-size: 12px; }
+.ssh-inline { grid-column: 1 / -1; }
+.ssh-inline:empty { display: none; }
+.ssh-flash { background: light-dark(#edf9f1, #193727); border-radius: 7px; }
+.ssh-form { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; padding: 14px 16px; display: grid; gap: 9px; }
+.ssh-form h3 { font-size: 13.5px; margin: 0; }
+.ssh-form label { display: grid; grid-template-columns: minmax(72px, 25%) minmax(0, 1fr); align-items: center; gap: 12px; }
+.ssh-form label > span:first-child { color: var(--muted); }
+.ssh-form code { font: 12px var(--mono); overflow-wrap: anywhere; }
+.ssh-form input, .ssh-rename { font: inherit; width: 100%; min-width: 0; padding: 5px 9px; color: inherit; background: inherit; border: 1px solid var(--line); border-radius: 7px; }
+.ssh-form footer, .ssh-types, .ssh-scope label { display: flex; gap: 7px; align-items: center; }
+.ssh-form footer { justify-content: end; }
+.ssh-types button { padding: 5px 10px; border-radius: 7px; }
+.ssh-types button[aria-pressed=true] { background: var(--faint); }
+.ssh-choices { max-height: 50vh; overflow: auto; }
+.ssh-scope label { min-height: 36px; }
+.ssh-scope input { accent-color: var(--ink); }
+.ssh-form .ssh-error { margin: 0; }
+.ssh-page .menu-at { min-width: 0; }
+.ssh-page .menu { width: max-content; max-width: min(380px, 85vw); }
+@container (max-width: 560px) {
+  .ssh-rows .list-row > .row-state, .ssh-rows .list-row > .ssh-toggle { grid-row: 1 / 3; }
+  .ssh-name small, .ssh-name .ssh-alias small { display: none; }
+  .ssh-form label { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

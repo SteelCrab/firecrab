@@ -548,9 +548,16 @@ impl Host for Cli {
         true
     }
 
-    fn ssh_key(&self, args: &[String]) -> Option<serde_json::Value> {
+    fn ssh_key(&self, args: &[String], input: Option<&str>) -> Option<serde_json::Value> {
         let path = self.path().ok()?;
-        let output = run(self.words(), &path, args, Some(Duration::from_secs(930))).ok()?;
+        let output = run_input(
+            self.words(),
+            &path,
+            args,
+            Some(Duration::from_secs(930)),
+            input,
+        )
+        .ok()?;
         serde_json::from_str(&output.out).ok()
     }
 
@@ -1006,11 +1013,30 @@ fn run<S: AsRef<OsStr>>(
     args: &[S],
     limit: Option<Duration>,
 ) -> Result<Output, String> {
+    run_input(words, path, args, limit, None)
+}
+
+fn run_input<S: AsRef<OsStr>>(
+    words: Words,
+    path: &Path,
+    args: &[S],
+    limit: Option<Duration>,
+    input: Option<&str>,
+) -> Result<Output, String> {
     let mut command = piped(path, args);
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     let failed = |error: std::io::Error| format!("{}: {error}", path.display());
     let mut child = command.spawn().map_err(failed)?;
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
+    if let Some(input) = input {
+        use std::io::Write;
+        if let Some(mut pipe) = child.stdin.take() {
+            let _ = pipe.write_all(input.as_bytes());
+        }
+    }
     let status = match limit {
         None => child.wait().map_err(failed)?,
         Some(limit) => {

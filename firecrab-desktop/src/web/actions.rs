@@ -174,6 +174,8 @@ pub(super) enum Ask {
     },
     Folders {
         path: String,
+        #[serde(default)]
+        keys: bool,
     },
     Dismiss {
         id: u64,
@@ -282,6 +284,7 @@ impl Ask {
             _ => {}
         }
         if self.reads_folders()
+            && !matches!(self, Self::Folders { keys: true, .. })
             && lock(state)
                 .session
                 .snapshot()
@@ -290,7 +293,10 @@ impl Ask {
             return Err(400);
         }
         let folder = match &self {
-            Self::Folders { path } => {
+            Self::Folders { path, keys: true } => {
+                return Ok(json!({"names":folders::key_paths(path)}));
+            }
+            Self::Folders { path, .. } => {
                 let names = folders::inside(path);
                 let folder = directory(path).as_deref().map(short_path);
                 return Ok(json!({"names": names, "folder": folder}));

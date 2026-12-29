@@ -211,6 +211,10 @@ enum Command {
 }
 
 fn main() {
+    if let Some(code) = sandbox_shell::keys::secret::helper() {
+        std::process::exit(code);
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     upgrade::finish_previous();
     std::process::exit(run(Cli::parse()));

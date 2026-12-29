@@ -1564,22 +1564,36 @@ fn ssh_keys_work_from_the_sidebar_with_keys_and_clicks() {
         body.contains("SSH keys") && body.contains("id_ed25519"),
         "{body}"
     );
+    fn choose(app: &mut Tui, caption: &str) -> Effect {
+        let body = text(&draw(app, 120, 72));
+        let (row, line) = body
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(caption))
+            .unwrap();
+        let start = line.split_once(caption).unwrap().0.width();
+        click(app, start as u16, row as u16)
+    }
     key(&mut app, Enter);
-    keys(&mut app, &[Down, Down, Down]);
     assert_eq!(
-        key(&mut app, Enter),
-        Some(Effect::CopyOutput("ssh dev.firecrab".into()))
+        choose(&mut app, "dev · No key"),
+        Effect::CopyOutput("ssh dev.firecrab".into())
     );
-    keys(&mut app, &[Down, Enter]);
+    choose(&mut app, "Connect key · Create a new key");
+    keys(&mut app, &[Down, Down, Down, Enter]);
+    assert!(
+        matches!(choose(&mut app, "dev · dev"), Effect::CopyOutput(k) if k=="ssh dev.firecrab")
+    );
+    assert!(matches!(key(&mut app, Down), Some(Effect::Redraw)));
     assert!(
         matches!(key(&mut app, Enter), Some(Effect::CopyOutput(k)) if k.starts_with("ssh-ed25519 "))
     );
-    keys(&mut app, &[Down, Down, Enter]);
+    choose(&mut app, "Check connection");
     assert!(text(&draw(&mut app, 120, 52)).contains("octo-dev"));
-    keys(&mut app, &[Down, Enter]);
+    choose(&mut app, "Delete key");
     assert!(screen(&mut app).contains("Delete the key from dev?"));
     keys(&mut app, &[Esc, Enter, Enter]);
-    assert!(text(&draw(&mut app, 120, 52)).contains("Create key"));
+    assert!(text(&draw(&mut app, 120, 52)).contains("dev · No key"));
 }
 
 #[path = "tui/edit.rs"]

@@ -113,7 +113,13 @@ impl Tui {
                     last.is_none_or(|last| now.duration_since(last) >= Duration::from_millis(300));
                 self.key(key, quiet)
             }
-            Event::Paste(text) => {
+            Event::Paste(mut text) => {
+                if self.ssh_typing() {
+                    use zeroize::Zeroize;
+                    let effect = self.ssh_paste(&text);
+                    text.zeroize();
+                    return effect;
+                }
                 if let Some(Dialog::Rename(r)) = &mut self.dialog {
                     r.paste(&text);
                     return Some(Effect::Redraw);
@@ -309,6 +315,9 @@ impl Tui {
         }
         if self.small {
             return matches!(key.code, Char(c) if shortcut(c) == Char('q')).then(|| self.quit());
+        }
+        if self.ssh_typing() {
+            return self.ssh_key(key.code);
         }
         if self.edit.is_some() && self.dialog.is_none() {
             self.edit_key(key.code);
@@ -1188,6 +1197,10 @@ impl Tui {
 
     /// Answers for an earlier path may arrive while somebody is still typing.
     pub fn inside(&mut self, text: &str, paths: Vec<String>) {
+        if self.ssh_typing() {
+            self.ssh_paths(text, paths);
+            return;
+        }
         if !matches!(self.dialog, Some(Dialog::Path(_))) {
             self.command_inside(text, paths);
             return;
