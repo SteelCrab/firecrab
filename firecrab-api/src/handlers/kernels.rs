@@ -21,20 +21,56 @@ pub async fn list_kernels(
     State(state): State<AppState>,
     axum::Extension(request_id): axum::Extension<RequestId>,
 ) -> Result<Json<Vec<KernelResponse>>, AppError> {
-    kernel_manager::list(
+    let mut rows = kernel_manager::list(
         state.templates.image_root_path(),
         state.templates.as_ref(),
         &state.kernel_installs,
     )
     .await
-    .map(Json)
-    .map_err(|error| {
-        tracing::warn!(%error, "cannot query the kernel registry");
-        AppError::unavailable(
-            "cannot query the kernel registry; check host network access",
-            request_id.0,
-        )
-    })
+    .map_err(|_| AppError::internal(request_id.0))?;
+    for row in &mut rows {
+        let refs = kernel_manager::references(&state, &row.version);
+        row.in_use |= !refs.is_empty();
+        for vm in refs {
+            if vm.next || vm.current {
+                row.sandboxes.push(firecrab_api_types::KernelSandbox {
+                    id: vm.id,
+                    name: vm.name,
+                    next: vm.next,
+                });
+            }
+        }
+        row.sandboxes
+            .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    }
+    Ok(Json(rows))
+}
+
+pub async fn get_settings(
+    State(state): State<AppState>,
+    axum::Extension(request_id): axum::Extension<RequestId>,
+) -> Result<Json<firecrab_api_types::KernelSettings>, AppError> {
+    let auto_update = state
+        .store
+        .kernel_auto_update()
+        .map_err(|_| AppError::internal(request_id.0))?;
+    Ok(Json(firecrab_api_types::KernelSettings { auto_update }))
+}
+
+pub async fn put_settings(
+    State(state): State<AppState>,
+    axum::Extension(request_id): axum::Extension<RequestId>,
+    crate::extract::ValidatedJson(settings): crate::extract::ValidatedJson<
+        firecrab_api_types::UpdateKernelSettingsRequest,
+    >,
+) -> Result<Json<firecrab_api_types::KernelSettings>, AppError> {
+    state
+        .store
+        .set_kernel_auto_update(settings.auto_update)
+        .map_err(|_| AppError::internal(request_id.0))?;
+    Ok(Json(firecrab_api_types::KernelSettings {
+        auto_update: settings.auto_update,
+    }))
 }
 
 /// `GET /api/kernels/{version}/install` — latest acquisition snapshot.
@@ -107,15 +143,21 @@ pub async fn start_kernel_install(
         kernel_manager::run_install(tracker, templates, version_for_task, base_url).await;
     });
 
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(kernel_manager::snapshot(&state.kernel_installs, &version)),
-    ))
+    let mut response = kernel_manager::snapshot(&state.kernel_installs, &version);
+    response.started_by_request = Some(true);
+    Ok((StatusCode::ACCEPTED, Json(response)))
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelKernel {
+    started_at_ms: Option<u64>,
 }
 
 /// `DELETE /api/kernels/{version}/install` — request cancellation, then poll for cleanup.
 pub async fn cancel_kernel_install(
     State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<CancelKernel>,
     Path(version): Path<String>,
     axum::Extension(request_id): axum::Extension<RequestId>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -124,7 +166,11 @@ pub async fn cancel_kernel_install(
     }
     let operation = state.kernel_installs.operation_lock(&version);
     let _operation = operation.lock().await;
-    state.kernel_installs.request_cancel(&version);
+    if query.started_at_ms.is_none()
+        || query.started_at_ms == state.kernel_installs.snapshot(&version).started_at_ms
+    {
+        state.kernel_installs.request_cancel(&version);
+    }
     let status = if state.kernel_installs.is_running(&version) {
         StatusCode::ACCEPTED
     } else {
@@ -136,6 +182,10 @@ pub async fn cancel_kernel_install(
     ))
 }
 
+// Lock order: image alias if needed, then kernel version, then either the
+// VM (choice) or the cache (delete), then boot pins and VM records. Resolve
+// the catalog before locking. A start releases the VM lock before choosing
+// and the version lock after pinning, before locking the VM again at commit.
 fn ensure_unused(
     state: &AppState,
     relative: &std::path::Path,
@@ -148,14 +198,28 @@ fn ensure_unused(
         .filter(|template| template.kernel.relative_path() == relative)
         .map(|template| template.name.clone())
         .collect();
-    if users.is_empty() {
+    let version =
+        kernel_manager::version_for_path(relative).ok_or_else(|| AppError::internal(request_id))?;
+    let sandboxes = kernel_manager::references(state, &version);
+    if users.is_empty() && sandboxes.is_empty() {
         return Ok(());
     }
     let mut fields = BTreeMap::new();
     fields.insert("images".to_owned(), users.join(", "));
-    fields.insert("count".to_owned(), users.len().to_string());
+    fields.insert(
+        "count".to_owned(),
+        (users.len() + sandboxes.len()).to_string(),
+    );
+    fields.insert(
+        "sandboxes".to_owned(),
+        sandboxes
+            .iter()
+            .map(|vm| vm.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
     Err(AppError::in_use_with_fields(
-        "kernel is still referenced by one or more images; update those images first",
+        "kernel is still referenced by an image or sandbox",
         fields,
         request_id,
     ))
@@ -321,6 +385,7 @@ mod tests {
 
         let cancel_result = cancel_kernel_install(
             State(state.clone()),
+            axum::extract::Query(CancelKernel::default()),
             Path("9.9.9-rc1".to_owned()),
             request_id(),
         )
@@ -373,11 +438,36 @@ mod tests {
             .unwrap();
         let snapshot: firecrab_api_types::KernelInstallResponse =
             serde_json::from_slice(&body).unwrap();
+        assert_ne!(snapshot.started_by_request, Some(true));
         assert_eq!(snapshot.started_at_ms, started.started_at_ms);
         assert_eq!(snapshot.log, started.log);
         assert_eq!(snapshot.downloaded_bytes, Some(1234));
         assert_eq!(snapshot.total_bytes, Some(5678));
         assert!(state.kernel_installs.is_running("7.2.2"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_old_download_leaves_a_different_attempt_running() {
+        let directory = tempdir().unwrap();
+        let state = empty_state(directory.path()).await;
+        let job = state.kernel_installs.begin("7.4").unwrap();
+        let started = job.started_at_ms.unwrap();
+        for attempt in [started.wrapping_sub(1), started] {
+            let _response = cancel_kernel_install(
+                State(state.clone()),
+                axum::extract::Query(CancelKernel {
+                    started_at_ms: Some(attempt),
+                }),
+                Path("7.4".into()),
+                request_id(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                state.kernel_installs.is_cancelling("7.4"),
+                attempt == started
+            );
+        }
     }
 
     #[tokio::test]
@@ -387,11 +477,15 @@ mod tests {
         state.kernel_installs = ImageInstallTracker::disabled();
         state.kernel_installs.begin("7.2.15").unwrap();
         for _ in 0..2 {
-            let response =
-                cancel_kernel_install(State(state.clone()), Path("7.2.15".into()), request_id())
-                    .await
-                    .unwrap()
-                    .into_response();
+            let response = cancel_kernel_install(
+                State(state.clone()),
+                axum::extract::Query(CancelKernel::default()),
+                Path("7.2.15".into()),
+                request_id(),
+            )
+            .await
+            .unwrap()
+            .into_response();
             assert_eq!(response.status(), StatusCode::ACCEPTED);
         }
         let pending = kernel_manager::snapshot(&state.kernel_installs, "7.2.15");
@@ -413,11 +507,15 @@ mod tests {
         assert_eq!(finished.cancelling, Some(false));
         assert!(finished.log.contains("kernel installation cancelled"));
         assert!(finished.ended_at_ms.is_some());
-        let response =
-            cancel_kernel_install(State(state.clone()), Path("7.2.15".into()), request_id())
-                .await
-                .unwrap()
-                .into_response();
+        let response = cancel_kernel_install(
+            State(state.clone()),
+            axum::extract::Query(CancelKernel::default()),
+            Path("7.2.15".into()),
+            request_id(),
+        )
+        .await
+        .unwrap()
+        .into_response();
         assert_eq!(response.status(), StatusCode::OK);
         state.kernel_installs.begin("7.2.15").unwrap();
         assert!(!state.kernel_installs.is_cancelling("7.2.15"));

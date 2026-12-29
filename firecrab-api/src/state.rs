@@ -213,6 +213,8 @@ pub struct AppState {
     pub(crate) image_packages: ImageInstallTracker,
     /// Async digest-pinned kernel acquisition jobs (`POST /api/kernels/{version}/install`).
     pub(crate) kernel_installs: ImageInstallTracker,
+    /// Automatic choices in flight, before the guest confirms the new version.
+    pub(crate) kernel_boots: Arc<Mutex<HashMap<Uuid, String>>>,
     /// Async from-scratch distro bootstrap sessions (`POST /api/images/{alias}/bootstrap`).
     pub(crate) bootstraps: crate::bootstrap::BootstrapTracker,
     /// Async OCI import jobs (`POST /api/oci/import`).
@@ -298,6 +300,7 @@ impl AppState {
             network_mutations: Arc::new(AsyncMutex::new(())),
             image_installs: ImageInstallTracker::from_env(),
             image_packages: ImageInstallTracker::from_env(),
+            kernel_boots: Arc::default(),
             kernel_installs: ImageInstallTracker::with_base_url(
                 crate::oci::kernel::configured_registry_url().unwrap_or_else(|| "none".to_owned()),
             ),

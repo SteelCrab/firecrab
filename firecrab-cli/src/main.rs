@@ -12,6 +12,7 @@ mod hosts;
 mod image;
 #[cfg(target_os = "linux")]
 mod info;
+mod kernel;
 mod mcp;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 mod micromanager;
@@ -170,6 +171,11 @@ enum Command {
         #[cfg(target_os = "linux")]
         progress_file: Option<std::path::PathBuf>,
     },
+    /// List, update and remove sandbox kernels.
+    Kernel {
+        #[command(subcommand)]
+        command: kernel::Command,
+    },
     /// Manage MicroVMs through the host API.
     Vm {
         #[command(subcommand)]
@@ -315,6 +321,11 @@ fn run(cli: Cli) -> i32 {
         Command::Volume { command } => {
             run_with_api_client(api.as_deref(), host.as_deref(), |client| {
                 volume::run(client, command)
+            })
+        }
+        Command::Kernel { command } => {
+            run_with_api_client(api.as_deref(), host.as_deref(), |client| {
+                kernel::run(client, command)
             })
         }
         Command::Vm { command } => run_with_api_client(api.as_deref(), host.as_deref(), |client| {

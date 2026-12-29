@@ -1284,4 +1284,5 @@ fn queue_commands_manage_the_internal_engine_and_role_connections() {
     assert_eq!(request.method, "DELETE");
 }
 
+mod kernels;
 mod vm_update;

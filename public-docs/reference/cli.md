@@ -95,18 +95,18 @@ These commands use normal host selection; see [Stack ownership and planning](../
 
 | Resource | Commands |
 | --- | --- |
-| VM | `vm list`, `show VM`, `update VM`, `create`, `run`, `start VM`, `pause VM`, `resume VM`, `stop VM`, `delete VM`, `logs VM`; `VM` is a UUID or a name |
+| VM | `vm list`, `show VM`, `update VM`, `create`, `run`, `start VM`, `pause VM`, `resume VM`, `stop VM`, `delete VM`, `logs VM`. For VMs that support kernel updates, `vm start VM` waits up to 600 seconds for `running`. It reports a rollback and exits `1` on failure or timeout. `vm start VM --json` returns as soon as the service accepts the start. `vm run --timeout` defaults to 600 seconds. |
 | MicroService | `microservice list`, `get ID`, `create --file JSON`, `update ID --file JSON`, `delete ID`, `deploy ID [--host-port PORT]`, `status ID`, `stop ID`; `--host-port` may be omitted only for services with a domain; see [MicroService](../guides/microservices.md) |
 | Deploy | `microservice rollout ID --file JSON`, `releases ID`, `rollback ID --release UUID`, `retry ID`; rollout and rollback accept `--strategy rolling\|blue_green`, `--operation-id UUID`, `--expected-release UUID`, `--no-wait`, and `--timeout SECONDS`; see [Deploy](../guides/deploy.md) |
 | Console | `vm console VM` (`terminal` alias) |
 | Network | `network list`, `create NAME [--subnet CIDR]`, `delete ID` |
 | Image | `image list`, `inspect REFERENCE`, `import REFERENCE [--wait] [--json]`, `import --list`, `import-status ALIAS`, `delete ALIAS` |
+| [Kernel](../guides/kernels.md#command-reference) | `kernel list [--json]`, `update NAME... \| --all [--restart] [--version V] [--json]`, `auto [on\|off]`, `delete VERSION... \| --unused`. Use `vm show VM` for current and pending versions and `vm logs VM --refused-kernel` after a rollback. |
 | Host profile | `host add`, `list`, `use`, `show`, `remove` |
 | Pipe AI | `ai login`, `login-status`, `connect`, `list`, `verify`, `get-default`, `set-default`, `respond`, `disconnect`; see [Pipe AI](../guides/pipe-ai.md) |
 | Local MCP | `mcp`; serves typed tools over stdio through the selected REST host |
 
-Resource commands use the selected API for validation and host operations.
-Use `--json` for machine-readable resource output.
+Resource commands use the selected API. Use `--json` for machine-readable output.
 Success exits `0`; connection and API errors exit `1`.
 API errors retain the HTTP status, response body, and request ID.
 

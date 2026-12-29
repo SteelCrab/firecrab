@@ -199,6 +199,10 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             "/api/vms/{id}/networks",
             axum::routing::put(handlers::vms::update_vm_networks),
         )
+        .route(
+            "/api/vms/{id}/kernel",
+            axum::routing::put(handlers::vms::update_vm_kernel),
+        )
         .route("/api/vms/{id}/start", post(handlers::vms::start_vm_request))
         .route(
             "/api/vms/{id}/pause",
@@ -356,6 +360,10 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         .route(
             "/api/vms",
             get(handlers::vms::list_vms).post(handlers::vms::create_vm_route),
+        )
+        .route(
+            "/api/vms/{id}/kernel/log",
+            get(handlers::vms::get_refused_kernel_log),
         )
         .route("/api/vms/{id}/log", get(handlers::vms::get_vm_log))
         .route(
@@ -581,6 +589,10 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
             axum::routing::put(handlers::images::update_image_kernel),
         )
         .route("/api/kernels", get(handlers::kernels::list_kernels))
+        .route(
+            "/api/kernels/settings",
+            get(handlers::kernels::get_settings).put(handlers::kernels::put_settings),
+        )
         .route(
             "/api/kernels/{version}",
             delete(handlers::kernels::delete_kernel),

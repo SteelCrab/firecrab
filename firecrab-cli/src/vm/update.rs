@@ -252,7 +252,7 @@ fn restart_fields(vm: &VmResponse, req: &UpdateVmResourcesRequest) -> Vec<&'stat
 
 fn start(client: &ApiClient, path: &str) -> Result<VmResponse, Error> {
     let vm: VmResponse = client.post_empty(&format!("{path}/start"))?;
-    wait_until_running(client, vm, Duration::from_secs(120))
+    wait_until_running(client, vm, START_TIMEOUT)
 }
 
 fn save(

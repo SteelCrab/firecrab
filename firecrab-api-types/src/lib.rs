@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod download;
+mod kernels;
+pub use kernels::*;
 mod vm_networks;
 pub use vm_networks::*;
 mod workspace_setup;
@@ -479,7 +481,7 @@ pub enum StartupStepOutcome {
     Running,
     /// Finished and moved on to the next step.
     Succeeded,
-    /// The start failed here. No later step ever began.
+    /// This attempt failed here. A kernel rollback may begin another attempt.
     Failed,
 }
 
@@ -629,6 +631,14 @@ pub struct VmResponse {
     pub template: String,
     /// Pinned template version the alias resolved to at creation time.
     pub template_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_refused: Option<KernelRefusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_updatable: Option<bool>,
     /// vCPU count.
     pub cpu: u8,
     /// RAM in MiB.
@@ -1556,8 +1566,12 @@ pub struct KernelResponse {
     pub size_bytes: Option<u64>,
     /// Whether a verified copy is present in the local kernel cache.
     pub installed: bool,
-    /// Whether an installed image currently references this kernel.
+    /// Includes image pins and both current and pending VM choices.
     pub in_use: bool,
+    #[serde(default)]
+    pub newest: bool,
+    #[serde(default)]
+    pub sandboxes: Vec<KernelSandbox>,
     /// Registry package URL when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_url: Option<String>,
@@ -1582,6 +1596,9 @@ pub struct ImageFile {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct KernelInstallResponse {
+    /// Only true on the POST which created the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by_request: Option<bool>,
     /// Kernel release targeted by this job.
     pub version: String,
     /// Current job state.
@@ -2270,6 +2287,10 @@ mod tests {
             warnings: Vec::new(),
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
+            kernel_version: None,
+            kernel_next: None,
+            kernel_refused: None,
+            kernel_updatable: None,
             cpu: 1,
             ram: 512,
             disk_gb: 2,
@@ -2450,6 +2471,10 @@ mod tests {
             warnings: Vec::new(),
             template: "ubuntu-rootfs-26.04".to_owned(),
             template_version: "ubuntu-26.04-v1".to_owned(),
+            kernel_version: None,
+            kernel_next: None,
+            kernel_refused: None,
+            kernel_updatable: None,
             cpu: 1,
             ram: 512,
             disk_gb: 2,
@@ -2547,6 +2572,8 @@ mod tests {
             size_bytes: Some(52 * 1024 * 1024),
             installed: true,
             in_use: false,
+            newest: false,
+            sandboxes: Vec::new(),
             package_url: Some(
                 "https://registry.example/kernel/7.2.2/x86_64/vmlinux-7.2.2.tar.zst".to_owned(),
             ),
@@ -2575,6 +2602,7 @@ mod tests {
         assert_eq!(request.kernel_version, "7.2.2");
 
         let job = KernelInstallResponse {
+            started_by_request: None,
             version: "7.2.2".to_owned(),
             status: ImageInstallStatus::Succeeded,
             cancelling: None,

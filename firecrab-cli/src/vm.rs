@@ -18,6 +18,8 @@ mod update;
 
 /// How often `vm run` rereads a VM that is still starting.
 const START_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Two guest readiness waits and disk preparation on both attempts.
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Options shared by `vm create` and `vm run`.
 #[derive(Debug, clap::Args)]
@@ -87,7 +89,7 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
         /// Seconds to wait for `running`; reaching it does not stop the VM.
-        #[arg(long, default_value_t = 120)]
+        #[arg(long, default_value_t = START_TIMEOUT.as_secs())]
         timeout: u64,
     },
     /// Change a MicroVM's name, resources, address or published ports.
@@ -142,6 +144,9 @@ pub enum Command {
         /// MicroVM UUID or name.
         #[arg(value_name = "VM")]
         target: String,
+        /// Read the failed boot that caused the latest kernel rollback.
+        #[arg(long)]
+        refused_kernel: bool,
         /// Print only the last lines of the transcript.
         #[arg(long, value_name = "LINES")]
         tail: Option<usize>,
@@ -286,9 +291,22 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
                 println!("deleted VM {id}");
             }
         }
-        Command::Logs { target, tail, json } => {
+        Command::Logs {
+            target,
+            tail,
+            json,
+            refused_kernel,
+        } => {
             let id = resolve_vm_target(client, &target)?;
-            let log: VmLogResponse = client.get(&format!("/api/vms/{id}/log"))?;
+            let suffix = if refused_kernel { "kernel/log" } else { "log" };
+            let log: VmLogResponse = match client.get(&format!("/api/vms/{id}/{suffix}")) {
+                Err(ApiError::Http {
+                    status: 404 | 405, ..
+                }) if refused_kernel => {
+                    return Err(Error::Update(crate::kernel::OLDER.into()));
+                }
+                result => result?,
+            };
             if json {
                 println!("{}", format_json(&log));
             } else {
@@ -324,6 +342,16 @@ fn change_state(client: &ApiClient, target: &str, action: &str, json: bool) -> R
     } else {
         client.post_empty(&path)?
     };
+    // JSON clients watch the timeline themselves.
+    let vm = if action == "start" && !json && vm.kernel_updatable == Some(true) {
+        let running = wait_until_running(client, vm, START_TIMEOUT)?;
+        if let Some(message) = crate::kernel::rollback(&running) {
+            eprintln!("{message}");
+        }
+        running
+    } else {
+        vm
+    };
     print_output(json, &vm, format_vm_human(&vm));
     Ok(())
 }
@@ -350,7 +378,7 @@ fn create_vm(client: &ApiClient, args: CreateArgs) -> Result<VmResponse, Error> 
 }
 
 /// Rereads a started VM until it runs, fails, or `budget` is spent.
-fn wait_until_running(
+pub(crate) fn wait_until_running(
     client: &ApiClient,
     mut vm: VmResponse,
     budget: Duration,
@@ -362,6 +390,20 @@ fn wait_until_running(
             VmState::Running => return Ok(vm),
             VmState::Created | VmState::Starting => {}
             state => {
+                if vm.kernel_updatable == Some(true)
+                    && let Some(detail) = vm
+                        .startup_timeline
+                        .last()
+                        .filter(|step| {
+                            step.outcome == firecrab_api_types::StartupStepOutcome::Failed
+                        })
+                        .and_then(|step| step.detail.as_deref())
+                {
+                    return Err(Error::Update(format!(
+                        "VM {} failed to start - {detail}",
+                        vm.id
+                    )));
+                }
                 return Err(Error::NotRunning {
                     id: vm.id,
                     state: state_name(state),
@@ -574,6 +616,14 @@ fn describe_vm(vm: &VmResponse, networks: Option<String>) -> String {
     writeln!(out, "  name:      {}", vm.name).unwrap();
     writeln!(out, "  state:     {}", state_name(vm.state)).unwrap();
     writeln!(out, "  template:  {}@{}", vm.template, vm.template_version).unwrap();
+    if let Some(version) = &vm.kernel_version {
+        let _ = writeln!(out, "  kernel:    {version}");
+    } else if vm.kernel_updatable.is_some() {
+        let _ = writeln!(out, "  kernel:    distribution");
+    }
+    if let Some(next) = &vm.kernel_next {
+        let _ = writeln!(out, "  next:      {next}");
+    }
     writeln!(
         out,
         "  resources: {} vCPU, {} MiB RAM, {} GiB disk",
@@ -674,6 +724,10 @@ mod tests {
             warnings: Vec::new(),
             template: "alpine-3.24.1".to_owned(),
             template_version: "3.24.1".to_owned(),
+            kernel_version: None,
+            kernel_next: None,
+            kernel_refused: None,
+            kernel_updatable: None,
             cpu: 2,
             ram: 1024,
             disk_gb: 4,
@@ -853,7 +907,7 @@ mod tests {
                 assert_eq!(create.network, "lab");
                 assert_eq!(create.publish.len(), 1);
                 assert!(!no_wait);
-                assert_eq!(timeout, 120);
+                assert_eq!(timeout, 600);
             }
             _ => panic!("expected run command"),
         }

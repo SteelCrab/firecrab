@@ -125,6 +125,8 @@ pub(super) fn reach(
                 }
             }
             VmState::Pausing | VmState::Resuming => {}
+            // A trial kernel can answer SSH and still fail its readiness check.
+            VmState::Starting if vm.kernel_updatable == Some(true) => {}
             VmState::Starting | VmState::Running => match context.target(&vm)? {
                 None => "it has no address or no SSH keys yet.".clone_into(&mut reason),
                 Some(target) => {

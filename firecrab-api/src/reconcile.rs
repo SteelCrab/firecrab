@@ -753,11 +753,21 @@ mod tests {
     async fn a_running_vm_whose_shim_answers_is_adopted_and_its_network_reverified() {
         let host = host().await;
         let (id, runtime) = seed_active(&host, "survivor", VmState::Running);
+        {
+            let mut vms = host.state.vms.lock().unwrap();
+            let vm = vms.get_mut(&id).unwrap();
+            vm.kernel = Some("7.3.11".to_owned());
+            vm.kernel_next = Some("7.4".to_owned());
+            host.state.store.update(vm).unwrap();
+        }
         surviving_shim(&host, id, &runtime).await;
 
         let report = reconcile(&host.state).await;
 
         assert_eq!(report.adopted, vec![id]);
+        let vm = &host.state.store.load_all().unwrap()[&id];
+        assert_eq!(vm.kernel.as_deref(), Some("7.3.11"));
+        assert_eq!(vm.kernel_next.as_deref(), Some("7.4"));
         assert_eq!(
             api_result(&host, id).await.outcome,
             VmReconciliationOutcome::Reconnected

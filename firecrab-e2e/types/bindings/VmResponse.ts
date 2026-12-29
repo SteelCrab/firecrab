@@ -22,6 +22,10 @@ export type VmResponse = {
   networkWarning?: "dnsUnreachable" | "unknown";
   template: string;
   templateVersion: string;
+  kernelVersion?: string;
+  kernelNext?: string;
+  kernelRefused?: { version: string; reason: string; atMs: number };
+  kernelUpdatable?: boolean;
   cpu: number;
   ram: number;
   diskGb: number;

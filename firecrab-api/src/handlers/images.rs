@@ -214,6 +214,11 @@ pub async fn update_image_kernel(
     Extension(request_id): Extension<RequestId>,
     ValidatedJson(request): ValidatedJson<UpdateImageKernelRequest>,
 ) -> Result<Json<ImageResponse>, AppError> {
+    let image_guard = state
+        .image_installs
+        .operation_lock(&alias)
+        .lock_owned()
+        .await;
     if alias == crate::microboot::MICROBOOT_ALIAS
         || (TemplateRegistry::known_spec(&alias).is_none()
             && state.templates.resolve_alias(&alias).is_none())
@@ -242,6 +247,11 @@ pub async fn update_image_kernel(
         );
         return Err(AppError::validation(fields, request_id.0));
     };
+    let version_guard = state
+        .kernel_installs
+        .operation_lock(&version)
+        .lock_owned()
+        .await;
     if current.kernel.relative_path() == kernel_path {
         if kernel_cache::cached_kernel_is_valid(
             state.templates.image_root_path(),
@@ -322,6 +332,7 @@ pub async fn update_image_kernel(
 
     let templates = state.templates.clone();
     let (updated, orphan_paths) = tokio::task::spawn_blocking(move || {
+        let _guards = (image_guard, version_guard);
         templates.replace_alias(next_spec)
     })
     .await
@@ -583,6 +594,11 @@ pub async fn delete_image(
     // Same reason list_images omits it: `__microboot` is internal
     // (see crate::microboot). Deleting it would strip the registration and
     // its cached artifacts out from under an in-flight bootstrap.
+    let image_guard = state
+        .image_installs
+        .operation_lock(&alias)
+        .lock_owned()
+        .await;
     if alias == crate::microboot::MICROBOOT_ALIAS
         || (TemplateRegistry::known_spec(&alias).is_none()
             && state.templates.resolve_alias(&alias).is_none())
@@ -642,9 +658,12 @@ pub async fn delete_image(
 
     let templates = state.templates.clone();
     let alias_for_task = alias.clone();
-    let removed = tokio::task::spawn_blocking(move || templates.unregister_alias(&alias_for_task))
-        .await
-        .map_err(|_| AppError::internal(request_id.0))?;
+    let removed = tokio::task::spawn_blocking(move || {
+        let _guard = image_guard;
+        templates.unregister_alias(&alias_for_task)
+    })
+    .await
+    .map_err(|_| AppError::internal(request_id.0))?;
 
     let Some((_version, orphan_paths)) = removed else {
         return Err(AppError::conflict(

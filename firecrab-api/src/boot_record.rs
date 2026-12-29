@@ -44,6 +44,11 @@ pub(crate) enum DiskHistory {
         /// Whether this start makes the disk larger, after the record.
         grows: bool,
     },
+    /// A second attempt in the same start, after the disk was already prepared.
+    KernelRetry {
+        failed_run: Uuid,
+        previous_shutdown: VmShutdownVerdict,
+    },
 }
 
 /// Adds `boot_id` to the list in `rootfs` and returns what it recorded about
@@ -63,7 +68,7 @@ pub(crate) fn record_boot(
         read_marker(&writing_marker(rootfs)),
         Marker::Dated(marked) if superblock.mounted_at <= marked
     );
-    let (clean, earlier) = match history {
+    let (disk_clean, mut earlier) = match history {
         DiskHistory::Fresh => {
             // No run came before this one.
             recover_before_start(rootfs, cut_off, |_| Ok(false))?;
@@ -72,6 +77,32 @@ pub(crate) fn record_boot(
         DiskHistory::Existing { last_run, grows } => {
             recover_existing(rootfs, &marker, &superblock, cut_off, last_run, grows)?
         }
+        DiskHistory::KernelRetry { failed_run, .. } => recover_existing(
+            rootfs,
+            &marker,
+            &superblock,
+            cut_off,
+            Some(failed_run),
+            false,
+        )?,
+    };
+    // Recover the aborted guest's writes above. The guest list counts both attempts as one start.
+    let clean = if let DiskHistory::KernelRetry {
+        failed_run,
+        previous_shutdown,
+    } = history
+    {
+        let clean = previous_shutdown == VmShutdownVerdict::Clean;
+        let word = if clean { "clean" } else { "unclean" };
+        if let Some(prefix) = earlier.strip_suffix(&format!("{failed_run} {word}\n")) {
+            earlier.truncate(prefix.len());
+            clean
+        } else {
+            // A missing or altered boot list cannot prove that files are safe to copy.
+            false
+        }
+    } else {
+        disk_clean
     };
 
     // The writes of this start begin here, and [`finish_writes`] ends them. A
@@ -104,10 +135,17 @@ pub(crate) fn record_boot(
 
     // Not before the disk is synced: until then the empty marker stands for
     // an unclean shutdown.
-    if clean {
+    // A failed attempt may have mounted the disk. Keep that evidence until a guest runs.
+    if clean && disk_clean {
         remove_marker(&marker);
     } else {
         date_marker(&marker, rootfs);
+    }
+    if let DiskHistory::KernelRetry {
+        previous_shutdown, ..
+    } = history
+    {
+        return Ok(previous_shutdown);
     }
     Ok(match (clean, written) {
         (false, _) => VmShutdownVerdict::Unclean,
@@ -478,6 +516,42 @@ mod tests {
         assert_eq!(debugfs_cat(&rootfs, BOOTS_PATH), format!("{id} clean\n"));
         assert!(stat(&rootfs, BOOTS_PATH).contains("Mode:  0644"));
         assert!(!marker(&rootfs).exists());
+    }
+
+    #[test]
+    fn a_kernel_retry_preserves_the_verdict_and_recovery_evidence_until_the_guest_runs() {
+        for clean in [true, false] {
+            let (_directory, rootfs) = disk();
+            if !clean {
+                cut_off(&rootfs);
+            }
+            let failed_run = Uuid::new_v4();
+            let previous_shutdown = record_boot(&rootfs, failed_run, existing(None)).unwrap();
+            finish_writes(&rootfs).unwrap();
+            cut_off(&rootfs);
+
+            let retry = Uuid::new_v4();
+            let history = DiskHistory::KernelRetry {
+                failed_run,
+                previous_shutdown,
+            };
+            assert_eq!(
+                record_boot(&rootfs, retry, history).unwrap(),
+                previous_shutdown
+            );
+            finish_writes(&rootfs).unwrap();
+            let word = if clean { "clean" } else { "unclean" };
+            assert_eq!(
+                debugfs_cat(&rootfs, BOOTS_PATH),
+                format!("{retry} {word}\n")
+            );
+
+            // If even the retry never mounts the disk, keep the evidence for the next start.
+            assert_eq!(
+                record_boot(&rootfs, Uuid::new_v4(), existing(Some(retry))).unwrap(),
+                VmShutdownVerdict::Unclean
+            );
+        }
     }
 
     #[test]

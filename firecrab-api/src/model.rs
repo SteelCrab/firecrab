@@ -53,6 +53,15 @@ impl VmPurpose {
     }
 }
 
+/// Retain the failed runtime separately from the active console.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KernelRefusal {
+    pub version: String,
+    pub reason: String,
+    pub at_ms: u64,
+    pub runtime_id: Uuid,
+}
+
 /// The full server-side VM record, persisted in [`crate::persistence::Store`]
 /// — a superset of [`firecrab_api_types::VmResponse`] with fields (template
 /// artifact hashes) the API response never exposes.
@@ -82,6 +91,13 @@ pub struct VmRecord {
     /// SHA256 of the template's boot args at creation time.
     #[serde(default)]
     pub template_boot_args_sha256: String,
+    /// Last successful override. None selects the immutable image kernel.
+    #[serde(default)]
+    pub kernel: Option<String>,
+    #[serde(default)]
+    pub kernel_next: Option<String>,
+    #[serde(default)]
+    pub kernel_refused: Option<KernelRefusal>,
     /// vCPU count.
     pub cpu: u8,
     /// RAM in MiB.

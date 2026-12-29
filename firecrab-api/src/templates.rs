@@ -638,7 +638,10 @@ impl TemplateRegistry {
         Ok(version)
     }
 
-    fn build_version(&self, spec: &TemplateSpec) -> Result<Arc<TemplateVersion>, TemplateError> {
+    pub(crate) fn build_version(
+        &self,
+        spec: &TemplateSpec,
+    ) -> Result<Arc<TemplateVersion>, TemplateError> {
         let initrd = spec
             .initrd
             .as_ref()
@@ -736,6 +739,13 @@ impl TemplateRegistry {
                 Vec::new()
             }
         }
+    }
+
+    /// A missing managed kernel can prevent replay of an otherwise intact image.
+    pub(crate) fn registered_spec(&self, name: &str, version: &str) -> Option<TemplateSpec> {
+        self.read_registrations()
+            .into_iter()
+            .find(|s| s.alias == name && s.version == version)
     }
 
     /// Records `spec` as `alias`'s current registration, replacing any

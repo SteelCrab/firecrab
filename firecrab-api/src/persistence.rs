@@ -29,6 +29,7 @@ pub(crate) mod auto_deploy;
 pub(crate) mod ci_deploy;
 mod deploy_images;
 pub(crate) mod deploy_queue;
+mod kernels;
 mod micro_services;
 pub(crate) mod otlp_config;
 mod pipe_ai;
@@ -76,33 +77,40 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS vms (
     last_runtime_id TEXT,
     purpose TEXT NOT NULL DEFAULT 'instance',
     env TEXT NOT NULL DEFAULT '{}',
-    security_group_id TEXT
+    security_group_id TEXT,
+    kernel TEXT,
+    kernel_next TEXT,
+    kernel_refused TEXT
 ) STRICT";
 
 /// Selects every column [`Store::load_all`] needs.
 const SELECT_ALL_SQL: &str = "SELECT id, name, state, template, template_version, \
     template_kernel_sha256, template_rootfs_sha256, template_boot_args_sha256, cpu, ram, disk_gb, \
-    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env, security_group_id FROM vms";
+    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env, security_group_id, \
+    kernel, kernel_next, kernel_refused FROM vms";
 
 /// Inserts a new row; fails on a duplicate id.
 const INSERT_SQL: &str = "INSERT INTO vms (id, name, state, template, template_version, \
     template_kernel_sha256, template_rootfs_sha256, template_boot_args_sha256, cpu, ram, disk_gb, \
-    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env, security_group_id) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
+    egress_policy, micro_network_id, storage_root, disk_generation, last_runtime_id, purpose, env, security_group_id, \
+    kernel, kernel_next, kernel_refused) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)";
 
 /// Upserts a row, used only by the one-time legacy `vms.json` import.
 const IMPORT_SQL: &str = "INSERT OR REPLACE INTO vms (id, name, state, template, \
     template_version, template_kernel_sha256, template_rootfs_sha256, \
     template_boot_args_sha256, cpu, ram, disk_gb, egress_policy, micro_network_id, storage_root, \
-    disk_generation, last_runtime_id, purpose, env, security_group_id) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
+    disk_generation, last_runtime_id, purpose, env, security_group_id, \
+    kernel, kernel_next, kernel_refused) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)";
 
 /// Replaces an existing row's columns by id.
 const UPDATE_SQL: &str = "UPDATE vms SET name = ?2, state = ?3, template = ?4, \
     template_version = ?5, template_kernel_sha256 = ?6, template_rootfs_sha256 = ?7, \
     template_boot_args_sha256 = ?8, cpu = ?9, ram = ?10, disk_gb = ?11, egress_policy = ?12, \
     micro_network_id = ?13, storage_root = ?14, disk_generation = ?15, last_runtime_id = ?16, \
-    purpose = ?17, env = ?18, security_group_id = ?19 WHERE id = ?1";
+    purpose = ?17, env = ?18, security_group_id = ?19, \
+    kernel = ?20, kernel_next = ?21, kernel_refused = ?22 WHERE id = ?1";
 
 /// Schema for the `micro_networks` table (`public-docs/guides/networking.md`).
 /// The gateway isn't stored — it's derived from `subnet_cidr` — and neither
@@ -776,6 +784,7 @@ impl Store {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute(CREATE_TABLE_SQL, [])?;
         migrate_disk_gb_column(&conn)?;
+        kernels::migrate(&conn)?;
         migrate_egress_policy_column(&conn)?;
         migrate_micro_network_columns(&conn)?;
         migrate_storage_root_column(&conn)?;
@@ -884,6 +893,19 @@ impl Store {
                     template_kernel_sha256: row.get(5)?,
                     template_rootfs_sha256: row.get(6)?,
                     template_boot_args_sha256: row.get(7)?,
+                    kernel: row.get(19)?,
+                    kernel_next: row.get(20)?,
+                    kernel_refused: row
+                        .get::<_, Option<String>>(21)?
+                        .map(|raw| {
+                            serde_json::from_str(&raw).map_err(|_| {
+                                PersistenceError::CorruptRecord {
+                                    id: id_text.clone(),
+                                    reason: "invalid kernel refusal".to_owned(),
+                                }
+                            })
+                        })
+                        .transpose()?,
                     cpu: row.get(8)?,
                     ram: row.get(9)?,
                     disk_gb: row.get(10)?,
@@ -1942,6 +1964,13 @@ fn execute_record(conn: &Connection, sql: &str, vm: &VmRecord) -> Result<usize, 
             vm.purpose.id(),
             encode_env(&vm.env),
             vm.security_group_id.map(|id| id.to_string()),
+            vm.kernel,
+            vm.kernel_next,
+            vm.kernel_refused
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?,
         ],
     )
 }
@@ -2058,6 +2087,9 @@ mod tests {
             template_kernel_sha256: "kernel".to_owned(),
             template_rootfs_sha256: "rootfs".to_owned(),
             template_boot_args_sha256: "args".to_owned(),
+            kernel: None,
+            kernel_next: None,
+            kernel_refused: None,
             cpu: 1,
             ram: 512,
             disk_gb: 2,

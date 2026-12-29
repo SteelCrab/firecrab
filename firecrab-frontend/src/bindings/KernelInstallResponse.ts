@@ -4,6 +4,7 @@ import type { ImageInstallStatus } from "./ImageInstallStatus";
 
 export type KernelInstallResponse = {
   version: string;
+  startedByRequest?: boolean;
   status: ImageInstallStatus;
   cancelling?: boolean;
   log: string;
