@@ -32,7 +32,7 @@ Accounts without a saved registration use the initial registration flow.
 
 Use the same OS user as the API so it can read the source fixture.
 Copy the standalone Python script to the API host if the checkout is elsewhere.
-Use that host's loopback API port, which can differ from the desktop's forwarded API and dashboard ports.
+Use that host’s loopback API port, which can differ from the desktop’s forwarded API port.
 Create `/srv/firecrab-qa` owned by that API user with mode `0700` first.
 Use a directory visible to both the script and the API. A systemd service with `PrivateTmp=yes` has a separate `/tmp` and `/var/tmp`; `ProtectHome=yes` also hides home directories.
 Keep those protections enabled and use the shared `/srv` path below.

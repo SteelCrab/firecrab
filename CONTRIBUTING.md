@@ -33,7 +33,7 @@ If life makes it hard to keep a PR going, the maintainer may pick up the work, p
 firecrab runs small Linux computers, called sandboxes, on macOS, Linux and Windows.
 Each sandbox is a Firecracker microVM with its own kernel.
 On a server, it also manages application image deployments, updates, and rollbacks.
-It consists of a desktop app, an API, a network helper, a CLI, and a dashboard.
+It consists of a desktop app, an API, a network helper, and a CLI.
 The API keeps host privileges minimal; the helper handles network operations that need them.
 
 ## Prerequisites
@@ -43,7 +43,7 @@ The API keeps host privileges minimal; the helper handles network operations tha
 - **macOS:** Uses microManager; runtime validation requires nested virtualization.
 - **Windows:** Uses microManager in WSL2; runtime validation requires nested virtualization.
 
-A full installation is unnecessary for unit tests and frontend builds.
+Unit tests can run from a checkout.
 
 ## Run from source
 
@@ -54,22 +54,24 @@ Linked worktrees use a separate management VM on macOS and a private Docker runt
 Linux `service dev` uses private Docker instances from both primary and linked checkouts.
 The Docker backend requires a local rootful Linux engine with KVM, TUN, and cgroup v2 support.
 
-**Linux:** Build the API and network helper, then run each command in a separate terminal.
+**Linux:** Build the API, network helper and CLI. Then run each command in a separate terminal.
 VMs run in systemd units the helper starts, so the host needs systemd; rerun the helper script after rebuilding either binary.
 
 ```sh
-cargo build -p firecrab-api -p firecrab-helper
+cargo build -p firecrab-api -p firecrab-helper -p firecrab-cli
 
 # Terminal 1: network helper (copies both binaries to a root-owned directory)
 ./scripts/dev-net-helper.sh
 
 # Terminal 2: API
-FIRECRAB_ALLOWED_ORIGINS=http://localhost:8080 cargo run -p firecrab-api
+cargo run -p firecrab-api
 
-# Terminal 3: React dashboard
-npm ci --prefix firecrab-frontend
-FIRECRAB_DEV_API_PORT=5523 npm run dev --prefix firecrab-frontend
+# Terminal 3
+FIRECRAB_CLI="$PWD/target/debug/firecrab" cargo run --manifest-path firecrab-desktop/Cargo.toml --no-default-features --bin firecrab-ui -- --web
 ```
+
+For a Linux release build with AI screens, follow the [host build instructions](public-docs/getting-started/installation.md#build-the-linux-host-from-source).
+`./scripts/build-host-ui.sh` builds and embeds both architectures of the guest programs.
 
 **macOS:**
 
@@ -89,14 +91,11 @@ cargo build -p firecrab-cli --locked
 .\target\debug\firecrab.exe service dev
 ```
 
-In the primary macOS/Windows checkout, `service dev` installs microManager when missing, builds the local API and network
-helper inside WSL2, and restarts them. On macOS and Windows it also starts the
-source dashboard at `http://localhost:8080`; Node.js and npm are required.
-Use `service dev --port 8098` to select another dashboard port.
-Run development controls from their worktree. Use the printed API URL explicitly with `firecrab --api URL` for general VM commands.
-The command verifies both the dashboard and its API connection before returning. See the
-[Windows guide](public-docs/development/micromanager.md#windows)
-for build, restore, and frontend options.
+In the primary macOS or Windows checkout, `service dev` installs microManager if needed.
+It builds and restarts the API and network helper inside managed Debian.
+Run development controls from their worktree.
+Pass the printed API URL to general commands with `firecrab --api URL`.
+See [microManager development](public-docs/development/micromanager.md) for build and restore options.
 
 ## Tests
 
@@ -113,18 +112,18 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-items
-npm ci --prefix firecrab-frontend
-npm run lint --prefix firecrab-frontend
-npm run build --prefix firecrab-frontend
+cargo test --locked --workspace --manifest-path firecrab-desktop/Cargo.toml
 python3 scripts/check-doc-links.py
 ```
 
-Run browser E2E checks without guest boot:
+Run the app’s browser tests from `firecrab-desktop`.
+Only the grid test needs Playwright and Chromium.
 
 ```sh
-npm ci --prefix firecrab-e2e
-npm run install-browsers --prefix firecrab-e2e
-FIRECRAB_E2E_SKIP_GUEST_BOOT=1 npm test --prefix firecrab-e2e
+node --test tests/web/*.cjs
+npm install --no-save --no-package-lock playwright-core@1.65.1
+npx playwright-core install chromium
+node tests/web/grid.mjs
 ```
 
 Changes to VM start, stop, or the API's lifetime also need the VM lifetime checks (R1–R7), which restart the API on a real host:
@@ -137,8 +136,7 @@ FIRECRAB_MICROMANAGER_HOME="$HOME/Library/Application Support/Firecrab/micromana
 
 For platform scenarios, manual steps, expected results, and cleanup, see the [English TEST guide](public-docs/development/testing.md) or [Korean TEST guide](public-docs/development/testing.ko.md).
 Windows source runtime checks use `.\scripts\ci-qa-windows-e2e.ps1 -Phase all -Cli .\target\debug\firecrab.exe -Source .` from PowerShell.
-`all` collects every test phase after the runtime gate and fails overall if any phase fails; use `-Phase browser` for only browser/guest boot.
-The [E2E guide](firecrab-e2e/README.md) describes where browsers and fixtures run on each platform.
+`all` collects every test phase after the runtime gate and fails overall if any phase fails.
 
 ## Commits
 
@@ -243,7 +241,7 @@ Report sensitive security problems privately to the maintainers.
 
 ## CI
 
-The [CI workflow](https://github.com/SteelCrab/firecrab/blob/main/.github/workflows/ci.yml) builds and tests the Rust workspace, the CLI and the dashboard. Run the other checks by hand.
+The [CI workflow](https://github.com/SteelCrab/firecrab/blob/main/.github/workflows/ci.yml) builds and tests the Rust workspace and CLI. Run the other checks by hand.
 See [CI and runtime E2E](public-docs/development/ci.md) for exact job coverage, local checks, source/release options, and evidence requirements.
 
 GitHub-hosted macOS and Windows CI cannot provide nested virtualization, so direct microVM runtime validation requires manual steps.

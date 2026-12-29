@@ -1,4 +1,4 @@
-//! Dashboard controls use the privileged helper and retain systemd ownership.
+//! Client controls use the privileged helper and retain systemd ownership.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

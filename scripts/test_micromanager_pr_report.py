@@ -117,7 +117,6 @@ class ChangedFilesTests(unittest.TestCase):
             "scripts/micromanager/dev-macos-guest.sh",
             "scripts/test-micromanager-dev.py",
             "scripts/ci-qa-guest.sh",
-            "firecrab-e2e/playwright.config.ts",
         ):
             for platform in report.PLATFORMS:
                 self.assertEqual(report.changed_files(platform, [shared]), [shared])
@@ -189,7 +188,7 @@ class RenderTests(unittest.TestCase):
         body = report.render([self.job_report()], "0123456789abcdef", "https://run", (15, 80))
         self.assertTrue(body.startswith(report.MARKER))
         self.assertIn("Commit `0123456` · [workflow run](https://run)", body)
-        self.assertIn("| Windows | [microManager (GitHub-hosted Windows build)]", body)
+        self.assertIn("| Windows | [CLI (windows-latest)]", body)
         self.assertIn("❌ failure | 2m 24s |", body)
         for command in report.WINDOWS.local + report.WINDOWS.e2e:
             self.assertIn(command, body)
@@ -222,7 +221,7 @@ class RenderTests(unittest.TestCase):
     def test_a_job_that_never_ran_says_so(self) -> None:
         missing = report.JobReport(report.MACOS, ["micromanager-macos/Package.swift"], None, [])
         body = report.render([missing], "0" * 40, "https://run", (15, 80))
-        self.assertIn("| macOS | microManager (GitHub-hosted macOS build) | ⏳ not run | – |", body)
+        self.assertIn("| macOS | CLI (macos-15) | ⏳ not run | – |", body)
         self.assertIn("The job did not run", body)
 
     def test_log_backticks_cannot_close_the_code_block(self) -> None:
@@ -242,27 +241,16 @@ class CiContractTests(unittest.TestCase):
 
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
-    def job_block(self, name: str) -> str:
-        lines = self.ci.splitlines()
-        start = lines.index(f"    name: {name}")
-        end = next(
-            (i for i in range(start + 1, len(lines)) if re.match(r"^  \S", lines[i])),
-            len(lines),
-        )
-        return " ".join(" ".join(lines[start:end]).split())
-
-    def test_local_commands_are_what_the_job_runs(self) -> None:
+    def test_the_report_uses_the_cli_matrix_and_its_commands(self) -> None:
+        block = self.ci.split("  cli:\n", 1)[1]
+        runners = re.search(r"runner: \[([^\]]+)\]", block)
+        self.assertIsNotNone(runners)
+        names = {f"CLI ({runner.strip()})" for runner in runners.group(1).split(",")}
+        self.assertIn("name: CLI (${{ matrix.runner }})", block)
+        self.assertEqual(names, {p.job for p in report.PLATFORMS})
         for platform in report.PLATFORMS:
-            block = self.job_block(platform.job)
             for command in platform.local:
-                normalized = command.removeprefix(".\\").replace("\\", "/")
-                self.assertIn(normalized, block, f"{platform.name}: {command}")
-
-    def test_the_report_job_waits_for_both_platform_jobs(self) -> None:
-        block = self.job_block("microManager PR report")
-        self.assertIn("needs: [micromanager-macos-build, micromanager-windows-build]", block)
-        self.assertIn("python3 scripts/micromanager-pr-report.py", block)
-        self.assertIn("pull-requests: write", block)
+                self.assertIn(command, block, f"{platform.name}: {command}")
 
     def test_every_platform_path_exists(self) -> None:
         for platform in report.PLATFORMS:

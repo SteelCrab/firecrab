@@ -5,13 +5,11 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 api="$repo/target/debug/firecrab-api"
 output="$repo/target/qa/pipe-databases.json"
-browser=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --api) api=$2; shift 2 ;;
     --output) output=$2; shift 2 ;;
-    --browser) browser=(--browser --frontend-dist "$repo/firecrab-frontend/dist"); shift ;;
-    *) printf 'Usage: %s [--api BINARY] [--output REPORT.json] [--browser]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [--api BINARY] [--output REPORT.json]\n' "$0" >&2; exit 2 ;;
   esac
 done
 [[ $(uname -s) == Linux && -x "$api" ]] || { echo 'Requires Linux and a built firecrab-api binary' >&2; exit 2; }
@@ -90,4 +88,4 @@ mysql_port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "3306/tcp
 export FIRECRAB_TEST_POSTGRES_URI="postgresql://firecrab_test:$password@127.0.0.1:$postgres_port/pipe_test"
 export FIRECRAB_TEST_MYSQL_URI="mysql://firecrab_test:$password@127.0.0.1:$mysql_port/pipe_test"
 export FIRECRAB_TEST_POSTGRES_CA="$temporary/ca.pem" FIRECRAB_TEST_MYSQL_CA="$temporary/ca.pem"
-python3 "$repo/scripts/test-pipe-databases.py" --api "$api" --output "$output" --require-tls "${browser[@]}"
+python3 "$repo/scripts/test-pipe-databases.py" --api "$api" --output "$output" --require-tls

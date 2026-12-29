@@ -1,4 +1,4 @@
-//! The browser's Host screen controls the outer VM through this native service.
+//! Native controller for the management VM.
 //! Bind only loopback and reject foreign Host/Origin headers, including DNS rebinding.
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ impl IntoResponse for Error {
     }
 }
 
-async fn allowed(headers: &HeaderMap, home: &Path) -> bool {
+fn allowed(headers: &HeaderMap, home: &Path) -> bool {
     let Ok(instance) = super::dev::instance::load(home) else {
         return false;
     };
@@ -53,24 +53,11 @@ async fn allowed(headers: &HeaderMap, home: &Path) -> bool {
     {
         return false;
     }
-    let mut origins = headers.get_all("origin").iter();
-    let Some(value) = origins.next() else {
-        return !headers
+    !headers.contains_key("origin")
+        && !headers
             .get_all("sec-fetch-site")
             .iter()
-            .any(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"));
-    };
-    let Ok(origin) = value.to_str() else {
-        return false;
-    };
-    if origins.next().is_some() {
-        return false;
-    }
-    let api = instance.as_ref().map_or(5523, |state| state.api_port);
-    origin == format!("http://localhost:{api}")
-        || origin == format!("http://127.0.0.1:{api}")
-        || origin == format!("http://[::1]:{api}")
-        || super::dev::dashboard::serves_origin(home, instance.as_ref(), origin).await
+            .any(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"))
 }
 
 async fn guard(
@@ -78,7 +65,7 @@ async fn guard(
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    if !allowed(request.headers(), &controller.home).await {
+    if !allowed(request.headers(), &controller.home) {
         return StatusCode::FORBIDDEN.into_response();
     }
     // WSL settings affect every distribution, so Docker instances expose no native VM mutations.
@@ -90,7 +77,6 @@ async fn guard(
     {
         return (StatusCode::NOT_IMPLEMENTED, Json(serde_json::json!({"error":"this isolated container has no native management VM resource controller"}))).into_response();
     }
-    let origin = request.headers().get("origin").cloned();
     let mutation =
         request.method() == axum::http::Method::PUT || request.method() == axum::http::Method::POST;
     let id_matches = !mutation
@@ -104,23 +90,10 @@ async fn guard(
     let mut response = if request.method() == axum::http::Method::OPTIONS {
         StatusCode::NO_CONTENT.into_response()
     } else if !id_matches {
-        (StatusCode::CONFLICT, Json(serde_json::json!({"error": "resource controller identity changed; reload this host's dashboard"}))).into_response()
+        (StatusCode::CONFLICT, Json(serde_json::json!({"error": "resource controller identity changed; refresh the controller ID"}))).into_response()
     } else {
         next.run(request).await
     };
-    if let Some(origin) = origin {
-        let headers = response.headers_mut();
-        headers.insert("access-control-allow-origin", origin);
-        headers.insert("vary", HeaderValue::from_static("Origin"));
-        headers.insert(
-            "access-control-allow-methods",
-            HeaderValue::from_static("GET, PUT, POST, OPTIONS"),
-        );
-        headers.insert(
-            "access-control-allow-headers",
-            HeaderValue::from_static("Content-Type, X-Firecrab-Controller-Id"),
-        );
-    }
     response
         .headers_mut()
         .insert("cache-control", HeaderValue::from_static("no-store"));
@@ -602,7 +575,7 @@ async fn vm_agent_terminal(
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
     if resource::controller_id(&controller.home)? != query.controller {
-        return Ok((StatusCode::CONFLICT, Json(serde_json::json!({"error":"Resource controller identity changed; reload this host's dashboard."}))).into_response());
+        return Ok((StatusCode::CONFLICT, Json(serde_json::json!({"error":"Resource controller identity changed; refresh the controller ID."}))).into_response());
     }
     query.validate()?;
     let command = tokio::task::spawn_blocking(move || {

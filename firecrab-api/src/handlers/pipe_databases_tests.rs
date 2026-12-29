@@ -56,7 +56,6 @@ async fn database_routes_keep_json_validation_and_origin_checks() {
         allowed_origins: vec!["http://localhost:8080".parse().unwrap()],
         max_concurrent_requests: 8,
         request_timeout: std::time::Duration::from_secs(10),
-        static_root: None,
     };
     let store = state.store.clone();
     let app = crate::server::build_router(state, &config);

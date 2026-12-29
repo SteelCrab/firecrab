@@ -15,7 +15,6 @@ mod repair;
 pub(super) mod resource;
 pub(super) mod wsl;
 
-use super::dev::dashboard;
 use super::{Command, DevCommand, debug, managed_home, manifest};
 use doctor::Status;
 pub(super) use wsl::DISTRO_NAME;
@@ -116,14 +115,13 @@ pub fn run(command: Command) -> Result<i32, Error> {
         Command::Dev {
             command,
             source,
-            port,
             release,
             restore,
             yes,
             ..
         } => match command {
             Some(command) => run_dev_control(&lifecycle::Layout::from_process_env()?, command),
-            None => run_dev(source.as_deref(), port, release, restore, yes),
+            None => run_dev(source.as_deref(), release, restore, yes),
         },
     }
 }
@@ -227,7 +225,6 @@ fn run_start() -> Result<i32, Error> {
 
 fn run_dev(
     source: Option<&std::path::Path>,
-    port: u16,
     release: bool,
     restore: bool,
     yes: bool,
@@ -243,11 +240,6 @@ fn run_dev(
     let layout = lifecycle::Layout::from_process_env()?;
     #[cfg(target_os = "windows")]
     let _host_work = super::controller::HostWork::begin(&layout.managed_home)?;
-    let frontend = checkout
-        .as_ref()
-        .map(|checkout| dashboard::prepare(&checkout.root))
-        .transpose()
-        .map_err(super::dev::Error::from)?;
     if !layout.runtime().join("microManager-task.xml").is_file()
         || daemon::task_state() == daemon::TaskState::Missing
         || !wsl::contains(&wsl::distributions(), DISTRO_NAME)
@@ -271,11 +263,6 @@ fn run_dev(
         return Err(super::dev::Error::LocalApiUnavailable.into());
     }
     super::report!("[PASS] API: http://127.0.0.1:5523/");
-    if let Some(source) = frontend {
-        dashboard::start(&source, &layout.managed_home, port).map_err(super::dev::Error::from)?;
-    } else {
-        dashboard::stop(&layout.managed_home).map_err(super::dev::Error::from)?;
-    }
     super::report!("  logs: firecrab service debug --logs --tail 100");
     Ok(0)
 }
@@ -285,26 +272,12 @@ fn run_dev_control(layout: &lifecycle::Layout, command: DevCommand) -> Result<i3
     if !running && command != DevCommand::Stop {
         return Err(Error::GuestNotRunning);
     }
-    let frontend = if matches!(command, DevCommand::Start | DevCommand::Restart) {
-        let port = dashboard::port(&layout.managed_home).map_err(super::dev::Error::from)?;
-        dashboard::check_port(&layout.managed_home, port).map_err(super::dev::Error::from)?;
-        let source = dashboard::source(&layout.managed_home).map_err(super::dev::Error::from)?;
-        Some((source, port))
-    } else {
-        None
-    };
     if running {
         dev::control(command)?;
     }
     if command == DevCommand::Clean {
-        dashboard::clean(&layout.managed_home).map_err(super::dev::Error::from)?;
-        return Ok(0);
-    }
-    if command != DevCommand::Start {
-        dashboard::stop(&layout.managed_home).map_err(super::dev::Error::from)?;
-    }
-    if let Some((source, port)) = frontend {
-        dashboard::start(&source, &layout.managed_home, port).map_err(super::dev::Error::from)?;
+        super::dev::clean_legacy_files(&layout.managed_home)
+            .map_err(|source| super::dev::io_error("remove old development files", source))?;
     }
     Ok(0)
 }
@@ -356,10 +329,7 @@ fn collect_debug(layout: &lifecycle::Layout, options: debug::Options) -> debug::
         "windows",
         &layout.managed_home,
         options,
-        &[
-            ("dashboard", "dev-dashboard.log"),
-            ("provision", "guest-provision.log"),
-        ],
+        &[("provision", "guest-provision.log")],
     );
     let capabilities = doctor::report(doctor::Inputs::debug());
     report.capability = debug::Capability::from_checks(
@@ -595,7 +565,6 @@ fn run_uninstall(layout: &lifecycle::Layout, purge: bool) -> Result<i32, Error> 
     if purge {
         lifecycle::validate_purge(layout)?;
     }
-    dashboard::stop(&layout.managed_home).map_err(super::dev::Error::from)?;
     daemon::uninstall(layout)?;
     if purge {
         if wsl::contains(&wsl::distributions(), DISTRO_NAME) {
@@ -662,35 +631,6 @@ mod tests {
         (directory, layout)
     }
 
-    fn dashboard_settings(layout: &lifecycle::Layout, port: u16) -> std::path::PathBuf {
-        use sha2::Digest;
-        let source = layout.managed_home.parent().unwrap().join("source");
-        let frontend = source.join("firecrab-frontend");
-        std::fs::create_dir_all(frontend.join("node_modules/vite")).unwrap();
-        for name in [
-            "package.json",
-            "package-lock.json",
-            "node_modules/vite/package.json",
-        ] {
-            std::fs::write(frontend.join(name), "{}").unwrap();
-        }
-        std::fs::write(
-            frontend.join("node_modules/.firecrab-dev-dependencies"),
-            hex::encode(sha2::Sha256::digest(b"{}\0{}\0")),
-        )
-        .unwrap();
-        let source = std::fs::canonicalize(source).unwrap();
-        std::fs::write(
-            layout.runtime().join("dev-dashboard.json"),
-            serde_json::json!({
-                "source": source, "session": uuid::Uuid::new_v4(), "port": port,
-            })
-            .to_string(),
-        )
-        .unwrap();
-        source
-    }
-
     /// A host with WSL but nothing else registered or running.
     fn empty_host(line: &str) -> wsl::fake::Reply {
         match line {
@@ -730,7 +670,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let wsl = fake::answer(|line| panic!("invalid checkout touched the host: {line}"));
         assert!(matches!(
-            run_dev(Some(directory.path()), 8080, false, false, false),
+            run_dev(Some(directory.path()), false, false, false),
             Err(Error::Dev(super::super::dev::Error::Checkout { .. }))
         ));
         assert!(wsl.calls().is_empty());
@@ -778,7 +718,6 @@ mod tests {
     #[test]
     fn dev_control_failure_is_reported_without_starting_micro_manager() {
         let (_directory, layout) = layout();
-        dashboard_settings(&layout, 0);
         let wsl = fake::answer(|line| match line {
             "wsl.exe --list --running --quiet" => Ok("firecrab-debian\n".into()),
             l if l.contains("--exec bash -s -- restart") => Err("restart failed".into()),
@@ -792,52 +731,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_dashboard_sources_and_foreign_sessions_fail_before_guest_controls() {
-        for command in [DevCommand::Start, DevCommand::Restart] {
-            for foreign in [false, true] {
-                let (_directory, layout) = layout();
-                let source = dashboard_settings(&layout, 0);
-                if foreign {
-                    let path = layout.runtime().join("dev-dashboard.json");
-                    let mut state: serde_json::Value =
-                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                    state["isolated"] = true.into();
-                    std::fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
-                } else {
-                    std::fs::remove_file(source.join("firecrab-frontend/package-lock.json"))
-                        .unwrap();
-                }
-                let wsl = fake::answer(|line| match line {
-                    "wsl.exe --list --running --quiet" => Ok("firecrab-debian\n".into()),
-                    other => panic!("dashboard validation changed the guest: {other}"),
-                });
-                assert!(matches!(
-                    run_dev_control(&layout, command),
-                    Err(Error::Dev(_))
-                ));
-                assert_eq!(wsl.calls().len(), 1);
-            }
-        }
-    }
-
-    #[test]
-    fn a_dashboard_port_conflict_fails_before_guest_controls() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        for command in [DevCommand::Start, DevCommand::Restart] {
-            let (_directory, layout) = layout();
-            dashboard_settings(&layout, listener.local_addr().unwrap().port());
-            let wsl = fake::answer(|line| match line {
-                "wsl.exe --list --running --quiet" => Ok("firecrab-debian\n".into()),
-                other => panic!("dashboard port conflict changed the guest: {other}"),
-            });
-            let error = run_dev_control(&layout, command).unwrap_err();
-            assert!(error.to_string().contains("already in use"), "{error}");
-            assert_eq!(wsl.calls().len(), 1);
-            assert!(listener.local_addr().is_ok());
-        }
-    }
-
-    #[test]
     fn dev_stop_succeeds_after_the_management_vm_is_stopped() {
         let (_directory, layout) = layout();
         let wsl = fake::answer(|line| match line {
@@ -846,21 +739,10 @@ mod tests {
         });
         assert_eq!(run_dev_control(&layout, DevCommand::Stop).unwrap(), 0);
         assert_eq!(wsl.calls().len(), 1);
-
-        // A stopped VM must not skip dashboard cleanup.
-        std::fs::write(
-            layout.runtime().join("dev-dashboard.json"),
-            "invalid session",
-        )
-        .unwrap();
-        assert!(matches!(
-            run_dev_control(&layout, DevCommand::Stop),
-            Err(Error::Dev(_))
-        ));
     }
 
     #[test]
-    fn dev_clean_removes_dashboard_state_without_source_or_vm_lifecycle_commands() {
+    fn dev_clean_removes_legacy_state_without_source_or_vm_lifecycle_commands() {
         let (_directory, layout) = layout();
         for name in ["dev-dashboard.mjs", "dev-dashboard.log"] {
             std::fs::write(layout.runtime().join(name), "development state").unwrap();
@@ -877,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_guest_clean_preserves_host_dashboard_state() {
+    fn failed_guest_clean_preserves_legacy_state() {
         let (_directory, layout) = layout();
         let state = layout.runtime().join("dev-dashboard.json");
         std::fs::write(&state, "preserved").unwrap();

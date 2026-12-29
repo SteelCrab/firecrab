@@ -69,7 +69,7 @@ def cargo_sets(metadata: dict[str, Any]) -> tuple[set[str], set[str]]:
 
     The metadata should be produced with ``cargo metadata --filter-platform`` for
     a shipped target. Runtime traversal follows normal dependency edges from the
-    distributed host binaries and browser module. A second traversal follows every dependency kind;
+    distributed binaries. A second traversal follows every dependency kind;
     anything reachable there but not at runtime is classified build/test-only.
     Proc-macro crates are compile-time even when Cargo represents their edge as a
     normal dependency.
@@ -134,34 +134,6 @@ def merge_cargo_sets(
         runtime |= target_runtime
         reachable |= target_runtime | target_build
     return runtime, reachable - runtime
-
-
-def npm_sets(
-    lock: dict[str, Any],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    packages = lock.get("packages")
-    if not isinstance(packages, dict):
-        raise ValueError("frontend package-lock must use lockfileVersion 3 packages")
-
-    runtime: list[dict[str, Any]] = []
-    build_only: list[dict[str, Any]] = []
-    for path, entry in packages.items():
-        if not path or not isinstance(entry, dict):
-            continue
-        record = {
-            "path": path,
-            "name": _npm_name(path),
-            "version": entry.get("version", "unknown"),
-            "license": entry.get("license"),
-            "source": entry.get("resolved"),
-        }
-        (build_only if entry.get("dev") else runtime).append(record)
-    return runtime, build_only
-
-
-def _npm_name(path: str) -> str:
-    marker = "node_modules/"
-    return path.rsplit(marker, 1)[-1] if marker in path else path
 
 
 def _license_tokens(expression: str) -> list[str] | None:
@@ -323,32 +295,6 @@ def cargo_records(
     )
 
 
-def npm_records(
-    records: list[dict[str, Any]], frontend_root: Path
-) -> list[dict[str, Any]]:
-    output: list[dict[str, Any]] = []
-    for item in records:
-        notices = []
-        root = frontend_root / item["path"]
-        package_json = root / "package.json"
-        if not item.get("license") and package_json.is_file():
-            try:
-                package_data = json.loads(package_json.read_text(encoding="utf-8"))
-                declared = package_data.get("license")
-                if isinstance(declared, dict):
-                    declared = declared.get("type")
-                if isinstance(declared, str):
-                    item = {**item, "license": declared}
-            except (OSError, json.JSONDecodeError):
-                pass
-        for path in _license_files(root):
-            text = _read_notice(path)
-            if text:
-                notices.append({"name": path.name, "text": text})
-        output.append({"ecosystem": "npm", **item, "notices": notices})
-    return output
-
-
 def _sort_key(item: dict[str, Any]) -> tuple[str, str, str]:
     return (item["ecosystem"], item["name"].lower(), str(item["version"]))
 
@@ -377,7 +323,7 @@ def render_notices(
         "============================",
         "",
         "Runtime entries cover the shipped targets selected for this release.",
-        "Sources are target-filtered Cargo metadata and any included npm lockfile.",
+        "Sources are target-filtered Cargo metadata.",
         "Build/test-only dependencies are inventoried separately at the end.",
         "",
         f"Runtime dependencies: {len(runtime)}",
@@ -437,32 +383,32 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="target-filtered Cargo metadata JSON; repeat for each shipped target",
     )
-    parser.add_argument("--frontend-lock", required=True)
-    parser.add_argument("--frontend-root", required=True)
     parser.add_argument("--notices-out", required=True)
     parser.add_argument("--inventory-out", required=True)
     parser.add_argument("--deny-incompatible", action="store_true")
     args = parser.parse_args(argv)
 
     cargo_metadatas = [_read_json(path) for path in args.cargo_metadata]
-    lock = _read_json(args.frontend_lock)
     runtime_ids, build_ids = merge_cargo_sets(cargo_metadatas)
-    cargo_runtime, cargo_build = cargo_records(
+    runtime, build_only = cargo_records(
         cargo_metadatas, runtime_ids, build_ids
     )
-    npm_runtime_raw, npm_build_raw = npm_sets(lock)
-    npm_runtime = npm_records(npm_runtime_raw, Path(args.frontend_root))
-    npm_build = npm_records(npm_build_raw, Path(args.frontend_root))
-
-    runtime = cargo_runtime + npm_runtime
-    build_only = cargo_build + npm_build
     failures = validate_runtime(runtime)
 
     notices_out = Path(args.notices_out)
     inventory_out = Path(args.inventory_out)
     notices_out.parent.mkdir(parents=True, exist_ok=True)
     inventory_out.parent.mkdir(parents=True, exist_ok=True)
-    notices_out.write_text(render_notices(runtime, build_only), encoding="utf-8")
+    text = render_notices(runtime, build_only)
+    if any(
+        package["name"] == "firecrab-desktop"
+        for metadata in cargo_metadatas
+        for package in metadata["packages"]
+    ):
+        packaging = Path(__file__).resolve().parents[1] / "firecrab-desktop" / "packaging"
+        for filename in ("rust-std.txt", "assets.txt", "musl.txt"):
+            text += "\n" + (packaging / filename).read_text(encoding="utf-8")
+    notices_out.write_text(text, encoding="utf-8")
     inventory_out.write_text(
         json.dumps(inventory(runtime, build_only), indent=2, sort_keys=True) + "\n",
         encoding="utf-8",

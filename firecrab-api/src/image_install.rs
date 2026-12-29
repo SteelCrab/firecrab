@@ -528,7 +528,7 @@ async fn remote_package_path(base_url: &str, alias: &str) -> String {
 }
 
 /// Persistent local package cache. A package remains here after the image is
-/// installed or removed so the two dashboard actions stay independent:
+/// installed or removed so the two client actions stay independent:
 /// download/verify once, then install the image from that verified package.
 pub fn staged_package_path(image_root: &Path, alias: &str) -> PathBuf {
     image_root.join(".packages").join(package_name(alias))
@@ -540,7 +540,7 @@ fn staged_package_origin_path(image_root: &Path, alias: &str) -> PathBuf {
         .join(format!("{}.origin", package_name(alias)))
 }
 
-/// Persist the producer next to a staged archive so dashboard ownership
+/// Persist the producer next to a staged archive so client ownership
 /// remains correct across API restarts.
 pub fn write_staged_package_origin(
     image_root: &Path,
@@ -624,8 +624,7 @@ pub async fn run_image_install(
     tracker.finish_ok(&alias);
 }
 
-/// Backward-compatible combined operation for callers outside the dashboard.
-/// The dashboard uses the two explicit operations above.
+/// Combined operation for older clients.
 #[cfg(test)]
 pub async fn run_install(
     tracker: ImageInstallTracker,
@@ -996,7 +995,7 @@ pub(crate) async fn download_to(
 }
 
 /// Stream an object to disk and report persisted byte counts after each
-/// successful write. Package downloads use this for dashboard progress while
+/// successful write. Package downloads use this for client progress while
 /// callers such as MicroBoot can keep using [`download_to`] with no tracker.
 async fn download_to_with_progress<F>(
     client: &reqwest::Client,

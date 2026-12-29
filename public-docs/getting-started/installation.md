@@ -25,7 +25,7 @@ curl -fsSL https://github.com/SteelCrab/firecrab/releases/latest/download/instal
 From a checkout, `./install.sh --check` checks readiness without changing the host.
 The installer selects `x86_64` or `aarch64` and glibc (`gnu`) or `musl` automatically.
 
-Check the result, then open `http://127.0.0.1:5523/`.
+Check the result.
 
 ```sh
 systemctl status firecrab-helper firecrab-api
@@ -38,6 +38,46 @@ Create a [network](../guides/networking.md), then install an [image](../guides/i
 
 For direct remote API access, configure [mutual TLS](../guides/mtls.md).
 The default loopback API also remains accessible through an SSH forward.
+
+## Build the Linux host from source
+
+From a Linux checkout with the pinned Rust toolchain, Python 3 and `musl-tools`,
+build the server and the terminal and browser interfaces.
+The UI build runs `firecrab-desktop/packaging/screen.sh` and sets `FC_SCREEN_DIR`
+to include the static guest tools for AI screens on both architectures.
+
+```sh
+rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+cargo build --release --locked -p firecrab-api -p firecrab-helper -p firecrab-cli
+./scripts/build-host-ui.sh
+./scripts/build-ingress.sh target/release
+./scripts/build-guest-console.sh target/release
+./install.sh --bin-dir target/release
+```
+
+## On a server without a screen
+
+The Linux host bundle includes the terminal and browser interfaces.
+If `firecrab-ui` is missing after an upgrade from 0.5.3, run the `firecrab service install` command shown by `firecrab status`. Keep the `PREFIX` setting if shown.
+The installer preserves the window package at `/usr/bin/firecrab-ui`.
+If you install that package later, the host launcher uses it automatically.
+
+Connect over SSH and run `firecrab-ui` for the terminal interface.
+For a browser, start the app on the server in that SSH session.
+
+```sh
+firecrab-ui --web --no-open --port 7777
+```
+
+In a second terminal on your computer, connect as the same server user.
+
+```sh
+ssh -L 7777:127.0.0.1:7777 server
+```
+
+Keep both sessions open. Open the private URL printed by the app in your local browser.
+Keep the same port at both ends because the app checks the address and port.
+Close the sessions when you finish. Do not share the URL.
 
 ## CLI-only installation
 
@@ -96,10 +136,9 @@ After installing the CLI, set a [host profile](../reference/cli.md#host-profiles
 | `--check` / `--doctor` | Readiness check / runtime diagnostics |
 | `--version TAG` | Pin the release |
 | `--libc gnu` / `--libc musl` | Override libc detection |
-| `--no-deps` / `--no-frontend` | Skip packages / dashboard |
+| `--no-deps` | Skip system packages |
 | `--with-pipe` | Also install the verified cloudflared connector; the ingress engine is included in the host bundle. Configure [Pipe routes](../guides/pipe.md) separately |
 | `--bin-dir DIR` | Install locally built binaries |
-| `--dashboard-dir DIR` | Install locally built dashboard assets |
 | `--uninstall` | Remove services and binaries; retain data |
 | `--uninstall --purge` | Also delete the configured data directory |
 
@@ -111,7 +150,7 @@ Changing only the installer download URL does not pin that archive.
 | Path | Content |
 | --- | --- |
 | `/usr/local/lib/firecrab/` | Service binaries |
-| `/usr/local/share/firecrab/dashboard/` | Dashboard |
+| `/usr/local/bin/firecrab-ui` | Terminal and browser launcher when the window package is absent |
 | `/var/lib/firecrab/data/` | Database and default VM artifacts |
 | `/var/lib/firecrab/images/` | Kernels and root filesystems |
 | `/etc/firecrab/api.env` | API settings |
@@ -125,7 +164,7 @@ DATADIR=/srv/firecrab PREFIX=/opt ./install.sh
 
 ## Related
 
-- [Dashboard: first VM](../guides/dashboard.md#vm-workflow)
+- [Firecrab app](desktop.md)
 - [Operations: upgrades and removal](../guides/operations.md)
 - [Build from a checkout](../../CONTRIBUTING.md#run-from-source)
 - [Troubleshooting](../guides/troubleshooting.md)

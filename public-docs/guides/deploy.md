@@ -62,8 +62,7 @@ An operation that has already started keeps its permit until it finishes or paus
 After API restart, interrupted updates and replica repairs resume before waiting
 work. Queued initial deployments also resume.
 
-Use the **Cancel** icon while an operation is queued. The API also accepts
-`POST /api/micro-services/{id}/deployments/{operationId}/cancel` without a body.
+To cancel a queued operation, send `POST /api/micro-services/{id}/deployments/{operationId}/cancel` without a body.
 Repeat cancellation with the same operation UUID after a lost response.
 The recorded attempt becomes `cancelled`. Cancelling an update restores the
 previous active release without stopping its VMs or changing its Nginx routes.
@@ -75,7 +74,7 @@ Direct cancellation cannot change Git/Stack or controller-owned service intent.
 
 ## Automatic registry Deploy
 
-Open **Automation** in the service's Deploy panel. Save an explicitly tagged
+Use `PUT /api/micro-services/{id}/auto-deploy`. Save an explicitly tagged
 source such as `ghcr.io/team/app:stable` or `ghcr.io/team/app:v1.*`.
 The connected Auth account must own that namespace or ECR registry.
 Polling is opt-in, every 60–3600 seconds (default 300). Registry reads use normal
@@ -91,9 +90,9 @@ A lost acknowledgement or API restart keeps the same recorded operation UUID.
 Rollback keeps the current policy and pauses its observed digest. A different
 digest resumes monitoring. **Resume** explicitly permits the same digest again.
 A failed or cancelled automatic operation uses the same pause rule. Interrupted
-work that still owns resources must finish recovery first. **Pause** requires an
-explicit Resume; a new digest cannot override it. Pause does not cancel a queued
-operation. Use its Cancel icon separately. **Disable** removes monitoring.
+work that still owns resources must finish recovery first. A manual pause requires
+an explicit resume. A new digest cannot override it. To cancel a queued operation,
+use the [cancellation request](#queue-and-cancellation) separately.
 
 Use `GET` or `PUT /api/micro-services/{id}/auto-deploy` to inspect or configure it:
 
@@ -114,18 +113,12 @@ to the declared pin. Git-owned policy edits still require Git sync; local runtim
 pause/resume remains available. Active Stack work excludes automatic admission.
 Controller-owned multi-host services are excluded.
 
-## Dashboard
+## CI deployments
 
 Use [Service CI Deploy](ci-deploy.md) for image-only CLI/GitHub Action deployment
 with expiring service/repository tokens and exact pipeline outcomes.
 
-In the dashboard, open a service and choose **Deploy update**.
-The guided form offers the same configuration and strategy choices.
-The **Releases** tab lists successful releases and offers **Roll back to selected release**.
-The Overview shows the latest three, with the same roll back on the archived ones.
-**Retry Deploy** resumes a failed operation that still owns resources.
-The dashboard and YAML apply send the release they observed to prevent a stale update.
-
+Use the [rollout, rollback and retry commands](#update-and-rollback) to manage releases.
 ## Failure and recovery
 
 Each operation stores its immutable OCI digest, service configuration, VM identifiers, and Nginx transition journal.

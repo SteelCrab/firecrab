@@ -34,16 +34,14 @@ async fn fetch(address: SocketAddr, line: &str, headers: &str) -> String {
 #[tokio::test]
 async fn plain_requests_check_the_address_before_serving_any_route() {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("index.html"), "dashboard").unwrap();
-    let mut config = HttpConfig::from_values("127.0.0.1:0", "https://Proxy.Example.:443").unwrap();
-    config.static_root = Some(directory.path().to_owned());
+    let config = HttpConfig::from_values("127.0.0.1:0", "https://Proxy.Example.:443").unwrap();
     let app = build_router(test_state(directory.path()).await, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
         .unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(crate::tls::serve(listener, app, None));
-    let get = "GET /index.html HTTP/1.1";
+    let get = "GET / HTTP/1.1";
     for host in [
         "localhost",
         "Foo.Localhost.:80",
@@ -56,7 +54,7 @@ async fn plain_requests_check_the_address_before_serving_any_route() {
     ] {
         let reply = fetch(address, get, &format!("Host: {host}\r\n")).await;
         assert!(
-            reply.contains(" 200 OK") && reply.contains("dashboard"),
+            reply.contains(" 200 OK") && reply.contains("Firecrab is running."),
             "{host}"
         );
     }
@@ -80,10 +78,7 @@ async fn plain_requests_check_the_address_before_serving_any_route() {
             "OPTIONS /api/vms HTTP/1.1",
             "Host: elsewhere.test\r\nOrigin: https://Proxy.Example.:443\r\nAccess-Control-Request-Method: GET\r\n",
         ),
-        (
-            "GET http://elsewhere.test/index.html HTTP/1.1",
-            "Host: localhost\r\n",
-        ),
+        ("GET http://elsewhere.test/ HTTP/1.1", "Host: localhost\r\n"),
     ] {
         let reply = fetch(address, line, headers).await;
         assert!(
@@ -110,7 +105,7 @@ async fn plain_requests_check_the_address_before_serving_any_route() {
 }
 
 #[tokio::test]
-async fn an_unlisted_or_malformed_name_does_not_reach_the_dashboard() {
+async fn an_unlisted_or_malformed_name_does_not_reach_the_service_page() {
     use tower::ServiceExt;
     let directory = tempfile::tempdir().unwrap();
     let config = HttpConfig::from_values("127.0.0.1:0", "https://proxy.example").unwrap();
@@ -176,17 +171,15 @@ async fn a_peer_needs_no_local_name_and_a_proxy_can_use_a_uri_authority() {
 }
 
 #[tokio::test]
-async fn a_link_from_another_site_opens_the_dashboard_but_does_not_embed_it() {
+async fn a_link_from_another_site_opens_the_service_page_but_does_not_embed_it() {
     use tower::ServiceExt;
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("index.html"), "dashboard").unwrap();
-    let mut config = HttpConfig::from_values("127.0.0.1:0", "").unwrap();
-    config.static_root = Some(directory.path().to_owned());
+    let config = HttpConfig::from_values("127.0.0.1:0", "").unwrap();
     let app = build_router(test_state(directory.path()).await, &config)
         .layer(Extension(super::super::local::PlainListener));
     for (method, path, mode, dest, expected) in [
         ("GET", "/", "navigate", "document", 200),
-        ("HEAD", "/index.html", "navigate", "document", 200),
+        ("HEAD", "/", "navigate", "document", 200),
         ("GET", "/auth/callback", "navigate", "document", 400),
         ("GET", "/auth/callback", "no-cors", "image", 403),
         ("GET", "/", "no-cors", "script", 403),
@@ -251,14 +244,11 @@ fn capture_log<T>(run: impl Fn() -> T) -> (T, String) {
 #[test]
 fn an_unusable_origin_warns_once_and_leaves_the_other_origins_in_place() {
     let (config, text) = capture_log(|| {
-        HttpConfig::from_values(
-            "127.0.0.1:0",
-            "dashboard.example.org, https://proxy.example",
-        )
-        .unwrap()
+        HttpConfig::from_values("127.0.0.1:0", "service.example.org, https://proxy.example")
+            .unwrap()
     });
     assert_eq!(text.matches("WARN").count(), 1);
-    assert!(text.contains("FIRECRAB_ALLOWED_ORIGINS") && text.contains("dashboard.example.org"));
+    assert!(text.contains("FIRECRAB_ALLOWED_ORIGINS") && text.contains("service.example.org"));
     assert_eq!(config.allowed_origins, ["https://proxy.example"]);
 }
 

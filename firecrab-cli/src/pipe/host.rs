@@ -814,7 +814,7 @@ pub(super) fn status() -> Result<()> {
     Ok(())
 }
 
-/// Print a complete dashboard snapshot as JSON for the privileged helper.
+/// Print a complete client snapshot as JSON for the privileged helper.
 pub(super) fn inspect() -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&snapshot(true)?)?);
     Ok(())

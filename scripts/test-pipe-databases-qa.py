@@ -29,7 +29,7 @@ class DatabaseQaContracts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     qa.Fixture("postgres", sys.executable)
 
-    def run_wrapper(self, failure, browser=False):
+    def run_wrapper(self, failure):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binaries = root / "bin"
@@ -68,8 +68,6 @@ elif name == "docker":
             environment = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ["PATH"],
                                TMPDIR=str(temporary), QA_CALLS=str(log), QA_FAILURE=failure)
             command = ["bash", str(ROOT / "scripts/ci-qa-pipe-databases.sh"), "--api", str(api), "--output", str(root / "report.json")]
-            if browser:
-                command.append("--browser")
             result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=10)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             cleanup = [call for call in calls if call[:3] == ["docker", "rm", "-fv"]]
@@ -85,13 +83,11 @@ elif name == "docker":
                 self.assertEqual(code, expected)
                 self.assertFalse(any(call[0] == "python3" and "--require-tls" in call for call in calls))
 
-    def test_propagates_qa_failure_and_runs_strict_tls_browser_checks(self):
-        code, calls = self.run_wrapper("qa", browser=True)
+    def test_propagates_qa_failure_and_runs_strict_tls_checks(self):
+        code, calls = self.run_wrapper("qa")
         self.assertEqual(code, 31)
         qa_calls = [call for call in calls if call[0] == "python3" and "--require-tls" in call]
         self.assertEqual(len(qa_calls), 1)
-        self.assertIn("--browser", qa_calls[0])
-        self.assertIn("--frontend-dist", qa_calls[0])
 
     def test_leftover_containers_fail_an_otherwise_successful_run(self):
         code, _ = self.run_wrapper("cleanup")

@@ -289,7 +289,7 @@ pub(crate) fn version_key(version: &str) -> [u32; 3] {
     parts
 }
 
-/// A bounded cache avoids reaching upstream on every dashboard poll.
+/// A bounded cache avoids reaching upstream on every client poll.
 /// Stale metadata remains useful when a host temporarily loses its network.
 #[cfg(test)]
 pub(crate) async fn latest_stable(

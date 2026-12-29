@@ -114,9 +114,9 @@ firecrab shell -- uname -a
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Затем откройте панель управления по адресу `http://127.0.0.1:5523/`. Здесь можно создавать microVM, сети и образы, а также [развёртывать образы контейнеров как службы](public-docs/guides/microservices.md). Чтобы установить новую версию, выполните `sudo firecrab update --apply`.
+Откройте приложение Firecrab или выполните `firecrab-ui --web`. Развёртывание образов контейнеров описано в [руководстве по MicroService](public-docs/guides/microservices.md). Для обновления выполните `sudo firecrab update --apply`.
 
-Подробнее об [установке](public-docs/getting-started/installation.md), [панели управления](public-docs/guides/dashboard.md), [эксплуатации](public-docs/guides/operations.md) и [REST API](public-docs/reference/api.md).
+Подробнее об [установке](public-docs/getting-started/installation.md), [приложении Firecrab](public-docs/getting-started/desktop.md), [эксплуатации](public-docs/guides/operations.md) и [REST API](public-docs/reference/api.md).
 
 ## Как это работает
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=firecrab API and dashboard
+Description=firecrab API
 Documentation=https://github.com/pista/firecrab
 After=firecrab-helper.service network-online.target
 Wants=firecrab-helper.service
@@ -13,7 +13,6 @@ Group=@FIRECRAB_GROUP@
 # silently opens a different, empty database.
 WorkingDirectory=@DATADIR@
 Environment=FIRECRAB_IMAGE_ROOT=@DATADIR@/images
-Environment=FIRECRAB_STATIC_ROOT=@SHAREDIR@/dashboard
 Environment=FIRECRAB_CI_DEPLOY=1
 # So `firecrab update`, spawned as a child of this service, resolves the same
 # install layout `firecrab info` reports instead of falling back to defaults.

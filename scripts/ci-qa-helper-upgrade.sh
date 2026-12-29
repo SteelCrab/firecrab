@@ -54,7 +54,7 @@ printf '{}\n' > "$addresses"
 systemctl daemon-reload
 systemctl enable --now firecrab-address-updater
 
-./install.sh --no-deps --bin-dir target/release --dashboard-dir firecrab-frontend/dist
+./install.sh --no-deps --bin-dir target/release
 systemctl is-active --quiet firecrab-helper
 systemctl is-active --quiet firecrab-net-helper
 [ "$(systemctl show -p MainPID --value firecrab-helper)" = "$(systemctl show -p MainPID --value firecrab-net-helper)" ]

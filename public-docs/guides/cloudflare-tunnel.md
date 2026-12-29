@@ -20,10 +20,6 @@ On macOS and Windows, the connector runs inside the managed Linux guest.
 
 ## Manage connectors
 
-Use **Pipe → Cloudflare Quick Tunnel** to create, edit and control temporary
-connectors. VM app selection publishes the chosen running apps and TCP ports.
-Nginx selection publishes every saved path of its selected domain.
-
 Use the API below to provision or manage independent Quick Tunnels. Each has a
 name, target, unit and temporary public URL. Saving an existing ID changes only
 that connector. Omitting the ID creates one. Targets are VM app addresses or a
@@ -36,19 +32,19 @@ temporary URL. Other connectors and Nginx routes remain.
 Fixed `*.firecrab.dev` addresses are no longer available. After the update the
 helper deletes the connectors that earlier releases made for them; connectors
 that you made stay. If a `Firecrab: NAME` connector is still in this list, the
-cleanup could not finish. Delete it here.
+cleanup could not finish. Remove it with `DELETE /api/pipe/quick-tunnels/{id}`.
 
 ## Troubleshooting
 
 | Result | Action |
 | --- | --- |
-| Create is unavailable | Enter a name and select running app ports or a saved route domain. |
-| No VM choices | Check VM state, IPv4, TCP ports, and API availability. |
-| No route domains | Save a Nginx domain/path route before selecting this target mode. |
+| Target is invalid | Supply a name and running app ports or a saved route domain. |
+| No VM targets | Check VM state, IPv4, TCP ports and API availability. |
+| No route domains | Save an Nginx domain and path before using a route target. |
 | Base link returns 404 | Append a path listed for that route domain, such as `/api`. |
-| Preparing URL | Check that row's service state and logs. Wait for the next poll. |
-| Cloudflare rate limited URL creation (HTTP 429) | Wait for automatic retries. Repeated manual restarts can prolong the limit. Use **Stop** to pause retries. |
-| Old link fails after restart | Copy the new URL from that tunnel's row. |
+| No URL yet | Read the connector state with `GET /api/pipe` and check its logs. |
+| Cloudflare rate limited URL creation (HTTP 429) | Wait for automatic retries. Send the `stop` action to pause retries. |
+| Old link fails after restart | Read the new `publicUrl` with `GET /api/pipe`. |
 | Removing a domain is rejected | Change or delete tunnels targeting that domain first. |
 
 Failed provisioning retries start after 60 seconds. On systemd 254 or later,
@@ -76,41 +72,31 @@ The saved manifest stores definitions in `config.quickTunnels`. The legacy
 `quickTunnel` field remains compatible.
 
 The endpoints use the existing authentication, origin controls, and fixed helper
-operations. Automated browser tests use API fixtures. Real external HTTPS
-reachability requires a separate check against each generated URL.
+operations. Check external HTTPS access separately for each generated URL.
 
 ## Use a stable Cloudflare domain
 
-The separate **Cloudflare Tunnel** panel publishes saved Nginx routes using a
-Cloudflare domain you own. Its address remains the same when its connector
-restarts. One regular connector can run alongside the Quick Tunnel list.
-If a pre-list Quick Tunnel is still configured, open its **Edit** form and select
-**Save** once first. This migration changes its temporary URL once and enables
-regular tunnel publishing. API token input and domain lookup are available before
-this migration.
+A regular Cloudflare Tunnel publishes saved Nginx routes under a domain you own.
+Its address stays the same across restarts. Quick Tunnels can run alongside it.
+If a legacy `quickTunnel` is still configured, save its target with the
+[Quick Tunnel API](#api) first. Migration changes the temporary URL.
 
 1. Register your domain in Cloudflare and complete nameserver activation.
-2. Save an Nginx route for an unused hostname in that domain, such as
-   `app.example.com`. Add the required path routes and VM apps.
-3. Find the API token input in **Cloudflare Tunnel**. It is visible whenever no
-   regular tunnel is connected, including while a pre-list Quick Tunnel is running.
-4. Open **How to create an API token**. Create a scoped token with Account /
-   Cloudflare Tunnel / Edit, Zone / DNS / Edit, and Zone / Zone / Read.
-5. Paste the token and select **Load domains**.
-6. Select the Cloudflare domain and the saved **Route domain**.
-7. Select **Connect and publish**. Firecrab creates a tunnel and DNS record,
-   installs its verified connector if necessary, and checks its connection.
-8. Wait for DNS to become available, then open the fixed HTTPS address. Use the
-   adjacent copy icon to copy it. Existing DNS records are never overwritten.
+2. Save an Nginx route for an unused hostname such as `app.example.com`.
+3. Create a scoped token with Account / Cloudflare Tunnel / Edit, Zone / DNS / Edit,
+   and Zone / Zone / Read. Keep it out of command lines and logs.
+4. Use the zones request below to find the zone ID.
+5. Send the connect request with that ID, the hostname and the saved configuration.
+   Firecrab creates a tunnel and DNS record, installs the verified connector if
+   needed and checks its connection. It preserves existing DNS records.
+6. Wait for DNS to become available, then open the HTTPS address.
 
-The API token stays in the setup request and is cleared from the form after
-success or **Clear input**. Only the connector credentials remain protected on
-the Linux host. See [Cloudflare setup](https://developers.cloudflare.com/tunnel/get-started/).
-
-Use the Cloudflare Tunnel service row's **Start**, **Stop**, and **Restart**
-actions to control the regular connector. **Disconnect** removes its local unit
-and credentials while preserving Nginx routes and other Quick Tunnels. Remote
-Cloudflare DNS and tunnel records remain in the account for separate management.
+Only the connector credentials remain on the Linux host.
+See [Cloudflare setup](https://developers.cloudflare.com/tunnel/get-started/).
+Use `POST /api/pipe/service` with `service` set to `tunnel` and `action` set to
+`start`, `stop` or `restart`. Disconnecting removes local credentials and
+the regular connector unit. Nginx routes and Quick Tunnels stay in place.
+Manage the remote Cloudflare DNS and tunnel records separately.
 
 `POST /api/pipe/cloudflare/zones` lists available domains using `{apiToken}`.
 `POST /api/pipe/cloudflare/connect` accepts `{apiToken, zoneId, hostname, config}`.

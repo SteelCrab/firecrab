@@ -19,7 +19,7 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Private server record. No Debug implementation is allowed to print its credentials.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SavedConnection {
-    /// Public metadata that may be returned to Dashboard, CLI, and MCP clients.
+    /// Public metadata that may be returned to API, CLI and MCP clients.
     pub connection: AiConnection,
     /// Provider API key or current OAuth access token; never sent to clients.
     pub api_key: String,

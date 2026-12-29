@@ -46,4 +46,4 @@ Restore rewinds source outbox, inbox and audit state. Coordinate broker deliveri
 
 `durable_events_real_rabbitmq` uses real TLS PostgreSQL/MySQL connections and a three-node RabbitMQ cluster. It covers source capture, publisher confirms, ordered failure blocking, broker-copy loss, API-state reopening, stable-ID redelivery and terminal failure recovery. `FIRECRAB_QA_RESTART_GATE` allows the QA controller to restart both source databases and brokers at a persisted checkpoint.
 
-`examples/database-events/integration.test.mjs` checks concurrent duplicates and callback rollback against both engines. Browser tests cover minimal managed defaults, advanced TLS settings, replay controls and confirmed restore. Real ext4 tests check private guest credentials, public CA readability and broker key ownership. The disposable QA runner cleans only resources it owns.
+`examples/database-events/integration.test.mjs` checks concurrent duplicates and callback rollback against both engines. Real ext4 tests check private guest credentials, public CA readability and broker key ownership. The disposable QA runner cleans only resources it owns.

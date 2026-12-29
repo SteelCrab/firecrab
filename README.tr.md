@@ -114,9 +114,9 @@ Komut ve hizmet, uygulama olmadan da çalışır. Bunlar önizleme sürümü de�
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Ardından `http://127.0.0.1:5523/` adresinden panoyu açın. Burada microVM’ler, ağlar ve imajlar oluşturabilir, [kapsayıcı imajlarını hizmet olarak dağıtabilirsiniz](public-docs/guides/microservices.md). Yeni sürümü kurmak için `sudo firecrab update --apply` komutunu çalıştırın.
+Firecrab uygulamasını açın veya `firecrab-ui --web` komutunu çalıştırın. Kapsayıcı imajlarını dağıtmak için [MicroService kılavuzuna](public-docs/guides/microservices.md) bakın. Güncellemek için `sudo firecrab update --apply` komutunu çalıştırın.
 
-Ayrıntılar için [kurulum](public-docs/getting-started/installation.md), [pano](public-docs/guides/dashboard.md), [sunucu yönetimi](public-docs/guides/operations.md) ve [REST API](public-docs/reference/api.md) kılavuzlarına bakın.
+Ayrıntılar için [kurulum](public-docs/getting-started/installation.md), [Firecrab uygulaması](public-docs/getting-started/desktop.md), [sunucu yönetimi](public-docs/guides/operations.md) ve [REST API](public-docs/reference/api.md) kılavuzlarına bakın.
 
 ## Nasıl çalışır?
 

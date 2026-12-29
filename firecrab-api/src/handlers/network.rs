@@ -1,4 +1,4 @@
-//! Host/network info and explicit network recovery for the dashboard's status panel (see
+//! Host/network info and explicit network recovery for the client's status panel (see
 //! `public-docs/guides/networking.md`). The subnet/bridge
 //! come from the first MicroNetwork when any exist — prefer
 //! `GET /api/micro-networks` for the full set. Host status is a live
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn a_vm_directory_that_does_not_exist_yet_reports_the_disk_it_will_use() {
-        // A fresh install has created no VM yet; the dashboard used to show 0 / 0 GiB.
+        // A fresh install has created no VM yet; the client used to show 0 / 0 GiB.
         let status = read_host_status(Path::new("/no/such/path/at/all"));
         assert_eq!(
             (status.disk_total_gib, status.disk_available_gib),

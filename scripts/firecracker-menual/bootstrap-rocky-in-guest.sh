@@ -48,7 +48,7 @@ baseos_url="${rocky_repository_base}/${rocky_release}/BaseOS/${rocky_arch}/os/"
 appstream_url="${rocky_repository_base}/${rocky_release}/AppStream/${rocky_arch}/os/"
 container_name="Rocky-9-Container-Base-${rocky_release}-${rocky_container_build}.${rocky_arch}.oci.tar.xz"
 container_url="${rocky_repository_base}/${rocky_release}/images/${rocky_arch}/${container_name}"
-# dnf must be inside the guest (see install-rocky-rootfs.sh); dashboard package
+# dnf must be inside the guest (see install-rocky-rootfs.sh); guest package
 # actions invoke `dnf` on the serial console.
 rootfs_packages='kernel dracut systemd systemd-udev NetworkManager iproute iputils bind-utils curl ca-certificates procps-ng openssh-server kmod util-linux dhcp-client e2fsprogs dnf'
 

@@ -1,9 +1,10 @@
 # microManager on macOS
 
 microManager runs Firecrab in a managed Debian VM using Apple's `Virtualization.framework`.
-The dashboard and API are available at `http://127.0.0.1:5523/`.
+The local API listens at `http://127.0.0.1:5523/`. In the Firecrab app, choose **Menu** > **Open in a browser**.
+For the full command path, see [Terminal and browser](desktop.md#terminal-and-browser).
 
-Change the management VM's CPU, RAM, disk, or network through the [resource CLI or Host screen](../guides/micromanager-resources.md).
+Change the management VM's CPU, RAM, disk, or network through the [resource CLI or the Firecrab app](../guides/micromanager-resources.md).
 
 For a window that guides you through setup, see [Firecrab Desktop](desktop.md).
 
@@ -59,8 +60,7 @@ See [Linux shell on macOS](../guides/shell.md).
 ## Service commands
 
 Update the managed guest from the Mac with `firecrab update --check` and
-`firecrab update --apply`. Apply installs the release API, CLI, helper,
-dashboard and units together and removes development service overrides.
+`firecrab update --apply`. Apply installs the release API, CLI, helper and units together and removes development service overrides.
 It keeps VM disks and application data. The installed Mac command and signed helper
 update together. Add `--app` to include Firecrab Desktop.
 
@@ -93,7 +93,7 @@ See [runtime settings](../reference/micromanager-manifest.md#runtime-settings).
 
 | Traffic | Address on the Mac |
 | --- | --- |
-| API and dashboard | `127.0.0.1:5523` through SSH |
+| API | `127.0.0.1:5523` through SSH |
 | VM TCP port forwards | `127.0.0.1:<hostPort>` through SSH relays |
 | VM UDP port forwards | Management VM address from `service status` |
 

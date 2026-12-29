@@ -53,7 +53,7 @@ impl Guest {
             .map_err(|_| invalid("Invalid host identity response"))?;
         if host["platform"]["controllerId"] != resource::controller_id(home)? {
             return Err(invalid(
-                "The MicroVM belongs to another controller. Reload this dashboard.",
+                "The MicroVM belongs to another controller. Check the selected controller.",
             ));
         }
         let vm: Value = get(&format!("/api/vms/{id}"))?
@@ -89,7 +89,7 @@ impl Guest {
         )?;
         if cfg!(not(any(target_os = "macos", target_os = "windows"))) {
             return Err(invalid(
-                "MicroVM CLI access requires the native Firecrab dashboard.",
+                "MicroVM CLI access requires the native Firecrab controller.",
             ));
         }
         Ok(Self {

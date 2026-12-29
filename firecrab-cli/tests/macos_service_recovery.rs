@@ -115,17 +115,6 @@ fn dev_stop_succeeds_after_the_management_vm_is_stopped() {
     assert!(output.stdout.is_empty());
     assert!(!root.path().join("micromanager/runtime/daemon.sh").exists());
     assert!(!root.path().join("Library/LaunchAgents").exists());
-
-    // Dashboard cleanup still runs when the VM is already stopped.
-    fs::write(
-        root.path().join("micromanager/runtime/dev-dashboard.json"),
-        "invalid session",
-    )
-    .unwrap();
-    let output = service(root.path(), &["dev", "stop"]);
-    assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.starts_with("dashboard:"), "{error}");
 }
 
 #[test]
@@ -188,7 +177,7 @@ fn private_dev_failures_never_recommend_primary_service_commands() {
     let private_home = instance_root.join("micromanager");
     let runtime = private_home.join("runtime");
     fs::create_dir_all(&runtime).unwrap();
-    let listeners: Vec<_> = (0..3)
+    let listeners: Vec<_> = (0..2)
         .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
         .collect();
     let ports: Vec<_> = listeners
@@ -203,15 +192,6 @@ fn private_dev_failures_never_recommend_primary_service_commands() {
     });
     let ownership = private_home.join("dev-instance.json");
     fs::write(&ownership, serde_json::to_vec(&instance).unwrap()).unwrap();
-    fs::write(
-        runtime.join("dev-dashboard.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "source": checkout, "session": uuid::Uuid::new_v4(), "port": ports[2],
-            "api_port": ports[0], "resource_port": ports[1], "isolated": true,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
     for action in ["start", "restart", "clean"] {
         let output = service_command(&root, &["dev", action])
             .current_dir(&checkout)

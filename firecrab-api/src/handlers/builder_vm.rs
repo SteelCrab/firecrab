@@ -2,7 +2,7 @@
 //! instances a long-running image job drives from the outside.
 //!
 //! A builder VM is a completely ordinary VM — same create/start/console/
-//! delete code path as any dashboard-created instance — tagged
+//! delete code path as any client-created instance — tagged
 //! `VmPurpose::Builder` so `list_vms` hides it. Only
 //! `handlers::bootstrap` (from-scratch distro sessions) builds one today;
 //! these helpers live apart from it so the naming/sizing/tagging rules stay
@@ -15,7 +15,7 @@ use crate::model::VmPurpose;
 use crate::state::AppState;
 
 /// Names a builder VM so it's recognizable if an operator inspects
-/// `data/firecrab.db` directly; not shown anywhere in the dashboard since
+/// `data/firecrab.db` directly; not shown anywhere in the client since
 /// `list_vms` filters `Builder` records out.
 pub(crate) fn builder_vm_name(alias: &str) -> String {
     format!("builder-{alias}-{}", &Uuid::new_v4().to_string()[..8])
@@ -160,7 +160,7 @@ mod tests {
             VmPurpose::Builder
         );
         // Persisted, not just in-memory: a restart must not resurrect the
-        // builder as an ordinary VM in the dashboard's list.
+        // builder as an ordinary VM in the client's list.
         let stored = state.store.load_all().unwrap();
         assert_eq!(stored.get(&vm.id).unwrap().purpose, VmPurpose::Builder);
 

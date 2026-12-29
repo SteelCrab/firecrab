@@ -5,7 +5,7 @@ Its CPU, RAM, disk, and networking determine the resources available to those wo
 
 ## Firecrab Desktop
 
-Open **Manage** → **Service** → **Set resources** on macOS or Windows.
+On macOS or Windows, open **Manage** → **Service** and choose **Change** beside the sizes.
 The fields show the saved settings. Choose a size or enter your own values.
 The four sizes pair 2, 4, 8 or 16 CPUs with 4, 8, 16 or 32 GB of memory.
 Your computer determines which sizes you can use.
@@ -80,17 +80,11 @@ If resizing fails, the previous `.wslconfig` contents are restored.
 
 See Microsoft's [WSL configuration](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) and [disk management](https://learn.microsoft.com/en-us/windows/wsl/disk-space) documentation for the platform behavior.
 
-## Web Host screen
+## Local controller
 
-Start the updated native service with `firecrab service start`, then open the dashboard on this host's `http://localhost:5523` or `http://127.0.0.1:5523`.
-The **Host → microManager allocation** section shows physical capacity, the current allocation, and editable saved settings.
-Select **Save settings**, then **Apply and restart**. The screen displays apply progress and failure details, and reconnects after the VM restarts.
-If a restart closes the connection before the apply acknowledgement arrives, the screen reconciles the persisted operation ID rather than submitting the change again.
-The native resource controller listens only on `127.0.0.1:5524`; it accepts the dashboard and Vite's port-8080 origins.
-The updated guest API and native controller must report the same persistent controller ID.
-Resource writes also carry that ID, so an SSH-forwarded remote dashboard cannot change a different local machine.
-Remote and HTTPS dashboards show a localhost access hint and do not attempt to control the browser user's machine.
-Linux hosts retain their existing host information view.
+Use the native CLI to inspect or change the allocation.
+The resource controller listens on `127.0.0.1:5524` and rejects requests carrying an `Origin` header.
+A write must include the same persistent controller ID as the managed guest.
 
 An apply failure is also recorded in `<managed-home>/runtime/resource-operation.json`.
 Background apply output is in `<managed-home>/runtime/resource-apply.log`.

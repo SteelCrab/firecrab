@@ -304,7 +304,7 @@ impl TemplateRegistry {
     /// A template whose files aren't there yet is skipped with a warning
     /// rather than failing startup: on a fresh install the daemons come up
     /// before any multi-gigabyte image has been built, and an API that
-    /// refuses to start would take the dashboard and every existing VM down
+    /// refuses to start would take the API and every existing VM down
     /// with it. Anything that *is* present is still verified in full by
     /// [`from_specs`](Self::from_specs).
     pub fn load_from(image_root: &Path) -> Result<Self, TemplateError> {
@@ -493,8 +493,7 @@ impl TemplateRegistry {
     }
 
     /// Every alias currently pinned in the registry, sorted by alias name.
-    /// Used by `GET /api/images` so the dashboard dropdown matches the server
-    /// without a hardcoded frontend list.
+    /// The image inventory follows the server’s configured templates.
     pub fn list_aliases(&self) -> Vec<Arc<TemplateVersion>> {
         let aliases = self
             .aliases

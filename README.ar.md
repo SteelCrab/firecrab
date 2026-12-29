@@ -132,9 +132,9 @@ curl -fsSL https://firecrab.dev/install.sh | bash
 
 </div>
 
-بعد ذلك، افتح لوحة التحكم على العنوان <span dir="ltr">`http://127.0.0.1:5523/`</span>. يمكنك من هناك إنشاء أجهزة microVM وشبكات وصور، وكذلك [نشر صور الحاويات كخدمات](public-docs/guides/microservices.md). لتثبيت إصدار جديد، نفّذ الأمر <span dir="ltr">`sudo firecrab update --apply`</span>.
+افتح تطبيق Firecrab أو شغّل <span dir="ltr">`firecrab-ui --web`</span>. راجع [دليل MicroService](public-docs/guides/microservices.md) لنشر صور الحاويات. للتحديث، شغّل <span dir="ltr">`sudo firecrab update --apply`</span>.
 
-للمزيد، راجع أدلة [التثبيت](public-docs/getting-started/installation.md) و[لوحة التحكم](public-docs/guides/dashboard.md) و[التشغيل](public-docs/guides/operations.md) و[واجهة REST API](public-docs/reference/api.md).
+للمزيد، راجع أدلة [التثبيت](public-docs/getting-started/installation.md) و[تطبيق Firecrab](public-docs/getting-started/desktop.md) و[التشغيل](public-docs/guides/operations.md) و[واجهة REST API](public-docs/reference/api.md).
 
 ## كيف يعمل Firecrab؟
 

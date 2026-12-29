@@ -3,8 +3,7 @@
 ## Recorded run: 2026-10-25
 
 The run used `origin/main` at `ad89bf18` with the AWS prefix validation fix
-in `b6056419`. Two disposable Linux API processes and a freshly built Rust/WASM
-dashboard ran in a separate Docker network. The installed microManager API and
+in `b6056419`. Two disposable Linux API processes ran in a separate Docker network. The installed microManager API and
 its database were not changed.
 
 | Provider | Result | Evidence |
@@ -38,12 +37,3 @@ with a seven-day recovery window. The saved AWS connection was removed.
 
 The eight provider regression tests, strict API Clippy (all targets), formatting,
 and the WASM production build passed.
-
-## Screenshots
-
-Chrome auto-translation was active in these captures. They verify transfer state,
-not the dashboard's Korean localization. Values and credentials are not shown.
-
-![AWS replacement requires explicit selection](../../assets/dashboard/secrets-aws-qa-20261025-replacement.jpg)
-
-![AWS entries are unchanged after API restart](../../assets/dashboard/secrets-aws-qa-20261025-restart.jpg)

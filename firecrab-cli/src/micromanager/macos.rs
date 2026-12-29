@@ -19,7 +19,6 @@ use std::process::{Child, Command as ProcessCommand, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::dev::dashboard;
 use super::{Command, DevCommand, debug, managed_home, manifest, report};
 
 const HELPER_NAME: &str = "firecrab-micromanager-macos";
@@ -211,7 +210,6 @@ pub fn run(command: Command) -> Result<i32, Error> {
         Command::Dev {
             command,
             source,
-            port,
             release,
             restore,
             yes,
@@ -221,7 +219,7 @@ pub fn run(command: Command) -> Result<i32, Error> {
             let private_logs = private_runtime(&layout.managed_home)?;
             let result = match command {
                 Some(command) => run_dev_control(command),
-                None => run_dev(source.as_deref(), port, release, restore, yes),
+                None => run_dev(source.as_deref(), release, restore, yes),
             };
             match private_logs {
                 Some(logs) => result.map_err(|error| error.private_development(logs)),
@@ -403,13 +401,7 @@ fn run_repair() -> Result<i32, Error> {
     Ok(0)
 }
 
-fn run_dev(
-    source: Option<&Path>,
-    port: u16,
-    release: bool,
-    restore: bool,
-    yes: bool,
-) -> Result<i32, Error> {
+fn run_dev(source: Option<&Path>, release: bool, restore: bool, yes: bool) -> Result<i32, Error> {
     // Validate and archive before installing or starting anything.
     let checkout = if restore {
         None
@@ -419,11 +411,6 @@ fn run_dev(
         )?)
     };
     let layout = lifecycle::Layout::from_process_env()?;
-    let frontend = checkout
-        .as_ref()
-        .map(|checkout| dashboard::prepare(&checkout.root))
-        .transpose()
-        .map_err(dev::Error::from)?;
     let paths = daemon::paths(&layout)?;
     let _host_work = super::controller::HostWork::begin(&layout.managed_home)?;
     if !paths.wrapper.is_file() || !paths.plist.is_file() {
@@ -454,11 +441,6 @@ fn run_dev(
         super::dev::instance::api_url(&layout.managed_home)
             .map_err(|source| super::dev::io_error("read development API port", source))?
     );
-    if let Some(source) = frontend {
-        dashboard::start(&source, &layout.managed_home, port).map_err(dev::Error::from)?;
-    } else {
-        dashboard::stop(&layout.managed_home).map_err(dev::Error::from)?;
-    }
     report!("  {}", development_logs(&layout.managed_home)?);
     Ok(0)
 }
@@ -478,23 +460,15 @@ fn run_dev_control(command: DevCommand) -> Result<i32, Error> {
     let layout = lifecycle::Layout::from_process_env()?;
     let ip = match running_guest_ip(&layout) {
         Ok(ip) => Some(ip),
-        // The dashboard can outlive a management VM stopped by `service stop`.
         Err(Error::ShellNotRunning) if command == DevCommand::Stop => None,
         Err(error) => return Err(error),
-    };
-    let frontend = if matches!(command, DevCommand::Start | DevCommand::Restart) {
-        let port = dashboard::port(&layout.managed_home).map_err(dev::Error::from)?;
-        dashboard::check_port(&layout.managed_home, port).map_err(dev::Error::from)?;
-        let source = dashboard::source(&layout.managed_home).map_err(dev::Error::from)?;
-        Some((source, port))
-    } else {
-        None
     };
     if let Some(ip) = ip {
         dev::control(&layout, ip, command)?;
     }
     if command == DevCommand::Clean {
-        dashboard::clean(&layout.managed_home).map_err(dev::Error::from)?;
+        super::dev::clean_legacy_files(&layout.managed_home)
+            .map_err(|source| super::dev::io_error("remove old development files", source))?;
         wait_for_dev_api(&layout)?;
         report!(
             "[PASS] installed release API: {}/",
@@ -503,17 +477,13 @@ fn run_dev_control(command: DevCommand) -> Result<i32, Error> {
         );
         return Ok(0);
     }
-    if command != DevCommand::Start {
-        dashboard::stop(&layout.managed_home).map_err(dev::Error::from)?;
-    }
-    if let Some((source, port)) = frontend {
+    if matches!(command, DevCommand::Start | DevCommand::Restart) {
         wait_for_dev_api(&layout)?;
         report!(
             "[PASS] API: {}/",
             super::dev::instance::api_url(&layout.managed_home)
                 .map_err(|source| super::dev::io_error("read development API port", source))?
         );
-        dashboard::start(&source, &layout.managed_home, port).map_err(dev::Error::from)?;
     }
     Ok(0)
 }
@@ -552,7 +522,6 @@ fn run_debug(options: debug::Options) -> Result<i32, Error> {
         &[
             ("daemon", "daemon.log"),
             ("console", "vm-console.log"),
-            ("dashboard", "dev-dashboard.log"),
             ("provision", "guest-provision.log"),
         ],
     );
@@ -1083,7 +1052,6 @@ fn run_uninstall(purge: bool) -> Result<i32, Error> {
         lifecycle::validate_purge(&layout)?;
     }
     super::controller::uninstall(&layout.managed_home)?;
-    dashboard::stop(&layout.managed_home).map_err(dev::Error::from)?;
     daemon::uninstall(&layout)?;
     lifecycle::uninstall_at(&layout, purge)?;
     report!("microManager uninstalled");

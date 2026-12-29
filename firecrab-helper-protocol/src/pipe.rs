@@ -85,7 +85,7 @@ pub struct Tunnel {
     pub id: Uuid,
     /// Source credentials, copied into a root-only systemd credential file.
     pub credentials_file: PathBuf,
-    /// Public DNS name provisioned during dashboard onboarding.
+    /// Public DNS name provisioned during client onboarding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
 }
@@ -656,7 +656,7 @@ pub struct QuickTunnelStatus {
     pub public_url: Option<String>,
 }
 
-/// Persisted Pipe configuration and live unit state returned to the dashboard.
+/// Persisted Pipe configuration and live unit state returned to the client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {

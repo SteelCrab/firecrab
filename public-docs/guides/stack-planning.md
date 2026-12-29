@@ -160,4 +160,4 @@ Template availability and immutable content identity, registry resolution, capac
 The planner does not authorize replacement or data deletion.
 
 Native apply supports creation, updates, service deployment and opt-in replacement/pruning with durable status.
-Git synchronization reuses these operations. Dashboard stack status and full Linux/KVM Git-to-runtime verification remain follow-up work.
+Git synchronization reuses these operations. Full Linux/KVM Git-to-runtime verification remains open.

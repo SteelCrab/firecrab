@@ -7,7 +7,6 @@ use std::process::{Command, Stdio};
 
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 pub(crate) mod container;
-pub(super) mod dashboard;
 pub(crate) mod instance;
 mod ports;
 pub(super) mod session;
@@ -47,6 +46,7 @@ const OPTIONAL_SOURCE_INPUTS: &[&str] = &[
     "scripts/build-host-kernel.sh",
     "scripts/build-guest-console.sh",
     "packaging/guest-console",
+    "packaging/firecrab-ui.sh",
     "scripts/verify-release-binary.sh",
     "packaging/ingress-sources.json",
     "firecrab-stack",
@@ -61,8 +61,6 @@ const OPTIONAL_SOURCE_INPUTS: &[&str] = &[
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(transparent)]
-    Dashboard(#[from] dashboard::Error),
     #[cfg(target_os = "macos")]
     #[error(transparent)]
     Manifest(#[from] super::manifest::Error),
@@ -95,6 +93,111 @@ pub enum Error {
         "guest services are ready but the localhost API is unavailable; inspect `firecrab service debug --logs`"
     )]
     LocalApiUnavailable,
+}
+
+// The 0.5.3 launcher recorded a capability, not a PID. Never signal a process by port.
+fn stop_legacy_session(path: &Path) -> io::Result<()> {
+    use hmac::{Hmac, KeyInit, Mac};
+    use serde_json::Value;
+    use uuid::Uuid;
+
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(());
+    };
+    let Some(key) = record["session"]
+        .as_str()
+        .filter(|s| Uuid::parse_str(s).is_ok())
+    else {
+        return Ok(());
+    };
+    let Some(port) = record["port"].as_u64().and_then(|p| u16::try_from(p).ok()) else {
+        return Ok(());
+    };
+    let control = format!("http://127.0.0.1:{port}/__firecrab_dev/");
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(1))
+        .build()
+        .map_err(io::Error::other)?;
+
+    // A reused port must not receive the previous session's credential.
+    let challenge = Uuid::new_v4().to_string();
+    let Ok(reply) = client.get(format!("{control}ready/{challenge}")).send() else {
+        return Ok(());
+    };
+    let Some(proof) = reply
+        .headers()
+        .get("x-firecrab-ready")
+        .and_then(|v| hex::decode(v.as_bytes()).ok())
+    else {
+        return Ok(());
+    };
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).map_err(io::Error::other)?;
+    mac.update(challenge.as_bytes());
+    if !reply.status().is_success() || mac.verify_slice(&proof).is_err() {
+        return Ok(());
+    }
+    let header = "X-Firecrab-Dev-Session";
+    let owner = client
+        .get(&control)
+        .header(header, key)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(|response| response.json::<Value>())
+        .map_err(io::Error::other)?;
+    if owner == record {
+        let reply = client
+            .post(format!("{control}stop"))
+            .header(header, key)
+            .send()
+            .map_err(io::Error::other)?;
+        if !reply.status().is_success() {
+            return Err(io::Error::other(
+                "could not stop the old development session",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Clean up only files created by earlier development sessions.
+pub(super) fn clean_legacy_files(home: &Path) -> io::Result<()> {
+    let runtime = home.join("runtime");
+    let lock = match fs::OpenOptions::new()
+        .write(true)
+        .open(runtime.join("dev-dashboard.lock"))
+    {
+        Ok(lock) => {
+            fs2::FileExt::try_lock_exclusive(&lock)?;
+            Some(lock)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    for name in ["dev-dashboard.json", "dev-dashboard-connected.json"] {
+        stop_legacy_session(&runtime.join(name))?;
+    }
+    drop(lock);
+    for name in [
+        "dev-dashboard.json",
+        "dev-dashboard-connected.json",
+        "dev-dashboard.mjs",
+        "dev-dashboard.log",
+        "dev-dashboard.lock",
+    ] {
+        match fs::remove_file(runtime.join(name)) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 pub struct Checkout {
@@ -256,6 +359,95 @@ pub(super) fn io_error(action: &'static str, source: io::Error) -> Error {
 
 #[cfg(test)]
 pub(super) mod tests {
+    #[tokio::test]
+    async fn clean_only_stops_the_recorded_development_session() {
+        use axum::{
+            Json, Router,
+            extract::Path,
+            http::HeaderMap,
+            routing::{get, post},
+        };
+        use hmac::{Hmac, KeyInit, Mac};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        for (owner, same_source) in [(true, true), (false, true), (true, false)] {
+            let home = tempfile::tempdir().unwrap();
+            let runtime = home.path().join("runtime");
+            fs::create_dir(&runtime).unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let session = uuid::Uuid::new_v4();
+            let state = serde_json::json!({
+                "source": home.path(), "session": session, "port": listener.local_addr().unwrap().port(),
+                "api_port": 5523, "resource_port": 5524, "isolated": false,
+            });
+            let record = runtime.join("dev-dashboard.json");
+            fs::write(&record, state.to_string()).unwrap();
+            let mut response = state;
+            if !same_source {
+                response["source"] = serde_json::json!(runtime);
+            }
+            let stops = Arc::new(AtomicUsize::new(0));
+            let count = stops.clone();
+            let server = Router::new()
+                .route(
+                    "/__firecrab_dev/ready/{id}",
+                    get(move |Path(id): Path<String>| async move {
+                        let key = if owner { session } else { uuid::Uuid::new_v4() };
+                        let mut mac =
+                            Hmac::<sha2::Sha256>::new_from_slice(key.to_string().as_bytes())
+                                .unwrap();
+                        mac.update(id.as_bytes());
+                        [("x-firecrab-ready", hex::encode(mac.finalize().into_bytes()))]
+                    }),
+                )
+                .route(
+                    "/__firecrab_dev/",
+                    get(move || async move { Json(response) }),
+                )
+                .route(
+                    "/__firecrab_dev/stop",
+                    post(move |headers: HeaderMap| async move {
+                        if record.exists()
+                            && headers["x-firecrab-dev-session"] == session.to_string()
+                        {
+                            count.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }),
+                );
+            let task = tokio::spawn(axum::serve(listener, server).into_future());
+            tokio::task::spawn_blocking(move || {
+                clean_legacy_files(home.path()).unwrap();
+                clean_legacy_files(home.path()).unwrap();
+                assert!(!runtime.join("dev-dashboard.json").exists());
+            })
+            .await
+            .unwrap();
+            task.abort();
+            assert_eq!(
+                stops.load(Ordering::SeqCst),
+                usize::from(owner && same_source)
+            );
+        }
+    }
+
+    #[test]
+    fn cleaning_old_sessions_is_idempotent_and_preserves_other_files() {
+        let home = tempfile::tempdir().unwrap();
+        let runtime = home.path().join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        for suffix in ["json", "mjs", "log", "lock"] {
+            std::fs::write(runtime.join(format!("dev-dashboard.{suffix}")), "old").unwrap();
+        }
+        std::fs::write(runtime.join("dev-dashboard-connected.json"), "old").unwrap();
+        std::fs::write(runtime.join("other.log"), "keep").unwrap();
+        super::clean_legacy_files(home.path()).unwrap();
+        super::clean_legacy_files(home.path()).unwrap();
+        assert_eq!(std::fs::read_dir(&runtime).unwrap().count(), 1);
+        assert!(runtime.join("other.log").exists());
+    }
     use super::*;
 
     pub(crate) fn checkout_fixture() -> tempfile::TempDir {

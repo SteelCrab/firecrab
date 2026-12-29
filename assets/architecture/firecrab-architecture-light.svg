@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 880" role="img" aria-label="Firecrab architecture in five stacked layers, read top to bottom. External layer, outside the host: the firecrab-frontend dashboard, firecrab-cli, REST clients, and an image registry holding OCI or M2Image sources. Control layer: firecrab-api, the unprivileged hub every path crosses. Network layer: firecrab-helper, the only privileged capability-bounded process, which provisions MicroNetwork. Runtime layer: identical Firecracker guest microVMs, N of them. Storage layer: MicroStorage on the host disk, holding VM images as kernels and root filesystems, one writable disk per VM, and the state of which VMs and networks exist.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 880" role="img" aria-label="Firecrab architecture in five stacked layers, read top to bottom. External layer, outside the host: the Firecrab app, firecrab-cli, REST clients, and an image registry holding OCI or M2Image sources. Control layer: firecrab-api, the unprivileged hub every path crosses. Network layer: firecrab-helper, the only privileged capability-bounded process, which provisions MicroNetwork. Runtime layer: identical Firecracker guest microVMs, N of them. Storage layer: MicroStorage on the host disk, holding VM images as kernels and root filesystems, one writable disk per VM, and the state of which VMs and networks exist.">
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
             <path fill="#7D6A5B" d="M0,0 L10,5 L0,10 Z"/>
@@ -28,8 +28,8 @@
 
         <!-- ============ layer 1 · external ============ -->
         <rect fill="#FFFFFF" stroke="#DED2C6" stroke-width="1.5" x="200" y="40" width="180" height="72" rx="2"/>
-        <text fill="#221A15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" text-anchor="middle" x="290" y="74">firecrab-frontend</text>
-        <text fill="#877568" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" x="290" y="94">Rust/WASM dashboard</text>
+        <text fill="#221A15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" text-anchor="middle" x="290" y="74">firecrab-ui</text>
+        <text fill="#877568" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" x="290" y="94">Window · web · terminal</text>
 
         <rect fill="#FFFFFF" stroke="#DED2C6" stroke-width="1.5" x="400" y="40" width="180" height="72" rx="2"/>
         <text fill="#221A15" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" text-anchor="middle" x="490" y="74">firecrab-cli</text>

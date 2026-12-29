@@ -15,18 +15,14 @@ User-owned domains use the existing Cloudflare Tunnel flow.
 
 ## Use an existing domain
 
-1. Open **Pipe → Routes → Add route**.
-2. Enter the full domain, for example `my-app.example.com`.
-3. Enter the path, select the VM app ports, and click **Save**.
-4. Add another path under the same hostname if needed. Selecting multiple apps
-   balances requests across them.
-5. Connect the domain to Nginx:
-   - With a separately configured public ingress, point DNS to that ingress and
-     configure HTTPS there.
-   - For the default private management-VM listener, use the **Cloudflare Tunnel**
-     panel. Follow its API-token instructions, load your domains, select the saved
-     route domain, and click **Connect and publish**.
-6. Open the public hostname with each saved path and check the app response.
+1. Read the current configuration with `GET /api/pipe`.
+2. Add a route for the full domain, such as `my-app.example.com`.
+   Specify a path and the addresses and ports of the VM apps.
+   Add more paths as needed. Nginx balances requests across the apps on a path.
+3. Send the updated [manifest](pipe.md) with `PUT /api/pipe`.
+4. For an existing public ingress, point DNS to that ingress and configure HTTPS there.
+   For a private management VM, [connect a Cloudflare domain](cloudflare-tunnel.md#use-a-stable-cloudflare-domain).
+5. Open the public hostname with each saved path and check the app response.
 
 Saving a route configures Nginx. It does not by itself create DNS records or make
 a loopback listener reachable from the Internet. The Cloudflare setup uses the
@@ -36,10 +32,9 @@ are required for that provider-managed setup.
 
 ## Connect VM apps to a temporary address
 
-Create and manage temporary connectors in **Pipe → Cloudflare Quick Tunnel**.
-Choose **VM apps** in **Target**, or **Nginx routes** to publish a saved
-domain/path group. See the [Quick Tunnel API](cloudflare-tunnel.md#api) for
-connector controls.
+Use `POST /api/pipe/quick-tunnels`. Set the target type to `apps` for VM ports
+or `routes` for a saved domain and its paths. See the [Quick Tunnel API](cloudflare-tunnel.md#api)
+for the request format and connector controls.
 
 ## CLI and verification
 

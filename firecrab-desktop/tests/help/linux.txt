@@ -780,7 +780,7 @@ Usage: firecrab service [OPTIONS] <COMMAND>
 Commands:
   dev        Build an isolated development environment without changing host systemd services
   install    Install the host services (install.sh equivalent)
-  uninstall  Stop and remove units, binaries and the dashboard
+  uninstall  Stop and remove units and binaries
   reinstall  Uninstall (keeping data unless --purge) and install again
   start      Start firecrab-helper then firecrab-api
   stop       Stop firecrab-api then firecrab-helper
@@ -801,9 +801,9 @@ Usage: firecrab service dev [OPTIONS]
        firecrab service dev <COMMAND>
 
 Commands:
-  start    Start the deployed API/helper and dashboard without rebuilding or booting the VM
-  stop     Stop the API/helper if the VM is running, and stop the development dashboard
-  restart  Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM
+  start    Start the deployed API/helper without rebuilding or booting the VM
+  stop     Stop the API/helper if the VM is running
+  restart  Restart the deployed API/helper without rebuilding or rebooting the VM
   clean    Stop workload MicroVMs, restore installed services, and remove development state
   help     Print this message or the help of the given subcommand(s)
 
@@ -811,14 +811,13 @@ Options:
       --api <URL>        Override the API base URL
       --source <SOURCE>  Checkout root (defaults to the current directory)
       --host <NAME>      Use a named host from ~/.firecrab/config.toml
-      --port <PORT>      Development dashboard port [default: 8080]
       --release
       --restore
   -y, --yes
   -h, --help             Print help
 
 ##### firecrab service dev start
-Start the deployed API/helper and dashboard without rebuilding or booting the VM
+Start the deployed API/helper without rebuilding or booting the VM
 
 Usage: firecrab service dev start [OPTIONS]
 
@@ -828,7 +827,7 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service dev stop
-Stop the API/helper if the VM is running, and stop the development dashboard
+Stop the API/helper if the VM is running
 
 Usage: firecrab service dev stop [OPTIONS]
 
@@ -838,7 +837,7 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service dev restart
-Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM
+Restart the deployed API/helper without rebuilding or rebooting the VM
 
 Usage: firecrab service dev restart [OPTIONS]
 
@@ -868,14 +867,12 @@ Options:
       --host <NAME>          Use a named host from ~/.firecrab/config.toml
       --libc <LIBC>          Force the bundle libc: gnu, glibc or musl
       --bin-dir <DIR>        Install binaries from this directory instead of a release (needs a checkout)
-      --dashboard-dir <DIR>  Dashboard build to install alongside --bin-dir
       --no-deps              Do not install packages or firecracker; report what is missing
-      --no-frontend          Skip the dashboard
       --check                Report every step without changing the host
   -h, --help                 Print help
 
 ##### firecrab service uninstall
-Stop and remove units, binaries and the dashboard
+Stop and remove units and binaries
 
 Usage: firecrab service uninstall [OPTIONS]
 
@@ -897,9 +894,7 @@ Options:
       --version <TAG>        Release tag to install (default: latest)
       --libc <LIBC>          Force the bundle libc: gnu, glibc or musl
       --bin-dir <DIR>        Install binaries from this directory instead of a release (needs a checkout)
-      --dashboard-dir <DIR>  Dashboard build to install alongside --bin-dir
       --no-deps              Do not install packages or firecracker; report what is missing
-      --no-frontend          Skip the dashboard
       --check                Report every step without changing the host
   -h, --help                 Print help
 

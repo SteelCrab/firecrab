@@ -14,10 +14,8 @@ doc-coverage.txt
 __pycache__/
 *.pyc
 
-# Frontend build output / dependencies
-firecrab-frontend/dist/
+# Local browser test dependencies
 node_modules/
-.vite/
 
 # Packaged M2Image release artifacts (scripts/package-m2images.sh)
 /dist/

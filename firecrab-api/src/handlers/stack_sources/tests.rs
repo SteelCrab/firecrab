@@ -49,7 +49,6 @@ async fn source_api_guards_generations_and_records_missing_credentials_without_n
             allowed_origins: vec![],
             max_concurrent_requests: 128,
             request_timeout: std::time::Duration::from_secs(10),
-            static_root: None,
         },
     );
     let config = json!({"expectedGeneration":0,"source":{"repository":"https://github.com/example/infra","ref":"main","manifestPath":"stack.yaml","credentialRef":"github","paused":true}});

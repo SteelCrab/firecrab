@@ -105,9 +105,7 @@ stopped service. This includes snapshots staged before a failed local admission.
 Missing or conflicting worker snapshots fail closed instead of resolving a
 different host-local Secret.
 
-The dashboard's **Application state and configuration** editor accepts the state,
-environment and versioned credential maps as JSON. Service cards and operation
-history show the accepted metadata. The CLI uses the same specification:
+Pass application state, environment and versioned credential maps as JSON.
 
 ```sh
 firecrab --host controller cluster service create --file service.json --idempotency-key web-create

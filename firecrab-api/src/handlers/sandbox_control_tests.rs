@@ -102,7 +102,6 @@ async fn request(
             allowed_origins: vec![],
             max_concurrent_requests: 8,
             request_timeout: Duration::from_secs(3),
-            static_root: None,
         },
     );
     let mut request = Request::builder()

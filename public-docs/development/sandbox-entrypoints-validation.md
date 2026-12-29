@@ -8,7 +8,7 @@ It does not accept the Canvas foundation gate or public Tunnel deployment.
 - Shared API types: 66 tests, including Canvas role limits and immutable reconnect/cancel references.
 - Tunnel REST/persistence: 10 focused tests. These cover delegate denial, retained operator tombstones without a project, atomic successor claims, runtime/environment ownership, revoked connections and stale cleanup isolation.
 - CLI Sandbox: 9 tests. MCP: 12 tests. CLI all-target Clippy passes with warnings denied.
-- Frontend: 41 native tests, WASM release build and WASM Clippy with warnings denied.
+- Former UI: 41 native tests, WASM release build and WASM Clippy with warnings denied.
 - Chromium: 19 fixture tests pass. They cover English/Korean, 390/1280 px, context, dependencies, environment readiness, results/artifacts, preview binding and explicit successor retarget. Mobile cases distinguish completed tasks from failed tests and never mark zero tests as passed. Those cases also reject browser page errors during input/selection changes.
 - Official MCP SDK 1.32.2 against a disposable REST fixture validates schema interoperability and session-owned cleanup. It is not real VM/provider acceptance.
 

@@ -1429,7 +1429,7 @@ mod tests {
         assert_eq!(results[0].status, Status::Pass);
     }
 
-    /// Installing one template from the dashboard leaves the others absent,
+    /// Installing one template from the client leaves the others absent,
     /// which is a healthy host and not something to nag about.
     #[test]
     fn images_pass_when_only_some_default_templates_are_installed() {

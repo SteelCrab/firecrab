@@ -4,7 +4,6 @@ use super::Error;
 use super::env::{LEGACY_HELPER_UNIT, ServiceEnv, UNITS, VMS_STOP_UNIT};
 use super::host_state;
 use super::output;
-use super::payload::{BUNDLE_BINARIES, EXTRACT_HELPERS, resolve_binary};
 use super::privileged::Privileged;
 use super::selinux;
 
@@ -66,7 +65,7 @@ fn vm_units_in(listing: &str) -> Vec<String> {
         .collect()
 }
 
-/// Remove units, binaries, and the dashboard. With `purge`, also delete data and configuration.
+/// Remove units and binaries. With `purge`, also delete data and configuration.
 ///
 /// Keep the account because it owns the data directory. Removing it would leave
 /// any remaining files without an owner account.
@@ -124,7 +123,11 @@ pub fn uninstall(privileged: &Privileged<'_>, env: &ServiceEnv, purge: bool) -> 
     // SIGTERM stops only the helper's socket loop. Its bridges, TAP devices,
     // and nftables tables remain until reboot. Run the helper's teardown while
     // its binary is still on disk.
-    if let Some(teardown) = resolve_binary("firecrab-helper", None, &env.libdir) {
+    if let Some(teardown) = ["firecrab-helper", "firecrab-net-helper"]
+        .map(|name| env.libdir.join(name))
+        .into_iter()
+        .find(|path| path.is_file())
+    {
         let helper_s = teardown.to_string_lossy().into_owned();
         let ok = privileged
             .run(&helper_s, &["--teardown"])
@@ -137,15 +140,24 @@ pub fn uninstall(privileged: &Privileged<'_>, env: &ServiceEnv, purge: bool) -> 
         }
     }
 
-    // Everything the installer puts in libdir: two binaries, the legacy name
-    // link, and kernel extraction scripts. Leaving any item behind prevents the later `rmdir`.
-    let installed = BUNDLE_BINARIES[..2]
-        .iter()
-        .chain(&["firecrab-net-helper"])
-        .chain(EXTRACT_HELPERS.iter());
-    let mut doomed: Vec<String> = installed
-        .map(|name| env.libdir.join(name).to_string_lossy().into_owned())
-        .collect();
+    let mut doomed: Vec<String> = [
+        "firecrab-api",
+        "firecrab-helper",
+        "firecrab-net-helper",
+        "extract-vmlinux",
+        "extract-arm64-image",
+        "firecrab-ui",
+        "firecrab-ui.sh",
+    ]
+    .iter()
+    .map(|name| env.libdir.join(name).to_string_lossy().into_owned())
+    .collect();
+    let ui = env.bindir.join("firecrab-ui");
+    if std::fs::read_link(&ui)
+        .is_ok_and(|target| target == std::path::Path::new("../lib/firecrab/firecrab-ui.sh"))
+    {
+        doomed.push(ui.to_string_lossy().into_owned());
+    }
     doomed.push(env.bindir.join("firecrab").to_string_lossy().into_owned());
     let mut rm = vec!["-f"];
     rm.extend(doomed.iter().map(String::as_str));
@@ -179,7 +191,7 @@ pub fn uninstall(privileged: &Privileged<'_>, env: &ServiceEnv, purge: bool) -> 
     let _ = privileged.run("rmdir", &["--ignore-fail-on-non-empty", &libdir, &sharedir]);
 
     selinux::unlabel_binaries(privileged, env);
-    output::log("binaries and dashboard removed");
+    output::log("binaries removed");
 
     // Restore before purging because the baseline file is under `$CONFDIR`.
     host_state::restore(privileged, env);
@@ -448,7 +460,6 @@ mod tests {
 
     #[test]
     fn every_file_the_installer_puts_in_libdir_is_removed() {
-        use crate::service::payload::{BUNDLE_BINARIES, EXTRACT_HELPERS};
         let dir = tempfile::tempdir().unwrap();
         let env = seeded_env(dir.path());
         let fake = FakeCommandRunner::permissive();
@@ -458,13 +469,15 @@ mod tests {
             .iter()
             .rfind(|c| c.starts_with("sudo rm -f ") && c.contains("firecrab-helper"))
             .unwrap_or_else(|| panic!("{calls:?}"));
-        // layout.rs installs the first two bundle binaries, the legacy helper
-        // name and the extract helpers into libdir; each one must be listed,
-        // or the directory is not empty and `rmdir` leaves it behind.
-        let installed = BUNDLE_BINARIES[..2]
-            .iter()
-            .chain(&["firecrab-net-helper"])
-            .chain(EXTRACT_HELPERS.iter());
+        let installed = [
+            "firecrab-api",
+            "firecrab-helper",
+            "firecrab-net-helper",
+            "extract-vmlinux",
+            "extract-arm64-image",
+            "firecrab-ui",
+            "firecrab-ui.sh",
+        ];
         for name in installed {
             let path = env.libdir.join(name).display().to_string();
             assert!(removal.contains(&path), "{path} is not removed: {removal}");
@@ -472,7 +485,31 @@ mod tests {
     }
 
     #[test]
-    fn binaries_dashboard_and_licenses_are_removed() {
+    fn uninstall_removes_only_the_ui_link_created_by_the_host_installer() {
+        for owned in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let env = seeded_env(dir.path());
+            std::fs::create_dir_all(&env.bindir).unwrap();
+            let ui = env.bindir.join("firecrab-ui");
+            let target = if owned {
+                "../lib/firecrab/firecrab-ui.sh"
+            } else {
+                "packaged"
+            };
+            std::os::unix::fs::symlink(target, &ui).unwrap();
+            let fake = FakeCommandRunner::permissive();
+            uninstall(&Privileged::with_sudo(&fake, true), &env, false).unwrap();
+            assert_eq!(
+                fake.calls()
+                    .iter()
+                    .any(|call| call.contains(&ui.display().to_string())),
+                owned
+            );
+        }
+    }
+
+    #[test]
+    fn binaries_legacy_assets_and_licenses_are_removed() {
         let dir = tempfile::tempdir().unwrap();
         let env = seeded_env(dir.path());
         let fake = FakeCommandRunner::permissive();

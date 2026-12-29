@@ -389,7 +389,7 @@ pub fn specialize_guest(
     // without installing the package, so getent always failed while dig@gateway
     // worked. Rewrite the readiness script whenever the path already exists.
     patch_network_ready_script(rootfs)?;
-    // Metrics Agent: guest OS CPU/mem samples for the dashboard (own module).
+    // Metrics Agent: guest OS CPU/mem samples for the client (own module).
     warn_and_continue(rootfs, "metrics agent", crate::guest_agent::install(rootfs));
     Ok(())
 }

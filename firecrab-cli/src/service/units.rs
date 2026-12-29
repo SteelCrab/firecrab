@@ -1,4 +1,4 @@
-//! install.sh `install_units` / `start_units` / `wait_for_api`, plus systemd calls
+//! install.sh `start_units` / `wait_for_api`, plus systemd calls
 //! for `firecrab service start|stop|restart|enable|disable`.
 
 use std::time::Duration;
@@ -8,7 +8,6 @@ use crate::shell::CommandRunner;
 use super::Error;
 use super::env::{LEGACY_HELPER_UNIT, ServiceEnv, UNITS};
 use super::output;
-use super::payload::Payload;
 use super::privileged::Privileged;
 
 const STEP_UNITS: &str = "units";
@@ -24,90 +23,6 @@ const API_INTERVAL: Duration = Duration::from_secs(1);
 /// as soon as the process is forked. Wait briefly to catch units that exit
 /// immediately.
 const SETTLE: Duration = Duration::from_secs(1);
-
-/// The sed substitutions from install.sh `install_units`.
-pub fn render_unit(template: &str, env: &ServiceEnv, uid: &str) -> String {
-    let normalized = template
-        .lines()
-        .filter(|line| !line.starts_with("Alias="))
-        .map(|line| line.replace("firecrab-net-helper", "firecrab-helper"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    normalized
-        .replace("@LIBDIR@", &env.libdir.to_string_lossy())
-        .replace("@SHAREDIR@", &env.sharedir.to_string_lossy())
-        .replace("@DATADIR@", &env.datadir.to_string_lossy())
-        .replace("@CONFDIR@", &env.confdir.to_string_lossy())
-        .replace("@UNITDIR@", &env.unitdir.to_string_lossy())
-        .replace("@PREFIX@", &env.prefix.to_string_lossy())
-        .replace("@FIRECRAB_USER@", &env.user)
-        .replace("@FIRECRAB_GROUP@", &env.group)
-        .replace("@FIRECRAB_UID@", uid)
-        + "\n"
-}
-
-/// Render templates with this host's paths and accounts, write to `$UNITDIR`, then run daemon-reload.
-pub fn install_units(
-    privileged: &Privileged<'_>,
-    env: &ServiceEnv,
-    payload: &Payload,
-) -> Result<(), Error> {
-    let uid_out = privileged
-        .runner()
-        .run("id", &["-u", &env.user])
-        .map_err(|e| Error::step(STEP_UNITS, format!("id -u {}: {e}", env.user)))?;
-    if !uid_out.status.success() {
-        return Err(Error::step(
-            STEP_UNITS,
-            format!("id -u {} failed", env.user),
-        ));
-    }
-    let uid = String::from_utf8_lossy(&uid_out.stdout).trim().to_owned();
-
-    let mut rendered_units = Vec::new();
-    for unit in UNITS {
-        let mut source = payload.units.join(unit);
-        if unit == UNITS[0] && !source.is_file() {
-            source = payload.units.join(LEGACY_HELPER_UNIT);
-        }
-        let template = std::fs::read_to_string(&source).map_err(|e| {
-            Error::step(
-                STEP_UNITS,
-                format!("could not read {}: {e}", source.display()),
-            )
-        })?;
-        let mut rendered = render_unit(&template, env, &uid);
-        if unit == UNITS[0] {
-            rendered.push_str("Alias=firecrab-net-helper.service\n");
-        }
-        rendered_units.push((unit, rendered));
-    }
-    let legacy = env.unit_path(LEGACY_HELPER_UNIT);
-    if legacy.is_file() && !legacy.is_symlink() {
-        privileged.run_ok(
-            STEP_UNITS,
-            "systemctl",
-            &["disable", "--now", LEGACY_HELPER_UNIT],
-        )?;
-        privileged.run_ok(STEP_UNITS, "rm", &["-f", &legacy.to_string_lossy()])?;
-    }
-    for (unit, rendered) in rendered_units {
-        privileged.write_file(
-            STEP_UNITS,
-            &env.unit_path(unit),
-            rendered.as_bytes(),
-            "0644",
-        )?;
-    }
-    privileged.run_ok(
-        STEP_UNITS,
-        "ln",
-        &["-sfn", UNITS[0], &legacy.to_string_lossy()],
-    )?;
-    privileged.run_ok(STEP_UNITS, "systemctl", &["daemon-reload"])?;
-    output::log(&format!("units installed to {}", env.unitdir.display()));
-    Ok(())
-}
 
 /// Both unit files must be in `$UNITDIR` before service control is useful.
 pub fn require_installed(env: &ServiceEnv) -> Result<(), Error> {
@@ -189,7 +104,7 @@ pub fn wait_for(probe: &dyn Fn() -> bool, attempts: u32, interval: Duration) -> 
 /// before it can serve requests. The API hashes all installed template artifacts
 /// before opening its listener, so large rootfs files can delay readiness well after the fork.
 pub fn http_probe(bind: &str) -> bool {
-    let url = format!("http://{bind}/");
+    let url = format!("http://{bind}/api/host");
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
@@ -233,7 +148,7 @@ fn confirm_active_with(
     } else {
         Err(Error::step_fix(
             STEP_START,
-            format!("firecrab-api did not answer http://{bind}/ within {API_ATTEMPTS}s"),
+            format!("firecrab-api did not answer http://{bind}/api/host within {API_ATTEMPTS}s"),
             "journalctl -u firecrab-api -n 30",
         ))
     }
@@ -246,18 +161,6 @@ fn confirm_active(privileged: &Privileged<'_>, probe: &dyn Fn() -> bool) -> Resu
 /// Start in boot order, then verify the services are actually running.
 pub fn start(privileged: &Privileged<'_>, probe: &dyn Fn() -> bool) -> Result<(), Error> {
     let mut args = vec!["start"];
-    args.extend(control_units(privileged));
-    privileged.run_ok(STEP_START, "systemctl", &args)?;
-    confirm_active(privileged, probe)
-}
-
-/// install.sh `start_units`: enable, restart, and verify.
-pub fn enable_and_start(
-    privileged: &Privileged<'_>,
-    probe: &dyn Fn() -> bool,
-) -> Result<(), Error> {
-    enable(privileged)?;
-    let mut args = vec!["restart"];
     args.extend(control_units(privileged));
     privileged.run_ok(STEP_START, "systemctl", &args)?;
     confirm_active(privileged, probe)
@@ -297,94 +200,6 @@ mod tests {
             &root.join("etc/firecrab"),
             &root.join("etc/systemd/system"),
         )
-    }
-
-    const TEMPLATE: &str = "\
-User=@FIRECRAB_USER@
-Group=@FIRECRAB_GROUP@
-WorkingDirectory=@DATADIR@
-Environment=FIRECRAB_STATIC_ROOT=@SHAREDIR@/dashboard
-Environment=PREFIX=@PREFIX@
-Environment=FIRECRAB_LIBDIR=@LIBDIR@
-EnvironmentFile=-@CONFDIR@/api.env
-ExecStart=@LIBDIR@/firecrab-api
-Environment=FIRECRAB_NET_HELPER_ALLOWED_UID=@FIRECRAB_UID@
-";
-
-    #[test]
-    fn render_unit_replaces_every_placeholder() {
-        let dir = tempfile::tempdir().unwrap();
-        let env = env_for(dir.path());
-        let rendered = render_unit(TEMPLATE, &env, "900");
-        assert!(
-            !rendered.contains('@'),
-            "unsubstituted placeholder left:\n{rendered}"
-        );
-        assert!(rendered.contains(&format!("WorkingDirectory={}", env.datadir.display())));
-        assert!(rendered.contains(&format!("ExecStart={}/firecrab-api", env.libdir.display())));
-        assert!(rendered.contains("FIRECRAB_NET_HELPER_ALLOWED_UID=900"));
-        assert!(rendered.contains("User=firecrab"));
-    }
-
-    #[test]
-    fn install_units_writes_both_units_and_reloads() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let env = env_for(root);
-        let units_dir = root.join("payload-units");
-        std::fs::create_dir_all(&units_dir).unwrap();
-        for unit in UNITS {
-            std::fs::write(units_dir.join(unit), TEMPLATE).unwrap();
-        }
-        std::fs::rename(units_dir.join(UNITS[0]), units_dir.join(LEGACY_HELPER_UNIT)).unwrap();
-        std::fs::create_dir_all(&env.unitdir).unwrap();
-        std::fs::write(env.unit_path(LEGACY_HELPER_UNIT), b"[Unit]\n").unwrap();
-        let payload = Payload {
-            bin: root.to_path_buf(),
-            units: units_dir,
-            extract: root.to_path_buf(),
-            dashboard: None,
-            license: root.join("LICENSE"),
-            gpl: root.join("GPL"),
-            third_party: None,
-            inventory: None,
-            checkout: None,
-            _temp: None,
-        };
-        let mut fake = FakeCommandRunner::permissive();
-        fake.set("id", &["-u", "firecrab"], 0, "900\n", "");
-        install_units(&Privileged::with_sudo(&fake, true), &env, &payload).unwrap();
-        let calls = fake.calls();
-        let stop = calls
-            .iter()
-            .position(|call| call == "sudo systemctl disable --now firecrab-net-helper.service")
-            .unwrap();
-        let alias = calls
-            .iter()
-            .position(|call| call.starts_with("sudo ln -sfn firecrab-helper.service "))
-            .unwrap();
-        let reload = calls
-            .iter()
-            .position(|call| call == "sudo systemctl daemon-reload")
-            .unwrap();
-        assert!(stop < alias && alias < reload, "{calls:?}");
-        for unit in UNITS {
-            let path = env.unit_path(unit);
-            assert!(
-                calls
-                    .iter()
-                    .any(|c| c == &format!("sudo tee {}", path.display())),
-                "{calls:?}"
-            );
-            let written = fake
-                .stdin_of(&format!("sudo tee {}", path.display()))
-                .unwrap();
-            assert!(!String::from_utf8_lossy(&written).contains('@'));
-        }
-        assert!(
-            calls.iter().any(|c| c == "sudo systemctl daemon-reload"),
-            "{calls:?}"
-        );
     }
 
     #[test]
@@ -507,6 +322,29 @@ Environment=FIRECRAB_NET_HELPER_ALLOWED_UID=@FIRECRAB_UID@
         );
         assert_eq!(is_active(&fake, "firecrab-api.service"), "active");
         assert_eq!(is_active(&fake, "firecrab-helper.service"), "unknown");
+    }
+
+    #[test]
+    fn the_service_is_ready_only_when_the_host_endpoint_answers() {
+        use std::io::{BufRead, BufReader, Write};
+        for (status, ready) in [("200 OK", true), ("503 Unavailable", false)] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = server.local_addr().unwrap().to_string();
+            let handle = std::thread::spawn(move || {
+                let (mut client, _) = server.accept().unwrap();
+                let mut lines = BufReader::new(&client).lines();
+                let request = lines.next().unwrap().unwrap();
+                for line in lines {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(client, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").unwrap();
+                request
+            });
+            assert_eq!(http_probe(&address), ready);
+            assert_eq!(handle.join().unwrap(), "GET /api/host HTTP/1.1");
+        }
     }
 
     #[test]

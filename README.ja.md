@@ -114,9 +114,9 @@ firecrab shell -- uname -a
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-インストールが終わったら、`http://127.0.0.1:5523/`でダッシュボードを開きます。microVM、ネットワーク、イメージを作成でき、[コンテナイメージをサービスとしてデプロイ](public-docs/guides/microservices.md)することもできます。新しいバージョンは`sudo firecrab update --apply`でインストールします。
+Firecrab アプリを開くか、`firecrab-ui --web` を実行します。コンテナイメージのデプロイ方法は [MicroService ガイド](public-docs/guides/microservices.md)をご覧ください。更新するには `sudo firecrab update --apply` を実行します。
 
-[インストール](public-docs/getting-started/installation.md)、[ダッシュボード](public-docs/guides/dashboard.md)、[運用](public-docs/guides/operations.md)、[REST API](public-docs/reference/api.md)のガイドもご覧ください。
+[インストール](public-docs/getting-started/installation.md)、[Firecrab アプリ](public-docs/getting-started/desktop.md)、[運用](public-docs/guides/operations.md)、[REST API](public-docs/reference/api.md)のガイドもご覧ください。
 
 ## 仕組み
 

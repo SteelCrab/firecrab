@@ -90,7 +90,7 @@ pub async fn get_vm(
     Ok(Json(vm_response(&state, &record, lease.as_ref())))
 }
 
-/// Bytes of the on-disk console log returned to the dashboard's VM detail
+/// Bytes of the on-disk console log returned to the client's VM detail
 /// view; generous enough for a full boot without risking an unbounded
 /// response for a long-lived VM's ever-growing log file.
 const MAX_LOG_BYTES: u64 = 256 * 1024;
@@ -232,7 +232,7 @@ pub async fn get_ssh_host_key(
 ///
 /// The scan runs on the Firecrab host, which is where the documented
 /// `ssh-keyscan … | ssh-keygen -lf -` command was always meant to run, so the
-/// dashboard reads a verdict instead of asking the operator to paste one back.
+/// client reads a verdict instead of asking the operator to paste one back.
 /// A VM with no host key yet is answered without scanning anything.
 pub async fn check_ssh_host_key(
     State(state): State<AppState>,
@@ -1336,7 +1336,7 @@ pub(crate) fn validate_update(
 
 /// Claims a VM start and persists `starting` before any slow disk or guest
 /// work begins. Keeping this transition separate lets the HTTP endpoint
-/// acknowledge the dashboard immediately while the pipeline reports its
+/// acknowledge the client immediately while the pipeline reports its
 /// individual stages through the existing polling API.
 async fn claim_start(
     State(state): State<AppState>,
@@ -1423,7 +1423,7 @@ async fn claim_start(
 
 /// Starts a VM from the HTTP API without waiting for slow disk preparation or
 /// guest network readiness. The response is deliberately `starting`; the
-/// dashboard already polls that record and its startup timeline, so it can
+/// client already polls that record and its startup timeline, so it can
 /// show real stage-by-stage progress instead of a false HTTP timeout.
 pub async fn start_vm_request(
     State(state): State<AppState>,
@@ -1462,7 +1462,7 @@ pub async fn start_vm(
     // `starting` forever — nothing would be left to call `spawn_vm` or
     // record the final state once the disk work finished. `tokio::spawn`
     // runs independently of whoever's awaiting it, so the VM still reaches
-    // `running`/`error` even if this response times out; the dashboard's
+    // `running`/`error` even if this response times out; the client's
     // existing polling picks up the result either way.
     let state_for_task = state.clone();
     tokio::spawn(async move { finish_start(&state_for_task, id, claimed, request_id).await })
@@ -2760,7 +2760,7 @@ fn set_startup_step(state: &AppState, id: Uuid, step: StartupStep) {
     }
 }
 
-/// Wall-clock now, in milliseconds since the Unix epoch. The dashboard needs
+/// Wall-clock now, in milliseconds since the Unix epoch. The client needs
 /// a real clock (it prints the time each step began), not the monotonic one
 /// used elsewhere for measuring durations.
 fn epoch_millis() -> u64 {
@@ -2789,7 +2789,7 @@ fn close_open_step(
 }
 
 /// Ends the current start attempt's timeline. The entries stay on the record
-/// afterwards — a finished timeline is exactly what the dashboard shows, so
+/// afterwards — a finished timeline is exactly what the client shows, so
 /// clearing it here would blank the screen at the moment it becomes useful.
 /// A *new* start clears it (see `claim_transition`).
 fn finish_startup_timeline(
@@ -2815,7 +2815,7 @@ async fn fail_start(state: &AppState, id: Uuid, request_id: Uuid) -> AppError {
 }
 
 /// `fail_start`, plus the reason recorded on whichever startup step was open
-/// — that is what tells the dashboard *where* the start died.
+/// — that is what tells the client *where* the start died.
 async fn fail_start_with(
     state: &AppState,
     id: Uuid,

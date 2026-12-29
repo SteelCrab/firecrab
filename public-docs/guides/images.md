@@ -2,7 +2,6 @@
 
 An M2Image is a kernel and rootfs template for new VM disks.
 Only installed images can create VMs.
-Use the dashboard **Images** screen for inventory, OCI import, and MicroRegistry.
 
 ## Sandbox images in the app
 
@@ -47,17 +46,9 @@ PE32+ `Image`. x86_64 uses ELF `vmlinux`.
 
 ## Build a pulled image
 
-Images downloaded through [Pipe Registry](pipe-registry.md) appear in **M2Image**
-with **Build required** status. Select **⋯ → Build M2Image** on the source row.
-The **Registry** column shows **Docker Hub**, **GHCR**, **ECR**, or **Harbor**
-before and after a build. Hover over the registry name to see its full address.
-Images without a retained source record show **—**.
-Image names show the repository and tag. Digest references show the first 12
-digest characters. Hover over the name to see the full reference or template alias.
-The build uses the downloaded digest and reuses verified cached blobs.
-Wait for **Installed** before creating a VM from the generated alias.
-Running builds resume status polling after a page reload. Failed builds keep
-their source and log so they can be retried.
+List sources with `GET /api/pipe/registry-images` after a [registry pull](pipe-registry.md).
+Use the digest-pinned reference with `firecrab image import REF --wait`.
+The build reuses verified local blobs. Check the installed alias before creating a VM.
 
 ## Register
 
@@ -80,7 +71,7 @@ See [MicroRegistry contracts](../reference/api.md#microregistry) for collisions 
 ## Bootstrap
 
 MicroBoot builds an image in a temporary VM through the API.
-It has no dashboard panel and needs no Docker or host chroot.
+It requires neither Docker nor a host chroot.
 
 | Method | Route | Effect |
 | --- | --- | --- |

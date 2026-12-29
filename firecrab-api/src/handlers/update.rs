@@ -35,9 +35,7 @@ use crate::server::RequestId;
 use crate::state::AppState;
 
 /// How long one successful check is reused. GitHub's unauthenticated rate
-/// limit is 60 requests/hour per IP; with the dashboard polling every 15
-/// minutes this keeps the host at 2-4 GitHub calls an hour no matter how many
-/// browser tabs are open.
+/// limit is 60 requests/hour per IP. Share the result across all clients.
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// Upper bound on the child check, so a wedged CLI cannot hold the handler.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
@@ -101,7 +99,7 @@ fn fallback_report(error: String) -> UpdateCheckResponse {
 /// Runs `firecrab update --check --json` and parses its stdout.
 ///
 /// Never fails: an unusable child becomes a report with `error` filled in, so
-/// one side widget on the dashboard can never turn into a 500.
+/// one side widget on the client can never turn into a 500.
 ///
 /// `kill_on_drop(true)` matters here: on the timeout branch below, the
 /// in-flight `output()` future — and the `Child` it owns — is dropped without
@@ -225,7 +223,7 @@ pub async fn start_update(
 /// A record is a few hundred bytes; a file much larger than that is not one.
 const RECORD_LIMIT: u64 = 16 * 1024;
 /// A run that has not written anything for this long is not going to finish.
-/// Matches how long the dashboard waits for a restart before it says so.
+/// Matches how long the client waits for a restart before it says so.
 const STALE_AFTER: Duration = Duration::from_secs(10 * 60);
 
 async fn read_record(path: &Path) -> Option<UpdateProgressResponse> {
@@ -487,7 +485,7 @@ mod tests {
         let state = state_for(dir.path()).await;
 
         let report = cached_check(&state, std::path::Path::new("/no/such/binary")).await;
-        // A side widget on the dashboard is not worth a 500.
+        // A side widget on the client is not worth a 500.
         assert_eq!(report.current, env!("CARGO_PKG_VERSION"));
         assert_eq!(report.latest, None);
         assert!(!report.update_available);

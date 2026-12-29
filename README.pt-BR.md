@@ -114,9 +114,9 @@ O comando e o serviço funcionam sem o aplicativo. Nenhum dos dois está em vers
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Depois, abra o painel em `http://127.0.0.1:5523/`. Nele você pode criar microVMs, redes e imagens e [implantar imagens de contêiner como serviços](public-docs/guides/microservices.md). Para instalar uma nova versão, execute `sudo firecrab update --apply`.
+Abra o aplicativo Firecrab ou execute `firecrab-ui --web`. Consulte o [guia do MicroService](public-docs/guides/microservices.md) para implantar imagens de contêiner. Para atualizar, execute `sudo firecrab update --apply`.
 
-Saiba mais sobre [instalação](public-docs/getting-started/installation.md), [painel](public-docs/guides/dashboard.md), [operação do servidor](public-docs/guides/operations.md) e [API REST](public-docs/reference/api.md).
+Saiba mais sobre [instalação](public-docs/getting-started/installation.md), [aplicativo Firecrab](public-docs/getting-started/desktop.md), [operação do servidor](public-docs/guides/operations.md) e [API REST](public-docs/reference/api.md).
 
 ## Como funciona
 

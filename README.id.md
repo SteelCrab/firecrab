@@ -114,9 +114,9 @@ Perintah dan layanan bisa digunakan tanpa aplikasi. Keduanya bukan versi pratinj
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Setelah itu, buka dasbor di `http://127.0.0.1:5523/`. Di sana Anda bisa membuat microVM, jaringan, dan image, serta [menerapkan image kontainer sebagai layanan](public-docs/guides/microservices.md). Pasang versi baru dengan `sudo firecrab update --apply`.
+Buka aplikasi Firecrab atau jalankan `firecrab-ui --web`. Lihat [panduan MicroService](public-docs/guides/microservices.md) untuk menerapkan image kontainer. Untuk memperbarui Firecrab, jalankan `sudo firecrab update --apply`.
 
-Baca juga panduan [instalasi](public-docs/getting-started/installation.md), [dasbor](public-docs/guides/dashboard.md), [pengoperasian server](public-docs/guides/operations.md), dan [REST API](public-docs/reference/api.md).
+Baca juga panduan [instalasi](public-docs/getting-started/installation.md), [aplikasi Firecrab](public-docs/getting-started/desktop.md), [pengoperasian server](public-docs/guides/operations.md), dan [REST API](public-docs/reference/api.md).
 
 ## Cara kerjanya
 

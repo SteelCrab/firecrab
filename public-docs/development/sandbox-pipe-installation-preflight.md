@@ -85,7 +85,7 @@ activation. It does not prove a connection registration or public route.
 
 The Pipe AI layout fix was integrated as `fc7c3754`. Its source restores the
 existing ChatGPT icon and the icon/info/status/actions row contract. Its local
-frontend suite passed 43 native tests. Root reports a release WASM build and
+former UI suite passed 43 native tests. Root reports a release WASM build and
 static-asset deployment from that source, with the corrected icon and account
 layout in the actual local UI. Root reports no API/helper/VM restart for that
 static update. This section records that deployment report separately from the

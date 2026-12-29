@@ -231,7 +231,7 @@ observers. All original receipts remain intact.
 
 Exact integrated source `8694175f318a1287ed276cfe06d94e803948a462` passes **158**
 focused Linux tests and warnings-denied API/helper/CLI test Clippy plus standard
-frontend library Clippy. Its ordinary API run records **1,539 passed, 2 failed
+former UI library Clippy. Its ordinary API run records **1,539 passed, 2 failed
 and 18 ignored**. A missing default route and private-log umask account for the
 two failures. The fastfetch permission test separately passes with standard
 umask `022`; full-suite success is not claimed. The local validation receipt is

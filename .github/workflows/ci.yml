@@ -60,24 +60,3 @@ jobs:
         run: |
           swift test --package-path micromanager-macos --scratch-path target/swift-micromanager-tests
           scripts/build-micromanager-macos.sh target/debug/firecrab-micromanager-macos
-
-  frontend:
-    name: Dashboard
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: firecrab-frontend
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: firecrab-frontend/package-lock.json
-      - run: npm ci
-      - run: npm ci --prefix ../firecrab-e2e
-      - run: ./node_modules/.bin/playwright install --with-deps chromium
-      - run: ../firecrab-e2e/node_modules/.bin/playwright install --with-deps chromium
-      - run: npm run build
-      - run: npm test

@@ -31,8 +31,6 @@ if ! systemctl cat firecrab-api >/dev/null 2>&1 \
     echo '[FAIL] private runtime release installer checksum mismatch' >&2
     exit 1
   fi
-  # Its readiness check requests '/', so install the bundled baseline dashboard
-  # too. --no-frontend would leave '/' at 404 and fail the first installation.
   bash "$installer/install.sh" --libc gnu
 fi
 systemctl start firecrab-dev-publish.service

@@ -1,7 +1,6 @@
 use firecrab_api_types::FirecrabInfo;
 
-/// What `firecrab info` reports: the same type `GET /api/info` answers with, so
-/// the dashboard's Firecrab panel and this command show the same fields.
+/// `firecrab info` and `GET /api/info` expose the same fields.
 /// `version` is this binary's, not a running service's, and `api_base` is
 /// resolved by [`crate::api_client::resolve_api_base`].
 pub type InfoReport = FirecrabInfo;

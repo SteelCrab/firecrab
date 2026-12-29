@@ -1,14 +1,13 @@
 # Worktree development instances
 
-Use `firecrab service dev --port PORT` from a Git-linked worktree to keep its development runtime separate from the primary checkout.
-Each worktree has its own backend, data, source snapshot, build caches, dashboard state, and lifecycle lock.
+Run `firecrab service dev` from a Git-linked worktree for a separate runtime.
+Each worktree has its own backend, data, source snapshot, build caches and lifecycle lock.
 The primary development environment and its running MicroVMs remain separate.
 Tracked in #495.
 
 ## Select an environment
 
 Use a CLI built with worktree instance support and run commands from the selected checkout.
-Install Node.js and npm for the host dashboard.
 
 | Host and checkout | Development backend |
 | --- | --- |
@@ -28,16 +27,11 @@ For example, run these commands in two existing linked worktrees:
 
 ```sh
 # In the first worktree
-firecrab service dev --port 8098
+firecrab service dev
 
 # In the second worktree
-firecrab service dev --port 8099
+firecrab service dev
 ```
-
-Choose a free dashboard port for each environment.
-`--port` is manual; its default remains 8080.
-It does not allocate a second dashboard port automatically.
-An occupied dashboard port causes an error and does not authorize stopping another server.
 
 ## Paths and ports
 
@@ -63,18 +57,11 @@ Private paths are passed to the selected child command; the CLI does not change 
 The first run allocates separate localhost API and resource ports and saves them in `dev-instance.json`.
 New allocations use ports 20000–32767 and exclude the host's current IPv4 TCP ephemeral range.
 Existing saved backend ports remain valid, including ports outside that candidate range.
-The dashboard port is saved separately for `dev start` and `dev restart`.
-Changing `--port` changes only the selected dashboard address.
 Default primary ports 5523, 5524, and 8080 are excluded from automatic backend allocation.
 The registry also excludes backend ports reserved by other instances.
 Missing, malformed, or foreign private ownership records cause an error; they do not select primary services.
 macOS VM port relays also protect the primary ports and every registered instance's backend ports while their listeners are stopped.
 The relays refresh these reservations as new instances are registered.
-
-The dashboard proxies `/api` and `/ws` to its own API port.
-Its API proxy preserves `Host` and `Origin` for same-origin validation.
-The resource bridge also selects the current environment.
-Isolated dashboards restrict browser connections so older frontend code cannot fall back to the primary resource server on port 5524.
 
 ## Controls and API clients
 
@@ -88,17 +75,13 @@ firecrab service dev clean
 firecrab service dev --restore
 ```
 
-These commands use the selected worktree's backend and dashboard state.
-Control subcommands cannot be combined with build options such as `--source` or `--port`.
-Use a build command to choose a new dashboard port.
+These commands use the selected backend. Do not combine lifecycle commands with build options.
 
-On macOS, `dev stop` stops that environment's API/helper and dashboard; its dedicated management VM remains available.
-On Docker backends, `dev stop` stops the selected container and dashboard.
+On macOS, `dev stop` stops the guest API and helper. Its management VM remains available.
+On Docker backends, `dev stop` stops the selected container.
 `dev clean` and `--restore` restore the installed release inside the selected environment and retain application data.
 Docker clean and restore do not delete its container, named volume, or private network.
-Clean removes development files and stops the dashboard, but retains its selected checkout and dashboard port.
-Private `dev start` and `dev restart` require a saved checkout and port before changing the backend.
-If an older or missing dashboard session lacks that selection, run `firecrab service dev --port PORT` from the worktree to save it.
+Clean also removes obsolete UI state from the runtime directory.
 
 Non-development commands such as `service start`, `service stop`, and `service repair` keep their existing primary scope on macOS and Windows.
 On Linux, native service commands keep their production systemd scope.
@@ -153,7 +136,6 @@ Each container's private `/tmp` permits execution so verified installers and com
 The `nosuid` and `nodev` mount options remain enabled.
 
 Native outer-VM resource controls are unavailable for Docker instances.
-The development dashboard does not use the primary native resource endpoint as a fallback.
 MicroVMs and application data remain in the instance's named volume across development cleanup and release restoration.
 
 ## First run and verification
@@ -162,12 +144,12 @@ The first run can download a Debian runtime, a Firecrab release, compiler tools,
 Docker bootstrap verifies the published release installer against `SHA256SUMS` before executing it.
 That installer's baked release tag selects its matching Debian GNU bundle.
 This keeps the release baseline usable when the source checkout requires newer bundle contents.
-It then builds the source snapshot and dashboard.
+It then builds the source snapshot.
 Allow disk space for the OS or Docker image, application data, and compiler caches.
 Concurrent management VMs also require separate CPU and RAM allocations.
 Stop only the intended development environment when reclaiming its runtime resources.
 
-Use distinct dashboard ports and the printed API URLs when checking two worktrees.
+Use the two printed API URLs when checking two worktrees.
 Confirm that stopping one environment preserves the other environment and the primary VM.
 Linux CI also runs an opt-in check of two real Docker runtimes:
 
@@ -198,8 +180,7 @@ Both networks use the same private CIDR to exercise namespace isolation.
 The other runtime must retain its API, data, SSH response, and the same live MicroVM processes across restore, stop, and cleanup.
 It starts with fresh guest compiler caches, so allow more time and disk space than the baseline check.
 A manual run of the CI workflow includes this check with a 45-minute limit.
-It does not prepare the host dashboard.
-macOS live checks cover two private management VMs, independent dashboards and data, and stop/start while preserving the primary environment.
+macOS live checks cover independent management VMs, data and lifecycle controls.
 macOS checks also cover a real MicroVM's network readiness, SSH, and process identity while another worktree stops and starts.
 Native Windows Docker/WSL runtime checks remain pending.
 Unit, proxy, and command-fixture tests do not replace that runtime check.
@@ -210,21 +191,3 @@ Unit, proxy, and command-fixture tests do not replace that runtime check.
 - [Contributing](../../CONTRIBUTING.md#run-from-source)
 - [CLI](../reference/cli.md)
 - [CI and runtime E2E](ci.md)
-
-## View React changes with an existing instance
-
-Run the dashboard from the checkout you are editing and select the worktree
-that owns the running development API:
-
-```sh
-cargo run -p firecrab-cli -- service dev --dashboard-only \
-  --connect-source /path/to/existing/worktree --port 8080
-```
-
-This command starts only the frontend. It keeps the selected management VM,
-API process and workload VMs unchanged. It refuses a missing or stopped API
-and never falls back to the installed controller. Stop it with Ctrl+C.
-
-The normal `service dev` command still builds and deploys the current checkout
-into its own private development instance. Use `--dashboard-only` when keeping
-an existing backend is required.

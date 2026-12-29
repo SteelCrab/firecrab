@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::env;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +14,6 @@ use axum::{Extension, Router};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -39,12 +37,6 @@ pub struct HttpConfig {
     pub allowed_origins: Vec<HeaderValue>,
     pub max_concurrent_requests: usize,
     pub request_timeout: Duration,
-    /// Directory of built dashboard assets to serve, or `None` to serve none
-    /// (`public-docs/guides/dashboard.md`). Set when an installed deploy
-    /// should answer the browser itself instead of needing a Vite dev server
-    /// alongside it; unset during development, where `npm run dev` proxies
-    /// to this API.
-    pub static_root: Option<PathBuf>,
 }
 
 impl HttpConfig {
@@ -52,9 +44,7 @@ impl HttpConfig {
         let bind = bind_addr_or_default(env::var("FIRECRAB_BIND_ADDR").ok());
         let origins = env::var("FIRECRAB_ALLOWED_ORIGINS").unwrap_or_default();
 
-        let mut config = Self::from_values(&bind, &origins)?;
-        config.static_root = resolve_static_root(env::var("FIRECRAB_STATIC_ROOT").ok());
-        Ok(config)
+        Self::from_values(&bind, &origins)
     }
 
     fn from_values(bind: &str, origins: &str) -> Result<Self, ConfigError> {
@@ -98,25 +88,8 @@ impl HttpConfig {
             allowed_origins,
             max_concurrent_requests: 128,
             request_timeout: Duration::from_secs(10),
-            static_root: None,
         })
     }
-}
-
-/// The dashboard assets to serve, if any. A configured directory that has no
-/// `index.html` is treated as absent and logged rather than failing startup:
-/// the API is still fully usable over HTTP, and a half-built `dist/` should
-/// not stop VMs from being managed.
-fn resolve_static_root(configured: Option<String>) -> Option<PathBuf> {
-    let root = PathBuf::from(configured?);
-    if root.join("index.html").is_file() {
-        return Some(root);
-    }
-    tracing::warn!(
-        path = %root.display(),
-        "FIRECRAB_STATIC_ROOT has no index.html; serving the API only"
-    );
-    None
 }
 
 pub(crate) fn bind_addr_or_default(configured: Option<String>) -> String {
@@ -1029,9 +1002,6 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         .merge(secrets)
         .merge(console)
         .merge(storage_transfers)
-        // Unknown paths under the API/WebSocket prefixes answer with the JSON
-        // error envelope even when the dashboard is served below, so a typo in
-        // a client's URL never comes back as an HTML page.
         .route("/api/{*rest}", any(not_found))
         .route("/ws/{*rest}", any(not_found))
         .route_layer(middleware::from_fn_with_state(
@@ -1040,22 +1010,7 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
         ))
         .with_state(state.clone());
 
-    let app = match &config.static_root {
-        // Anything else is the dashboard: a real file if it exists, otherwise
-        // index.html, because the router's routes only exist in the browser
-        // (a reload on /vms/<id> must not 404).
-        Some(root) => app.fallback_service(
-            ServeDir::new(root)
-                .precompressed_br()
-                .precompressed_gzip()
-                .fallback(
-                    ServeFile::new(root.join("index.html"))
-                        .precompressed_br()
-                        .precompressed_gzip(),
-                ),
-        ),
-        None => app.fallback(not_found),
-    };
+    let app = app.route("/", get(service_page)).fallback(not_found);
 
     app.layer(middleware::from_fn_with_state(
         state.clone(),
@@ -1066,7 +1021,34 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
     .layer(middleware::from_fn(assign_request_id))
 }
 
-/// Other sites must not frame the dashboard or its API responses.
+fn service_html(prefix: &str) -> String {
+    let page = include_str!("server/service.html");
+    if !prefix.starts_with('/') || prefix == "/usr/local" {
+        return page.to_owned();
+    }
+    // The unit supplies the install prefix. Quote it for the shell and then for HTML.
+    let prefix = prefix
+        .replace('\'', r"'\''")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    page.replace(
+        "firecrab service install",
+        &format!("PREFIX='{prefix}' firecrab service install"),
+    )
+}
+
+async fn service_page() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'",
+        )],
+        axum::response::Html(service_html(&env::var("PREFIX").unwrap_or_default())),
+    )
+}
+
+/// Other sites must not frame the service page or API responses.
 async fn frame_same_origin(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response.headers_mut().insert(
@@ -1076,7 +1058,7 @@ async fn frame_same_origin(request: Request, next: Next) -> Response {
     response
 }
 
-/// Dedicated bearer-only data-plane entry. Operator and dashboard routes never join this router.
+/// Dedicated bearer-only data-plane entry. Operator routes never join this router.
 pub(crate) fn ci_deploy_router(state: AppState) -> Router {
     Router::new()
         .route(
@@ -1124,7 +1106,7 @@ async fn assign_request_id(mut request: Request, next: Next) -> Response {
     response
 }
 
-/// The dashboard can use its own authority without a separate CORS entry.
+/// A page can use its own authority without a separate CORS entry.
 fn is_same_origin(origin: &HeaderValue, request: &Request) -> bool {
     let Ok(origin) = origin.to_str() else {
         return false;
@@ -1146,7 +1128,7 @@ fn is_same_origin(origin: &HeaderValue, request: &Request) -> bool {
         return false;
     };
     // The scheme must be a web one: `chrome-extension://localhost:3000` parses
-    // to the same authority as the dashboard, and an extension's page is not
+    // to the same authority as the service, and an extension's page is not
     // it. http and https are both accepted for one authority on purpose — a
     // TLS-terminating proxy forwards `https://name` to this plaintext port, and
     // an attacker who could serve https on the very address the operator
@@ -1231,24 +1213,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_static_root_without_an_index_is_treated_as_absent() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().to_owned();
-        assert_eq!(resolve_static_root(None), None);
-        assert_eq!(
-            resolve_static_root(Some(root.display().to_string())),
-            None,
-            "an unbuilt dist/ must not take over the router's fallback"
-        );
-
-        std::fs::write(root.join("index.html"), "<!doctype html>").unwrap();
-        assert_eq!(
-            resolve_static_root(Some(root.display().to_string())),
-            Some(root)
-        );
-    }
-
     async fn test_state(root: &std::path::Path) -> AppState {
         let templates = crate::templates::TemplateRegistry::from_specs(root, std::iter::empty())
             .expect("empty template spec list should always verify");
@@ -1277,12 +1241,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dashboard_responses_refuse_cross_origin_framing() {
+    async fn service_responses_refuse_cross_origin_framing() {
         use tower::ServiceExt;
         let directory = tempfile::tempdir().unwrap();
         let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
         let app = build_router(test_state(directory.path()).await, &config);
-        for path in ["/api/vms", "/api/does-not-exist"] {
+        for path in ["/", "/api/vms", "/api/does-not-exist"] {
             let response = app
                 .clone()
                 .oneshot(
@@ -1468,11 +1432,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_mutation_from_the_dashboards_own_origin_is_not_forbidden() {
+    async fn a_mutation_from_the_services_own_origin_is_not_forbidden() {
         use tower::ServiceExt;
 
         let directory = tempfile::tempdir().unwrap();
-        // The installed shape: dashboard served from this API, so nothing is
+        // The page is served from this API, so nothing is
         // listed as a cross-origin caller.
         let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
         let app = build_router(test_state(directory.path()).await, &config);
@@ -1504,7 +1468,7 @@ mod tests {
             axum::http::StatusCode::BAD_REQUEST
         );
         // A TLS-terminating proxy in front of this port sends the same
-        // authority with an https scheme; that is still this dashboard.
+        // authority with an https scheme; that is still the same origin.
         assert_eq!(
             post("https://localhost:3000").await,
             axum::http::StatusCode::BAD_REQUEST
@@ -1513,7 +1477,7 @@ mod tests {
         for refused in [
             // Another site posting to this host.
             "http://evil.example",
-            // Right authority, but an extension's page is not the dashboard.
+            // Right authority, but an extension's page is not the service.
             "chrome-extension://localhost:3000",
             // A sandboxed frame or a data: URL.
             "null",
@@ -1523,7 +1487,7 @@ mod tests {
             assert_eq!(
                 post(refused).await,
                 axum::http::StatusCode::FORBIDDEN,
-                "{refused} must not pass as the dashboard's own origin"
+                "{refused} must not pass as the service's own origin"
             );
         }
     }
@@ -1874,123 +1838,79 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_a_static_root_every_unknown_path_is_a_json_404() {
+    async fn the_service_address_offers_a_small_self_contained_guide_in_both_languages() {
+        use tower::ServiceExt;
         let directory = tempfile::tempdir().unwrap();
         let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
         let app = build_router(test_state(directory.path()).await, &config);
-
-        for path in ["/", "/api/nope", "/dashboard"] {
-            let (status, body) = get(&app, path).await;
-            assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{path}");
-            assert!(
-                body.contains("\"error\""),
-                "{path} should answer JSON: {body}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn with_a_static_root_the_dashboard_is_served_but_api_paths_still_answer_json() {
-        use tower::ServiceExt;
-        let directory = tempfile::tempdir().unwrap();
-        let assets = directory.path().join("dist");
-        std::fs::create_dir_all(&assets).unwrap();
-        std::fs::write(
-            assets.join("index.html"),
-            "<!doctype html><title>fc</title>",
-        )
-        .unwrap();
-        std::fs::write(assets.join("app.js"), "console.log(1)").unwrap();
-        let wasm = b"\0asm\x01\0\0\0";
-        std::fs::write(assets.join("dashboard.wasm"), wasm).unwrap();
-        std::fs::write(assets.join("dashboard.wasm.br"), b"brotli representation").unwrap();
-        std::fs::write(assets.join("dashboard.wasm.gz"), b"gzip representation").unwrap();
-
-        let mut config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
-        config.static_root = Some(assets);
-        let app = build_router(test_state(directory.path()).await, &config);
-
-        let (status, body) = get(&app, "/").await;
-        assert_eq!(status, axum::http::StatusCode::OK);
-        assert!(body.contains("<title>fc</title>"), "{body}");
-
-        let (status, body) = get(&app, "/app.js").await;
-        assert_eq!(status, axum::http::StatusCode::OK);
-        assert_eq!(body, "console.log(1)");
-
-        // Streaming WebAssembly compilation requires this exact MIME type.
         let response = app
-            .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/dashboard.wasm")
+                    .uri("/")
                     .body(axum::body::Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/wasm");
-        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers()[header::CONTENT_SECURITY_POLICY],
+            "default-src 'none'; style-src 'unsafe-inline'"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 2047)
             .await
             .unwrap();
-        assert_eq!(bytes.as_ref(), wasm);
-
-        for (accepted, encoding, expected) in [
-            ("br, gzip", Some("br"), b"brotli representation".as_slice()),
-            ("gzip", Some("gzip"), b"gzip representation".as_slice()),
-            ("br;q=0, gzip;q=0", None, wasm.as_slice()),
-            (
-                "br;q=0.5, gzip;q=1",
-                Some("gzip"),
-                b"gzip representation".as_slice(),
-            ),
+        let page = std::str::from_utf8(&bytes).unwrap();
+        for text in [
+            "Firecrab is running.",
+            "Open the Firecrab app",
+            "Open in a browser",
+            "브라우저에서 열기",
+            "Firecrab이 실행 중입니다.",
+            "firecrab-ui --web",
+            "firecrab service install",
         ] {
-            let response = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri("/dashboard.wasm")
-                        .header(header::ACCEPT_ENCODING, accepted)
-                        .body(axum::body::Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), axum::http::StatusCode::OK);
-            assert_eq!(response.headers()[header::CONTENT_TYPE], "application/wasm");
-            assert_eq!(
-                response
-                    .headers()
-                    .get(header::CONTENT_ENCODING)
-                    .map(|v| v.to_str().unwrap()),
-                encoding
-            );
-            assert_eq!(response.headers()[header::VARY], "accept-encoding");
-            assert_eq!(
-                response.headers()[header::CONTENT_LENGTH].to_str().unwrap(),
-                expected.len().to_string()
-            );
-            let bytes = axum::body::to_bytes(response.into_body(), 1024)
-                .await
-                .unwrap();
-            assert_eq!(bytes.as_ref(), expected);
+            assert!(page.contains(text), "{text}");
         }
+        assert!(!page.to_lowercase().contains("<script"));
+        assert!(!page.contains("://"));
+    }
 
-        // A client-side route the browser reloads on: no such file, so the
-        // SPA entry point answers instead of a 404.
-        let (status, body) = get(&app, "/vms/42").await;
-        assert_eq!(status, axum::http::StatusCode::OK);
-        assert!(body.contains("<title>fc</title>"), "{body}");
+    #[test]
+    fn the_repair_on_the_service_page_uses_a_shell_quoted_html_safe_prefix() {
+        let page = service_html("/opt/fc");
+        assert_eq!(
+            page.matches("PREFIX='/opt/fc' firecrab service install")
+                .count(),
+            2
+        );
+        assert!(!service_html("/usr/local").contains("PREFIX="));
+        assert!(!service_html("").contains("PREFIX="));
+        let page = service_html("/opt/O'Hare & <test>");
+        assert!(page.contains(r"PREFIX='/opt/O'\''Hare &amp; &lt;test&gt;'"));
+        assert!(!page.contains("<test>"));
+    }
 
-        // ... but a mistyped API path must not come back as HTML.
-        for path in ["/api/nope", "/ws/nope"] {
+    #[tokio::test]
+    async fn the_service_returns_json_for_unknown_routes_and_old_assets() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = HttpConfig::from_values("127.0.0.1:3000", "").unwrap();
+        let app = build_router(test_state(directory.path()).await, &config);
+        for path in [
+            "/api/nope",
+            "/ws/nope",
+            "/index.html",
+            "/assets/app.js",
+            "/vms/42",
+        ] {
             let (status, body) = get(&app, path).await;
             assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{path}");
-            assert!(
-                body.contains("\"error\""),
-                "{path} should answer JSON: {body}"
-            );
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert!(json.get("error").is_some(), "{path}");
         }
     }
 

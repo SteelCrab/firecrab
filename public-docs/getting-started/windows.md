@@ -1,9 +1,10 @@
 # microManager on Windows
 
 microManager runs Firecrab in the managed `firecrab-debian` WSL2 distribution.
-The dashboard and API are available at `http://127.0.0.1:5523/`.
+The local API listens at `http://127.0.0.1:5523/`. In the Firecrab app, choose **Menu** > **Open in a browser**.
+For the full command path, see [Terminal and browser](desktop.md#terminal-and-browser).
 
-Change CPU, RAM, disk, or networking through the [resource CLI or Host screen](../guides/micromanager-resources.md).
+Change CPU, RAM, disk, or networking through the [resource CLI or the Firecrab app](../guides/micromanager-resources.md).
 CPU, RAM, and networking settings affect all WSL2 distributions.
 
 For a window that guides you through setup, see [Firecrab Desktop](desktop.md).
@@ -49,8 +50,7 @@ The API, images, and networks still work.
 
 Current releases use `netdev` rules and keep dnsmasq off loopback.
 Run `firecrab update --check`, then `firecrab update --apply` from Windows
-to update the managed guest. Apply installs matching API, CLI, helper,
-dashboard and units and removes development overrides without deleting VM data.
+to update the managed guest. Apply installs matching API, CLI, helper and units and removes development overrides without deleting VM data.
 The installed Windows command also updates. Add `--app` to include Firecrab Desktop.
 Source lab passes do not establish stock-release or physical-Windows compatibility.
 

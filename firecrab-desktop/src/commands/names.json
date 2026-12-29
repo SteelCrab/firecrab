@@ -1235,27 +1235,6 @@
    "help": "option.service dev:--source.help"
   },
   {
-   "name": "--dashboard-only",
-   "kind": "flag",
-   "required": false,
-   "title": "option.--dashboard-only.label",
-   "help": "option.--dashboard-only.help"
-  },
-  {
-   "name": "--connect-source",
-   "kind": "folder",
-   "required": false,
-   "title": "option.--connect-source.label",
-   "help": "option.--connect-source.help"
-  },
-  {
-   "name": "--port",
-   "kind": "number",
-   "required": false,
-   "title": "option.--port.label",
-   "help": "option.--port.help"
-  },
-  {
    "name": "--release",
    "kind": "flag",
    "required": false,
@@ -1297,24 +1276,11 @@
    "help": "option.--bin-dir.help"
   },
   {
-   "name": "--dashboard-dir",
-   "kind": "folder",
-   "required": false,
-   "title": "option.--dashboard-dir.label",
-   "help": "option.--dashboard-dir.help"
-  },
-  {
    "name": "--no-deps",
    "kind": "flag",
    "required": false,
    "title": "option.--no-deps.label",
    "help": "option.--no-deps.help"
-  },
-  {
-   "name": "--no-frontend",
-   "kind": "flag",
-   "required": false,
-   "title": "option.--no-frontend.label"
   },
   {
    "name": "image import:--json",

@@ -114,9 +114,9 @@ firecrab shell -- uname -a
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-इसके बाद `http://127.0.0.1:5523/` पर डैशबोर्ड खोलें। यहाँ आप microVM, नेटवर्क और इमेज बना सकते हैं। आप [कंटेनर इमेज को सेवा के रूप में तैनात](public-docs/guides/microservices.md) भी कर सकते हैं। नया संस्करण इंस्टॉल करने के लिए `sudo firecrab update --apply` चलाएँ।
+Firecrab ऐप खोलें या `firecrab-ui --web` चलाएँ। कंटेनर इमेज तैनात करने के लिए [MicroService गाइड](public-docs/guides/microservices.md) देखें। अपडेट करने के लिए `sudo firecrab update --apply` चलाएँ।
 
-और जानकारी के लिए [इंस्टॉलेशन](public-docs/getting-started/installation.md), [डैशबोर्ड](public-docs/guides/dashboard.md), [सर्वर का संचालन](public-docs/guides/operations.md) और [REST API](public-docs/reference/api.md) की गाइड देखें।
+और जानकारी के लिए [इंस्टॉलेशन](public-docs/getting-started/installation.md), [Firecrab ऐप](public-docs/getting-started/desktop.md), [सर्वर का संचालन](public-docs/guides/operations.md) और [REST API](public-docs/reference/api.md) की गाइड देखें।
 
 ## यह कैसे काम करता है
 

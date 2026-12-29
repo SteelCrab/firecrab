@@ -1,10 +1,10 @@
 # CLI
 
 For authenticated hosts, drain, and durable VM placement, use
-[`firecrab cluster`](../guides/multihost.md#cli-and-dashboard). Existing
+[`firecrab cluster`](../guides/multihost.md#cli). Existing
 `firecrab host` commands continue to manage saved API profiles.
 
-`firecrab` manages the same REST API as the dashboard on Linux, macOS, and Windows.
+`firecrab` manages the REST API on Linux, macOS and Windows.
 Install it with the [CLI installer](../getting-started/installation.md#cli-only-installation).
 Use `firecrab --help` or `firecrab COMMAND --help` for flags.
 
@@ -110,21 +110,7 @@ Resource commands use the selected API. Use `--json` for machine-readable output
 Success exits `0`; connection and API errors exit `1`.
 API errors retain the HTTP status, response body, and request ID.
 
-### Check resource use
-
-```sh
-firecrab vm stats
-firecrab vm stats app-1 db-1 --once
-firecrab vm stats app-1 --json
-```
-
-Use sandbox names or UUIDs. Omit them to see every sandbox. The table
-shows CPU percentage and used and total memory and disk space in MiB.
-The last row covers the host. A dash means the reading is unavailable.
-
-In a terminal the table refreshes every three seconds until you press
-`Ctrl+C`. Use `--once` for one table. Redirected output also stops after one
-table. Use `--json` to get one [object with `host` and `vms`](api.md#host).
+Use [`firecrab vm stats`](../guides/usage.md) to check CPU, memory and disk use or get a JSON snapshot.
 
 ### OCI import
 
@@ -200,10 +186,8 @@ The console requires a running VM.
 `firecrab service` controls native systemd on Linux and managed Debian on macOS/Windows.
 Use the [macOS](../getting-started/macos.md#service-commands) or [Windows](../getting-started/windows.md#service-commands) command table for managed services.
 Use [service dev](../development/micromanager.md) to deploy source-built API/helper binaries.
-`firecrab service dev --port 8098` selects the development dashboard port (default 8080).
-Development start/restart controls reuse the saved port; the API port stays unchanged.
 Git-linked worktrees use [independent development instances](../development/worktree-dev.md).
-Backend API/resource ports are allocated and saved separately from the manual dashboard port.
+The backend saves its API and resource ports for future runs.
 Linux `service dev` uses a private Docker runtime from both primary and linked checkouts.
 
 On macOS and Windows, lifecycle controls have separate scopes:
@@ -211,8 +195,8 @@ On macOS and Windows, lifecycle controls have separate scopes:
 | Commands | Scope |
 | --- | --- |
 | `firecrab service start` / `stop` / `restart` | The management VM and its resident host service |
-| `firecrab service dev start` / `stop` / `restart` | The selected checkout's development backend and dashboard |
-| `firecrab service dev clean` | Restore that environment's release, remove development files, and clear its dashboard state |
+| `firecrab service dev start` / `stop` / `restart` | The selected checkout’s development backend |
+| `firecrab service dev clean` | Restore the release and remove the checkout’s development files |
 
 Non-development service controls retain their primary scope, even inside a linked worktree.
 General VM/API commands do not automatically select the worktree API.
@@ -235,7 +219,7 @@ firecrab pipe disable
 
 On Linux, install/apply/disable require root.
 On macOS and Windows, run them without host sudo.
-See [Pipe ingress and tunnel](../guides/pipe.md) for Nginx installation, manifest fields, dashboard controls, and reload behavior.
+See [Pipe ingress and tunnel](../guides/pipe.md) for installation, manifest fields and reload behavior.
 
 ## Linux host diagnostics
 

@@ -538,7 +538,7 @@ pub struct InstallLayout {
     pub bindir: PathBuf,
     /// Receives `firecrab-api` and `firecrab-helper` (`$LIBDIR`).
     pub libdir: PathBuf,
-    /// Receives the dashboard assets under `dashboard/` (`$SHAREDIR`).
+    /// Receives release notices and licenses (`$SHAREDIR`).
     pub sharedir: PathBuf,
 }
 

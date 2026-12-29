@@ -1,17 +1,15 @@
 # Guest console dimensions
 
-The React browser console uses xterm.js. A separate control path updates
+A control channel updates
 the guest's ttyS0 dimensions so foreground programs receive SIGWINCH and redraw.
 The shell remains the same shared serial session; no independent PTY is created.
 
 ## Connection state and service logs
 
-The browser opens a console socket only after REST confirms that the VM is running.
-Stopping, pausing, or deleting a VM closes the socket and cancels reconnect attempts without clearing the terminal history. A running VM reconnects automatically after a temporary transport failure. Ending the guest shell still requires **New session**.
-An unavailable metadata sample does not close an established connection. Older metadata replies cannot override a newer VM state. A different VM UUID gets a separate terminal instance.
+Check for a running VM before opening the console socket. Reconnect only while it is running.
 
 The guest SSH launcher writes authentication records to `/var/log/firecrab/sshd.log` instead of the serial console. The directory is root-owned with mode `0700`; the file uses `0600`. Authentication logging stays enabled, and the launcher's incoming file-creation mask is preserved.
-The updated launcher is installed when the updated API specializes a guest disk. Frontend hot reload does not modify an existing guest SSH process. Development backend activation restarts API/helper services; restoring or cleaning development overrides also stops workload VMs. Backend activation is separate from a frontend-only refresh.
+The API installs the launcher when it specializes a guest disk. Restoring or cleaning development overrides stops workload VMs.
 
 ## Requirements
 
@@ -134,32 +132,3 @@ cargo test -p firecrab-api --locked guest_console
 The C PTY tests also run on macOS. They check split frames, invalid bounds, partial
 requests, actual dimensions and foreground SIGWINCH delivery. Rust tests check the
 shared minimum, disconnect, stale replies, handshake, coalescing and cleanup.
-
-Browser checks:
-
-```sh
-node --test firecrab-frontend/tests/terminal-ui.test.mjs
-```
-
-The booted-guest console check additionally compares `stty size` with both browser
-viewers, observes the foreground shell's WINCH trap and resizes BusyBox vi and top:
-
-```sh
-FIRECRAB_E2E_REQUIRE_GUEST_RESIZE=1 npm run test:console --prefix firecrab-e2e
-```
-
-It requires the existing Linux/KVM guest-test setup and the installed helper.
-Installer CI enables this requirement; mocked browser fixtures do not prove guest integration.
-
-A second check boots a disposable Firecracker VM with no network device. It
-verifies the exact running kernel release, guest dimensions, foreground SIGWINCH,
-and usable vi/top sessions across resizes:
-
-```sh
-sudo python3 scripts/test-guest-console-vm.py --kernel /path/to/vmlinux \
-  --helper /path/to/firecrab-guest-console --busybox /usr/bin/busybox \
-  --expected-release 7.2.2-firecrab-vsock1 --report /tmp/guest-console-vm.json
-```
-
-This check requires a static BusyBox binary and access to KVM. It does not create
-host network interfaces or alter existing VM services.

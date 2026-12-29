@@ -1,13 +1,12 @@
 # Auth
 
-Open **Pipe → Auth** to connect a provider account. Firecrab verifies the
+Use `PUT /api/pipe/auth/{provider}` to connect an account. Firecrab verifies the
 credentials before saving them. Each host keeps one connection per provider.
 Supported Pipe services reuse that connection without asking for a second login.
 
-Select a provider row to open its connection details. The credentials editor uses
-the dashboard's right detail panel on desktop and a full-width panel on phones.
-Use **Connect** or **Update credentials** to open the form. Closing a panel with
-unfinished credentials asks before discarding them.
+Inspect connections with `GET /api/pipe/auth`.
+Use the same PUT request to rotate credentials or `DELETE /api/pipe/auth/{provider}` to disconnect.
+Send credentials in the request body over a trusted connection. Keep them out of command lines and logs.
 
 | Provider | Credentials | Available Pipe service |
 | --- | --- | --- |
@@ -16,16 +15,16 @@ unfinished credentials asks before discarding them.
 | Firecrab | Account integration token issued by [console.firecrab.dev](https://console.firecrab.dev/#account) | Firecrab account identity |
 
 For Firecrab, open **Account integration** in the console and issue a token.
-Copy the `fca_` token shown once, then select **Connect Firecrab** in Pipe Auth.
+Send the one-time `fca_` token to `PUT /api/pipe/auth/firecrab`.
 Firecrab verifies it at `https://console.firecrab.dev/api/account` and displays
 the verified account ID, email, and token expiry. The token has only
 `account:read` permission. It does not create a console browser session.
 
 Account integration tokens expire after 90 days by default. Choose 1–365 days
 when issuing one. A console token rotation or revocation invalidates the old
-token immediately. To update this host, use **Update credentials** and paste
-the replacement token. Disconnect removes this host's saved account credential;
-revoke it in the console to disable the token itself.
+token immediately. Replace it with the same PUT request.
+Disconnecting removes the saved credential from this host.
+Revoke the token in the console to disable it.
 
 Existing prototype shared Tunnel credentials are removed when the host starts;
 reconnect with an account integration token. Other providers are preserved.
@@ -40,12 +39,11 @@ The IAM principal also needs `ecr:DescribeRepositories` and permission to pull
 the requested repositories.
 Firecrab signs requests with AWS Signature Version 4 and supplies the session
 token when present. It requests an ECR login token for each registry operation,
-so an expired ECR password does not need to be pasted into the dashboard.
+so you do not have to refresh the ECR password manually.
 Temporary AWS access keys still expire and must be replaced in Auth.
 See [ECR authorization tokens](https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_GetAuthorizationToken.html).
 
-Pipe Registry displays these registries automatically. Its **Manage in Auth**
-link opens credential rotation and disconnect controls. A failed replacement
+Pipe Registry discovers these registries automatically. A failed replacement
 keeps the previous connection. Disconnect removes only that provider's shared
 authentication. Independently saved registry logins and pulled images remain.
 Existing Docker Hub, Harbor, GHCR and ECR direct logins remain supported.

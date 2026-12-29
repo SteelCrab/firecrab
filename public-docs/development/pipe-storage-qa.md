@@ -16,34 +16,22 @@ cargo test -p firecrab-api service_runtime --locked
 cargo clippy -p firecrab-api --all-targets --locked -- -D warnings
 cargo test -p firecrab-cli -p firecrab-api-types --locked
 python3 scripts/test_pipe_storage_qa.py
-npm run build --prefix firecrab-frontend
-npm run lint --prefix firecrab-frontend
-npm run typecheck:pipe --prefix firecrab-e2e
 ```
 
 The API requires Linux. Run it in a disposable Linux environment. Keep its
 build target inside the Linux filesystem when host file sharing stalls linking.
 
-Mocked browser coverage uses the separate Pipe and service configurations:
-
-```sh
-FIRECRAB_E2E_SKIP_GUEST_BOOT=1 node firecrab-e2e/node_modules/@playwright/test/cli.js test \
-  --config firecrab-e2e/playwright.pipe.config.ts pipe-storage.spec.ts pipe.spec.ts
-FIRECRAB_E2E_SKIP_GUEST_BOOT=1 node firecrab-e2e/node_modules/@playwright/test/cli.js test \
-  --config firecrab-e2e/playwright.mocked.config.ts micro-services.spec.ts
-```
-
 ## Real AWS checks
 
 Start a disposable API with an empty private data directory and loopback-only
-access. Serve the built dashboard through `FIRECRAB_STATIC_ROOT`. Install the AWS
+access. Install the AWS
 CLI on the machine running the QA script. Select the intended local AWS profile
 before starting. Connect the image registry account in Auth before service checks.
 
 ```sh
 python3 scripts/test-pipe-storage-aws.py \
   --api http://127.0.0.1:15539 --isolated-api \
-  --region ap-northeast-2 --cli /path/to/test/firecrab --browser \
+  --region ap-northeast-2 --cli /path/to/test/firecrab \
   --service-image ghcr.io/your-account/s3-qa:qa \
   --output target/qa/s3-live.json
 ```
@@ -70,13 +58,8 @@ The runner checks:
 - Read-only downloads and denied uploads/deletes.
 - Rejected credential replacement preserving the saved connection.
 - Service references blocking disconnect, followed by data preservation.
-- A real dashboard list/download, denied mutations, and desktop/mobile layouts.
 
 Reports contain resource identifiers and results, with no signing material.
-Screenshots are written under `target/qa/storage-live-browser`. The live-browser
-configuration disables HTTP traces and automatic screenshots because account
-authentication submits actual signing material. Explicit screenshots run only
-after password fields have been removed.
 
 ## KVM and local-account acceptance
 
@@ -111,7 +94,7 @@ uses boto3's environment provider, plus `FIRECRAB_S3_BUCKET` and
 python3 scripts/test-pipe-storage-aws.py \
   --api http://127.0.0.1:15539 --isolated-api --region ap-northeast-2 \
   --microvm-image ghcr.io/your-account/s3-qa:qa \
-  --microvm-url http://127.0.0.1:15540 --browser --local-aws-auth \
+  --microvm-url http://127.0.0.1:15540 \
   --output target/qa/s3-kvm-live.json
 ```
 
@@ -120,13 +103,7 @@ read/write, the same VM's stop/start with a different Linux boot ID, and a
 replacement VM with a different VM/boot ID reading the retained S3 object.
 MicroVMs receive only the bucket-scoped role session.
 
-`--local-aws-auth` additionally authenticates the selected local AWS profile
-through the actual Auth form. It creates a second S3 connection referencing
-that shared authentication, then uploads, downloads, compares and deletes a
-test file in the dashboard. Credentials travel in process memory over the SSH
-tunnel and are not saved in test files, images, screenshots or HTTP traces.
-The temporary API database is private and must be deleted after cleanup.
-Account screenshots are under `target/qa/storage-account-browser`.
+Delete the private API database after cleanup.
 
 ## Cleanup before removing a worktree
 

@@ -34,7 +34,7 @@ Failed host firewall commands include the tool, arguments, exit status, and
 stderr in the log. Warnings also identify failed nftables or firewall-state
 queries that fall back to an empty or disabled state.
 
-## Dashboard cannot reach the API
+## Cannot reach the API
 
 Check the API directly.
 
@@ -42,9 +42,7 @@ Check the API directly.
 curl -i http://127.0.0.1:5523/api/vms
 ```
 
-Vite forwards dashboard requests to the selected API. For a separate browser
-origin, set `FIRECRAB_ALLOWED_ORIGINS=http://localhost:8080` on the development
-API. Use the exact scheme, host and port of the dashboard.
+Check the selected host and port. For a browser client behind a proxy, check the [allowed origins](operations.md#proxy-and-browser-origins).
 
 ## Data appears empty
 

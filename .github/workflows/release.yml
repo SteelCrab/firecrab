@@ -49,8 +49,10 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show
 
-      - name: Add target
-        run: rustup target add ${{ matrix.target }}
+      - name: Add host and guest targets
+        run: |
+          rustup target add ${{ matrix.target }}
+          rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
 
       - name: Install musl linker
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -59,6 +61,9 @@ jobs:
         run: |
           cargo build --release --locked --target ${{ matrix.target }} \
             -p firecrab-api -p firecrab-helper -p firecrab-cli
+
+      - name: Build terminal and web UI
+        run: ./scripts/build-host-ui.sh --target "${{ matrix.target }}"
 
       - name: Build private ingress engine
         run: |
@@ -70,7 +75,7 @@ jobs:
           cd target/${{ matrix.target }}/release
           install -m 0755 firecrab-helper firecrab-net-helper
           tar -czvf ../../../firecrab-${{ matrix.target }}.tar.gz \
-            firecrab-api firecrab-helper firecrab-net-helper firecrab firecrab-ingress ingress firecrab-guest-console guest-console
+            firecrab-api firecrab-helper firecrab-net-helper firecrab firecrab-ui firecrab-ingress ingress firecrab-guest-console guest-console
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -174,30 +179,6 @@ jobs:
           name: firecrab-cli-${{ matrix.target }}
           path: ${{ matrix.asset }}
 
-  build-dashboard:
-    name: Build dashboard
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: firecrab-frontend/package-lock.json
-
-      - name: Build React dashboard
-        run: |
-          npm ci
-          npm run build
-        working-directory: firecrab-frontend
-
-      - name: Upload dashboard
-        uses: actions/upload-artifact@v7
-        with:
-          name: firecrab-dashboard
-          path: firecrab-frontend/dist
-
   license-compliance:
     name: License notices
     runs-on: ubuntu-latest
@@ -209,19 +190,12 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: firecrab-frontend/package-lock.json
-
       - name: Fetch dependency sources
         run: |
           cargo fetch --locked
-
-      - name: Install frontend runtime dependencies
-        run: npm ci --omit=dev
-        working-directory: firecrab-frontend
+          cargo fetch --locked --manifest-path firecrab-desktop/Cargo.toml
+          cargo fetch --locked --manifest-path firecrab-desktop/fc-screen/Cargo.toml
+          cargo fetch --locked --manifest-path firecrab-desktop/fc-window/Cargo.toml
 
       - name: Generate release license inventory
         run: |
@@ -241,11 +215,23 @@ jobs:
             cargo metadata --format-version=1 --locked \
               --filter-platform "$target" > "$path"
             metadata_args+=(--cargo-metadata "$path")
+            if [[ "$target" == *-linux-* ]]; then
+              path="ui-metadata-$target.json"
+              cargo metadata --format-version=1 --locked --no-default-features \
+                --manifest-path firecrab-desktop/Cargo.toml --filter-platform "$target" > "$path"
+              metadata_args+=(--cargo-metadata "$path")
+            fi
+            if [[ "$target" == *-linux-musl ]]; then
+              for guest in fc-screen fc-window; do
+                path="$guest-metadata-$target.json"
+                cargo metadata --format-version=1 --locked \
+                  --manifest-path "firecrab-desktop/$guest/Cargo.toml" --filter-platform "$target" > "$path"
+                metadata_args+=(--cargo-metadata "$path")
+              done
+            fi
           done
           python3 scripts/release_compliance.py \
             "${metadata_args[@]}" \
-            --frontend-lock firecrab-frontend/package-lock.json \
-            --frontend-root firecrab-frontend \
             --notices-out dist/compliance/THIRD_PARTY_NOTICES.txt \
             --inventory-out dist/compliance/release-license-inventory.json \
             --deny-incompatible
@@ -258,7 +244,7 @@ jobs:
 
   package-host:
     name: Host bundle (${{ matrix.arch }} ${{ matrix.libc }})
-    needs: [build-release, build-dashboard, license-compliance]
+    needs: [build-release, license-compliance]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -284,12 +270,6 @@ jobs:
           name: firecrab-${{ matrix.target }}
           path: bins-tar
 
-      - name: Download dashboard
-        uses: actions/download-artifact@v8
-        with:
-          name: firecrab-dashboard
-          path: dashboard
-
       - name: Download compliance material
         uses: actions/download-artifact@v8
         with:
@@ -301,7 +281,7 @@ jobs:
           mkdir -p bins
           tar -xzf bins-tar/firecrab-${{ matrix.target }}.tar.gz -C bins
           ./scripts/package-host-release.sh \
-            "${{ matrix.arch }}" bins dashboard \
+            "${{ matrix.arch }}" bins \
             "firecrab-host-${{ matrix.arch }}-${{ matrix.libc }}.tar.gz" \
             compliance
 

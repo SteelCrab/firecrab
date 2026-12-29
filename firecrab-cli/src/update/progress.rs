@@ -3,7 +3,7 @@
 //! On a terminal every stage is one line with a gauge and the overall percent,
 //! redrawn in place while the stage runs; anywhere else (a pipe, a log) a
 //! stage prints once, when it ends. Independently of that, a record file lets
-//! the dashboard follow the run. The API restarts at the end of an update, so
+//! the client follow the run. The API restarts at the end of an update, so
 //! its own memory cannot carry the progress.
 
 use std::fs;
@@ -165,7 +165,7 @@ impl Terminal {
     }
 }
 
-/// The record file the dashboard polls, written whole and renamed into place
+/// The record file the client polls, written whole and renamed into place
 /// so a reader never sees half a record.
 struct Record {
     path: PathBuf,

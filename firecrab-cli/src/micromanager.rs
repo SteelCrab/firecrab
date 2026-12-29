@@ -194,9 +194,9 @@ pub enum Command {
     },
     /// Start the resident management VM and wait for the local API.
     Start,
-    /// Stop the resident management VM; keep the development dashboard running.
+    /// Stop the resident management VM.
     Stop,
-    /// Restart the resident management VM and wait for the local API; keep the dev dashboard.
+    /// Restart the resident management VM and wait for the local API.
     Restart,
     /// Show the resident service, VM readiness, and local API status.
     Status,
@@ -235,7 +235,7 @@ pub enum Command {
         #[arg(long, requires = "logs", value_parser = clap::value_parser!(u16).range(1..=1000))]
         tail: Option<u16>,
     },
-    /// Build/deploy guest services and start the source dashboard.
+    /// Build and deploy guest services from source.
     #[command(args_conflicts_with_subcommands = true)]
     Dev {
         #[command(subcommand)]
@@ -243,17 +243,6 @@ pub enum Command {
         /// Checkout root (defaults to the current directory).
         #[arg(long, conflicts_with = "restore")]
         source: Option<std::path::PathBuf>,
-        /// Run only the dashboard against an existing worktree's development instance.
-        #[cfg(any(target_os = "macos", target_os = "windows", test))]
-        #[arg(long, requires = "connect_source", conflicts_with_all = ["restore", "release", "yes"])]
-        dashboard_only: bool,
-        /// Worktree whose existing API and VM data the dashboard should use.
-        #[cfg(any(target_os = "macos", target_os = "windows", test))]
-        #[arg(long, requires = "dashboard_only")]
-        connect_source: Option<std::path::PathBuf>,
-        /// Development dashboard port (does not change the API port).
-        #[arg(long, default_value_t = 8080, conflicts_with = "restore", value_parser = clap::value_parser!(u16).range(1..))]
-        port: u16,
         /// Build optimized guest binaries instead of debug binaries.
         #[arg(long, conflicts_with = "restore")]
         release: bool,
@@ -289,11 +278,11 @@ pub enum Command {
 /// Lifecycle operations shared by native and container development backends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Subcommand)]
 pub enum DevCommand {
-    /// Start the deployed API/helper and dashboard without rebuilding or booting the VM.
+    /// Start the deployed API/helper without rebuilding or booting the VM.
     Start,
-    /// Stop the API/helper if the VM is running, and stop the development dashboard.
+    /// Stop the API/helper if the VM is running.
     Stop,
-    /// Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM.
+    /// Restart the deployed API/helper without rebuilding or rebooting the VM.
     Restart,
     /// Stop workload MicroVMs, restore installed services, and remove development state.
     Clean,
@@ -503,47 +492,10 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_only_requires_an_explicit_existing_backend() {
-        let cli =
-            TestCli::try_parse_from(["test", "dev", "--dashboard-only", "--connect-source", "."])
-                .unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Dev {
-                dashboard_only: true,
-                connect_source: Some(_),
-                ..
-            }
-        ));
-        assert!(TestCli::try_parse_from(["test", "dev", "--dashboard-only"]).is_err());
-        assert!(TestCli::try_parse_from(["test", "dev", "--connect-source", "."]).is_err());
-        assert!(
-            TestCli::try_parse_from([
-                "test",
-                "dev",
-                "--dashboard-only",
-                "--connect-source",
-                ".",
-                "--restore"
-            ])
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn dev_dashboard_port_defaults_to_8080_and_accepts_only_nonzero_ports() {
-        let cli = TestCli::try_parse_from(["test", "dev"]).unwrap();
-        assert!(matches!(cli.command, Command::Dev { port: 8080, .. }));
-        for port in ["1", "8098", "65535"] {
-            let cli = TestCli::try_parse_from(["test", "dev", "--port", port]).unwrap();
-            assert!(
-                matches!(cli.command, Command::Dev { port: parsed, .. } if parsed.to_string() == port)
-            );
+    fn development_has_no_browser_server_options() {
+        for option in ["--port", "--connect-source", "--dashboard-only"] {
+            assert!(TestCli::try_parse_from(["test", "dev", option, "8098"]).is_err());
         }
-        for port in ["0", "65536", "-1", "invalid"] {
-            assert!(TestCli::try_parse_from(["test", "dev", "--port", port]).is_err());
-        }
-        assert!(TestCli::try_parse_from(["test", "dev", "--port"]).is_err());
     }
 
     #[test]

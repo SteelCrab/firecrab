@@ -205,9 +205,7 @@ that previously lacked account support. A connection that already requested root
 The proxy prints the warning on stderr so that file transfers get no extra output.
 If required tools are missing and the guest has no supported package manager, use `ssh root@NAME.firecrab`.
 
-The dashboard downloads the private key and displays the guest host-key fingerprint.
-Check that fingerprint before connecting.
-See the [dashboard SSH procedure](../guides/dashboard.md#console-and-ssh) and [API endpoints](api.md#vm-endpoints).
+See [Console and SSH](../guides/operations.md#console-and-ssh) for fingerprint checks and [API endpoints](api.md#vm-endpoints) for key access.
 
 Missing `sshd` can reflect incomplete first-boot package installation.
 Keep the guest console log and distinguish network readiness from SSH readiness.

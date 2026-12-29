@@ -5,7 +5,7 @@
 #
 # CI must set isolated FIRECRAB_INSTALL_DIR and FIRECRAB_MICROMANAGER_HOME
 # paths. The gate installs the current checkout; the caller purges afterward.
-# Usage: scripts/ci-qa-macos-e2e.sh [gate|shell|repair|browser|api|nginx|guest|lifetime|sandbox|all]
+# Usage: scripts/ci-qa-macos-e2e.sh [gate|shell|repair|api|nginx|guest|lifetime|sandbox|all]
 set -euo pipefail
 
 if [ "$(uname -s)" != Darwin ]; then
@@ -23,9 +23,9 @@ PHASE=${1:-all}
 export FIRECRAB_QA_WAIT_FACTOR=${FIRECRAB_QA_WAIT_FACTOR:-3}
 
 case "$PHASE" in
-    gate | shell | repair | browser | api | nginx | guest | lifetime | sandbox | all) ;;
+    gate | shell | repair | api | nginx | guest | lifetime | sandbox | all) ;;
     *)
-        printf 'usage: %s [gate|shell|repair|browser|api|nginx|guest|lifetime|sandbox|all]\n' "$0" >&2
+        printf 'usage: %s [gate|shell|repair|api|nginx|guest|lifetime|sandbox|all]\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -167,11 +167,6 @@ case "$PHASE" in
     repair)
         run_repair
         ;;
-    browser)
-        require_api
-        configure_manager_ssh
-        npm --prefix "$root/firecrab-e2e" test
-        ;;
     api)
         require_api
         "$root/scripts/ci-qa-api.sh"
@@ -201,7 +196,6 @@ case "$PHASE" in
         run_shell
         run_repair
         configure_manager_ssh
-        npm --prefix "$root/firecrab-e2e" test
         "$root/scripts/ci-qa-api.sh"
         "$root/scripts/ci-qa-nginx.sh" nginx:1.27-alpine
         "$root/scripts/ci-qa-guest.sh" alpine:3.21 ubuntu:24.04 fedora:42

@@ -18,7 +18,6 @@ async fn app(root: &std::path::Path) -> Router {
             allowed_origins: vec![],
             max_concurrent_requests: 128,
             request_timeout: std::time::Duration::from_secs(10),
-            static_root: None,
         },
     )
 }
@@ -555,7 +554,6 @@ async fn linked_account_import_reuses_auth_encrypts_snapshot_and_preserves_local
             allowed_origins: vec![],
             max_concurrent_requests: 128,
             request_timeout: std::time::Duration::from_secs(10),
-            static_root: None,
         },
     );
     let existing = create_secret(&router, "DB_PASSWORD", "old-value").await;

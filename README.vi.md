@@ -114,9 +114,9 @@ Lệnh và dịch vụ chạy được mà không cần ứng dụng. Cả hai �
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Sau đó, mở bảng điều khiển tại `http://127.0.0.1:5523/`. Tại đây, bạn có thể tạo microVM, mạng và image, cũng như [triển khai image vùng chứa dưới dạng dịch vụ](public-docs/guides/microservices.md). Để cài đặt phiên bản mới, chạy `sudo firecrab update --apply`.
+Mở ứng dụng Firecrab hoặc chạy `firecrab-ui --web`. Xem [hướng dẫn MicroService](public-docs/guides/microservices.md) để triển khai image vùng chứa. Để cập nhật, chạy `sudo firecrab update --apply`.
 
-Xem thêm hướng dẫn về [cài đặt](public-docs/getting-started/installation.md), [bảng điều khiển](public-docs/guides/dashboard.md), [vận hành](public-docs/guides/operations.md) và [REST API](public-docs/reference/api.md).
+Xem thêm hướng dẫn về [cài đặt](public-docs/getting-started/installation.md), [ứng dụng Firecrab](public-docs/getting-started/desktop.md), [vận hành](public-docs/guides/operations.md) và [REST API](public-docs/reference/api.md).
 
 ## Cách hoạt động
 

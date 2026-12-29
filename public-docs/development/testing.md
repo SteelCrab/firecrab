@@ -6,7 +6,7 @@ Record each applicable case as **PASS**, **FAILED**, or **WARNING**.
 A skip or leftover is WARNING.
 Use `qa-` names and a dedicated subnet; create, exercise, delete, and check leftovers.
 Apply updates only for U1; delete only images installed by this run and restore prior Docker Hub login.
-API, CLI, and browser checks are separate evidence.
+Record API and CLI results separately.
 
 ## Contents
 
@@ -23,7 +23,6 @@ API, CLI, and browser checks are separate evidence.
 - [VM lifetime](#vm-lifetime)
 - [nginx combined scenario](#nginx-combined-scenario)
 - [CLI](#cli)
-- [Browser E2E](#browser-e2e-every-playwright-case)
 - [Uninstall](#uninstall)
 - [Cleanup and CI coverage](#cleanup-and-ci-coverage)
 
@@ -35,10 +34,7 @@ Commands: [CI local checks](ci.md#local-checks) and [installer/platform checks](
 - [ ] **A2 — Rust lint:** zero warnings across all targets.
 - [ ] **A3 — Rust tests:** workspace tests pass; run the CLI subset when needed.
 - [ ] **A4 — Coverage:** generate a workspace coverage report where the tooling is available.
-- [ ] **A5 — Frontend:** install dependencies, lint, typecheck, and build.
-- [ ] **A6 — Browser setup:** install the isolated E2E package and Chromium.
-- [ ] **A7 — Browser import pass:** run without guest boot; record guest cases as skipped.
-- [ ] **A8 — Browser full pass:** run with KVM, Firecracker, and the network helper.
+- [ ] **A5 — App** Run app tests with and without window support.
 - [ ] **A9 — Documentation:** check links, changelog shape, and rustdoc warnings.
 - [ ] **A10 — Installer scripts:** run shell lint and release/CLI installer checks on applicable OSes.
 - [ ] **A11 — Swift/macOS:** run unit tests, verify the signed helper and CLI, and inspect diagnostic JSON.
@@ -49,9 +45,9 @@ Commands: [CI local checks](ci.md#local-checks) and [installer/platform checks](
 - [ ] **A16 — Installer lifecycle:** verify installation, daemon/socket permissions, KVM group, CLI, doctor, safe reinstall, uninstall, and purge.
 - [ ] **A17 — Distribution dependencies:** check and install dependencies on Debian 12, Fedora, Arch, and openSUSE Tumbleweed.
 - [ ] **A18 — Development deployment contract:** run shared guest build/deploy/rollback regression checks; record live `service dev` validation separately.
-- [ ] **A19 — QA runner contracts:** verify guest failure/cleanup, native Windows phase aggregation, and browser mode/API guards without a VM.
+- [ ] **A19 — QA runners** Check guest failure handling, cleanup and Windows phase aggregation with fixtures.
 - [ ] **A20 — microManager settings and Sleepy:** validate settings save/discard and terminal restoration in a PTY; separately run `scripts/test-micromanager-sleepy.ps1 -CliPath ./firecrab.exe` on native Windows/WSL2 for actual idle shutdown, automatic wake, workload inhibition, and manual stop. See [settings and Sleepy](../guides/micromanager-settings.md). macOS runtime validation requires a native Mac.
-- [ ] **A21 — Worktree development isolation:** run two [worktree environments](worktree-dev.md) with distinct dashboard ports on macOS, Windows, and Linux. Verify private API/data routing and that stop, clean, and restore preserve the other worktree and primary VM. Record the Linux Docker marker-runtime check separately from real source deployment and MicroVM checks.
+- [ ] **A21 — Worktree isolation** Verify distinct API ports in two [worktree environments](worktree-dev.md).
 
 ## Platform and host
 
@@ -61,7 +57,7 @@ Runtime doctor must report `ready: true`; hosted build/unit jobs do not prove ru
 - [ ] **G1 — Linux:** doctor, service install, start, and status succeed.
 - [ ] **G2 — macOS:** service doctor, install, and status succeed with nested virtualization.
 - [ ] **G3 — Windows:** service doctor, install, and status succeed with WSL2 nested virtualization.
-- [ ] **G4 — All:** host API returns 200; dashboard returns HTML 200.
+- [ ] **G4 — All** Confirm HTTP 200 for `/api/host` and the service information page at `/`.
 - [ ] **G5 — All:** unknown route returns JSON 404 with a request ID.
 - [ ] **G6 — macOS/Windows:** `service shell` runs a command in the managed Debian guest as root with each argument unchanged and returns its exit code; without a command it opens a root login.
 - [ ] **G6a — Windows:** commands run as root with `/root` as the working directory.
@@ -92,9 +88,8 @@ Runtime doctor must report `ready: true`; hosted build/unit jobs do not prove ru
   Require live services and Windows API within the five-minute readiness deadline.
 - [ ] **H1 — Update status:** `GET /api/update` succeeds; `GET /api/update/progress` reports `idle` or the last run.
 - [ ] **H2 — Host network:** an uplink is present; loopback and internal helper interfaces are absent from the picker.
-- [ ] **H3 — Firecrab info:** the API reports build/install info, the Firecracker version, and API/helper states. The Host panel shows and refreshes them; an API outage must not retain stale active states.
+- [ ] **H3 — Firecrab info** Verify build, paths, Firecracker version and API/helper states.
 - [ ] **U1 — Update apply (optional separate run):** apply update; host recovers and API returns 200.
-  The dashboard dialog lists release notes, then shows a gauge, percent, and stage until the new API answers.
 
 ## MicroNetwork
 
@@ -150,18 +145,7 @@ Routes: [API](../reference/api.md#other-endpoints); guest behavior: [shell revis
 
 ## PipeSecrets
 
-Commands and artifact rules: [Secrets QA](qa.md#pipesecrets-qa) and [browser suites](../../firecrab-e2e/README.md#pipesecrets).
-SEC1–SEC8 use mocked API responses. SEC9–SEC14 use actual Linux API processes and disposable stores.
-Real external accounts are separate manual evidence. Use synthetic values and `qa-` names throughout.
-
-- [ ] **SEC1 — Secret editor:** create a masked secret; edit metadata without loading or replacing the stored value.
-- [ ] **SEC2 — Explicit reveal:** reveal only on request; hide manually and on window blur.
-- [ ] **SEC3 — Import selection:** preview additions/replacements/unchanged rows; select replacements explicitly.
-- [ ] **SEC4 — Partial upload:** upload selected local IDs and display individual failures without claiming success.
-- [ ] **SEC5 — Provider forms:** configure AWS/Firecrab; never repopulate saved credentials into forms.
-- [ ] **SEC6 — Failed edits:** keep failed saves editable and block unwanted navigation from an unsaved form.
-- [ ] **SEC7 — Responsive console:** check Korean labels, desktop/mobile layout, overflow, and browser errors.
-- [ ] **SEC8 — Time limits:** hide revealed values after 30 seconds or visibility change; disable an expired transfer preview.
+Run [Secrets QA](qa.md#pipesecrets-qa). Use synthetic values and `qa-` names.
 - [ ] **SEC9 — Durable CRUD:** create/edit/reveal/delete through the actual API; restart it and verify persistence, ciphertext, 0700/0600 permissions, and deletion.
 - [ ] **SEC10 — Import copies:** import a captured remote snapshot; preserve IDs and source metadata; replay fails; local values survive remote deletion/disconnection and local API restart.
 - [ ] **SEC11 — Actual upload:** reject a changed remote value; re-preview and upload only selected values; verify the remote after restart and reject preview replay.
@@ -228,10 +212,9 @@ SSH requires real authentication, including the management-VM proxy on macOS.
 - [ ] **V13 — Stopped delete:** deletion returns 204, detail returns 404, and the VM leaves the list.
 - [ ] **V14 — Missing network:** creation returns 400 and leaves no row.
 - [ ] **V15 — Console logout:** `exit` closes the socket with `4000 session_ended`; VM stays running.
-- [ ] **V16 — Network change:** stop a standalone VM on A, select B in Overview or Network, and save.
+- [ ] **V16 — Network change** Stop a standalone VM on A and move it to B with `firecrab vm update NAME --network B`.
   Confirm the VM and lease move together, A loses its member, and the next boot logs B's DHCP address and passes the SSH host-key check.
   Verify running rejection, unchanged/omitted IDs, incompatible security groups, and rollback on lease exhaustion or storage failure.
-  The real boot case runs in `firecrab-e2e/tests/oci-dhcp-boot.spec.ts` with `npm run test:dhcp --prefix firecrab-e2e`.
 
 ## firecrab shell
 
@@ -356,34 +339,6 @@ C12 uses an SSH tunnel to the remote loopback API; see [host profiles](../refere
 - [ ] **C11 — Installer integrity:** verify release hash, safe symlink replacement, writable install, and executable search path.
 - [ ] **C12 — Remote manual flow:** confirm Linux daemons and API; forward its loopback API over SSH from any client OS; use a saved host profile and confirm the config.
 
-## Browser E2E: every Playwright case
-
-Commands and fixtures: [Browser E2E](../../firecrab-e2e/README.md).
-Use one worker and zero retries.
-Import/form mode: **13 passed, 6 skipped** (B2/B6/B8/B10/B13 plus product-blocked B5).
-Full runtime mode: **18 passed, 1 explicit skip** (B5).
-Save traces and guest logs on failure; cleanup must remove suite-owned registrations and resources.
-
-- [ ] **B1 — OCI inspect/import:** enter the local reference, inspect architecture compatibility, import, and confirm the registered installed alias.
-- [ ] **B2 — OCI guest boot:** create/start a VM from the imported image; verify network and guest-service markers.
-- [ ] **B3 — MicroRegistry import:** inspect/import the fixture as an installed image.
-- [ ] **B4 — MicroRegistry register/conflict:** register it, confirm one versioned catalog row, then verify duplicate registration returns a conflict.
-- [ ] **B5 — MicroRegistry failed job:** verify no current catalog row after a failed register job. **Product-blocked skip:** no real failure trigger exists yet.
-- [ ] **B6 — MicroRegistry reinstall/boot:** delete the template, reinstall from the local row, and boot until the network-ready marker.
-- [ ] **B7 — IPv6 form:** IPv6 fields stay hidden while Off; enabling them shows address/mode with SLAAC selected.
-- [ ] **B8 — IPv6 networks:** create IPv4-only and auto-ULA dual-stack networks; verify IPv4-only has no IPv6 settings and dual-stack has ULA /64, SLAAC, and NAT66.
-- [ ] **B9 — DHCP fixture import:** inspect/import the local DHCP-boot image.
-- [ ] **B10 — DHCP dual-stack guest:** boot with a forwarded HTTP port; verify network-ready log, both IP families, and key-only root SSH over forwarded IPv4 and direct IPv6.
-- [ ] **B11 — Console session end:** a simulated guest exit leaves the terminal at Session ended; New session attaches again.
-- [ ] **B12 — Console reconnect:** other simulated socket closures reconnect automatically.
-- [ ] **B13 — Real console reattachment:** exit ends both viewers; a new session executes a command while the VM stays running.
-- [ ] **B14 — English reconciliation UI:** list and detail show all six API results, tooltips, timestamps, and unchecked VMs.
-- [ ] **B15 — Korean reconciliation UI:** verify the same list/detail results and diagnostics in Korean.
-- [ ] **B16 — Reconciliation polling:** a new start clears the previous API result in the list and detail.
-- [ ] **B17 — Narrow reconciliation panel:** Korean diagnostics wrap without overflow and status tooltips remain accessible.
-- [ ] **B18 — Pipe Registry card:** the card shows the API login count and opens the registry panel without errors.
-- [ ] **B19 — Registry login:** save a fake ECR login in the dashboard, confirm the API never returns the secret, then remove it.
-
 ## Uninstall
 
 Use a disposable Linux host with UFW, one network, and a running VM.
@@ -441,9 +396,6 @@ Keep logs and summaries; see [QA script coverage](qa.md#script-coverage).
 - **IR2 — Deployment ownership:** run the `service_runtime` Rust tests and helper
   DNS tests. Verify lost publication responses, interrupted API recovery, failed
   cleanup ownership, DNS rebuild, and rejection of damaged persisted routes.
-- **IR3 — Browser:** run `npm run test:services --prefix firecrab-e2e`. Verify an
-  empty host port, the private address, absence of a host-browser Open app link,
-  and Stop availability while internal cleanup remains owned without replicas.
 - **IR4 — Real MicroVMs:** on a dedicated Linux/KVM QA host, deploy two services
   on one MicroNetwork without domains or host ports. Give the destination two
   replicas. From the caller guest, resolve and request `<destination>.internal`.
@@ -467,8 +419,6 @@ Keep logs and summaries; see [QA script coverage](qa.md#script-coverage).
 - **CID2 — Pipeline outcome:** run `cargo test -p firecrab-cli microservice::ci --locked`
   and `python3 scripts/test-deploy-ci-client.py`. Check exact operation retries,
   lost acknowledgements, TLS/redirect boundaries, failure and timeout exit codes.
-- **CID3 — Dashboard:** run the `Service CI Deploy @dashboard` E2E cases. Check
-  icon controls, one-time reveal/copy, delayed responses and desktop/mobile layout.
 - **CID4 — Real Linux/KVM:** on the disposable Installer runner, add `--ci-deploy`
   to `scripts/ci-qa-deploy.py --disposable-host --report PATH`. Check CLI disconnect,
   API restart, Action resume, failed health, expiry/revocation and HTTP continuity

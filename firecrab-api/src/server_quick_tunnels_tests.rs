@@ -9,6 +9,7 @@ use firecrab_helper_protocol::pipe::{
     UnitStatus, quick_tunnel_unit,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use tower::ServiceExt;
 
 pub(super) async fn router(root: &std::path::Path, socket: PathBuf) -> Router {

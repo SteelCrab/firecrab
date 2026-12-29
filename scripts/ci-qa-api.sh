@@ -208,9 +208,9 @@ expect G4 200
 printf '%s' "$BODY" | python3 -c '
 import sys
 body = sys.stdin.read().lower()
-if "html" not in body:
+if "firecrab-ui --web" not in body or "<script" in body:
     sys.exit(1)
-' || fail G4 "dashboard GET / was not HTML"
+' || fail G4 "GET / did not show the app instructions"
 pass G4
 
 http GET /api/no-such-route

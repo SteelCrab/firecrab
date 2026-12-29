@@ -37,7 +37,7 @@ impl Repository {
         let primary = root.join("managed/micromanager");
         fs::create_dir_all(&main).unwrap();
         fs::create_dir_all(primary.join("runtime")).unwrap();
-        fs::write(primary.join("runtime/dev-dashboard.json"), "primary state").unwrap();
+        fs::write(primary.join("runtime/owner.json"), "primary state").unwrap();
         git(&main, &["init", "--initial-branch=main"]);
         fs::write(main.join("README.md"), "fixture\n").unwrap();
         git(&main, &["add", "README.md"]);
@@ -77,13 +77,13 @@ impl Repository {
         }
     }
 
-    fn instance(&self, source: &Path, port: u16) -> Instance {
-        resolve(source, &self.primary, true, port).unwrap().unwrap()
+    fn instance(&self, source: &Path) -> Instance {
+        resolve(source, &self.primary, true).unwrap().unwrap()
     }
 
     fn primary_is_preserved(&self) {
         assert_eq!(
-            fs::read_to_string(self.primary.join("runtime/dev-dashboard.json")).unwrap(),
+            fs::read_to_string(self.primary.join("runtime/owner.json")).unwrap(),
             "primary state"
         );
         assert!(load(&self.primary).unwrap().is_none());
@@ -115,7 +115,7 @@ fn the_primary_checkout_never_creates_a_private_instance() {
     let repository = Repository::new();
     for create in [false, true] {
         assert!(
-            resolve(&repository.main, &repository.primary, create, 8080)
+            resolve(&repository.main, &repository.primary, create)
                 .unwrap()
                 .is_none()
         );
@@ -127,8 +127,8 @@ fn the_primary_checkout_never_creates_a_private_instance() {
 #[test]
 fn linked_worktrees_get_separate_homes_labels_and_backend_ports() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
-    let second = repository.instance(&repository.second, 8099);
+    let first = repository.instance(&repository.first);
+    let second = repository.instance(&repository.second);
     assert_ne!(first.id, second.id);
     assert_ne!(first.git_dir, second.git_dir);
     assert_ne!(first.managed_home, second.managed_home);
@@ -162,11 +162,11 @@ fn linked_worktrees_get_separate_homes_labels_and_backend_ports() {
 #[test]
 fn source_subdirectories_and_branch_switches_reuse_the_same_git_identity() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let nested = repository.first.join("src/nested");
     fs::create_dir_all(&nested).unwrap();
     git(&repository.first, &["switch", "-c", "renamed-branch"]);
-    let selected = resolve(&nested, &repository.primary, false, 8098)
+    let selected = resolve(&nested, &repository.primary, false)
         .unwrap()
         .unwrap();
     assert_eq!(selected, first);
@@ -180,11 +180,11 @@ fn source_subdirectories_and_branch_switches_reuse_the_same_git_identity() {
 #[test]
 fn repeated_resolution_reuses_the_record_and_allocated_ports() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let before = fs::read(first.managed_home.join(RECORD)).unwrap();
     for create in [true, false, true] {
         assert_eq!(
-            resolve(&repository.first, &repository.primary, create, 8098)
+            resolve(&repository.first, &repository.primary, create)
                 .unwrap()
                 .unwrap(),
             first
@@ -197,7 +197,7 @@ fn repeated_resolution_reuses_the_record_and_allocated_ports() {
 #[test]
 fn existing_backend_ports_outside_the_new_pool_remain_unchanged() {
     let repository = Repository::new();
-    let mut first = repository.instance(&repository.first, 8098);
+    let mut first = repository.instance(&repository.first);
     first.api_port = 60230;
     first.resource_port = 60231;
     let record = first.managed_home.join(RECORD);
@@ -205,7 +205,7 @@ fn existing_backend_ports_outside_the_new_pool_remain_unchanged() {
     fs::write(&record, &before).unwrap();
     for create in [false, true] {
         assert_eq!(
-            resolve(&repository.first, &repository.primary, create, 8098)
+            resolve(&repository.first, &repository.primary, create)
                 .unwrap()
                 .unwrap(),
             first
@@ -231,12 +231,12 @@ fn primary_without_a_registry_reserves_defaults_without_creating_state() {
 #[test]
 fn primary_and_private_reservations_include_later_registered_worktrees() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let before = HashSet::from([5523, 5524, 8080, first.api_port, first.resource_port]);
     for home in [&repository.primary, &first.managed_home] {
         assert_eq!(registered_backend_ports(home).unwrap(), before);
     }
-    let second = repository.instance(&repository.second, 8099);
+    let second = repository.instance(&repository.second);
     let mut after = before;
     after.extend([second.api_port, second.resource_port]);
     for home in [
@@ -255,7 +255,7 @@ fn reservation_reads_wait_until_a_new_ownership_record_is_complete() {
     use std::time::Duration;
 
     let repository = Repository::new();
-    repository.instance(&repository.first, 8098);
+    repository.instance(&repository.first);
     let directory = repository.root.join("managed");
     let registry = directory.join("dev-instances");
     let lock = fs::OpenOptions::new()
@@ -293,7 +293,7 @@ fn reservation_reads_wait_until_a_new_ownership_record_is_complete() {
 fn removed_worktrees_do_not_block_primary_or_other_private_instances() {
     for use_git in [true, false] {
         let repository = Repository::new();
-        let first = repository.instance(&repository.first, 8098);
+        let first = repository.instance(&repository.first);
         if use_git {
             git(
                 &repository.main,
@@ -308,15 +308,15 @@ fn removed_worktrees_do_not_block_primary_or_other_private_instances() {
         assert_eq!(load(&first.managed_home).unwrap().unwrap(), first);
         for create in [false, true] {
             assert!(
-                resolve(&repository.main, &repository.primary, create, 8080)
+                resolve(&repository.main, &repository.primary, create)
                     .unwrap()
                     .is_none()
             );
-            assert!(resolve(&repository.first, &repository.primary, create, 8098).is_err());
+            assert!(resolve(&repository.first, &repository.primary, create).is_err());
         }
-        let second = repository.instance(&repository.second, 8099);
+        let second = repository.instance(&repository.second);
         assert_eq!(
-            resolve(&repository.second, &repository.primary, false, 8099)
+            resolve(&repository.second, &repository.primary, false)
                 .unwrap()
                 .unwrap(),
             second
@@ -333,7 +333,7 @@ fn removed_worktrees_do_not_block_primary_or_other_private_instances() {
 #[test]
 fn missing_source_paths_still_require_absolute_normal_metadata() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let record = first.managed_home.join(RECORD);
     // PathBuf::push normalizes '..' when a Windows verbatim prefix is present.
     // Build the malformed metadata as raw text so the invalid component survives.
@@ -378,7 +378,7 @@ fn existing_symlinked_source_and_git_paths_remain_invalid() {
     use std::os::unix::fs::symlink;
     for replace_source in [true, false] {
         let repository = Repository::new();
-        let first = repository.instance(&repository.first, 8098);
+        let first = repository.instance(&repository.first);
         let original = if replace_source {
             &first.source
         } else {
@@ -397,7 +397,7 @@ fn existing_symlinked_source_and_git_paths_remain_invalid() {
 #[test]
 fn control_without_a_worktree_record_fails_instead_of_selecting_primary() {
     let repository = Repository::new();
-    let error = resolve(&repository.first, &repository.primary, false, 8098).unwrap_err();
+    let error = resolve(&repository.first, &repository.primary, false).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
     assert!(!repository.root.join("managed/dev-instances").exists());
     repository.primary_is_preserved();
@@ -414,7 +414,7 @@ fn broken_linked_git_metadata_never_selects_primary_from_a_nested_directory() {
     )
     .unwrap();
     for source in [&repository.first, &nested] {
-        assert!(resolve(source, &repository.primary, false, 8098).is_err());
+        assert!(resolve(source, &repository.primary, false).is_err());
     }
     repository.primary_is_preserved();
 }
@@ -422,13 +422,13 @@ fn broken_linked_git_metadata_never_selects_primary_from_a_nested_directory() {
 #[test]
 fn deleting_registered_worktree_git_metadata_never_selects_primary() {
     let repository = Repository::new();
-    repository.instance(&repository.first, 8098);
+    repository.instance(&repository.first);
     let nested = repository.first.join("src/nested");
     fs::create_dir_all(&nested).unwrap();
     fs::remove_file(repository.first.join(".git")).unwrap();
     for source in [&repository.first, &nested] {
         for create in [false, true] {
-            assert!(resolve(source, &repository.primary, create, 8098).is_err());
+            assert!(resolve(source, &repository.primary, create).is_err());
         }
     }
     repository.primary_is_preserved();
@@ -448,13 +448,13 @@ fn deleting_nested_worktree_git_metadata_never_selects_its_parent_checkout() {
             worktree.to_str().unwrap(),
         ],
     );
-    repository.instance(&worktree, 8098);
+    repository.instance(&worktree);
     let nested = worktree.join("src/nested");
     fs::create_dir_all(&nested).unwrap();
     fs::remove_file(worktree.join(".git")).unwrap();
     for source in [&worktree, &nested] {
         for create in [false, true] {
-            assert!(resolve(source, &repository.primary, create, 8098).is_err());
+            assert!(resolve(source, &repository.primary, create).is_err());
         }
     }
     repository.primary_is_preserved();
@@ -463,28 +463,28 @@ fn deleting_nested_worktree_git_metadata_never_selects_its_parent_checkout() {
 #[test]
 fn malformed_or_missing_private_metadata_never_falls_back_to_primary_ports() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let record = first.managed_home.join(RECORD);
     let valid = fs::read(&record).unwrap();
     fs::write(&record, "invalid private metadata").unwrap();
     assert!(load(&first.managed_home).is_err());
     assert!(api_port(&first.managed_home).is_err());
     assert!(resource_port(&first.managed_home).is_err());
-    assert!(resolve(&repository.first, &repository.primary, false, 8098).is_err());
+    assert!(resolve(&repository.first, &repository.primary, false).is_err());
     fs::write(&record, valid).unwrap();
     fs::remove_file(&record).unwrap();
     assert!(load(&first.managed_home).is_err());
     assert!(api_port(&first.managed_home).is_err());
     assert!(resource_port(&first.managed_home).is_err());
-    assert!(resolve(&repository.first, &repository.primary, true, 8098).is_err());
+    assert!(resolve(&repository.first, &repository.primary, true).is_err());
     repository.primary_is_preserved();
 }
 
 #[test]
 fn conflicting_record_ports_block_all_private_instance_selection() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
-    let second = repository.instance(&repository.second, 8099);
+    let first = repository.instance(&repository.first);
+    let second = repository.instance(&repository.second);
     let mut conflicting = second.clone();
     conflicting.api_port = first.api_port;
     fs::write(
@@ -498,7 +498,7 @@ fn conflicting_record_ports_block_all_private_instance_selection() {
         assert!(resource_port(&instance.managed_home).is_err());
         assert!(registered_backend_ports(&instance.managed_home).is_err());
         for create in [false, true] {
-            assert!(resolve(&instance.source, &repository.primary, create, 8098).is_err());
+            assert!(resolve(&instance.source, &repository.primary, create).is_err());
         }
     }
     assert!(registered_backend_ports(&repository.primary).is_err());
@@ -508,12 +508,12 @@ fn conflicting_record_ports_block_all_private_instance_selection() {
 #[test]
 fn records_copied_to_other_instances_or_primary_are_rejected() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
-    let second = repository.instance(&repository.second, 8099);
+    let first = repository.instance(&repository.first);
+    let second = repository.instance(&repository.second);
     let bytes = fs::read(first.managed_home.join(RECORD)).unwrap();
     fs::write(second.managed_home.join(RECORD), &bytes).unwrap();
     assert!(load(&second.managed_home).is_err());
-    assert!(resolve(&repository.second, &repository.primary, false, 8099).is_err());
+    assert!(resolve(&repository.second, &repository.primary, false).is_err());
     fs::write(repository.primary.join(RECORD), bytes).unwrap();
     assert!(load(&repository.primary).is_err());
     assert!(api_port(&repository.primary).is_err());
@@ -521,21 +521,9 @@ fn records_copied_to_other_instances_or_primary_are_rejected() {
 }
 
 #[test]
-fn dashboard_ports_cannot_reuse_this_or_another_instances_backend_ports() {
-    let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
-    for port in [first.api_port, first.resource_port] {
-        assert!(resolve(&repository.first, &repository.primary, false, port).is_err());
-        assert!(resolve(&repository.second, &repository.primary, true, port).is_err());
-    }
-    assert_eq!(load(&first.managed_home).unwrap().unwrap(), first);
-    repository.primary_is_preserved();
-}
-
-#[test]
 fn changing_a_record_to_a_foreign_managed_path_is_rejected() {
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let mut foreign = first.clone();
     foreign.managed_home = repository.primary.clone();
     fs::write(
@@ -544,7 +532,7 @@ fn changing_a_record_to_a_foreign_managed_path_is_rejected() {
     )
     .unwrap();
     assert!(load(&first.managed_home).is_err());
-    assert!(resolve(&repository.first, &repository.primary, false, 8098).is_err());
+    assert!(resolve(&repository.first, &repository.primary, false).is_err());
     repository.primary_is_preserved();
 }
 
@@ -553,7 +541,7 @@ fn changing_a_record_to_a_foreign_managed_path_is_rejected() {
 fn symlinked_ownership_metadata_is_rejected_without_reading_foreign_state() {
     use std::os::unix::fs::symlink;
     let repository = Repository::new();
-    let first = repository.instance(&repository.first, 8098);
+    let first = repository.instance(&repository.first);
     let record = first.managed_home.join(RECORD);
     let outside = repository.root.join("outside-record.json");
     fs::rename(&record, &outside).unwrap();

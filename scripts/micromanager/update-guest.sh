@@ -61,7 +61,7 @@ for unit in firecrab-api firecrab-helper firecrab-net-helper; do
 done
 # Keep the running API until the installer has downloaded and verified the new
 # release. Never start the older installed API against development-era data.
-echo "[UPDATE] installing $tag API, CLI, helper and dashboard"
+echo "[UPDATE] installing $tag API, CLI, helper and terminal UI"
 bash "$stage/install.sh" --version "$tag"
 systemctl daemon-reload
 systemctl restart firecrab-helper firecrab-api

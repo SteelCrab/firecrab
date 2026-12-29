@@ -1,4 +1,4 @@
-//! What `GET /api/host` reports about the machine behind the dashboard.
+//! What `GET /api/host` reports about the host machine.
 //!
 //! On a Linux host that is this system. On macOS and Windows, Firecrab runs in
 //! microManager's Linux VM, which cannot see the outer machine, so microManager
@@ -13,7 +13,7 @@ use firecrab_api_types::{
 const OS_RELEASE_PATH: &str = "/etc/os-release";
 const KERNEL_RELEASE_PATH: &str = "/proc/sys/kernel/osrelease";
 
-/// Reads the live files and describes the machine behind the dashboard.
+/// Reads the live files and describes the host machine.
 pub(crate) fn read_host_platform() -> HostPlatformResponse {
     host_platform(
         fs::read_to_string(HOST_PLATFORM_DESCRIPTOR_PATH)

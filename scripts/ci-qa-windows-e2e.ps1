@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Windows E2E: G3 capability gate, source deployment, G6 service shell, browser/API QA, and nested guest boot.
+Windows E2E: G3 capability gate, source deployment, G6 service shell, API QA, and nested guest boot.
 
 .DESCRIPTION
 Runs on a Windows host whose `firecrab service doctor` reports ready. The gate
@@ -8,8 +8,7 @@ installs microManager with -Cli. With -Source, it then builds and deploys that
 checkout using service dev before running QA. The shell phase checks G6 from Windows. The api, nginx, and guest phases run the shared
 Linux QA scripts inside the managed distribution, which is the Firecrab host,
 the same way Linux CI runs them on its own host. After successful prerequisites,
-all runs every test phase and returns failure if any fails. Results and browser
-artifacts are retained on Windows. Test-created resources are cleaned up by those
+all runs every test phase and returns failure if any fails. Results are retained on Windows. Test-created resources are cleaned up by those
 scripts; the existing distribution and user data are preserved.
 
 .EXAMPLE
@@ -20,7 +19,7 @@ scripts\ci-qa-windows-e2e.ps1 -Phase all -Cli target\debug\firecrab.exe -Source 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("gate", "shell", "browser", "api", "nginx", "guest", "lifetime", "all")]
+    [ValidateSet("gate", "shell", "api", "nginx", "guest", "lifetime", "all")]
     [string]$Phase = "all",
     # The Windows CLI under test; the gate installs microManager with it.
     [string]$Cli = "firecrab.exe",
@@ -30,10 +29,10 @@ param(
     # Optional Linux firecrab binary put first on the QA PATH, like macOS E2E
     # uses the checkout's CLI. Without it the release CLI in the guest runs.
     [string]$LinuxCli = "",
-    # Multiplies nginx/SSH waits, not package-install or browser deadlines.
+    # Multiplies nginx/SSH waits, not package-install deadlines.
     [ValidateRange(1, 100)]
     [int]$WaitFactor = 1,
-    # Retain the transcript, phase summary, and browser traces on Windows.
+    # Retain the transcript and phase summary on Windows.
     [string]$ResultsDir = ""
 )
 
@@ -224,51 +223,6 @@ exec bash 'scripts/__SCRIPT__' __ARGS__
     }
 }
 
-# The browser and local OCI fixture share the API's Linux loopback, including
-# direct IPv6 SSH to the workload. Windows node_modules cannot be reused here.
-function Invoke-BrowserQa {
-    $checkout = ConvertTo-GuestPath $root
-    $run = @'
-set -euo pipefail
-exec 2>&1
-cd __QA__
-tar -C __CHECKOUT__ --exclude=node_modules --exclude=test-results --exclude=playwright-report \
-  -cf - firecrab-e2e firecrab-frontend firecrab-api-types rust-toolchain.toml | tar -xf -
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nodejs npm openssh-server curl build-essential
-if ! command -v rustup >/dev/null; then
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-fi
-export PATH="$HOME/.cargo/bin:$PATH"
-npm ci --prefix firecrab-e2e
-npm ci --prefix firecrab-frontend
-./firecrab-e2e/node_modules/.bin/playwright install --with-deps chromium
-export FIRECRAB_E2E_REUSE_SERVER=1
-export FIRECRAB_E2E_REQUIRE_GUEST_BOOT=1
-export FIRECRAB_E2E_REQUIRE_RUNNING_API=1
-unset FIRECRAB_E2E_SKIP_GUEST_BOOT FIRECRAB_QA_MANAGER_HOST FIRECRAB_QA_MANAGER_KEY
-npm test --prefix firecrab-e2e
-'@
-    $run = $run.Replace("__QA__", (Quote-Shell $qaRoot)).Replace("__CHECKOUT__", (Quote-Shell $checkout))
-    $code = Invoke-InDistro $run
-    if ($code -ne 0) { Fail "browser E2E exited with $code" $code }
-}
-
-function Save-BrowserResults {
-    $destination = ConvertTo-GuestPath (Join-Path $ResultsDir "browser-results.tar.gz")
-    $save = @'
-set -euo pipefail
-cd __QA__
-files=()
-for path in firecrab-e2e/test-results firecrab-e2e/playwright-report; do
-    if [ -d "$path" ]; then files+=("$path"); fi
-done
-if [ "${#files[@]}" -gt 0 ]; then tar -czf __DESTINATION__ "${files[@]}"; fi
-'@
-    $save = $save.Replace("__QA__", (Quote-Shell $qaRoot)).Replace("__DESTINATION__", (Quote-Shell $destination))
-    if ((Invoke-InDistro $save) -ne 0) { Fail "could not retain browser results on Windows" }
-}
-
-$staged = $false
 Start-Transcript -LiteralPath (Join-Path $ResultsDir "run.log") | Out-Null
 try {
     if ($Release -and -not $Source) { Fail "-Release requires -Source" }
@@ -279,8 +233,7 @@ try {
     if ($Phase -ne "gate") {
         Invoke-QaPhase "setup" { Assert-Api; Initialize-Qa }
         if (-not $phaseSucceeded) { Fail "QA setup failed; test phases were not run" $overallExit }
-        $staged = $true
-        $phases = if ($Phase -eq "all") { @("shell", "api", "nginx", "guest", "lifetime", "browser") } else { @($Phase) }
+        $phases = if ($Phase -eq "all") { @("shell", "api", "nginx", "guest", "lifetime") } else { @($Phase) }
         foreach ($item in $phases) {
             switch ($item) {
                 "shell" { Invoke-QaPhase "shell" { Invoke-Shell } }
@@ -288,7 +241,6 @@ try {
                 "nginx" { Invoke-QaPhase "nginx" { Invoke-Qa "ci-qa-nginx.sh" "nginx:1.27-alpine" } }
                 "guest" { Invoke-QaPhase "guest" { Invoke-Qa "ci-qa-guest.sh" "alpine:3.21 ubuntu:24.04 fedora:42" } }
                 "lifetime" { Invoke-QaPhase "lifetime" { Invoke-Qa "ci-qa-lifetime.sh" "alpine:3.21" } }
-                "browser" { Invoke-QaPhase "browser" { Invoke-BrowserQa } }
             }
         }
     }
@@ -299,7 +251,7 @@ try {
     }
     [Console]::Error.WriteLine("FAILED: $($_.Exception.Message)")
 } finally {
-    $expectedPhases = if ($Phase -eq "all") { @("shell", "api", "nginx", "guest", "lifetime", "browser") } else { @($Phase) }
+    $expectedPhases = if ($Phase -eq "all") { @("shell", "api", "nginx", "guest", "lifetime") } else { @($Phase) }
     foreach ($expected in $expectedPhases) {
         if (@($results | Where-Object { $_.phase -eq $expected }).Count -eq 0) {
             $results.Add([ordered]@{ phase = $expected; status = "WARNING"; exitCode = $null; detail = "not run: prerequisite failed" })
@@ -313,7 +265,6 @@ try {
             if ($overallExit -eq 0) { $overallExit = 1 }
         }
     }
-    if ($staged) { Invoke-QaPhase "artifacts" { Save-BrowserResults } }
     $runCompleted = $true
     Save-Summary
     Stop-Transcript | Out-Null

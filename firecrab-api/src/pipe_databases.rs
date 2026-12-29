@@ -101,7 +101,7 @@ pub struct DatabaseRecord {
     pub input: DatabaseInput,
 }
 
-/// Credential-free connection metadata returned to dashboard clients.
+/// Credential-free connection metadata returned to clients.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseSummary {
@@ -129,7 +129,7 @@ pub struct DatabaseSummary {
 pub struct ConnectionSettings {
     /// Safe metadata that can be returned after authentication succeeds.
     pub summary: DatabaseSummary,
-    /// Decoded account name, excluded from dashboard summaries.
+    /// Decoded account name, excluded from client summaries.
     username: String,
     /// Decoded password, excluded from Debug output and API responses.
     password: String,

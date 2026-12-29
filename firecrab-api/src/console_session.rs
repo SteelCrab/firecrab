@@ -4,7 +4,7 @@
 //! on the same terminal. The guest prints [`SESSION_ENDED_MARKER`] right
 //! before that respawned session starts, and the console WebSocket turns it
 //! into a close frame (`firecrab_api_types::CONSOLE_SESSION_ENDED_CLOSE_CODE`)
-//! so the CLI and the dashboard can end the session instead of silently
+//! so the CLI and the client can end the session instead of silently
 //! reattaching to the next shell.
 
 /// Written to `ttyS0` right before a respawned login session starts. An OSC

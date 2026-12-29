@@ -117,6 +117,8 @@ the start immediately. Firecrab does not mark that kernel as rejected.
 Choosing a kernel update downloads the package if needed. The progress bar shows
 the bytes received and the total size when available.
 
+Start an installation with POST. Poll the same path with GET to track package resolution, download, verification and extraction.
+
 The API supports concrete catalog versions and the `stable` alias.
 
 ```sh
@@ -126,6 +128,7 @@ curl -s http://127.0.0.1:5523/api/kernels/stable/install
 ```
 
 The POST returns `202`. GET returns status, log, timing, and download bytes.
+After reconnecting, resume polling the existing installation.
 
 Installation verifies the compressed package SHA256, image architecture, and built-in runtime drivers.
 Vsock drivers are required for VM terminal communication.

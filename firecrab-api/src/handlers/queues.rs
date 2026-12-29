@@ -1,4 +1,4 @@
-//! Independent Queue dashboard/API, not a Pipe connector.
+//! Independent Queue API, not a Pipe connector.
 use crate::{
     error::AppError,
     extract::ValidatedJson,

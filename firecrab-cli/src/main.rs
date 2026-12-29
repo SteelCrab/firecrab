@@ -929,7 +929,7 @@ mod tests {
             "--bin-dir",
             "target/release",
             "--dashboard-dir",
-            "firecrab-frontend/dist",
+            "unused",
             "--no-deps",
             "--no-frontend",
             "--check",
@@ -947,7 +947,7 @@ mod tests {
                 );
                 assert_eq!(
                     opts.dashboard_dir.as_deref(),
-                    Some(std::path::Path::new("firecrab-frontend/dist"))
+                    Some(std::path::Path::new("unused"))
                 );
                 assert!(opts.no_deps && opts.no_frontend && opts.check);
             }
@@ -979,9 +979,8 @@ mod tests {
             );
         }
         assert!(
-            Cli::try_parse_from(["firecrab", "service", "install", "--dashboard-dir", "x"])
-                .is_err(),
-            "--dashboard-dir requires --bin-dir"
+            Cli::try_parse_from(["firecrab", "service", "install", "--dashboard-dir", "x"]).is_ok(),
+            "legacy options must work without --bin-dir"
         );
         assert!(Cli::try_parse_from(["firecrab", "service", "bogus"]).is_err());
     }

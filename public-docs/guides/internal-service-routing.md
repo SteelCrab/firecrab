@@ -15,7 +15,7 @@ routes are absent from public tunnel selection and the public loopback listener.
 
 Omit `hostPort`, or send zero, to deploy without individual host ports. The CLI
 accepts `firecrab microservice deploy SERVICE_UUID` and REST accepts `{}`.
-The dashboard shows the internal address and accepts an empty host port.
+Omit the host port for internal-only access.
 Public domain routing remains optional and works alongside the private route.
 
 A destination security group restricts internal callers by its TCP ingress rules

@@ -151,7 +151,7 @@ pub enum SavedAuth {
     },
 }
 impl SavedAuth {
-    /// Project a stored credential into the secret-free dashboard connection view.
+    /// Project a stored credential into the secret-free client connection view.
     pub fn connection(&self) -> Connection {
         match self {
             Self::Firecrab {
@@ -678,7 +678,7 @@ async fn ecr_repositories(
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Repositories {
-        /// Repository identities checked before being returned to the dashboard.
+        /// Repository identities checked before being returned to the client.
         repositories: Vec<Repository>,
         /// Opaque AWS cursor forwarded only to subsequent ECR catalog requests.
         next_token: Option<String>,
