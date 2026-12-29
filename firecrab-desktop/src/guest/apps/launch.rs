@@ -686,15 +686,12 @@ mod tests {
         impl WindowHost for Local {
             fn open(&self, _: &Place, _: &str) -> Result<Command, Lack> {
                 let mut command = Command::new("sh");
-                command.args(["-c", "exec cat >/dev/null"]);
+                command.args(["-c", "exec sleep 60"]);
                 Ok(command)
             }
             fn program(&self) -> Result<Command, Problem> {
                 let mut command = Command::new("sh");
-                command.args([
-                    "-c",
-                    r#"echo 'fc: {"event":"shown"}' >&2; exec cat >/dev/null"#,
-                ]);
+                command.args(["-c", r#"echo 'fc: {"event":"shown"}' >&2; exec sleep 60"#]);
                 Ok(command)
             }
         }
