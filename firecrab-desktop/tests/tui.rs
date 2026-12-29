@@ -241,26 +241,26 @@ fn a_taken_name_is_marked_in_the_form() {
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
   / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
-  c │      ╭─ 새 샌드박스 ──────────────────────────────────────────╮
-  @ │      │                                                        │
-  R │      │   이름      dev                                        │
-  L │     ▝│             이미 있는 이름입니다.                      │
-  C │   ▄██│   › Ubuntu 26.04  있음                                 │
-  A │   ███│     Debian 13  있음                                    │
-  I │    ▀▀│     Fedora  내려받기                                   │
-  K │     ▜│     Alpine  내려받기                                   │
-  … │      │     Rocky Linux  내려받기                              │
-    │      │     AlmaLinux  내려받기  시험 안 됨                    │
-    │      │     openSUSE Leap  내려받기                            │
-    │      │     더 찾기 ›                                          │
-    │      │   크기      [작게] [보통] [크게]                       │
-    │  연결│   CPU       ‹ 2 ›                                      │
-    │    ~/│   메모리    ‹ 4 GB ›                                   │
-    │    ~/│   디스크    ‹ 16 GB ›                                  │
-    │      │                                                        │
-    │      │    Enter 만들고 켜기    ↑↓ 이동   ←→ 바꾸기            │
-    │      │   Esc 취소                                             │
-    │      ╰────────────────────────────────────────────────────────╯
+  c │
+╭─ 새 샌드박스 ────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│   이름      dev                                                              │
+│             이미 있는 이름입니다.                                            │
+│   › Ubuntu 26.04  있음                                                       │
+│     Debian 13  있음                                                          │
+│     Fedora  내려받기                                                         │
+│     Alpine  내려받기                                                         │
+│     Rocky Linux  내려받기                                                    │
+│     AlmaLinux  내려받기  시험 안 됨                                          │
+│     openSUSE Leap  내려받기                                                  │
+│     더 찾기 ›                                                                │
+│   크기      [작게]        [보통]        [크게]        [아주 크게]            │
+│             1 CPU · 2 GB  2 CPU · 4 GB  4 CPU · 8 GB  8 CPU · 16 GB          │
+│   옵션      ‹ ▾ ›                                                            │
+│                                                                              │
+│    Enter 만들고 켜기    ↑↓ 이동   ←→ 바꾸기   Esc 취소                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+    │
     │
   m │",
     );
@@ -415,14 +415,15 @@ fn help_lists_the_keys() {
         r"  › │ ●╭─ 도움말 ───────────────────────────────────────────────────────╮도움말
   / │  │   Ctrl+Tab     다른 샌드박스                                   │
   c │  │   Tab          사이드바와 페이지 사이를 이동합니다.            │
-  @ │  │   b  <  >      사이드바 너비 조절                              │
-  R │  │   1–4          섹션 선택                                       │
-  L │  │   m            메뉴                                            │
-  C │  │   ↑ ↓          폴더 고르기                                     │
-  A │  │   Enter        터미널 열기                                     │
-  I │  │   s            켜기, 끄기                                      │
-  K │  │   n            새 샌드박스                                     │
-  … │  │   f            폴더 연결                                       │
+  @ │  │   Space  .     샌드박스 메뉴                                   │
+  R │  │   b  <  >      사이드바 너비 조절                              │
+  L │  │   1–4          섹션 선택                                       │
+  C │  │   m            메뉴                                            │
+  A │  │   ↑ ↓          폴더 고르기                                     │
+  I │  │   Enter        터미널 열기                                     │
+  K │  │   s            켜기, 끄기                                      │
+  … │  │   n            새 샌드박스                                     │
+    │  │   f            폴더 연결                                       │
     │  │   r            양쪽에서 고친 파일 해결                         │
     │  │   d            샌드박스 삭제, 폴더 연결 해제                   │
     │  │   c            대화                                            │
@@ -432,8 +433,7 @@ fn help_lists_the_keys() {
     │  │   R            컨트롤 범위                                     │
     │  │   L            AI 계정                                         │
     │  │   w            브라우저에서 열기                               │
-    │  │   t  x         다음 팁, 팁 닫기                                │
-    │  │   T            시작할 때 팁 보기 켜기, 끄기                    ↓
+    │  │   t  x         다음 팁, 팁 닫기                                ↓
     │  │    Esc 닫기    : 모든 명령                                     │
   m │  ╰────────────────────────────────────────────────────────────────╯",
     );
@@ -620,7 +620,7 @@ fn a_first_sandbox_gets_a_choice_of_sizes() {
 
 
       작게        명령과 간단한 시험
-                  CPU 2개, 메모리 2 GB, 디스크 8 GB
+                  CPU 1개, 메모리 2 GB, 디스크 8 GB
 
     › 보통        대부분의 개발 (추천)
                   CPU 2개, 메모리 4 GB, 디스크 16 GB
@@ -835,7 +835,21 @@ fn a_disk_must_fit_the_image() {
     keys(&mut app, &[Char('N'), Enter]);
     assert!(mock.asked().is_empty());
     assert!(screen(&mut app).contains("32 GB"));
-    keys(&mut app, &[BackTab, Right, Enter]);
+    keys(
+        &mut app,
+        &[
+            BackTab,
+            Right,
+            Tab,
+            Tab,
+            Tab,
+            Backspace,
+            Backspace,
+            Char('3'),
+            Char('2'),
+            Enter,
+        ],
+    );
     assert!(matches!(&mock.asked()[0], Action::Create(new) if new.disk_gb == 32));
 }
 
@@ -843,8 +857,9 @@ fn a_disk_must_fit_the_image() {
 fn the_form_opens_with_the_size_chosen_in_the_guide() {
     let mut app = guide(false);
     keys(&mut app, &[Enter, Enter, Down, Enter, Char(' '), Enter]);
+    keys(&mut app, &[BackTab, Right]);
     let form = screen(&mut app);
-    for item in ["New sandbox", "‹ 4 ›", "‹ 8 GB ›", "‹ 32 GB ›"] {
+    for item in ["New sandbox", "4 CPU · 8 GB", "−    4", "−    8", "−    32"] {
         assert!(form.contains(item), "{form}");
     }
 }
@@ -1348,8 +1363,8 @@ fn the_terminal_cursor_follows_only_the_focused_text_field() {
     let (_, mut app) = main_screen();
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     for (code, position) in [
-        (Char('n'), Some((30, 4))),
-        (Left, Some((29, 4))),
+        (Char('n'), Some((19, 5))),
+        (Left, Some((18, 5))),
         (Tab, None),
         (Esc, None),
         (Char('f'), Some((14, 10))),

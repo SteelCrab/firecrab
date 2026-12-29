@@ -4,7 +4,7 @@ use crate::create::{Linux, Tried};
 pub(super) struct NewForm {
     pub(super) name: TextInput,
     pub(super) alias: Option<String>,
-    size: Size,
+    numbers: numbers::Fields,
     search: Option<TextInput>,
     results: images::Picker,
     expand: bool,
@@ -44,7 +44,12 @@ impl Desktop {
         self.dialog = Some(Dialog::New(Box::new(NewForm {
             name,
             alias: None,
-            size,
+            numbers: numbers::Fields::new(
+                ["new-cpu", "new-ram", "new-disk"],
+                [size.cpus(), size.memory_gb() * 1024, size.disk_gb()],
+                self.session.sandbox_rules(1),
+                self.words,
+            ),
             search: None,
             results: Default::default(),
             expand: false,
@@ -53,7 +58,7 @@ impl Desktop {
             network: 0,
             choices: None,
         })));
-        let news = self.session.load_choices();
+        let news = self.session.new_sandbox_choices();
         self.hear(news);
     }
     pub(super) fn new_dialog(&mut self, ui: &mut Ui, mut form: Box<NewForm>) -> Option<Dialog> {
@@ -267,86 +272,46 @@ impl Desktop {
             }
             y += 4.;
 
-            let mut line = Rect::new(r.x, y, r.w, 32.);
+            let rules = self.session.sandbox_rules(smallest);
+            let mut line = Rect::new(r.x, y, r.w, 50.);
             ui.label(
-                line.cut_left(60.),
+                line.cut_left(104.).with_w(96.),
                 self.words.t("sandbox.size"),
                 style,
                 t.ink2,
             );
-            for (index, key) in ["guide.light", "guide.medium", "guide.large"]
-                .into_iter()
-                .enumerate()
-            {
-                let label = self.words.t(key);
-                let chosen = form.size == Size::ALL[index];
-                let width = ui.text(label, style).width.ceil() + 16.;
-                if look::button(
-                    ui,
-                    Id::of(("size", index)),
-                    line.cut_left(width).center_v(28.),
-                    label,
-                    if chosen { Kind::Strong } else { Kind::Soft },
-                    true,
-                ) {
-                    form.size = Size::ALL[index];
-                }
-                line.cut_left(5.);
-            }
-            let change = self.words.t("word.change");
-            if look::icon_button(
-                ui,
-                Id::of("new-size"),
-                line.cut_right(26.),
-                Icon::Down,
-                change,
-                false,
-                true,
-            ) {
+            form.numbers
+                .size(ui, Id::of("new-presets"), line, rules, self.words, true);
+            y += 54.;
+            let label = self.words.t("sizes.options");
+            let id = Id::of("new-size");
+            let width = ui.text(label, small).width.ceil();
+            let mut toggle = Rect::new(r.x, y, width + 18., 28.);
+            if sidebar::press(ui, id, toggle) {
                 form.expand = !form.expand;
+                ui.repaint();
             }
-            let summary = format!(
-                "{} CPU  ·  {}  ·  {}",
-                form.size.cpus(),
-                self.words.memory(form.size.memory_gb() * 1024),
-                self.words.count("unit.gb", u64::from(form.size.disk_gb()))
-            );
-            ui.label(line, &summary, style.with_size(11.5), t.muted);
-            y += 35.;
+            let ink = if ui.hovered(id) { t.ink } else { t.muted };
+            ui.label(toggle.cut_left(width), label, small, ink);
+            let arrow = if form.expand { Icon::Down } else { Icon::Right };
+            ui.p.icon(arrow.id(), toggle.center(14., 14.), ink);
+            y += 30.;
             if form.expand {
-                let mut line = Rect::new(r.x, y, r.w, 30.);
-                let width = (r.w - 16.) / 3.;
-                let mut pick =
-                    |ui: &mut Ui, key: &str, unit: &str, values: &[u32], selected: &mut usize| {
-                        let texts = values
-                            .iter()
-                            .map(|n| format!("{n} {unit}"))
-                            .collect::<Vec<_>>();
-                        let items = texts
-                            .iter()
-                            .map(|text| Item::Option(text))
-                            .collect::<Vec<_>>();
-                        if let Some(i) = select(
-                            ui,
-                            Id::of(key),
-                            line.cut_left(width),
-                            &items,
-                            *selected,
-                            true,
-                        ) {
-                            *selected = i;
-                        }
-                        line.cut_left(8.);
-                    };
-                pick(ui, "cpu", "CPU", &CPUS, &mut form.size.cpu);
-                pick(ui, "memory", "GB", &MEMORY, &mut form.size.memory);
-                pick(ui, "disk", "GB", &DISKS, &mut form.size.disk);
-                y += 38.;
+                for (i, rule) in rules.into_iter().enumerate() {
+                    let at = field(ui, y, self.words.t(crate::sizes::LABELS[i]));
+                    form.numbers.0[i].show(ui, at, rule, self.words, None, true);
+                    y += 38.;
+                }
             }
-            let fits = form.size.disk_gb() >= smallest;
-            if !fits {
-                let text = self.words.disk_problem(smallest);
-                y += look::paragraph(ui, (r.x + 104., y), r.w - 104., &text, small, t.red) + 6.;
+            let [cpu, ram, disk] = form.numbers.values(rules, self.words);
+            let fits = cpu.is_some() && ram.is_some() && disk.is_some();
+            if !fits && !form.expand {
+                let text = if disk.is_none() && smallest > 1 {
+                    self.words.disk_problem(smallest)
+                } else {
+                    self.words.t("sizes.invalid").into()
+                };
+                y += look::paragraph(ui, (r.x, y), r.w, &text, small, t.red) + 6.;
             }
             y += 8.;
             let ok = problem.is_none() && ready && fits && !self.session.is_busy(CREATE);
@@ -359,12 +324,14 @@ impl Desktop {
             if let Some(key) = enter {
                 ui.consume_key(key);
             }
-            if yes || (ok && enter.is_some()) {
+            if (yes || (ok && enter.is_some()))
+                && let (Some(cpu), Some(ram_mib), Some(disk_gb)) = (cpu, ram, disk)
+            {
                 create = Some(NewSandbox {
                     name,
-                    cpu: form.size.cpus(),
-                    ram_mib: form.size.memory_gb() * 1024,
-                    disk_gb: form.size.disk_gb(),
+                    cpu,
+                    ram_mib,
+                    disk_gb,
                     image,
                     network,
                 });

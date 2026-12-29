@@ -1,0 +1,67 @@
+.size-choices {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(398px, 100%);
+  gap: 2px; border-radius: 9px; padding: 3px; background: var(--hover); font: 13px/1.35 var(--sans, system-ui);
+}
+.size-choices button { min-width: 0; min-height: 44px; padding: 2px; text-align: center; border-radius: 7px; }
+.size-choices button b { display: block; font-weight: 500; }
+.size-choices button small { direction: ltr; unicode-bidi: isolate; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.size-choices [aria-pressed=true] { background: var(--page); box-shadow: 0 1px 2px #0002; }
+.size-choices [aria-pressed=true] b { font-weight: 600; }
+.size-choices button:disabled { opacity: .48; }
+.number-field { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; font-size: 13px; }
+.number-box { display: grid; grid-template-columns: 30px 58px 30px; background: var(--raised); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; flex: none; }
+.number-box button { text-align: center; border-radius: 0; height: 30px; font-size: 15px; color: var(--ink2); touch-action: none; }
+.number-box button:hover:not(:disabled) { background: var(--hover); }
+.number-box button:disabled { opacity: .4; }
+.number-field .number-box input {
+  width: 100%; min-width: 0; padding: 0 2px; height: 30px; background: transparent; border: 0;
+  border-inline: 1px solid var(--line); border-radius: 0; text-align: center; color: var(--ink); font: inherit; font-weight: 600;
+}
+.number-box button:focus-visible { outline-offset: -2px; }
+.number-field .number-box input:focus { border-color: var(--line); box-shadow: none; outline: none; }
+.number-box:has(input:focus) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.number-field.bad .number-box:has(input:focus) { box-shadow: 0 0 0 1px var(--red); }
+.size-toggle {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0; color: var(--muted);
+  font-size: 12.5px; font-weight: 500; justify-self: start; width: fit-content;
+}
+.size-toggle:hover { color: var(--ink); }
+.size-toggle:dir(rtl) svg { transform: rotate(180deg); }
+.size-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.number-hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; color: var(--muted); line-height: 16px; }
+.number-field.bad .number-box { border-color: var(--red); }
+.number-field.bad .number-hint { color: var(--red); }
+.number-field.warn .number-hint { color: var(--amber); }
+.number-row { display: grid; align-items: center; border-block-start: 1px solid var(--line); gap: 10px; grid-template-columns: minmax(74px, 17%) minmax(0, 1fr); min-height: 50px; padding-block: 6px; }
+.number-row > :first-child { color: var(--muted); }
+@media (min-width: 510px) {
+  dialog.new .field { grid-template-columns: 98px minmax(0, 1fr); }
+  .size-options .number-row { grid-template-columns: 96px minmax(0, 1fr); }
+  dialog.new .size-choices button small { font-size: 10px; }
+}
+@media (max-width: 650px) {
+  .number-field { gap: 6px; }
+  .size-choices button small { font-size: 10px; }
+}
+@media (max-width: 450px) {
+  .number-row { grid-template-columns: 1fr; gap: 4px; }
+  .number-field { flex-wrap: wrap; }
+  .size-choices button small { white-space: normal; }
+}
+
+.resource-page { container-type: inline-size; }
+.resource-page > .muted { padding-block: 6px; }
+.resource-page .typed { padding: 12px; display: flex; gap: 12px; align-items: center; }
+.resource-page .typed p { flex: 1; overflow-wrap: anywhere; }
+.resource-page .network-modes { display: flex; gap: 4px; }
+.network-modes button[aria-pressed=false] { background: transparent; }
+.resource-page select { max-width: min(240px, 100%); }
+.resource-actions { display: flex; align-items: center; gap: 8px; justify-content: end; min-height: 60px; padding-block: 10px; border-block-start: 1px solid var(--line); }
+.resource-actions span { flex: 1; color: var(--muted); font-size: 12.5px; }
+.resource-actions .warn { color: var(--amber); }
+.resource-actions button { flex: none; }
+.resource-page .line-toggle { padding: 8px 0; color: var(--muted); }
+@container (max-width: 630px) {
+  .resource-actions { flex-wrap: wrap; }
+  .resource-actions span { flex-basis: 100%; min-height: 36px; }
+}

@@ -1,4 +1,4 @@
-import { stepRamValue } from "../model";
+import { isValidRam, stepRamValue } from "../model";
 import { useI18n } from "../i18n";
 
 interface RamStepperProps {
@@ -7,10 +7,6 @@ interface RamStepperProps {
   onChange: (value: string) => void;
 }
 
-/** cpu uses a plain number input's native up/down arrows; ram can't (the
- * valid values are powers of two, not a fixed step), so this reproduces the
- * same up/down interaction with buttons that jump between the fixed set of
- * options in `RAM_OPTIONS_MIB`. */
 export default function RamStepper({ id, value, onChange }: RamStepperProps) {
   const { t } = useI18n();
   const step = (direction: 1 | -1) => {
@@ -23,7 +19,14 @@ export default function RamStepper({ id, value, onChange }: RamStepperProps) {
         id={id}
         className="ram-stepper-value"
         value={value}
-        readOnly
+        aria-invalid={!isValidRam(Number(value))}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            step(event.key === "ArrowUp" ? 1 : -1);
+          }
+        }}
         inputMode="numeric"
       />
       <div className="ram-stepper-buttons">

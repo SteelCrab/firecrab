@@ -5,7 +5,8 @@ use std::path::MAIN_SEPARATOR;
 use ratatui::crossterm::event::KeyCode;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-use crate::create::{CPUS, DISKS, MEMORY, Size, Source, free_name};
+use super::numbers::Fields;
+use crate::create::{Size, Source, free_name};
 use crate::host::{Choices, NewSandbox};
 use crate::session::{CREATE, Session};
 
@@ -128,6 +129,7 @@ pub(super) enum Field {
     Image,
     Network,
     Size,
+    Options,
     Cpu,
     Memory,
     Disk,
@@ -135,7 +137,8 @@ pub(super) enum Field {
 
 pub(super) struct Form {
     pub name: Edit,
-    pub size: Size,
+    pub numbers: Fields,
+    pub expanded: bool,
     pub field: Field,
     pub choices: Option<Result<Choices, String>>,
     pub image: usize,
@@ -150,7 +153,12 @@ impl Form {
     pub fn new(session: &Session, size: Size) -> Self {
         Self {
             name: Edit::new(free_name(|name| session.is_taken(name))),
-            size,
+            numbers: Fields::new(
+                [size.cpus(), size.memory_gb() * 1024, size.disk_gb()],
+                session.sandbox_rules(1),
+                session.words,
+            ),
+            expanded: false,
             field: Field::Name,
             choices: None,
             image: 0,
@@ -292,11 +300,41 @@ impl Form {
                 fields.push(Field::Network);
             }
         }
-        fields.extend([Field::Size, Field::Cpu, Field::Memory, Field::Disk]);
+        fields.extend([Field::Size, Field::Options]);
+        if self.expanded {
+            fields.extend([Field::Cpu, Field::Memory, Field::Disk]);
+        }
         fields
     }
 
-    pub fn key(&mut self, key: KeyCode) {
+    pub fn index(&self) -> Option<usize> {
+        [Field::Cpu, Field::Memory, Field::Disk]
+            .iter()
+            .position(|f| *f == self.field)
+    }
+
+    pub fn rules(&self, session: &Session) -> crate::sizes::Rules {
+        session.sandbox_rules(self.source().map_or(1, |image| image.min_disk_gb()))
+    }
+
+    pub fn key(&mut self, key: KeyCode, session: &Session) {
+        let rules = self.rules(session);
+        if let Some(i) = self.index() {
+            if !matches!(key, KeyCode::Tab | KeyCode::BackTab) {
+                self.numbers.0[i].key(key, rules[i], session.words);
+                return;
+            }
+            self.numbers.0[i].blur(rules[i], session.words);
+        }
+        if self.field == Field::Options
+            && matches!(
+                key,
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') | KeyCode::Enter
+            )
+        {
+            self.expanded = !self.expanded;
+            return;
+        }
         if matches!(
             key,
             KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up
@@ -320,16 +358,9 @@ impl Form {
         let back = key == KeyCode::Left;
         let (at, count) = match self.field {
             Field::Size => {
-                let from = Size::ALL
-                    .iter()
-                    .position(|size| *size == self.size)
-                    .unwrap_or(Size::MEDIUM);
-                self.size = Size::ALL[next(from, Size::ALL.len(), back)];
+                self.numbers.cycle(back, rules, session.words);
                 return;
             }
-            Field::Cpu => (&mut self.size.cpu, CPUS.len()),
-            Field::Memory => (&mut self.size.memory, MEMORY.len()),
-            Field::Disk => (&mut self.size.disk, DISKS.len()),
             Field::Image => {
                 let Some(choices) = self.choices() else {
                     return;
@@ -365,7 +396,13 @@ impl Form {
 
     pub fn disk_problem(&self, session: &Session) -> Option<String> {
         let needed = self.source()?.min_disk_gb();
-        (self.size.disk_gb() < needed).then(|| session.words.disk_problem(needed))
+        let [cpu, ram, disk] = self.numbers.values(self.rules(session), session.words);
+        if disk.is_none() && needed > 1 {
+            Some(session.words.disk_problem(needed))
+        } else {
+            (cpu.is_none() || ram.is_none() || disk.is_none())
+                .then(|| session.words.t("sizes.invalid").into())
+        }
     }
 
     pub fn sandbox(&mut self, session: &Session) -> Option<NewSandbox> {
@@ -386,11 +423,12 @@ impl Form {
         let choices = self.choices()?;
         let image = Some(self.source()?.image());
         let network = choices.network(self.network);
+        let [cpu, ram, disk] = self.numbers.values(self.rules(session), session.words);
         Some(NewSandbox {
             name: self.name.text.trim().into(),
-            cpu: self.size.cpus(),
-            ram_mib: self.size.memory_gb() * 1024,
-            disk_gb: self.size.disk_gb(),
+            cpu: cpu?,
+            ram_mib: ram?,
+            disk_gb: disk?,
             image,
             network,
         })

@@ -216,6 +216,10 @@ impl Form {
     }
 
     pub fn warning(&self, words: Words) -> Option<String> {
+        // The stop check combines the affected sandboxes and any active writers in one prompt.
+        if crate::service::is_resource(&self.command.path) {
+            return None;
+        }
         if self.command.path == "ssh-key github" && !self.value("--import").is_empty() {
             return Some(format!(
                 "{}\n{}",
@@ -338,6 +342,12 @@ impl Form {
 }
 
 impl Field {
+    pub(crate) fn size_rule(&self, path: &str) -> Option<crate::sizes::Rule> {
+        let mut rule = crate::sizes::command(path, &self.name)?;
+        rule.optional = !self.required;
+        Some(rule)
+    }
+
     pub fn shown(&self) -> String {
         self.choices
             .iter()
@@ -359,6 +369,11 @@ impl Field {
         let new_vm = matches!(path, "vm create" | "vm run" | "vm update") && self.name == "--name";
         if value.starts_with('-') && (new_vm || self.takes(Value::Vm) || self.local_vm.is_some()) {
             return Some(label::VM_DASH);
+        }
+        if let Some(rule) = self.size_rule(path)
+            && !value.parse::<u32>().is_ok_and(|n| rule.accepts(n))
+        {
+            return Some(label::ENTER_NUMBER);
         }
         if self.kind == Value::Number && !value.parse::<f64>().is_ok_and(f64::is_finite) {
             return Some(label::ENTER_NUMBER);

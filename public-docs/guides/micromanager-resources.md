@@ -3,6 +3,21 @@
 On macOS and Windows, the management VM is also the execution host for all MicroVMs.
 Its CPU, RAM, disk, and networking determine the resources available to those workloads.
 
+## Firecrab Desktop
+
+Open **Manage** → **Service** → **Set resources** on macOS or Windows.
+The fields show the saved settings. Choose a size or enter your own values.
+The four sizes pair 2, 4, 8 or 16 CPUs with 4, 8, 16 or 32 GB of memory.
+Your computer determines which sizes you can use.
+A disk can grow beyond the free space shown. It consumes space as you write data.
+
+Choose **Save only** to wait for the next restart.
+Choose **Save and restart** to apply the changes now.
+Restarting turns off running sandboxes. Start them again when the service is ready.
+With a saved change pending, choose **Restart** to apply it.
+In the terminal interface, Enter saves the changes and F8 applies them.
+On Windows, changes to shared WSL resources affect all distributions.
+
 ## CLI
 
 `resorce` is the supported command spelling. `resource` is an alias.

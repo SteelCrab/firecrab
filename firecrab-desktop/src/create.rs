@@ -226,7 +226,7 @@ pub struct Size {
 impl Size {
     /// Small, medium and large, for a choice without numbers.
     pub const ALL: [Self; 3] = [
-        Self::of(1, 1, 0),
+        Self::of(0, 1, 0),
         // What a new sandbox starts with.
         Self::of(1, 2, 1),
         Self::of(2, 3, 2),
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn sizes_grow() {
         let sizes = Size::ALL.map(|size| (size.cpus(), size.memory_gb(), size.disk_gb()));
-        assert_eq!(sizes, [(2, 2, 8), (2, 4, 16), (4, 8, 32)]);
+        assert_eq!(sizes, [(1, 2, 8), (2, 4, 16), (4, 8, 32)]);
     }
 }
 

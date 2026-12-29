@@ -251,14 +251,7 @@ impl Session {
         } else if let Some(data) = &self.panel.resources {
             let current = &data["current"];
             let settings = &data["settings"];
-            let sizes = resources(
-                w,
-                if current.is_null() && card.on == Some(false) {
-                    settings
-                } else {
-                    current
-                },
-            );
+            let sizes = resources(w, if current.is_null() { settings } else { current });
             let configured = resources(w, settings);
             card.detail = sizes
                 .iter()

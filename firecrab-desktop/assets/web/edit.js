@@ -1,3 +1,4 @@
+import { sizeFields } from './numbers.js'
 import { validName } from './sandbox.js'
 import { act, attr, button, element, enabled, input, state, svg, text, visible, words } from './app.js'
 
@@ -28,44 +29,6 @@ export function controlWidth(keys = ['edit.save', 'edit.open', 'net.remove', 'wo
   return Math.max(72, ...widths) + 'px'
 }
 
-function options(field, change) {
-  const row = element('div', 'edit-options')
-  row.setAttribute('role', 'radiogroup')
-  const buttons = [0, 1, 2, 3].map(index => {
-    const node = button('', () => change(field, Number(node.value)))
-    attr(node, 'role', 'radio')
-    row.append(node)
-    node.onkeydown = event => {
-      const step = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 1, ArrowUp: -1 }[event.key]
-      if (!step) return
-      event.preventDefault()
-      event.stopPropagation()
-      for (let n = 1; n <= 4; n++) {
-        const other = buttons[(index + step * n + 4) % 4]
-        if (other.disabled) continue
-        change(field, Number(other.value))
-        other.focus()
-        return
-      }
-    }
-    return node
-  })
-  row.focusValue = () => buttons.find(node => node.tabIndex === 0)?.focus()
-  row.update = (label, current, values) => {
-    attr(row, 'aria-label', label)
-    values.forEach(({ value, reason }, i) => {
-      const node = buttons[i]
-      node.value = value
-      text(node, String(field === 'ram' ? value / 1024 : value))
-      node.title = reason ? words.text[reason] : ''
-      attr(node, 'aria-checked', value === current)
-      node.tabIndex = value === current ? 0 : -1
-      node.disabled = !!reason
-    })
-  }
-  return row
-}
-
 export function card(more, terminal, logo, shell, log) {
   const t = key => words.text[key]
   let current, draft
@@ -77,15 +40,15 @@ export function card(more, terminal, logo, shell, log) {
   name.dir = 'ltr'
   attr(name, 'aria-label', words.NAME)
   name.oninput = () => change('name', name.value.trim())
+  const numbers = sizeFields(() => section.show(current))
   const rows = Array.from({ length: 5 }, (_, i) => {
     const label = element('span')
     const key = element('dt', '', drawing(i), label)
     const value = element('bdi')
     const cell = element('dd', '', value)
     const field = fields[i - 2]
-    const control = i === 0 ? name : field ? options(field, change) : null
+    const control = i === 0 ? name : i === 1 ? numbers.group : numbers.fields[i - 2].row
     if (control) cell.append(control)
-    if (field && field !== 'cpu') cell.append(element('span', 'size-unit', t('unit.gb').replace('{count}', '').trim()))
     facts.append(key, cell)
     return { label, value, control, field }
   })
@@ -93,16 +56,7 @@ export function card(more, terminal, logo, shell, log) {
     if (clicks < 2) act('undoEdit', { vm: current.id }, control)
   }, 'edit-undo')
   const open = button(t('edit.open'), (_, node, clicks) => {
-    if (clicks > 1) return
-    draft = { ...current.edit.draft }
-    name.value = draft.name
-    section.update(current)
-    if (current.edit.stack) rows[2].control.focusValue()
-    else {
-      name.focus()
-      name.select()
-    }
-    act('editLimits')
+    if (clicks < 2) section.openEdit(false)
   }, 'button')
   const restart = button(t('containers.restart'), (_, control, clicks) => {
     if (clicks > 1) return
@@ -117,9 +71,19 @@ export function card(more, terminal, logo, shell, log) {
   }, 'button strong')
   const bar = element('div', 'prompt', message, shell, log, undo, open, restart, terminal, cancel, save)
   const section = element('section', 'screen sandbox-card', more, about, bar)
-  section.resources = () => {
-    if (!draft) open.click()
-    if (draft) rows[2].control.focusValue()
+  function startEditing() {
+    draft = { ...current.edit.draft }
+    name.value = draft.name
+    numbers.reset(current.edit.rules, fields.map(k => draft[k]))
+  }
+  section.openEdit = (cpu = true) => {
+    if (!current.edit.ready) return
+    if (!draft) startEditing()
+    section.update(current)
+    const target = cpu || current.edit.stack ? numbers.fields[0].field : name
+    target.focus()
+    target.select()
+    act('editLimits')
   }
   function close() {
     draft = null
@@ -133,23 +97,33 @@ export function card(more, terminal, logo, shell, log) {
   section.onkeydown = event => {
     if (!draft) return
     if (event.key === 'Escape') close()
-    else if (event.target === name && event.key === 'Enter') save.click()
+    else if (event.key === 'Enter' && event.target?.tagName !== 'BUTTON' && !save.disabled) save.click()
     else return
     event.preventDefault()
     event.stopPropagation()
   }
   section.show = vm => {
     if (draft && draft.id !== vm.id) draft = null
-    current = vm
     const edit = vm.edit
+    const refused = !draft && edit.ready && edit.memoryError && current?.id === vm.id &&
+      (current.edit.memoryError !== edit.memoryError || !current.edit.ready)
+    current = vm
+    if (refused) startEditing()
     const editing = section.editing = !!draft
     attr(section, 'aria-label', vm.name)
     section.classList.toggle('editing', editing)
     const data = [[words.NAME, vm.name], ...vm.facts]
+    const memoryError = editing && numbers.fields[1].value() === draft.opened.ram && edit.memoryError
+    let valid = !memoryError
+    if (editing) {
+      const values = numbers.update(edit.rules, memoryError)
+      valid &&= values.every(n => n != null)
+      fields.forEach((key, i) => { draft[key] = values[i] })
+    }
     rows.forEach(({ label, control, value, field }, i) => {
       const [key, actual] = data[i]
       const pending = !!field && edit.now[i - 2] !== edit.draft[field]
-      text(label, key)
+      text(label, editing && i === 1 ? t('sandbox.size') : key)
       text(value, pending ? edit.wish[i - 2] : actual)
       value.classList.toggle('pending', pending)
       const locked = edit.stack && (i === 0 || field === 'diskGb')
@@ -158,7 +132,7 @@ export function card(more, terminal, logo, shell, log) {
         const editable = editing && !locked
         visible(value, !editable)
         visible(control, editable)
-        if (editable && field) control.update(key, draft[field], edit.options[i - 2])
+
       }
     })
     const renamed = editing && draft.name !== draft.opened.name
@@ -174,13 +148,19 @@ export function card(more, terminal, logo, shell, log) {
     enabled(open, edit.ready)
     enabled(restart, edit.ready)
     const blocked = editing && edit.stack && (renamed || draft.diskGb !== draft.opened.diskGb)
-    enabled(save, editing && edit.ready && !problem && !blocked && (renamed || fields.some(k => draft[k] !== draft.opened[k])))
-    const note = editing ? problem : edit.error || edit.working || (edit.pending ? t('edit.pending') : '')
+    const dirty = editing && (renamed || fields.some(k => draft[k] !== draft.opened[k]))
+    enabled(save, dirty && valid && edit.ready && !problem && !blocked)
+    save.title = !dirty ? t('sizes.unchanged') : save.disabled ? problem || t('sizes.invalid') : ''
+    const note = editing ? problem || (dirty && valid && vm.running ? t('edit.pending') : '') : edit.error || edit.working || (edit.pending ? t('edit.pending') : '')
     visible(message, !vm.prompt || editing || !!note)
     message.classList.toggle('pending', !editing && edit.pending && !edit.error && !edit.working)
     message.classList.toggle('failed', !!(editing ? problem : edit.error))
     text(message, note)
     message.title = note
+    if (refused) {
+      numbers.fields[1].field.focus()
+      numbers.fields[1].field.select()
+    }
   }
   return section
 }

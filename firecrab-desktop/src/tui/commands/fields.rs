@@ -1,7 +1,10 @@
 use ratatui::crossterm::event::KeyCode::{self, *};
 
 use crate::commands::{Choice, Field, Form, Run, Value};
+use crate::sizes::Rule;
 use crate::tui::form::{Edit, next};
+use crate::tui::numbers::Number;
+use crate::words::Words;
 
 use super::{Dialog, Effect, Popup, Tui, View, moved};
 
@@ -15,6 +18,7 @@ pub(super) enum Row {
 #[derive(Default)]
 pub(super) struct Fields {
     pub at: usize,
+    numbers: std::collections::HashMap<String, Number>,
     pub expanded: bool,
     pub ready: bool,
     pub attempted: bool,
@@ -48,6 +52,17 @@ pub(super) fn choices<'a>(field: &'a Field, query: &str) -> Vec<&'a Choice> {
 }
 
 impl Fields {
+    pub(super) fn number(&mut self, field: &Field, rule: Rule, w: Words) -> &mut Number {
+        let number = self
+            .numbers
+            .entry(field.name.clone())
+            .or_insert_with(|| Number::from_argument(&field.value, rule, w));
+        if crate::sizes::argument(&number.edit.text, number.value(rule, w)) != field.value {
+            *number = Number::from_argument(&field.value, rule, w);
+        }
+        number
+    }
+
     pub fn rows(&self, form: &Form) -> Vec<Row> {
         let mut rows = Vec::new();
         let asked = crate::plans::asked(form);
@@ -356,6 +371,17 @@ impl Tui {
             fields.preview = moved(key, fields.preview, usize::MAX);
             return Some(Effect::Redraw);
         }
+        if let Some(field) = fields.field(form)
+            && let Some(rule) = field.size_rule(&form.command.path)
+        {
+            if matches!(key, Tab | BackTab | PageUp | PageDown) {
+                if let Some(number) = fields.numbers.get_mut(&field.name) {
+                    number.blur(rule, self.words);
+                }
+            } else if key != Enter {
+                return self.edit_line(0, key, None);
+            }
+        }
         let folder = fields
             .field(form)
             .is_some_and(|field| field.kind == Value::Folder);
@@ -446,6 +472,11 @@ impl Tui {
     }
 
     pub(in crate::tui) fn paste_command(&mut self, text: &str) -> Option<Effect> {
+        if self.resource_open() && self.command_editing() {
+            let editor = self.cmd.resources.as_mut()?;
+            editor.numbers.0[editor.row - 1].edit.insert(text);
+            return Some(Effect::Redraw);
+        }
         let list = self.in_form()
             && self.dialog.is_none()
             && self
@@ -478,6 +509,19 @@ impl Tui {
         let fields = &mut self.cmd.fields;
         let form = self.session.commands.form.as_ref()?;
         let field = fields.field(form)?;
+        if let Some(rule) = field.size_rule(&form.command.path) {
+            let number = fields.number(field, rule, self.words);
+            if let Some(text) = paste {
+                number.edit.insert(text);
+            } else {
+                number.key(key, rule, self.words);
+            }
+            let value = crate::sizes::argument(&number.edit.text, number.value(rule, self.words));
+            if value != field.value {
+                self.set_value(value);
+            }
+            return Some(Effect::Redraw);
+        }
         let search = crate::plans::asked(form)
             .iter()
             .any(|a| a.control == crate::plans::Control::Search && a.field.name == field.name);

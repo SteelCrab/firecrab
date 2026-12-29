@@ -137,16 +137,6 @@ impl Around {
             "mount" => self.mount(form),
             "subnet" => subnet(self.tables.get("network list")),
             "address" => self.free_name("host add", host(form.value("<URL>"))),
-            "allocation" => {
-                let r = self.resources.as_ref()?;
-                match field {
-                    "--cpu" => r.cpu,
-                    "--ram" => r.memory_mib,
-                    "--disk" => r.disk_gib,
-                    _ => return None,
-                }
-                .to_string()
-            }
             _ if field == "--cron" && once => String::new(),
             value => value.to_owned(),
         })

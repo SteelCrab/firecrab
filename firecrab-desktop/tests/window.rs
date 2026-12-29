@@ -1226,7 +1226,9 @@ fn the_first_guide_applies_the_tip_choice_when_finished_or_skipped() {
 #[test]
 fn the_first_sandbox_keeps_the_chosen_size_and_waits_for_confirmation() {
     use NamedKey::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter};
-    let (mock, mut h) = first_start(no_sandboxes(), false);
+    let mut host = no_sandboxes();
+    host.resources.as_mut().unwrap()["current"]["memoryMib"] = serde_json::json!(8192);
+    let (mock, mut h) = first_start(host, false);
     h.resize(LEAST.0, LEAST.1);
     let next = Id::of("guide-next");
     let bottom = h.hitbox(next).unwrap().bottom();
@@ -1683,11 +1685,10 @@ fn a_missing_value_disables_run_and_gets_the_focus_on_the_shortcut() {
     assert_eq!(h.focused(), Some(field("<NAME>")));
     assert!(h.shows("값을 넣으세요."));
     h.press_key(KeyPress::char("archive"));
-    h.click_id(Id::of(("plan", "--size", "other")));
     value(&mut h, "--size", "abc");
     run_command(&mut h);
     assert_eq!(h.focused(), Some(field("--size")));
-    assert!(h.shows("숫자를 넣으세요."));
+    assert!(h.shows("1~65535 사이로 입력하세요"));
     value(&mut h, "--size", "10");
     h.click_id(Id::of("command-options"));
     assert!(h.hitbox(Id::of("copy-line")).is_none());
@@ -1998,7 +1999,7 @@ fn a_field_without_a_korean_explanation_shows_none_in_korean() {
     find_command(&mut h, "vm create");
     h.click_id(Id::of("command-options"));
     assert!(!h.shows("User-facing MicroVM name"));
-    assert!(h.shows("가상 CPU의 수입니다."));
+    assert!(h.shows("이름:/경로 형식입니다. 한 줄에 하나씩 씁니다."));
 }
 
 #[test]
@@ -2015,8 +2016,8 @@ fn shrinking_the_window_keeps_the_bad_field_in_view() {
     assert_eq!(h.focused(), Some(target));
     h.resize(500., 460.);
     let field = h.hitbox(target).unwrap();
-    assert!(field.h >= 32.);
-    assert!(field.bottom() + 20. <= 460.);
+    assert!(field.h >= 28.);
+    assert!(field.bottom() + 8. <= 460.);
 }
 
 #[test]

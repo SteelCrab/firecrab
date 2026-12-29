@@ -158,7 +158,7 @@ pub(super) fn request(
                 })
                 .map_err(Into::into);
             }
-            let folded = settings.get().folded(&path);
+            let folded = crate::service::is_resource(&path) || settings.get().folded(&path);
             let autoplay = settings.get().films && !seen && !folded;
             let open =
                 !folded && (settings.get().films || settings.get().open_films.contains(&path));
@@ -307,7 +307,31 @@ fn run<'a>(
     input: Fields,
     until: Instant,
 ) -> Result<Value, Refusal> {
-    let line = form.line();
+    let line = if crate::service::is_resource(&input.path) {
+        let known = s.around(&form);
+        let data = known
+            .service
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .ok_or(409_u16)?;
+        let mut network = data.network.clone();
+        let mut values = data.values.map(Some);
+        for (i, key) in ["--cpu", "--ram", "--disk"].into_iter().enumerate() {
+            if !form.value(key).is_empty() {
+                values[i] = form.value(key).parse().ok();
+            }
+        }
+        if !form.value("--network").is_empty() {
+            network.mode = form.value("--network").into();
+        }
+        if !form.value("--interface").is_empty() {
+            network.device = form.value("--interface").into();
+        }
+        data.line(&form, values, &network, !form.value("--apply").is_empty())
+            .ok_or(400_u16)?
+    } else {
+        form.line()
+    };
     let warning = form.warning(s.session.words);
     if (warning.is_some() || input.confirm.is_some())
         && input.confirm.as_deref() != Some(&line.shown())
@@ -489,7 +513,13 @@ fn options(choices: &[Choice]) -> Vec<(&str, String)> {
         .collect()
 }
 
-fn field(f: &Field, w: Words) -> Value {
+fn field(f: &Field, w: Words, path: &str) -> Value {
+    let rule = f.size_rule(path);
+    let label = if rule.is_some() {
+        plans::summary_label(f, w)
+    } else {
+        f.label(w)
+    };
     let kind = match f.kind {
         Input::Flag | Input::DangerFlag => "flag",
         Input::Number => "number",
@@ -502,7 +532,7 @@ fn field(f: &Field, w: Words) -> Value {
     };
     json!({
         "name":f.name, "kind":kind, "source": f.kind.list(),
-        "label":f.label(w), "help":f.help(w), "default":f.default, "value":f.value,
+        "label":label, "rule":rule, "help":if rule.is_some(){""}else{f.help(w)}, "default":f.default, "value":f.value,
         "problem":f.problem.map(|p| w.of(p)),
         "choices":options(&f.choices), "loading":f.loading, "error":f.error.as_ref().map(|e|crate::cli::explain(e,w,None).text)
     })
@@ -764,6 +794,17 @@ impl State {
     fn preview(&self, form: &mut Form, input: &Fields) -> Result<Value, u16> {
         let w = self.session.words;
         let around = self.around(form);
+        if crate::service::is_resource(&input.path) {
+            let count = self.session.running_count();
+            let data = around.service.as_ref().and_then(|r| r.as_ref().ok());
+            let mut apply = form.clone();
+            apply.flag("--apply", true);
+            return Ok(json!({
+                "resource":data, "read":around.service.is_some(),
+                "stops":(count>0).then(||w.count("sizes.stops",count)),
+                "line":form.line().shown(),"restart":apply.line().shown(),
+            }));
+        }
         let touched = input.values.keys().cloned().collect();
         let waiting: Vec<_> = form
             .fields()
@@ -812,7 +853,7 @@ impl State {
             .filter(|r| r.running())
             .map(|r| r.started.elapsed().as_millis());
         let more = form.fields().len() - asked.len();
-        let fields: Vec<_> = form.fields().iter().map(|f| field(f, w)).collect();
+        let fields: Vec<_> = form.fields().iter().map(|f| field(f, w, path)).collect();
         Ok(json!({
             "line":line.shown(), "terminal":line.needs_terminal(), "match":same, "valid":valid, "elapsed":elapsed,
             "read":form.command.kind == Kind::Read, "error":form.command.error,

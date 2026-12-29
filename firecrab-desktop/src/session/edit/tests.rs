@@ -1,5 +1,4 @@
 use super::*;
-use crate::host::Host;
 use crate::{mock::Mock, session::Jobs, settings::Store, words::Words};
 use std::sync::Arc;
 
@@ -12,27 +11,36 @@ fn setup(mock: &Mock, store: Store) -> Session {
 }
 
 #[test]
-fn four_ordered_choices_include_current_even_outside_the_limits() {
-    let mut vm = Mock::sample().snapshot().unwrap().vms[0].clone();
-    vm.cpu = 3;
-    vm.ram = 768;
-    vm.disk_gb = 51;
-    let limits = Resources {
+fn a_late_limit_keeps_previous_numbers_but_blocks_new_values_above_it() {
+    let mut s = setup(&Mock::sample(), Store::sample());
+    let mut draft = s.draft(s.vm("1").unwrap());
+    draft.name = "renamed".into();
+    s.edited(Reply::Limits(Some(Resources {
         cpu: 2,
-        memory_mib: 512,
-        disk_gib: 64,
-    };
-    let cpu = Field::Cpu.options(&vm, Some(&limits));
-    assert_eq!(cpu.map(|o| o.value), [1, 3, 4, 8]);
-    assert!(cpu[1].reason.is_none());
-    assert!(cpu[2].reason.is_some());
-    let mem = Field::Ram.options(&vm, Some(&limits));
-    assert_eq!(mem[0].value, 768);
-    assert!(mem[0].reason.is_none());
-    let disk = Field::Disk.options(&vm, Some(&limits));
-    assert_eq!(disk.map(|o| o.value), [16, 32, 51, 128]);
-    assert_ne!(disk[0].reason, disk[3].reason);
-    assert_eq!(disk[2].reason, None);
+        memory_mib: 1024,
+        disk_gib: 10,
+    })));
+    assert!(s.can_save_edit(&draft));
+    draft.cpu = 3;
+    assert!(!s.can_save_edit(&draft));
+    draft.cpu = 2;
+    draft.ram = 768;
+    assert!(s.can_save_edit(&draft));
+    draft.ram = 769;
+    assert!(!s.can_save_edit(&draft));
+}
+
+#[test]
+fn editing_only_cpu_keeps_the_exact_memory_from_an_older_host() {
+    let mock = Mock::sample();
+    mock.state.lock().unwrap().as_mut().unwrap().vms[0].ram = 8000;
+    let s = setup(&mock, Store::sample());
+    let mut d = s.draft(s.vm("1").unwrap());
+    d.cpu = 3;
+    assert!(s.can_save_edit(&d));
+    let mut wish = Wish::default();
+    d.merge(s.vm("1").unwrap(), &mut wish);
+    assert_eq!(wish.ram, None);
 }
 
 #[test]

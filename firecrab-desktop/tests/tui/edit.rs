@@ -84,6 +84,24 @@ fn saving_controls_do_not_cover_the_logo() {
 }
 
 #[test]
+fn clicking_the_cpu_stepper_changes_only_the_cpu() {
+    let (_, mut app) = open(Mock::sample(), Store::sample(), false);
+    let _ = screen(&mut app);
+    key(&mut app, Char('e'));
+    let shown = screen(&mut app);
+    let (y, line) = shown
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("cores"))
+        .unwrap();
+    let x = line.split_once('−').unwrap().0.chars().count();
+    click(&mut app, x as u16, y as u16);
+    let shown = screen(&mut app);
+    assert!(shown.lines().nth(y).unwrap().contains('3'), "{shown}");
+    assert!(shown.contains("Enter Save"));
+}
+
+#[test]
 fn clicking_save_in_the_editor_keeps_the_terminal_closed() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     let _ = screen(&mut app);
@@ -169,9 +187,50 @@ fn a_stack_card_moves_only_between_cpu_and_memory() {
     assert!(screen(&mut app).contains("Managed by stack demo"));
     keys(
         &mut app,
-        &[Left, Down, Left, Down, Right, Enter, Char('r'), Char('y')],
+        &[Tab, Backspace, Char('2'), Enter, Char('r'), Char('y')],
     );
     let state = mock.snapshot().unwrap();
     let vm = &state.vms[0];
     assert_eq!((vm.cpu, vm.ram, vm.disk_gb), (4, 2048, 16));
+}
+
+#[test]
+fn a_rejected_amount_returns_to_the_memory_field_only_once() {
+    let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
+    let _ = screen(&mut app);
+    keys(
+        &mut app,
+        &[Char('e'), Tab, Tab, Tab, Backspace, Char('3'), Enter],
+    );
+    *mock.failure.lock().unwrap() = Some("program failed\nRAM must be a power of two".into());
+    keys(&mut app, &[Char('r'), Char('y')]);
+    let rejected = screen(&mut app);
+    assert!(
+        rejected
+            .lines()
+            .any(|line| line.contains("Memory") && line.contains("power of two")),
+        "{rejected}"
+    );
+    key(&mut app, Esc);
+    assert!(!screen(&mut app).contains("− "));
+}
+
+#[test]
+fn a_name_conflict_stays_visible_and_highlighted_with_an_invalid_cpu() {
+    let (_, mut app) = open(Mock::sample(), Store::sample(), false);
+    let _ = screen(&mut app);
+    keys(&mut app, &[Char('e'), Backspace, Backspace, Backspace]);
+    app.event(Event::Paste("legacy".into()));
+    let issue = Words::EN.t("sandbox.name_taken");
+    assert!(screen(&mut app).contains(issue));
+    keys(&mut app, &[Tab, Tab, Backspace]);
+    let buf = draw(&mut app, 80, 24);
+    let page = text(&buf);
+    let (y, x) = page
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| Some((y, row.split_once(issue)?.0.width())))
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(!buf[(x as u16, y as u16)].modifier.contains(Modifier::DIM));
+    assert!(page.contains("Enter 1–8"));
 }

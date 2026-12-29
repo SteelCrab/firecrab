@@ -96,7 +96,7 @@ pub struct Vm {
     /// Optional exact content pin. Required for Git-managed standalone VMs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_pin: Option<TemplatePin>,
-    /// RAM in MiB, matching the VM API's power-of-two sizes.
+    /// RAM in MiB, in steps of 128.
     pub ram: u32,
     /// Virtual CPU count.
     pub cpu: u8,
@@ -462,10 +462,10 @@ fn check_capacity(path: &str, cpu: u8, ram: u32, errors: &mut Vec<Diagnostic>) {
             "must be between 1 and 32",
         ));
     }
-    if !(128..=32768).contains(&ram) || !ram.is_power_of_two() {
+    if !firecrab_api_types::is_valid_ram_mib(ram) {
         errors.push(diagnostic(
             &format!("{path}.ram"),
-            "must be a power of two between 128 and 32768 MiB",
+            firecrab_api_types::RAM_REQUIREMENT,
         ));
     }
 }

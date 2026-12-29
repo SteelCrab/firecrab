@@ -272,7 +272,7 @@ async fn inspect_is_read_only_and_failed_jobs_require_an_explicit_retry() {
 async fn queue_limits_and_invalid_resources_do_not_create_records() {
     let (_temp, state) = fixture().await;
     let mut invalid = input();
-    invalid.ram = 1536;
+    invalid.ram = 1537;
     invalid.cpu = 0;
     invalid.disk_gb = 1;
     let id = invalid.id;
@@ -280,8 +280,10 @@ async fn queue_limits_and_invalid_resources_do_not_create_records() {
     assert_eq!(error.code(), "validation_failed");
     assert_eq!(error.field_names().len(), 3);
     assert!(state.store.workspace_setup(id).unwrap().is_none());
-    for _ in 0..8 {
-        create_without_worker(&state, input()).await.unwrap();
+    for ram in [128, 768, 1024, 1536, 3072, 4096, 8192, 32768] {
+        let mut valid = input();
+        valid.ram = ram;
+        create_without_worker(&state, valid).await.unwrap();
     }
     assert_eq!(
         create_without_worker(&state, input())

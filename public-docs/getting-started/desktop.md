@@ -60,6 +60,20 @@ Choose **Chat** below **Find a command** to open the selected sandbox’s
 chat. Choose it again to close the chat. You can also press `Cmd+J` on
 macOS, `Ctrl+J` on other systems or `c` in the terminal interface.
 
+### Choose a sandbox size
+
+**Small**, **Medium**, **Large** and **Extra large** set CPU and memory together.
+They give a sandbox 1, 2, 4 or 8 CPUs and 2, 4, 8 or 16 GB of memory.
+Open **Options** to enter your own values. To change an existing sandbox, choose **Edit**.
+Use the + and − buttons or the up and down keys to adjust a number.
+Memory rounds to the nearest 128 MiB. For example, enter 3 for 3072 MiB.
+The service limits appear beside the fields. A disk can only grow.
+
+Changes to a running sandbox apply after a restart.
+A stack controls the name and disk of its sandboxes.
+To change the resources available to all sandboxes on macOS or Windows,
+see [service resources](../guides/micromanager-resources.md).
+
 ### Terminals in the app
 
 The first terminal prepares a regular account in the sandbox. The prompt

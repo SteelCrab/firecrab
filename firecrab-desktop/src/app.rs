@@ -29,6 +29,7 @@ mod meter;
 mod networks;
 mod new;
 mod notices;
+mod numbers;
 mod ports;
 mod review;
 mod sandbox_images;
@@ -57,7 +58,7 @@ use podbag_ui::{
     WindowRequest, layer, rgb,
 };
 
-use crate::create::{CPUS, DISKS, MEMORY, Size, free_name};
+use crate::create::{Size, free_name};
 use crate::distro::Distro;
 use crate::hints::Hints;
 use crate::host::{
@@ -981,7 +982,11 @@ impl Desktop {
         // At the default height, leave room for the first network and
         // two folders under the three headings.
         let lists = 3. * (grid::HEAD_GAP + grid::HEAD + grid::PICTURE_ROW);
-        let screen = area.cut_top((area.h - lists).clamp(212., FACTS + PROMPT));
+        let screen = area.cut_top(if self.edit.is_some() {
+            322.
+        } else {
+            (area.h - lists).clamp(212., FACTS + PROMPT)
+        });
         if !self.hidden {
             let news = self.session.watch_networks(&vm.id, ui.now());
             self.hear(news);

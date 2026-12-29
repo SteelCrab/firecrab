@@ -71,6 +71,12 @@ impl Tui {
             )
             && let Some(id) = self.session.chosen().map(|vm| vm.id.clone())
         {
+            if self.dialog.is_none()
+                && self.edit.is_none()
+                && self.session.take_memory_rejection(&id)
+            {
+                self.begin_edit();
+            }
             let news = self.session.watch_networks(&id, self.now);
             self.hear(news);
             let news = self.session.watch_ports(&id, self.now);
@@ -363,7 +369,8 @@ impl Tui {
         }
         let logo = Distro::of(&vm.template).logo;
         let on = lit(vm);
-        let wide = s.wide();
+        // Leave room for four full sizes and the error next to the number.
+        let wide = s.wide() && (self.edit.is_none() || s.w >= 84);
         let info = if wide {
             3 + usize::from(Picture::Logo(logo, on).cells().1)
         } else {

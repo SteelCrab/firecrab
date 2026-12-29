@@ -8,7 +8,7 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::create::{CPUS, DISKS, MEMORY, Source};
+use crate::create::Source;
 use crate::folders;
 use crate::host::{Action, Folder, Keep, NewSandbox, Trouble, short_path, valid_name};
 use crate::session::key_of;
@@ -166,7 +166,9 @@ pub(super) enum Ask {
     Create {
         name: String,
         cpu: u32,
-        memory: u32,
+        memory: Option<u32>,
+        #[serde(rename = "ramMib")]
+        ram_mib: Option<u32>,
         disk: u32,
         image: Option<String>,
         #[serde(default, deserialize_with = "network_id")]
@@ -552,7 +554,7 @@ impl State {
                 }
                 if !self.loading {
                     self.loading = true;
-                    let _ = s.load_choices();
+                    let _ = s.new_sandbox_choices();
                 }
             }
             other => return self.act(self.command(other).ok_or(400_u16)?),
@@ -648,15 +650,22 @@ impl State {
                 name,
                 cpu,
                 memory,
+                ram_mib,
                 disk,
                 image,
                 network,
             } => {
+                let ram_mib = match (memory, ram_mib) {
+                    (Some(gb), None) => gb.checked_mul(1024)?,
+                    (None, Some(mib)) => mib,
+                    _ => return None,
+                };
+                let rules = s.sandbox_rules(1);
                 if !valid_name(&name)
                     || s.is_taken(&name)
-                    || !CPUS.contains(&cpu)
-                    || !MEMORY.contains(&memory)
-                    || !DISKS.contains(&disk)
+                    || !rules[0].accepts(cpu)
+                    || !rules[1].accepts(ram_mib)
+                    || !rules[2].accepts(disk)
                 {
                     return None;
                 }
@@ -680,7 +689,7 @@ impl State {
                 Some(Action::Create(NewSandbox {
                     name,
                     cpu,
-                    ram_mib: memory * 1024,
+                    ram_mib,
                     disk_gb: disk,
                     image,
                     network,

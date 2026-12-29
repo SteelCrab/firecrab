@@ -20,6 +20,7 @@ pub(super) struct Editor {
     viewport: Rect,
     focused: Option<Rect>,
     inputs: HashMap<String, TextInput>,
+    numbers: HashMap<String, (crate::sizes::Rule, crate::app::numbers::Number)>,
     more: bool,
     controls: Controls,
     pub(super) touched: BTreeSet<String>,
@@ -40,6 +41,7 @@ fn field_id(name: &str) -> Id {
 
 impl Desktop {
     pub(super) fn paint_form(&mut self, ui: &mut Ui, mut body: Rect) {
+        self.session.watch_resources(ui.now());
         let Some(form) = &self.session.commands.form else {
             return;
         };
@@ -47,6 +49,7 @@ impl Desktop {
         let dark = self.dark(ui);
         let state = &self.session.commands;
         let cmd = &form.command;
+        let service_page = crate::service::is_resource(&cmd.path);
         let running = state.run(&cmd.path).is_some_and(Run::running);
         let last = state.run(&cmd.path).filter(|r| r.line == form.line());
         let fallback = last.is_some_and(Run::failed_to_start);
@@ -97,6 +100,7 @@ impl Desktop {
             (body.cut_bottom(height).inset(0., 0., 0., 14.), row)
         });
         let none = plans::none(form);
+        let mut service_action = None;
         let mut seen = false;
         let mut edit = None;
         let enter = ui
@@ -165,6 +169,17 @@ impl Desktop {
                 && screen.is_none()
             {
                 seen = player.draw(ui, &mut at, words, dark, !self.hidden && !blocked);
+            }
+            if crate::service::is_resource(&cmd.path) {
+                service_action = super::resources::draw(
+                    ui,
+                    &mut at,
+                    &self.session,
+                    form,
+                    &mut self.commands.resources,
+                    &mut show_line,
+                );
+                return at.y + 12. - r.y;
             }
             if let Some(key) = &none {
                 let text = words
@@ -261,6 +276,14 @@ impl Desktop {
         }
         if back {
             self.back(ui);
+            return;
+        }
+        if service_page {
+            match service_action {
+                Some(super::resources::Action::Run(line)) => self.start_line(ui, line),
+                Some(super::resources::Action::Retry) => self.session.retry_resources(),
+                None => {}
+            }
             return;
         }
         let editor = &mut self.commands.editor;
@@ -395,6 +418,21 @@ impl Editor {
         enabled: bool,
     ) -> Option<Edit> {
         let mut edit = None;
+        for field in form.fields() {
+            if let Some(rule) = field.size_rule(&form.command.path) {
+                self.numbers.entry(field.name.clone()).or_insert_with(|| {
+                    (
+                        rule,
+                        crate::app::numbers::Number::new(
+                            field_id(&field.name),
+                            field.value.parse().ok(),
+                            rule,
+                            words,
+                        ),
+                    )
+                });
+            }
+        }
         let asked = plans::asked(form);
         for ask in &asked {
             edit = self
@@ -433,7 +471,11 @@ impl Editor {
             ui.focus(Some(id));
         }
         let mut area = at.with_h(32.).translate(0., 4.);
-        let label = ask.map_or_else(|| field.label(words), |(a, _)| a.label(words));
+        let label = if self.numbers.contains_key(&field.name) {
+            plans::summary_label(field, words)
+        } else {
+            ask.map_or_else(|| field.label(words), |(a, _)| a.label(words))
+        };
         if ui.bounds().w >= 640. {
             let left = area.cut_left(124.);
             area.cut_left(8.);
@@ -443,6 +485,26 @@ impl Editor {
         } else if !field.kind.flag() {
             ui.label(area.with_h(22.), label, ui.style(), t.ink2);
             area.y += 22.;
+        }
+        if let Some((rule, number)) = self.numbers.get_mut(&field.name) {
+            if !ui.has_focus(id)
+                && crate::sizes::argument(number.input.content(), number.value(*rule, words))
+                    != field.value
+            {
+                *number =
+                    crate::app::numbers::Number::new(id, field.value.parse().ok(), *rule, words);
+            }
+            let (n, edited) = number.show(ui, area, *rule, words, None, enabled);
+            let end = area.bottom() + 8.;
+            if ui.has_focus(id) {
+                self.focused = Some(at.with_h(end - at.y));
+            }
+            at.y = end;
+            if !edited {
+                return None;
+            }
+            let value = crate::sizes::argument(number.input.content(), n);
+            return (field.value != value).then(|| Edit::Value(field.name.clone(), value));
         }
         let problem = field.problem.filter(|_| !field.loading);
         if let Some(problem) = problem {

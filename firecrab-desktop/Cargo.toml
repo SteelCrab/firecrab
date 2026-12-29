@@ -78,6 +78,7 @@ window = [
 linux-tray = ["window", "dep:tray-icon", "dep:gtk"]
 
 [dependencies]
+firecrab-api-types = { path = "../firecrab-api-types" }
 zeroize = "1.9"
 fc-wire = { path = "fc-wire" }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan", "gles"], optional = true }

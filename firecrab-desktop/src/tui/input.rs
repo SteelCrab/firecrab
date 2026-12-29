@@ -43,6 +43,7 @@ pub(super) enum Hit {
     Linux(usize),
     Keep(Keep),
     Size(usize),
+    Number(usize, Option<KeyCode>),
     Pictures(usize),
     Language(usize),
 }
@@ -90,6 +91,7 @@ impl Tui {
 
     pub fn event_at(&mut self, event: Event, now: Instant) -> Option<Effect> {
         self.now = now;
+        self.held_number = None;
         match event {
             Event::FocusGained | Event::FocusLost => {
                 self.covered = matches!(event, Event::FocusLost);
@@ -221,6 +223,9 @@ impl Tui {
                     });
                 }
                 self.bar.focus = None;
+                if let Hit::Number(index, Some(key)) = hit {
+                    self.held_number = Some((now + Duration::from_millis(400), index, key));
+                }
                 self.click(hit)
             }
             Event::Resize(..) => Some(Effect::Redraw),
@@ -265,7 +270,9 @@ impl Tui {
             Some(Dialog::Ports(p)) => p.editing(),
             Some(Dialog::Path(_) | Dialog::Rename(_)) => true,
             Some(Dialog::Guest(_)) => self.guest_editing(),
-            Some(Dialog::New(form)) => form.field == Field::Name || form.search.is_some(),
+            Some(Dialog::New(form)) => {
+                form.field == Field::Name || form.index().is_some() || form.search.is_some()
+            }
             None if self.finding_provider() => true,
             None if self.image_editing() => true,
             _ => self.command_editing(),
@@ -442,13 +449,26 @@ impl Tui {
         self.press(code)
     }
 
+    pub(super) fn repeat_number(&mut self, now: Instant) -> bool {
+        let Some((at, index, key)) = self.held_number else {
+            return false;
+        };
+        if now < at {
+            return false;
+        }
+        self.held_number = Some((now + Duration::from_millis(85), index, key));
+        self.click(Hit::Number(index, Some(key))).is_some()
+    }
+
     fn click(&mut self, hit: Hit) -> Option<Effect> {
         if self.edit.is_some() && self.dialog.is_none() {
             if let Hit::Key(key) = hit {
                 self.edit_key(key);
                 return Some(Effect::Redraw);
             }
-            self.edit = None;
+            if !matches!(hit, Hit::Number(..) | Hit::Size(_)) {
+                self.edit = None;
+            }
         }
         match hit {
             Hit::Chat(action) => return self.chat_action(action),
@@ -503,6 +523,9 @@ impl Tui {
             Hit::Field(field) => {
                 if let Some(Dialog::New(form)) = &mut self.dialog {
                     form.field = field;
+                    if field == Field::Options {
+                        form.expanded = !form.expanded;
+                    }
                 }
             }
             Hit::Keep(side) => {
@@ -512,12 +535,46 @@ impl Tui {
             }
             Hit::Language(index) => self.use_language(index),
             Hit::Pictures(index) => self.show(Dialog::Pictures(index)),
-            Hit::Size(index) => {
+            Hit::Number(index, key) => {
                 if let Some(Dialog::New(form)) = &mut self.dialog {
-                    form.field = Field::Size;
-                    form.size = Size::ALL[index];
-                } else if let Some(guide) = self.hints.guide_mut() {
+                    form.field = *[Field::Cpu, Field::Memory, Field::Disk].get(index)?;
+                    if let Some(key) = key {
+                        form.key(key, &self.session);
+                    }
+                } else if self.in_form() {
+                    return self.command_number(index, key);
+                } else if let Some(edit) = &mut self.edit {
+                    if index >= edit.numbers.0.len() {
+                        return None;
+                    }
+                    if edit.row >= 2
+                        && edit.row != 2 + index
+                        && let Some(vm) = self.session.chosen()
+                    {
+                        let i = edit.row - 2;
+                        edit.numbers.0[i].blur(self.session.edit_rules(vm)[i], self.words);
+                    }
+                    edit.row = 2 + index;
+                    if let Some(key) = key {
+                        self.edit_key(key);
+                    }
+                }
+            }
+            Hit::Size(index) => {
+                if let Some(guide) = self.hints.guide_mut() {
                     guide.size = index;
+                } else if let Some(Dialog::New(form)) = &mut self.dialog {
+                    form.field = Field::Size;
+                    form.numbers
+                        .choose(index, form.rules(&self.session), self.words);
+                } else if self.in_form() {
+                    self.resource_size(index);
+                } else if let Some(edit) = &mut self.edit
+                    && let Some(vm) = self.session.chosen()
+                {
+                    edit.row = 1;
+                    edit.numbers
+                        .choose(index, self.session.edit_rules(vm), self.words);
                 }
             }
         }
@@ -724,7 +781,8 @@ impl Tui {
                 return Some(Effect::Redraw);
             }
         }
-        if self.cmd.active {
+        // The guide covers the command, so its keys are not the command's.
+        if self.cmd.active && self.hints.guide().is_none() {
             return self.command_key(key);
         }
         if key == Char('q') {
@@ -1110,8 +1168,8 @@ impl Tui {
                 None
             }
             Dialog::New(form) => {
-                if key != Enter {
-                    form.key(key);
+                if key != Enter || form.field == Field::Options {
+                    form.key(key, &self.session);
                     return Effect::Redraw;
                 }
                 form.sandbox(&self.session).map(Action::Create)

@@ -153,6 +153,8 @@ impl Shutdown {
 
 #[derive(Default)]
 pub struct CommandState {
+    pub(super) reading_service: bool,
+    pub(super) last_service: Option<Instant>,
     pub catalog: Option<Result<Catalog, String>>,
     pub form: Option<Form>,
     pub tables: HashMap<String, Result<Table, String>>,
@@ -670,6 +672,9 @@ impl Session {
             self.update_applied();
         }
         let mut news = self.refresh();
+        if crate::service::is_resource(&path) {
+            news.extend(self.load_limits());
+        }
         if let Some(id) = deleted {
             news.push(News::Deleted(id));
         }

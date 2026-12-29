@@ -1,3 +1,4 @@
+import { isValidRam, ramLimits } from "../model";
 import {
   useCallback,
   useEffect,
@@ -185,11 +186,11 @@ export default function Queues() {
   };
   const install = (event: FormEvent) => {
     event.preventDefault();
-    if (ram < 128 || ram > 32768 || (ram & (ram - 1)) !== 0) {
+    if (!isValidRam(ram)) {
       setError(
         t(
-          "Memory must be a power of two between 128 and 32768 MiB.",
-          "메모리는 128~32768 MiB 범위에서 2의 거듭제곱 값으로 지정하세요. 예: 128, 256, 512.",
+          "Enter 128 to 32768 MiB in steps of 128.",
+          "메모리는 128~32768 MiB 범위에서 128 단위로 입력하세요.",
         ),
       );
       return;
@@ -294,8 +295,7 @@ export default function Queues() {
                   <input
                     type="number"
                     required
-                    min={128}
-                    max={32768}
+                    {...ramLimits}
                     value={ram}
                     onChange={(event) => setRam(Number(event.target.value))}
                   />

@@ -142,7 +142,7 @@ pub struct PlacementSpec {
     pub image: HostImage,
     /// Virtual CPU units.
     pub cpu: u8,
-    /// VM memory in MiB; a supported power of two.
+    /// VM memory in MiB, checked by [`crate::is_valid_ram_mib`].
     pub ram: u32,
     /// Disk reservation in GiB.
     pub disk_gb: u16,

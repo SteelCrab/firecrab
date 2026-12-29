@@ -406,7 +406,7 @@ fn a_late_list_updates_the_proposed_name_but_not_an_edit_or_an_empty_field() {
     page.catalog();
     let path = "volume create";
     let initial = page.command("form", json!({"path":path})).json();
-    assert_eq!(initial["asked"][0]["control"], "chips");
+    assert_eq!(initial["asked"][0]["control"], "text");
     assert!(initial["line"].as_str().unwrap().ends_with(" data"));
     let revision = page.ready()["state"]["around"].as_u64().unwrap();
     page.command("table", json!({"path":"volume list"})).json();
@@ -529,7 +529,7 @@ fn returning_from_a_command_keeps_the_management_page_and_sandbox_filter() {
 }
 
 #[test]
-fn only_raw_fields_keep_the_unit_in_the_label() {
+fn a_size_field_has_its_unit_beside_the_number() {
     for (ko, ram, disk) in [(false, "Memory", "Disk"), (true, "메모리", "디스크")] {
         let page = Page::start(Mock::sample(), Store::sample(), ko);
         page.catalog();
@@ -538,8 +538,11 @@ fn only_raw_fields_keep_the_unit_in_the_label() {
         assert!(rows.contains(&json!([ram, "4 GB"])));
         assert!(rows.contains(&json!([disk, "16 GB"])));
         let fields = form["fields"].as_array().unwrap();
-        assert!(fields.iter().any(|f| f["label"] == format!("{ram} (MiB)")));
-        assert!(fields.iter().any(|f| f["label"] == format!("{disk} (GB)")));
+        for (name, label, rule) in [("--ram", ram, "memory"), ("--disk-gb", disk, "disk")] {
+            let field = fields.iter().find(|f| f["name"] == name).unwrap();
+            assert_eq!(field["label"], label);
+            assert_eq!(field["rule"][rule], true);
+        }
         let volume = page.command("form", json!({"path":"volume create"})).json();
         let size = volume["asked"]
             .as_array()
@@ -549,7 +552,14 @@ fn only_raw_fields_keep_the_unit_in_the_label() {
             .unwrap();
         assert_eq!(size["label"], if ko { "크기" } else { "Size" });
         assert_eq!(size["unit"], "GB");
-        assert_eq!(size["items"][0]["name"], "10 GB");
+        assert_eq!(size["control"], "text");
+        let field = volume["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "--size")
+            .unwrap();
+        assert_eq!(field["rule"]["disk"], true);
     }
 }
 
@@ -680,6 +690,55 @@ fn an_empty_host_list_explains_which_computer_is_used() {
     page.catalog();
     let table = page.command("table", json!({"path":"host list"})).json();
     assert_eq!(table["empty"], Words::EN.t("command.none_yet.host"));
+}
+
+#[test]
+fn the_resource_form_reads_settings_and_saves_only_the_changed_cpu() {
+    let mut host = Mock::sample();
+    host.resources
+        .as_mut()
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("current");
+    let page = Page::new(host);
+    page.ready();
+    page.catalog();
+    let path = "service resorce";
+    page.command("form", json!({"path":path,"load":true}))
+        .json();
+    let begin = Instant::now();
+    let data = loop {
+        let data = page
+            .command("form", json!({"path":path,"values":{"--cpu":"3"}}))
+            .json();
+        if data["read"] == true {
+            break data;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(5));
+    };
+    assert_eq!(data["resource"]["values"], json!([8, 8000, 64]));
+    assert_eq!(data["resource"]["modes"], json!([]));
+    assert!(data["line"].as_str().unwrap().ends_with("--cpu 3"));
+    assert!(
+        data["restart"]
+            .as_str()
+            .unwrap()
+            .ends_with("--cpu 3 --apply")
+    );
+    assert_eq!(
+        page.command("run", json!({"path":path,"values":{"--cpu":"11"}}))
+            .status,
+        400
+    );
+    assert_eq!(
+        page.command("run", json!({"path":path,"values":{"--cpu":"3"}}))
+            .status,
+        200
+    );
+    page.wait(|s| s["runs"][path]["running"] == false);
+    let lines = page.mock.lines.lock().unwrap();
+    assert_eq!(&lines.last().unwrap().args[2..], ["--cpu", "3"]);
 }
 
 #[test]

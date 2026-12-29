@@ -260,8 +260,7 @@ pub(crate) fn validate_spec(spec: &mut PlacementSpec) -> Result<(), ClusterError
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         || !(1..=64).contains(&spec.cpu)
-        || !(128..=32_768).contains(&spec.ram)
-        || !spec.ram.is_power_of_two()
+        || !firecrab_api_types::is_valid_ram_mib(spec.ram)
         || spec.disk_gb == 0
         || spec.targets.is_empty()
         || spec.targets.len() > 64

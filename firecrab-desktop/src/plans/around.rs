@@ -21,8 +21,7 @@ pub struct Around {
     pub imports: Vec<Import>,
     /// A schedule list in JSON includes the timing. The table omits it.
     pub schedules: Vec<Schedule>,
-    /// The "current" part of service resorce --json.
-    pub resources: Option<Resources>,
+    pub service: Option<Result<crate::service::Allocation, ()>>,
     pub used_networks: BTreeSet<String>,
 }
 
@@ -225,12 +224,6 @@ impl Around {
         for field in &mut form.command.fields {
             if field.name == "--host" {
                 continue;
-            }
-            if path == "service resorce"
-                && field.name == "--disk"
-                && let Some(current) = &self.resources
-            {
-                field.default = Some(current.disk_gib.to_string());
             }
             if path == "folder resolve" && field.name == "--keep" {
                 field.required = true;

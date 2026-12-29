@@ -29,7 +29,8 @@ impl Player {
         });
         let reduced = crate::settings::reduced_motion();
         let seen = settings.seen_films.contains(&command.path);
-        let folded = settings.folded(&command.path)
+        let folded = crate::service::is_resource(&command.path)
+            || settings.folded(&command.path)
             || !settings.films && !settings.open_films.contains(&command.path);
         Self {
             film,

@@ -67,20 +67,12 @@ pub struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// The choice already includes its unit. Typed values keep their raw command unit.
     pub fn unit(&self, words: Words) -> Option<String> {
-        if !self.other() {
-            return None;
-        }
-        match self.field.name.as_str() {
-            "--ram" => Some("MiB".into()),
-            "--disk" | "--size" => Some(words.amount("unit.gb", "").trim().into()),
-            _ => None,
-        }
+        (self.field.name == "--size").then(|| words.amount("unit.gb", "").trim().into())
     }
 
     pub fn label(&self, words: Words) -> &'a str {
-        if self.other() {
+        if self.field.name == "--size" {
             summary_label(self.field, words)
         } else {
             self.field.label(words)
@@ -88,13 +80,11 @@ impl<'a> Asked<'a> {
     }
 
     pub fn chip(&self, value: &str, words: Words) -> String {
-        match (self.field.name.as_str(), value, value.parse::<u32>()) {
-            ("--action", "start", _) => words.of(label::TURN_ON).into(),
-            ("--action", "stop", _) => words.of(label::TURN_OFF).into(),
-            ("--keep", "mac", _) => words.t("conflict.here").into(),
-            ("--keep", "sandbox", _) => words.t("conflict.there").into(),
-            ("--ram", _, Ok(n)) => words.memory(n),
-            ("--size" | "--disk", _, Ok(n)) => words.gb(n),
+        match (self.field.name.as_str(), value) {
+            ("--action", "start") => words.of(label::TURN_ON).into(),
+            ("--action", "stop") => words.of(label::TURN_OFF).into(),
+            ("--keep", "mac") => words.t("conflict.here").into(),
+            ("--keep", "sandbox") => words.t("conflict.there").into(),
             _ => self
                 .field
                 .choices
@@ -146,20 +136,7 @@ fn resolve<'a>(form: &'a Form, ask: &'static Ask) -> Option<Asked<'a>> {
             control = Control::Text;
         }
     }
-    let of = if name == "--disk" {
-        // The service can only grow its data disk.
-        let least = field
-            .default
-            .as_deref()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0);
-        let smaller = ask
-            .of
-            .partition_point(|n| n.parse::<u32>().is_ok_and(|n| n < least));
-        &ask.of[smaller..]
-    } else {
-        &ask.of
-    };
+    let of = &ask.of;
     Some(Asked { field, control, of })
 }
 

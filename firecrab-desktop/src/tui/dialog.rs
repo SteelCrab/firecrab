@@ -3,7 +3,6 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::create::Size;
 use crate::host::{Keep, short_path};
 use crate::words::{Words, label};
 
@@ -26,6 +25,7 @@ pub(super) struct Panel {
     logos: Vec<(usize, usize, crate::distro::Logo)>,
     icons: Vec<crate::identity::Art>,
     sizes: Vec<(usize, usize, usize)>,
+    numbers: Vec<(usize, usize, usize)>,
 }
 
 impl Panel {
@@ -40,6 +40,7 @@ impl Panel {
             logos: Vec::new(),
             icons: Vec::new(),
             sizes: Vec::new(),
+            numbers: Vec::new(),
         }
     }
 
@@ -214,6 +215,11 @@ impl Panel {
                     start + row - offset,
                     super::pictures::Picture::Tab(logo, true),
                 );
+            }
+        }
+        for &(row, col, index) in &self.numbers {
+            if (offset..offset + room).contains(&row) {
+                s.number_targets(x + col, start + row - offset, index);
             }
         }
         for (i, &(row, left, end)) in self.sizes.iter().enumerate() {
@@ -446,6 +452,7 @@ impl Tui {
         for (key, text) in [
             ("Ctrl+Tab", w.t("keys.switch")),
             ("Tab", w.t("sidebar.focus")),
+            ("Space  .", w.t("keys.controls")),
             ("b  <  >", w.t("sidebar.handle")),
             ("1–4", w.t("sidebar.sections")),
             ("m", w.of(label::MENU)),
@@ -530,8 +537,9 @@ impl Tui {
     }
 
     fn form(&self, s: &mut Screen<'_>, form: &Form) -> usize {
-        let mut p = Panel::new(s, 58);
+        let mut p = Panel::new(s, 80);
         let w = self.words;
+        let rules = form.rules(&self.session);
         if let Some(search) = &form.search {
             let edit = p.edit(search, 0);
             p.row(edit, None);
@@ -696,16 +704,18 @@ impl Tui {
                 continue;
             }
             if field == Field::Size {
-                let names = [w.size(0).0, w.size(1).0, w.size(2).0];
+                let names = crate::sizes::NAMES.map(|key| w.t(key));
                 let width = names.iter().map(|n| n.width() + 3).sum::<usize>();
                 if indent + width <= p.room() + 1 {
                     if form.field == field {
                         p.focus = Some(p.rows.len());
                     }
-                    let mut spans = vec![field_name(indent, w.t("column.volume list.SIZE_GIB"))];
+                    let mut spans = vec![field_name(indent, w.t("sandbox.size"))];
+                    let cell = ((p.room() - indent) / 4).min(14);
+                    let mut summary = String::new();
                     let mut x = indent;
                     for (i, name) in names.into_iter().enumerate() {
-                        let selected = form.size == Size::ALL[i];
+                        let selected = form.numbers.selected(rules, w) == Some(i);
                         let ink = match (selected, form.field == field) {
                             (true, true) => REVERSE,
                             (true, false) => BOLD,
@@ -714,15 +724,57 @@ impl Tui {
                         };
                         let end = x + name.width() + 2;
                         p.sizes.push((p.rows.len(), x, end));
-                        spans.push(Span::styled(format!("[{name}]"), ink));
-                        spans.push(Span::raw(" "));
-                        x = end + 1;
+                        spans.push(Span::styled(
+                            format!("[{name}]"),
+                            if crate::sizes::fits(i, &rules) {
+                                ink
+                            } else {
+                                DIM
+                            },
+                        ));
+                        let pad = cell.saturating_sub(name.width() + 2).max(1);
+                        spans.push(Span::raw(" ".repeat(pad)));
+                        x = end + pad;
+                        let (cpu, ram) = crate::sizes::preset(i, false);
+                        let detail = format!("{cpu} {} · {}", w.t("field.cpu"), w.gb(ram / 1024));
+                        summary.push_str(&detail);
+                        if i < 3 {
+                            summary
+                                .push_str(&" ".repeat(cell.saturating_sub(detail.width()).max(1)));
+                        }
                     }
                     p.row(Line::from(spans), Some(Hit::Field(field)));
+                    p.field_note(indent, &summary, DIM);
                     continue;
                 }
             }
-            let (name, value) = field_value(w, form, field);
+            if let Some(i) = [Field::Cpu, Field::Memory, Field::Disk]
+                .iter()
+                .position(|f| *f == field)
+            {
+                p.numbers.push((p.rows.len(), indent, i));
+                let n = &form.numbers.0[i];
+                let valid = n.value(rules[i], w).is_some();
+                let ink = if !valid {
+                    s.colors.error()
+                } else if form.field == field {
+                    REVERSE
+                } else {
+                    NORMAL
+                };
+                if field == form.field {
+                    p.focus = Some(p.rows.len());
+                }
+                p.row(
+                    Line::from(vec![
+                        field_name(indent, w.t(crate::sizes::LABELS[i])),
+                        Span::styled(n.line(rules[i], w), ink),
+                    ]),
+                    Some(Hit::Field(field)),
+                );
+                continue;
+            }
+            let (name, value) = field_value(w, form, field, rules);
             let mut style = NORMAL;
             if field == form.field {
                 style = REVERSE;
@@ -766,7 +818,12 @@ fn field_name(indent: usize, name: &'static str) -> Span<'static> {
     )
 }
 
-fn field_value(w: Words, form: &Form, field: Field) -> (&'static str, String) {
+fn field_value(
+    w: Words,
+    form: &Form,
+    field: Field,
+    rules: crate::sizes::Rules,
+) -> (&'static str, String) {
     match field {
         Field::Image => (
             w.of(label::LINUX),
@@ -782,15 +839,16 @@ fn field_value(w: Words, form: &Form, field: Field) -> (&'static str, String) {
                 .unwrap_or_default(),
         ),
         Field::Size => (
-            w.t("column.volume list.SIZE_GIB"),
-            Size::ALL
-                .iter()
-                .position(|size| *size == form.size)
-                .map_or_else(|| w.t("ai.custom").into(), |i| w.size(i).0.into()),
+            w.t("sandbox.size"),
+            form.numbers
+                .selected(rules, w)
+                .map_or_else(String::new, |i| w.t(crate::sizes::NAMES[i]).into()),
         ),
-        Field::Cpu => (w.t("field.cpu"), form.size.cpus().to_string()),
-        Field::Memory => (w.of(label::MEMORY), format!("{} GB", form.size.memory_gb())),
-        Field::Disk => (w.of(label::DISK), format!("{} GB", form.size.disk_gb())),
+        Field::Options => (
+            w.t("sizes.options"),
+            if form.expanded { "▴" } else { "▾" }.into(),
+        ),
+        Field::Cpu | Field::Memory | Field::Disk => unreachable!(),
         Field::Name => (w.of(label::NAME), form.name.text.clone()),
     }
 }

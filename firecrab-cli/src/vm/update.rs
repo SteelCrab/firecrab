@@ -24,7 +24,7 @@ pub struct Args {
     /// Virtual CPUs, from 1 to 32.
     #[arg(long, value_name = "N")]
     cpu: Option<u8>,
-    /// Memory, a power of two from 128 to 32768 MiB.
+    /// Memory, from 128 to 32768 MiB in steps of 128.
     #[arg(long, value_name = "MIB")]
     ram: Option<u32>,
     /// Disk capacity in GiB. A disk can only grow.
@@ -74,10 +74,11 @@ impl Args {
         if !(1..=32).contains(&cpu) {
             return Err(Error::Update("use 1 to 32 CPUs".into()));
         }
-        if !(128..=32768).contains(&ram) || !ram.is_power_of_two() {
-            return Err(Error::Update(
-                "use a power of two from 128 to 32768 MiB".into(),
-            ));
+        if !firecrab_api_types::is_valid_ram_mib(ram) {
+            return Err(Error::Update(format!(
+                "memory {}",
+                firecrab_api_types::RAM_REQUIREMENT
+            )));
         }
         if disk_gb < vm.disk_gb || disk_gb > 500 {
             return Err(Error::Update(format!(

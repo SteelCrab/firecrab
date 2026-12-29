@@ -99,7 +99,7 @@ A later apply preserves the running automatic image and reconciles other setting
 ## Local constraints
 
 - IPv4 prefixes must be /16 through /28; declared ranges must not overlap.
-- CPU must be 1-32; RAM must be a power of two between 128 and 32768 MiB.
+- Choose 1–32 CPUs. Use 128–32768 MiB of RAM in steps of 128 MiB. For example, 3072 MiB gives a sandbox 3 GB.
 - VM disks must be 1-500 GiB; the image-specific minimum needs host validation.
 - Template aliases and storage IDs use 1-64 safe ASCII name characters.
 - `env` allows 64 POSIX names, 256 bytes per name, and 4096 bytes per value without NUL.

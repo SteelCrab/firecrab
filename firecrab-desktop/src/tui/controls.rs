@@ -100,7 +100,7 @@ impl Tui {
             .map(|e| e.name)
             .collect();
         match key {
-            Enter | Char(' ') => {
+            Enter => {
                 let target = *selected;
                 return self.run_control(target);
             }
@@ -160,8 +160,7 @@ impl Tui {
             Control::Resources => {
                 self.open_link(Link::Sandbox(id));
                 self.show_section(crate::nav::Section::Overview);
-                self.begin_edit();
-                self.edit_cpu();
+                self.begin_edit_at(true);
             }
             Control::Icon => self.open_icon(crate::identity::Target::sandbox(&vm)),
             Control::Copy => {
