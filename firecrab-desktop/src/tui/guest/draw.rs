@@ -1,6 +1,5 @@
 use super::*;
 use crate::distro::{Distro, Logo};
-use crate::session::inside::View;
 use crate::tui::input::Hit;
 use crate::tui::pictures::Picture;
 use crate::tui::screen::{BOLD, Button, Columns, DIM, NORMAL, REVERSE, Screen, Width, wrap};
@@ -608,14 +607,7 @@ impl Tui {
                 }
                 lines
             }
-            Do::Processes => match inside.processes(&row.vm, &row.name) {
-                View::Known { what, .. } => what.clone(),
-                View::Failed(error, details) => [error.into()]
-                    .into_iter()
-                    .chain(details.iter().cloned())
-                    .collect(),
-                _ => vec![self.words.of(label::LOADING).into()],
-            },
+            Do::Processes => inside.process_lines(&row.vm, &row.name),
             _ => inside
                 .log()
                 .chain(inside.log_error())

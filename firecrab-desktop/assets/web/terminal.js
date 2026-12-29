@@ -181,16 +181,18 @@ function sender(vm) {
     const batch = pending.splice(0, n)
     const body = { vm, events: batch.map(item => item.event) }
     if (id != null) body.id = id
-    let answer = null
+    let answer = null, failed = false
     try {
       answer = await request('terminal', body)
     } catch (error) {
-      // The terminal is gone: what waits for it goes too.
+      // A discarded Close needs the same result as the failed request ahead of it.
+      failed = error.status !== 409
+      for (const item of pending) if (item.id === id && item.done) batch.push(item)
       pending = pending.filter(item => item.id !== id)
-      if (error.status !== 409) failure(label('screen.input_failed'))
     }
     busy = false
-    for (const item of batch) item.done?.(answer)
+    for (const item of batch) item.done?.(answer, failed)
+    if (failed) failure(label('screen.input_failed'))
     next()
   }
   return (id, event, done) => {
@@ -586,10 +588,11 @@ export function emptyTerminal(openOutside, update) {
 export function terminalPage(context) {
   const t = words.text
   const mac = /Mac|iPhone|iPad/.test(navigator.platform)
-  const chosen = new Map(), focusWanted = new Set(), gone = new Set(), announced = new Set()
+  const chosen = new Map(), focusWanted = new Set(), gone = new Map(), announced = new Set()
   const events = new AbortController(), signal = events.signal
   let vm = null, list = [], current = null, stream = null, send = null, size = null
-  let entered = false, back = null, expect = null, opening = false, outside = null
+  const opening = new Set(), expected = new Map()
+  let entered = false, back = null, outside = null
 
   const chips = element('div', 'screen-windows term-chips')
   attr(chips, 'role', 'group')
@@ -758,27 +761,32 @@ export function terminalPage(context) {
   document.fonts?.ready.then(resized)
 
   // ----- Opening and closing -----
-  function expecting(id) {
-    expect = { vm: vm.id, id, until: performance.now() + 4000 }
-    chosen.set(vm.id, id)
-    focusWanted.add(vm.id)
+  function expecting(target, id) {
+    expected.set(target, { id, until: performance.now() + 4000 })
+    chosen.set(target, id)
+    focusWanted.add(target)
   }
   function open() {
-    if (!state.terminalsHere || !vm?.running || opening || list.length >= LIMIT) return
-    opening = true
+    if (!state.terminalsHere || !vm?.running || opening.has(vm.id) || list.length >= LIMIT) return
+    const target = vm.id, deliver = send
+    opening.add(target)
     // The terminal box shows first, so that the new terminal gets its size.
     paint()
-    requestAnimationFrame(() => ask(null, { type: 'open', ...measure() ?? { rows: 24, cols: 80 } }, answer => {
-      opening = false
-      if (answer?.id == null) return context.render()
-      expecting(answer.id)
-      context.render()
-    }))
+    requestAnimationFrame(() => {
+      const fit = vm.id === target && entered ? measure() : null
+      deliver(null, { type: 'open', ...fit ?? { rows: 24, cols: 80 } }, answer => {
+        opening.delete(target)
+        if (answer?.id != null) expecting(target, answer.id)
+        if (vm.id === target && entered && !signal.aborted) context.render()
+      })
+    })
   }
   function close(id) {
     if (back?.id === id) back = null
-    gone.add(id)
-    ask(id, { type: 'close' })
+    gone.set(id, vm.id)
+    ask(id, { type: 'close' }, (_, failed) => {
+      if (failed) gone.delete(id)
+    })
     const i = list.findIndex(row => row.id === id)
     list = list.filter(row => row.id !== id)
     if (chosen.get(vm.id) === id) {
@@ -790,12 +798,12 @@ export function terminalPage(context) {
     paint()
   }
   function reopen() {
-    const row = current
+    const row = current, target = vm.id
     ask(row.id, { type: 'again' }, answer => {
       if (answer?.id == null) return
       if (back?.id === row.id) back.id = answer.id
-      expecting(answer.id)
-      context.render()
+      expecting(target, answer.id)
+      if (vm.id === target && entered && !signal.aborted) context.render()
     })
   }
 
@@ -896,19 +904,11 @@ export function terminalPage(context) {
     waitingLine()
   }
 
-  function nothing() {
-    stop()
-    current = null
-    view.reset()
-    visible(end, false)
-    visible(sign, false)
-    empty.update(vm)
-  }
-
   function paint() {
     let row = list.find(r => r.id === chosen.get(vm.id))
-    const coming = !row && (opening && !list.length ||
-      expect?.vm === vm.id && expect.id === chosen.get(vm.id) && performance.now() < expect.until)
+    const expect = expected.get(vm.id)
+    const coming = !row && (opening.has(vm.id) && !list.length ||
+      expect && expect.id === chosen.get(vm.id) && performance.now() < expect.until)
     if (!row && !coming) row = list.at(-1)
     if (row) chosen.set(vm.id, row.id)
     visible(strip, state.terminalsHere && (vm.running || list.length))
@@ -921,13 +921,15 @@ export function terminalPage(context) {
     visible(box, row || coming)
     visible(empty, !row && !coming)
     if (row) choose(row)
-    else if (coming) {
+    else {
       stop()
       current = null
       view.reset()
-      view.waiting(t['term.starting'])
       visible(end, false)
-    } else nothing()
+      visible(sign, false)
+      if (coming) view.waiting(t['term.starting'])
+      else empty.update(vm)
+    }
     if (row && focusWanted.delete(vm.id) && mayFocus(document.activeElement, document.body, node)) {
       input.focus({ preventScroll: true })
     }
@@ -941,13 +943,17 @@ export function terminalPage(context) {
     }
     vm = sandbox
     const all = vm.terminals?.rows ?? []
-    for (const id of gone) if (!all.some(row => row.id === id)) gone.delete(id)
+    for (const [id, target] of gone) {
+      if (target === vm.id && !all.some(row => row.id === id)) gone.delete(id)
+    }
     list = all.filter(row => !gone.has(row.id))
+    const expect = expected.get(vm.id)
+    if (expect && (list.some(row => row.id === expect.id) || performance.now() >= expect.until)) expected.delete(vm.id)
     if (!entered) {
       entered = true
       if (tabFocus(document.activeElement)) focusWanted.add(vm.id)
       // The tab opens the first terminal by itself, but not after the person closed the last one.
-      if (start && !list.length && !expect) open()
+      if (start && !list.length && !expected.has(vm.id)) open()
     }
     // Back after a sign-in, if the person still looks at it.
     if (back?.vm === vm.id && current?.id === back.id && !list.some(row => row.id === back.id)) {
@@ -955,7 +961,6 @@ export function terminalPage(context) {
       back = null
       return context.back(there)
     }
-    if (expect && (list.some(row => row.id === expect.id) || performance.now() >= expect.until)) expect = null
     paint()
   }
 
@@ -964,11 +969,8 @@ export function terminalPage(context) {
       outside = state.terminalsHere ? null : {
         vm: answer.vm, folder: answer.folder, action: answer.outside, signIn,
       }
-      focusWanted.add(answer.vm)
-      if (answer.id != null) {
-        expect = { vm: answer.vm, id: answer.id, until: performance.now() + 4000 }
-        chosen.set(answer.vm, answer.id)
-      }
+      if (answer.id != null) expecting(answer.vm, answer.id)
+      else focusWanted.add(answer.vm)
       if (signIn && answer.id != null) back = { ...context.where(), vm: answer.vm, id: answer.id }
       context.go(answer.vm)
     },

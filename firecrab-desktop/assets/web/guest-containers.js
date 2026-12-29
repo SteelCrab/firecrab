@@ -161,11 +161,33 @@ function details(vm, item, context) {
   const node = element('section', '', tab, element('section', 'guest-log', title, body))
   const sections = ['log', 'info', 'processes']
   const keys = ['containers.log', 'word.details', 'containers.processes']
-  const options = sections.map((name, i) => button(t(keys[i]), () => {
-    context.select(vm, item, name)
-    if (name === 'processes') task(vm, { kind: name, name: item.name })
-  }))
-  tab.append(...options)
+  let reading
+  const latest = () => events(vm).findLast(e => e.busyName === 'processes:' + item.name)
+  async function processes() {
+    if (processResult()?.type === 'busy') return context.select(vm, item, 'processes')
+    // Either the action reply or the next state can arrive first.
+    const mine = reading = { after: latest()?.id ?? 0 }
+    context.select(vm, item, 'processes')
+    const answer = await task(vm, { kind: 'processes', name: item.name })
+    if (reading !== mine) return
+    mine.id = answer?.id
+    mine.failed = mine.id == null
+    if (context.detail() === 'processes') node.update(item)
+  }
+  function processResult() {
+    const last = latest()
+    if (!reading) return last
+    if (last && last.id > reading.after && last.id >= (reading.id ?? 0)) {
+      reading = null
+      return last
+    }
+    if (reading.failed || reading.id <= state.inside.serial) return
+    return { type: 'busy' }
+  }
+  const options = sections.map((name, i) => button(t(keys[i]),
+    name === 'processes' ? processes : () => context.select(vm, item, name)))
+  const retry = button(t('word.try_again'), processes, 'button')
+  tab.append(...options, retry)
   node.update = current => {
     item = current
     const view = item.name ? context.detail() : 'info'
@@ -174,6 +196,7 @@ function details(vm, item, context) {
       b.disabled = !item.name
     })
     text(title, item.name || item.id)
+    retry.hidden = true
     if (view === 'log') {
       panel(body, view, () => transcript(vm, item.name)).update()
     } else if (view === 'info') {
@@ -190,8 +213,13 @@ function details(vm, item, context) {
         .map(([key, value]) => t(key) + '  ' + value).join('\n'))
     } else {
       const content = panel(body, view, () => element('pre'))
-      const last = events(vm).findLast(e => e.name === item.name && e.type === 'processes')
-      text(content, last?.lines.join('\n') || words.LOADING)
+      const result = processResult()
+      if (result?.type === 'busy') text(content, words.LOADING)
+      else if (result?.type === 'processes') text(content, result.lines.join('\n') || t('containers.empty_processes'))
+      else {
+        text(content, result?.text || words.changed)
+        retry.hidden = false
+      }
     }
   }
   return node

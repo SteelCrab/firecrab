@@ -2261,5 +2261,6 @@
   "update.location": "Impossible de remplacer l’application à cet emplacement.",
   "update.hand": "Mettez cette copie de la commande à jour manuellement.",
   "option.update:--app.label": "Remplacer et rouvrir l’application",
-  "option.update:--app.help": "Les bacs à sable actifs restent en marche. L’application se ferme puis se rouvre."
+  "option.update:--app.help": "Les bacs à sable actifs restent en marche. L’application se ferme puis se rouvre.",
+  "containers.empty_processes": "Aucun processus en cours."
 }

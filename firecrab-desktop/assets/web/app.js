@@ -164,6 +164,12 @@ async function request(path, data, poll) {
 const sending = new Map()
 const waiting = new Set()
 
+// An action can finish after the person has chosen a different page.
+export function samePage() {
+  const origin = side, turn = side.turn, vm = selected
+  return () => side === origin && side.turn === turn && selected === vm
+}
+
 function act(action, fields = {}, control) {
   const body = { action, ...fields }
   const id = JSON.stringify(body)
@@ -172,9 +178,10 @@ function act(action, fields = {}, control) {
     waiting.add(control)
     enabled(control, false)
   }
+  const here = action === 'terminal' ? samePage() : null
   const answer = request('action', body).then(value => {
     // The app's own terminal: its page shows it.
-    if (value?.terminal) openTerminal(value.terminal)
+    if (value?.terminal && here?.()) openTerminal(value.terminal)
     return value
   }).catch(error => {
     waiting.delete(control)

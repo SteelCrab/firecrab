@@ -28,7 +28,12 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 ## [Unreleased]
 
-Entries land here as work merges, and move under the next version heading when that release is cut.
+### Fixed
+
+- Firecrab Desktop keeps browser edits with the selected network or port.
+- All three interfaces check memory, ports and the data path before adding a container. A failed process refresh clears the previous list.
+- Browser terminals stay with their sandbox. A failed close restores the tab if the terminal is still open.
+- Late browser replies from terminals, chat and sign-in respect the current selection.
 
 ## [0.5.3] - 2026-12-28
 

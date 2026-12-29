@@ -2264,5 +2264,6 @@
   "update.location": "No se puede reemplazar la aplicación en esta ubicación.",
   "update.hand": "Actualiza esta copia de la orden manualmente.",
   "option.update:--app.label": "Sustituir y abrir la aplicación",
-  "option.update:--app.help": "Los entornos activos siguen funcionando. La aplicación se cierra y vuelve a abrirse."
+  "option.update:--app.help": "Los entornos activos siguen funcionando. La aplicación se cierra y vuelve a abrirse.",
+  "containers.empty_processes": "No hay procesos en ejecución."
 }

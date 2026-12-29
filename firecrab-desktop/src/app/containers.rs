@@ -2,7 +2,7 @@ use super::inside::{input, pair, progress, size};
 use super::*;
 use crate::guest::podbag::{self, Act, Container, State};
 use crate::look::grid::{self, Caption};
-use crate::session::inside::{Draft, View};
+use crate::session::inside::Draft;
 use podbag_ui::widgets::logs::follow_now;
 
 mod add;
@@ -510,15 +510,7 @@ impl Desktop {
                     lines.extend(c.networks.iter().cloned());
                     lines
                 }
-                _ => match pages.processes(vm, name) {
-                    View::Known { what, .. } => what.clone(),
-                    View::Failed(text, details) => [text.into()]
-                        .into_iter()
-                        .chain(details.iter().cloned())
-                        .collect(),
-                    View::Lack(lack) => vec![lack.message(w)],
-                    View::Reading => vec![w.of(label::LOADING).into()],
-                },
+                _ => pages.process_lines(vm, name),
             };
             if self.guest.log.lines != lines {
                 self.guest.log.lines = lines;

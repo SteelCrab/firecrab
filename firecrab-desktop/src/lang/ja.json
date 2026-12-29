@@ -2210,5 +2210,6 @@
   "update.location": "この場所ではアプリを置き換えられません。",
   "update.hand": "この場所のコマンドは手動で更新してください。",
   "option.update:--app.label": "アプリを入れ替えて再起動",
-  "option.update:--app.help": "実行中のサンドボックスは動き続けます。アプリは一度閉じて開き直します。"
+  "option.update:--app.help": "実行中のサンドボックスは動き続けます。アプリは一度閉じて開き直します。",
+  "containers.empty_processes": "実行中のプロセスはありません。"
 }

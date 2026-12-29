@@ -184,6 +184,7 @@ function optional(value) {
 }
 
 function fields(group, values, refresh) {
+  const number = field => /^\d+$/.test(field.value.trim()) ? Number(field.value) : NaN
   const name = input(values.name)
   const data = input(values.dataAt ?? '')
   const memory = optional(values.memory)
@@ -219,8 +220,8 @@ function fields(group, values, refresh) {
     }).filter(([key]) => key)
     return {
       name: name.value.trim(),
-      ports: ports.map(p => ({ inside: Number(p.inside.value), outside: Number(p.outside.value) })),
-      dataAt: data.value.trim() || null, memory: memory.value ? Number(memory.value) : null, environment,
+      ports: ports.map(p => ({ inside: number(p.inside), outside: number(p.outside) })),
+      dataAt: data.value || null, memory: memory.value ? number(memory) : null, environment,
     }
   }
 }
@@ -299,6 +300,9 @@ export function addContainer(byKey, vms, changed, preset = '') {
   function select(value = '', defaults) {
     if (value === image && (draft || pending)) return
     image = value
+    reload(defaults)
+  }
+  function reload(defaults) {
     pending = null
     draft = null
     clearTimeout(timer)
@@ -325,8 +329,7 @@ export function addContainer(byKey, vms, changed, preset = '') {
   sandbox.addEventListener('change', () => {
     image ||= search.field.value.trim()
     search.close(image)
-    clearTimeout(timer)
-    preview()
+    reload()
   })
   search.field.value = preset
   async function submit(node) {

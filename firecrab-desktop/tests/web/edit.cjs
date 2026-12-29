@@ -14,12 +14,21 @@ function mount(file, component) {
       append(...nodes) { this.children.push(...nodes) },
       replaceChildren(...nodes) { this.children = nodes },
       add() {},
+      insertBefore(node, before) {
+        node.remove()
+        node.parent = this
+        this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node)
+      },
+      remove() {
+        if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1)
+        this.parent = null
+      },
     }
   }
   function button(label, run, cls) {
     const node = element('button', cls)
     node.click = (count = 0) => run(count === 0, node, count)
-    node.text = label
+    node.text = node.textContent = label
     return node
   }
   const context = {
@@ -30,24 +39,17 @@ function mount(file, component) {
     visible(node, value) { node.hidden = !value },
     svg: element, mark() {}, input: value => Object.assign(element('input'), { value }),
     iconButton: (icon, label, run) => button(label, run, icon),
-    Option: class {}, menuButton: () => element('menu'),
+    Option: class {}, menuButton: (_, actions) => Object.assign(element('menu'), { actions }),
     words: { logos: { linux: {} }, text: new Proxy({}, { get: (_, key) => key }) },
     t: key => key,
     changeButton() { return Object.assign(button('', () => {}, 'change-icon'), { update(key) { this.key = key } }) },
     validName: name => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(name),
-    rows(list, entries, identify, make) {
-      list.children = entries.map(item => {
-        const key = identify(item)
-        const node = make(key)
-        node.key = key
-        node.update(item)
-        return node
-      })
-    },
     window: { open() { calls.push(['open']) } },
     act(action, fields, control) { calls.push([action, control, fields]) },
     task() { calls.push(['task']) },
   }
+  const app = fs.readFileSync('assets/web/app.js', 'utf8')
+  vm.runInNewContext(app.slice(app.indexOf('function rows('), app.indexOf('// ----- Connection')), context)
   const src = fs.readFileSync('assets/web/' + file + '.js', 'utf8')
     .replace(/^import .*$/gm, '').replace(/export /g, '')
   const section = vm.runInNewContext(src + '\n' + component + '()', context)
@@ -159,4 +161,57 @@ test('only the first available suggested port has a primary action', () => {
   ] })
   const primary = section.children[1].children.map(row => row.children[3].classList.strong)
   assert.deepEqual(Array.from(primary), [false, true, false])
+})
+
+test('switching network editors saves the second network and keeps its draft across refreshes', () => {
+  const { section, document, calls } = mount('networks', 'networkSection')
+  const rows = ['a', 'b'].map((id, i) => ({ id, name: id, address: '10.0.' + i + '.5', subnetCidr: '10.0.' + i + '.0/24' }))
+  const view = { ...sandbox, networks: { rows, choices: rows, editable: true, add: true } }
+  section.update(view)
+  const [top, list] = section.children
+  const edit = index => list.children[index].editButton.click()
+  edit(0)
+  edit(1)
+  const ip = list.children[1].children[2]
+  assert.equal(ip.value, '10.0.1.5')
+  ip.value = '10.0.1.6'
+  ip.oninput()
+  section.update(view)
+  assert.equal(list.children[1].children[2], ip)
+  assert.equal(document.activeElement, ip)
+  list.children[1].children[4].click()
+  const { form } = calls[0][2]
+  assert.equal(form.old, 'b')
+  assert.equal(form.network, 'b')
+  assert.equal(form.address, '10.0.1.6')
+  top.children[2].click()
+  assert.equal(list.children[2].children[2].value, '')
+  edit(0)
+  assert.equal(list.children[0].children[2].value, '10.0.0.5')
+})
+
+test('switching port editors saves the second rule and keeps its draft across refreshes', () => {
+  const { section, document, calls } = mount('ports', 'portSection')
+  const ports = [8000, 9000].map(hostPort => ({ rule: { hostPort, guestPort: 80, protocol: 'tcp' } }))
+  const view = { ...sandbox, ports }
+  section.update(view)
+  const [header, list] = section.children
+  const edit = index => list.children[index].children[4].children[0].actions().find(a => a.id === 'change').run()
+  const host = index => list.children[index].children[1].children[0]
+  edit(0)
+  edit(1)
+  const port = host(1)
+  assert.equal(port.value, 9000)
+  port.value = '9010'
+  port.oninput()
+  section.update(view)
+  assert.equal(host(1), port)
+  assert.equal(document.activeElement, port)
+  list.children[1].children[2].click()
+  assert.equal(calls[0][2].old, ports[1].rule)
+  assert.equal(calls[0][2].new.hostPort, 9010)
+  header.children[1].click()
+  assert.equal(host(0).value, '')
+  edit(1)
+  assert.equal(host(0).value, 8000)
 })

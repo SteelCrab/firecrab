@@ -289,6 +289,7 @@ pub(super) fn labels(words: Words) -> Value {
         "containers.download",
         "containers.empty",
         "containers.empty_logs",
+        "containers.empty_processes",
         "containers.engine",
         "containers.find",
         "containers.freed",

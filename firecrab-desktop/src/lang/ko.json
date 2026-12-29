@@ -2210,5 +2210,6 @@
   "update.location": "이 위치에서는 앱을 교체할 수 없습니다.",
   "update.hand": "이 위치의 명령은 직접 업데이트합니다.",
   "option.update:--app.label": "앱을 바꾸고 다시 엽니다",
-  "option.update:--app.help": "켜진 샌드박스는 계속 켜져 있습니다. 앱은 한 번 닫혔다가 다시 열립니다."
+  "option.update:--app.help": "켜진 샌드박스는 계속 켜져 있습니다. 앱은 한 번 닫혔다가 다시 열립니다.",
+  "containers.empty_processes": "실행 중인 프로세스가 없습니다."
 }

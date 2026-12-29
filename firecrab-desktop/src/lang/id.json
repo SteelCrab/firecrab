@@ -2210,5 +2210,6 @@
   "update.location": "Aplikasi tidak dapat diganti di lokasi ini.",
   "update.hand": "Perbarui salinan perintah ini secara manual.",
   "option.update:--app.label": "Ganti dan buka kembali aplikasi",
-  "option.update:--app.help": "Kotak pasir yang aktif tetap berjalan. Aplikasi ditutup lalu dibuka kembali."
+  "option.update:--app.help": "Kotak pasir yang aktif tetap berjalan. Aplikasi ditutup lalu dibuka kembali.",
+  "containers.empty_processes": "Tidak ada proses yang berjalan."
 }

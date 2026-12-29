@@ -2234,5 +2234,6 @@
   "update.location": "Uygulama bu konumda değiştirilemiyor.",
   "update.hand": "Komutun bu kopyasını elle güncelleyin.",
   "option.update:--app.label": "Uygulamayı değiştir ve aç",
-  "option.update:--app.help": "Açık korumalı alanlar çalışır. Uygulama bir kez kapanıp açılır."
+  "option.update:--app.help": "Açık korumalı alanlar çalışır. Uygulama bir kez kapanıp açılır.",
+  "containers.empty_processes": "Çalışan işlem yok."
 }

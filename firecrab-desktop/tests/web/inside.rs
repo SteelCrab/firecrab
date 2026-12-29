@@ -1006,3 +1006,26 @@ fn a_window_and_an_open_page_share_icon_changes_in_both_directions() {
     window.set_icon(&target, Some(Art::Logo("nginx"))).unwrap();
     page.wait(|state| state["icons"]["vm:1"] == "logo:nginx");
 }
+
+#[test]
+fn container_memory_and_data_paths_are_checked_before_creation() {
+    let page = dev();
+    let preview = |memory: Value, path: Value| {
+        let fields = json!({"name":"guest-web","ports":[],"memory":memory,"dataAt":path});
+        page.send(
+            "POST /api/draft",
+            &page.headers(),
+            &json!({"vm":"1","image":"nginx","fields":fields}).to_string(),
+        )
+        .json()
+    };
+    for limit in [json!(null), json!(1), json!(256), json!(u32::MAX)] {
+        let reply = preview(limit.clone(), json!("/data"));
+        assert_eq!(reply["problems"], json!([]));
+        assert_eq!(reply["fields"]["memory"], limit);
+    }
+    assert_ne!(preview(json!(0), json!(null))["problems"], json!([]));
+    for path in ["data", "/data/../db", "/data:ro"] {
+        assert_ne!(preview(json!(256), json!(path))["problems"], json!([]));
+    }
+}

@@ -19,7 +19,7 @@ pub(super) fn image(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-:/@[]".contains(&c))
 }
 
-fn path(s: &str) -> bool {
+pub(crate) fn path(s: &str) -> bool {
     s.starts_with('/') && !s.contains(':') && clean(s) == s && !s.split('/').any(|p| p == "..")
 }
 

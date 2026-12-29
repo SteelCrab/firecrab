@@ -165,8 +165,8 @@ export function portSection() {
     if (form && !form.rule) entries.unshift(form)
     const editing = form || document.querySelector?.('.sandbox-card.editing, .net-edit')
     primary = editing ? null : entries.find(item => item.retry || (!item.rule && !item.waiting && !item.error))
-    rows(list, entries, item => vm.id + ':' + (item === form ? 'edit' : identify(item.rule) ?? 'found' + item.guest),
-      key => key.endsWith(':edit') ? form.node : row())
+    rows(list, entries, item => item === form ? form : vm.id + ':' + (identify(item.rule) ?? 'found' + item.guest),
+      key => key === form ? form.node : row())
   }
   return section
 }

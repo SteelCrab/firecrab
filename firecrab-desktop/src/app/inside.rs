@@ -143,6 +143,7 @@ impl Desktop {
                     self.messages.clear_guest(&key.vm);
                     self.guest.results.insert(key.vm, rows);
                 }
+                News::Failed { key, .. } if key.reads_processes() => {}
                 News::Failed {
                     key, text, lack, ..
                 } => {

@@ -55,7 +55,7 @@ fn draft(pages: &Pages, vm: &str, image: String, fields: Option<Settings>) -> Dr
             .map(|p| Port::tcp(port(p.outside), port(p.inside)))
             .collect();
         fields.data_at = settings.data_at;
-        fields.memory_mib = settings.memory;
+        fields.memory_mib = settings.memory.map(|n| n.to_string()).unwrap_or_default();
         fields.environment = settings.environment;
     }
     draft
@@ -77,7 +77,7 @@ impl Edit {
             .map(|row| commands::suggestion(row, words))
             .collect::<Vec<_>>();
         json!({"summary":draft.summed(),"problems":draft.problems(),"suggestions":suggestions,
-            "fields":{"name":fields.name,"ports":ports,"dataAt":fields.data_at,"memory":fields.memory_mib}})
+            "fields":{"name":fields.name,"ports":ports,"dataAt":fields.data_at,"memory":fields.limit_mib()}})
     }
 }
 
@@ -377,6 +377,10 @@ impl Inside {
     }
 
     fn watch(&mut self, tab: &str, key: Key, window: bool) -> u64 {
+        if key.reads_processes() {
+            self.events
+                .retain(|e| e.key.vm != key.vm || e.key.name != key.name);
+        }
         if key.name == "@find" {
             for event in &mut self.events {
                 if event.key.vm == key.vm && event.key.name == key.name && event.answer.is_null() {
@@ -528,6 +532,22 @@ mod tests {
             Session::new(std::sync::Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
         let _ = session.refresh();
         session.inside
+    }
+
+    #[test]
+    fn dismissing_a_process_failure_does_not_uncover_an_older_list() {
+        let pages = &mut sample();
+        let mut inside = Inside::default();
+        let key = pages.read_processes("1", "web").unwrap();
+        let id = inside.watch("first", key, false);
+        inside.event("1", id).unwrap().answer = json!({"type":"processes","lines":["PID 123"]});
+        let key = pages.read_processes("1", "web").unwrap();
+        let next = inside.watch("first", key, false);
+        inside.event("1", next).unwrap().answer = json!({"type":"failed"});
+        inside
+            .run(pages, "first", "1", Task::Dismiss { id: next }, Words::EN)
+            .unwrap();
+        assert!(inside.events.is_empty());
     }
 
     #[test]

@@ -215,15 +215,15 @@ impl Add {
         };
         fields.name = field(ui, "field.name", 0, &fields.name);
         for (i, port) in fields.ports.iter_mut().enumerate() {
-            port.inside = field(ui, "containers.inside", i, &port.inside.to_string())
-                .parse()
-                .unwrap_or(0);
-            port.outside = field(ui, "containers.outside", i, &port.outside.to_string())
-                .parse()
-                .unwrap_or(0);
+            port.inside = Draft::port(&field(ui, "containers.inside", i, &port.inside.to_string()));
+            port.outside = Draft::port(&field(
+                ui,
+                "containers.outside",
+                i,
+                &port.outside.to_string(),
+            ));
         }
-        let memory = fields.memory_mib.map(|n| n.to_string()).unwrap_or_default();
-        fields.memory_mib = field(ui, "containers.memory", 0, &memory).parse().ok();
+        fields.memory_mib = field(ui, "containers.memory", 0, &fields.memory_mib);
         let path = field(
             ui,
             "containers.data",

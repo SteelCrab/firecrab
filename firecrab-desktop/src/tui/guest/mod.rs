@@ -449,6 +449,7 @@ impl Tui {
                     notice: Some(label),
                     ..
                 } => self.say(self.session.inside.notice(&key, label), false),
+                News::Failed { key, .. } if key.reads_processes() => {}
                 News::Failed { key, text, .. }
                     if !self
                         .guest

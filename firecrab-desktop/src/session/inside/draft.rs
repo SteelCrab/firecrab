@@ -19,8 +19,22 @@ pub struct Fields {
     pub name: String,
     pub ports: Vec<Port>,
     pub data_at: Option<String>,
-    pub memory_mib: Option<u32>,
+    pub memory_mib: String,
     pub environment: Vec<(String, String)>,
+}
+
+fn positive(text: &str) -> Option<u32> {
+    let text = text.trim();
+    if !text.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|&n| n > 0)
+}
+
+impl Fields {
+    pub(crate) fn limit_mib(&self) -> Option<u32> {
+        positive(&self.memory_mib)
+    }
 }
 
 pub struct Draft {
@@ -99,6 +113,13 @@ fn base(image: &str) -> &str {
 }
 
 impl Draft {
+    // Zero keeps a bad port in the draft until the user corrects it.
+    pub(crate) fn port(text: &str) -> u16 {
+        positive(text)
+            .and_then(|n| n.try_into().ok())
+            .unwrap_or_default()
+    }
+
     pub fn image(&self) -> &str {
         &self.typed
     }
@@ -121,7 +142,7 @@ impl Draft {
             ..Fields::default()
         };
         if let Some(recipe) = self.recipe {
-            self.fields.memory_mib = Some(recipe.memory_mib);
+            self.fields.memory_mib = recipe.memory_mib.to_string();
             self.fields.data_at = recipe.volume.map(String::from);
             let mut used = self.ports.clone();
             for (inside, mut outside) in std::iter::once((recipe.inside, recipe.outside))
@@ -193,6 +214,12 @@ impl Draft {
             || !text
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-:/@[]".contains(&b))
+            || (!self.fields.memory_mib.is_empty() && self.fields.limit_mib().is_none())
+            || !self
+                .fields
+                .data_at
+                .as_deref()
+                .is_none_or(crate::guest::podbag::valid_path)
         {
             errors.push(self.words.t("guest.invalid").into());
         }
@@ -218,6 +245,7 @@ impl Draft {
         if !problems.is_empty() {
             return Err(problems);
         }
+        let memory = self.fields.limit_mib().map(|n| u64::from(n) << 20);
         let mut environment = self.fields.environment;
         let mut secret = None;
         if let Some(recipe) = self.recipe {
@@ -249,7 +277,7 @@ impl Draft {
             image: image.into(),
             ports: self.fields.ports,
             data_at: self.fields.data_at,
-            memory: self.fields.memory_mib.map(|n| u64::from(n) << 20),
+            memory,
             args: self
                 .recipe
                 .into_iter()

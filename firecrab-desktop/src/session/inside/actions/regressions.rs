@@ -479,3 +479,60 @@ fn the_same_port_on_different_loopback_addresses_uses_separate_tunnels() {
     pages.actions.disconnect("1");
     assert!(pages.actions.forwards.is_empty());
 }
+
+#[test]
+fn refreshing_processes_hides_the_previous_list_until_the_new_reply() {
+    use super::super::View;
+    let mut pages = paused();
+    let key = pages.read_processes("1", "web").unwrap();
+    pages.finished(ResultOfAct {
+        key,
+        output: Ok(Output::Processes(vec!["PID 123".into()])),
+    });
+    assert_eq!(pages.processes("1", "web").known().unwrap(), &["PID 123"]);
+    let key = pages.read_processes("1", "web").unwrap();
+    assert!(matches!(pages.processes("1", "web"), View::Reading));
+    pages.finished(ResultOfAct {
+        key,
+        output: Err(Lack::Busy.into()),
+    });
+    assert!(matches!(
+        pages.processes("1", "web"),
+        View::Lack(Lack::Busy)
+    ));
+    assert_eq!(
+        pages.process_lines("1", "web"),
+        [Lack::Busy.message(Words::EN)]
+    );
+    let key = pages.read_processes("1", "web").unwrap();
+    assert!(matches!(pages.processes("1", "web"), View::Reading));
+    pages.finished(ResultOfAct {
+        key,
+        output: Ok(Output::Processes(vec![])),
+    });
+    assert!(pages.processes("1", "web").known().unwrap().is_empty());
+    assert_eq!(
+        pages.process_lines("1", "web"),
+        [Words::EN.t("containers.empty_processes")]
+    );
+}
+
+#[test]
+fn returning_to_a_pending_process_list_keeps_its_result_when_another_read_finishes() {
+    let mut pages = paused();
+    let web = pages.read_processes("1", "web").unwrap();
+    let db = pages.read_processes("1", "db").unwrap();
+    assert!(pages.read_processes("1", "web").is_none());
+    pages.finished(ResultOfAct {
+        key: web,
+        output: Err(Lack::Busy.into()),
+    });
+    pages.finished(ResultOfAct {
+        key: db,
+        output: Ok(Output::Processes(vec!["PID 456".into()])),
+    });
+    assert_eq!(
+        pages.process_lines("1", "web"),
+        [Lack::Busy.message(Words::EN)]
+    );
+}

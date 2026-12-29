@@ -78,13 +78,15 @@ export function accounts(context) {
     const add = (...items) => box.append(element('div', 'provider-step', ...items))
     const run = async (op, control, data = {}) => {
       if (op === 'cancel') clear()
+      const target = vm
       const result = await action({ op, vm, provider, ...data }, control)
+      if (disposed || vm !== target || selected !== provider) return
       if (result?.terminal) openTerminal(result.terminal, true)
       if (result?.provider) {
         all = true
         select(result.provider)
       }
-      if (!result && selected === provider) { error = true; draw() }
+      if (!result) { error = true; draw() }
     }
     const task = (name, op, data) => button(label(name), (_, el) => run(op, el, data), 'button')
     const progress = a.progress ?? []
@@ -213,8 +215,9 @@ export function accounts(context) {
       if (added && !groups.has(group)) {
         groups.add(group)
         const plus = iconButton('plus', label('ai.another'), async (_, control) => {
+          const target = vm
           const result = await action({ op: 'another', vm, provider: a.provider }, control)
-          if (!disposed && result?.provider) {
+          if (!disposed && vm === target && result?.provider) {
             all = true
             select(result.provider)
           }

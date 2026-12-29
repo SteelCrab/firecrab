@@ -2238,5 +2238,6 @@
   "update.location": "Die App kann an diesem Speicherort nicht ersetzt werden.",
   "update.hand": "Aktualisiere diese Kopie des Befehls von Hand.",
   "option.update:--app.label": "App ersetzen und erneut öffnen",
-  "option.update:--app.help": "Laufende Sandboxes bleiben aktiv. Die App schließt sich einmal und öffnet sich wieder."
+  "option.update:--app.help": "Laufende Sandboxes bleiben aktiv. Die App schließt sich einmal und öffnet sich wieder.",
+  "containers.empty_processes": "Keine laufenden Prozesse."
 }
