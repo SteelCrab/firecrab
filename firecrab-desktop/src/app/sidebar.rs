@@ -227,6 +227,13 @@ impl Desktop {
                 self.open_commands(ui);
             }
         }
+        let chat = if narrow {
+            side.cut_top(38.).center(34., 34.)
+        } else {
+            side.cut_top(34.).pad(10., 0.)
+        };
+        self.chat_button(ui, chat, narrow);
+        side.cut_top(6.);
         side.cut_bottom(10.);
         let menu = if narrow {
             side.cut_bottom(34.).center(36., 34.)
@@ -376,7 +383,7 @@ impl Desktop {
         ui.tooltip(id, zone, self.words.t("sidebar.handle"));
         let edge = look::raised(self.dark(ui)).line;
         ui.on_layer(layer::POPUP, |ui| {
-            if !ui.popup_open(Id::of("menu")) {
+            if !ui.popup_open(Id::of("menu")) && !self.controls.menu_open() {
                 ui.p.hitbox(zone, id, CursorIcon::ColResize);
             }
             let held = self.sidebar.grab.is_some();
@@ -478,27 +485,54 @@ impl Desktop {
                     .get(&crate::identity::Target::sandbox(vm))
                     .paint(ui, line.cut_left(15.).center_v(15.), ground, lit(vm));
                 line.cut_left(9.);
-                if vm.state == VmState::Running && !self.session.is_busy(&vm.id) {
-                    dot(ui, line.cut_right(6.), dark);
+                self.controls.row(ui, vm, row, &mut self.picker);
+                if self.controls.renaming(vm) {
+                    list.y += self.controls.field(ui, &self.session, line, row, false);
                 } else {
-                    let text = self.short_state(vm);
-                    let small = ui.style().with_size(11.5);
-                    let w = (ui.text(text, small).width.ceil() + 1.).min(line.w * 0.55);
-                    ui.caption(
-                        line.cut_right(w),
-                        text,
-                        small,
-                        if vm.state == VmState::Error {
-                            t.amber
-                        } else {
-                            t.muted
-                        },
+                    let more = id.with("more");
+                    let visible = selected
+                        || ui.hovered(id)
+                        || ui.hovered(more)
+                        || ui.has_focus(id)
+                        || ui.has_focus(more)
+                        || ui.popup_open(id);
+                    let slot = row.inset(0., 0., 4., 0.).cut_right(26.).center_v(26.);
+                    let slot_end = line.cut_right(30.);
+                    let state = line.cut_right(8.);
+                    let status = if visible {
+                        state
+                    } else {
+                        slot_end.translate(22., 0.).with_w(8.)
+                    };
+                    if lit(vm) {
+                        dot(ui, status, dark);
+                    } else {
+                        let t = ui.theme;
+                        ui.p.bordered(
+                            status.center(7., 7.),
+                            3.5,
+                            ground,
+                            1.5,
+                            if vm.state == VmState::Error {
+                                t.amber
+                            } else {
+                                t.muted.with_alpha(0.55)
+                            },
+                        );
+                    }
+                    let tip = row_label(
+                        ui,
+                        Some(line.inset(0., 0., 6., 0.)),
+                        &vm.name,
+                        name_style,
+                        ink,
                     );
-                }
-                line.cut_right(6.);
-                let tip = row_label(ui, Some(line), &vm.name, name_style, ink);
-                if hit(ui, id, row, tip) {
-                    choice = Some(vm.id.clone());
+                    if hit(ui, id, row, tip) {
+                        choice = Some(vm.id.clone());
+                    }
+                    if visible {
+                        self.controls.more(ui, vm, slot, self.words, false);
+                    }
                 }
                 if let Some(next) = self.sidebar_chats(ui, list, vm) {
                     conversation = Some((vm.id.clone(), next));

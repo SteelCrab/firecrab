@@ -16,6 +16,7 @@ const FIELD: Rect = Rect::new(10., 10., 100., 80.);
 struct App {
     hidden: bool,
     events: Vec<Raw>,
+    context: Option<Point>,
     shortcuts: usize,
     popup: bool,
     selected: bool,
@@ -37,6 +38,9 @@ impl UiApp for App {
         } else {
             ui.p.hitbox(rect, B, CursorIcon::Default);
             ui.focusable(B, FocusKind::Activate, rect, 0.);
+        }
+        if let Some(pos) = ui.right_clicked(B) {
+            self.context = Some(pos);
         }
         if ui.clicked(B) && !self.pair {
             ui.set_selection(
@@ -72,6 +76,29 @@ fn focused() -> Test {
     assert_eq!(h.focused(), Some(A));
     take(&mut h);
     h
+}
+
+#[test]
+fn a_context_press_does_not_click_or_blur_and_raw_fields_keep_the_right_button() {
+    let mut h = focused();
+    let pos = Point::new(153., 33.);
+    h.right_click(pos);
+    assert_eq!(h.view().app.context, Some(pos));
+    assert!(!h.view().app.selected);
+    assert_eq!(h.focused(), Some(A));
+    h.right_click(INSIDE);
+    let clicks: Vec<_> = take(&mut h)
+        .into_iter()
+        .filter_map(|e| match e {
+            Raw::Button {
+                button: RawButton::Secondary,
+                down,
+                ..
+            } => Some(down),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clicks, [true, false]);
 }
 
 #[test]

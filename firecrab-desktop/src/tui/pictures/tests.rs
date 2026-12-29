@@ -384,7 +384,7 @@ fn the_korean_sidebar_leaves_room_for_the_name_of_a_stopped_sandbox() {
     app.pictures.protocol = Some(Protocol::Kitty);
     let (buf, _) = draw(&mut app, 104, 30);
     let row: String = (0..25)
-        .map(|x| buf[(x, 4)].symbol())
+        .map(|x| buf[(x, 5)].symbol())
         .filter(|s| *s != " ")
         .collect();
     assert!(row.contains("legacy") && row.contains("꺼짐"), "{row}");

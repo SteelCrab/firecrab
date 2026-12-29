@@ -38,11 +38,11 @@ fn a_container_can_be_reviewed_and_cancelled_without_removing_it() {
 fn management_shows_a_group_for_each_sandbox_and_can_filter() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
     let page = screen(&mut app);
     assert!(
         page.contains("nginx:1.29")
-            && page.contains("Install engine")
+            && page.contains(Words::EN.t("guest.podbag"))
             && page.contains("Sandboxes that are off 1"),
         "{page}"
     );
@@ -51,7 +51,7 @@ fn management_shows_a_group_for_each_sandbox_and_can_filter() {
     key(&mut app, Enter);
     let page = screen(&mut app);
     assert!(
-        page.contains("nginx:1.29") && !page.contains("Install engine"),
+        page.contains("nginx:1.29") && !page.contains(Words::EN.t("guest.podbag")),
         "{page}"
     );
 }
@@ -139,7 +139,7 @@ fn a_program_search_is_scoped_to_the_chosen_sandbox() {
 fn removing_the_filtered_sandbox_restores_the_other_groups() {
     let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
     screen(&mut app);
     keys(&mut app, &[Char('f'), Down, Enter]);
     assert!(screen(&mut app).contains("nginx:1.29"));
@@ -150,7 +150,7 @@ fn removing_the_filtered_sandbox_restores_the_other_groups() {
     assert!(
         page.contains("All sandboxes")
             && page.contains("Sandboxes that are off 1")
-            && page.contains("Install engine"),
+            && page.contains(Words::EN.t("guest.podbag")),
         "{page}"
     );
 }
@@ -201,7 +201,7 @@ fn a_refresh_keeps_the_draft_and_the_last_sandbox_in_view() {
     });
     let (mock, mut app) = open(mock, Store::sample(), false);
     draw(&mut app, 80, 24);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Enter]);
+    keys(&mut app, &[Tab, Down, Down, Down, Down, Down, Enter]);
     draw(&mut app, 80, 24);
     key(&mut app, End);
     let before = screen(&mut app);
@@ -240,7 +240,10 @@ fn deleting_a_container_asks_one_named_question_in_korean() {
 fn a_project_review_names_the_services_without_an_internal_identifier() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Enter, Char('5')]);
+    keys(
+        &mut app,
+        &[Tab, Down, Down, Down, Down, Down, Enter, Char('5')],
+    );
     assert!(screen(&mut app).contains("shop"));
     key(&mut app, Enter);
     let page = screen(&mut app);
@@ -266,7 +269,7 @@ fn management_folds_the_stopped_sandboxes_unless_every_sandbox_is_off() {
             });
             let (_, mut app) = open(mock, Store::sample(), false);
             draw(&mut app, 80, 24);
-            let mut nav = vec![Tab, Down, Down, Down, Down];
+            let mut nav = vec![Tab, Down, Down, Down, Down, Down];
             if apps {
                 nav.push(Down);
             }
@@ -295,6 +298,13 @@ fn management_folds_the_stopped_sandboxes_unless_every_sandbox_is_off() {
             let rows = &image[image.find("Sandboxes that are off").unwrap()..];
             assert_eq!(rows.contains("legacy"), !all_off);
             assert_eq!(rows.contains("Turn on"), !all_off);
+            if !apps && !all_off {
+                key(&mut app, End);
+                let _ = draw(&mut app, 135, 46);
+                key(&mut app, F(6));
+                let guide = text(&draw(&mut app, 135, 46));
+                assert!(guide.contains(Words::EN.t("about.podbag")));
+            }
         }
     }
 }
@@ -396,7 +406,10 @@ fn a_kernel_check_failure_wraps_above_the_new_sandbox_action() {
     let guests = mock.guests();
     let (_, mut app) = open(mock, Store::sample(), false);
     screen(&mut app);
-    keys(&mut app, &[Tab, Down, Down, Down, Down, Enter, Char('6')]);
+    keys(
+        &mut app,
+        &[Tab, Down, Down, Down, Down, Down, Enter, Char('6')],
+    );
     draw(&mut app, 88, 36);
     guests.sample_podbag().unwrap().set(&vm, Switch::Kernel);
     key(&mut app, Enter);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::guest::podbag;
 use crate::mock::Mock;
 use podbag_ui::testing::Harness;
 use podbag_ui::ui::UiView;
@@ -427,7 +428,7 @@ fn the_engine_has_its_own_panel_and_every_container_uses_the_same_columns() {
                     .unwrap()
                     .x
             };
-            assert_eq!(label_x(name), label_x("podbag"));
+            assert_eq!(label_x(name), label_x("Podbag"));
         }
         assert!(!h.shows("Healthy"));
         assert!(!h.shows("127.0.0.1:8080"));
@@ -483,7 +484,7 @@ fn the_container_film_shows_the_podbag_mark_only_with_its_version() {
         });
         let text = shapes
             .iter()
-            .find(|s| s.label(&Words::EN) == "podbag 0.6.1");
+            .find(|s| s.label(&Words::EN) == "Podbag 0.6.1");
         assert_eq!(logo.map(|s| s.opacity), text.map(|s| s.opacity));
         if t > 1. {
             assert!(logo.is_some());
@@ -547,6 +548,39 @@ fn an_icon_picked_on_the_card_uses_the_same_key_as_its_tab() {
         "line:shield"
     );
     assert_eq!(h.focused(), Some(button));
+}
+
+#[test]
+fn manage_has_one_engine_version_and_the_guide_in_the_group_header() {
+    let mut h = window();
+    h.resize(1100., 1050.);
+    h.click_id(Id::of(("manage", "container")));
+    // With reduced motion the film shows a still that also names the version.
+    h.view_mut().app.guest.containers.as_mut().unwrap().folded = true;
+    h.repaint();
+    let first = Id::of(("engine", "1"));
+    let missing = Id::of(("engine", "3"));
+    assert_eq!(said(&h, "0.6.1"), 1);
+    for key in [first, missing] {
+        assert!(h.hitbox(key.with("more")).is_none());
+        assert!(h.hitbox(key.with("about")).is_some());
+    }
+    assert!(
+        h.hitbox(Id::of(("lack", "3", "guest.install_engine")))
+            .is_none()
+    );
+    let step = Id::of(("film-step", "podbag", 0_usize));
+    assert!(h.hitbox(step).is_none());
+    h.click_id(first.with("about"));
+    assert!(h.hitbox(step).unwrap().y > h.hitbox(first.with("about")).unwrap().y);
+    h.click_id(first.with("about"));
+    assert!(h.hitbox(step).is_none());
+    h.click_id(Id::of(("guest-tab", What::Podbag(Tab::Engine))));
+    assert!(h.hitbox(first.with("about")).is_none());
+    assert!(
+        h.hitbox(Id::of(("lack", "3", "guest.install_engine")))
+            .is_some()
+    );
 }
 
 #[test]

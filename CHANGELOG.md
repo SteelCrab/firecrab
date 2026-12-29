@@ -28,6 +28,16 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 ## [Unreleased]
 
+### Added
+
+- Open the same sandbox menu from the sidebar and Overview. Rename a sandbox in its row.
+- Choose **What is Podbag?** in Containers for a four-step guide before or after installation.
+
+### Changed
+
+- Turn a sandbox on or off with the switch next to its name.
+- Open the selected sandbox’s chat from the sidebar or with Cmd+J on macOS and Ctrl+J elsewhere.
+
 ### Fixed
 
 - Firecrab Desktop keeps browser edits with the selected network or port.

@@ -75,25 +75,37 @@ impl Caption for Ui<'_, '_> {
 
 /// Keep the full area clickable around the smaller track.
 pub fn switch(ui: &mut Ui, id: Id, area: Rect, on: &mut bool, enabled: bool) -> bool {
-    let track = area.center(28., 16.);
-    let ink = if *on {
-        rgb(0x2f9e5b)
-    } else {
-        ui.theme.muted.with_alpha(0.4)
-    };
-    ui.p.rounded(track, 8., if enabled { ink } else { ink.with_alpha(0.35) });
-    let knob = track
-        .inset(if *on { 14. } else { 2. }, 2., 0., 2.)
-        .with_w(12.);
-    ui.p.rounded(knob, 6., rgb(0xffffff));
+    switch_track(ui, area, *on, enabled, false);
     if !enabled {
         return false;
     }
     ui.p.hitbox(area, id, CursorIcon::Pointer);
-    ui.focusable(id, FocusKind::Activate, track, 8.);
+    ui.focusable(id, FocusKind::Activate, area.center(28., 16.), 8.);
     if ui.clicked(id) {
         *on = !*on;
         return true;
     }
     false
+}
+
+pub(crate) fn switch_track(ui: &mut Ui, area: Rect, on: bool, enabled: bool, moving: bool) {
+    let track = area.center(28., 16.);
+    let ink = if on || moving {
+        rgb(0x2f9e5b)
+    } else {
+        ui.theme.muted.with_alpha(0.4)
+    };
+    ui.p.rounded(track, 8., if enabled { ink } else { ink.with_alpha(0.35) });
+    let offset = if moving {
+        8.
+    } else if on {
+        14.
+    } else {
+        2.
+    };
+    ui.p.rounded(
+        track.inset(offset, 2., 0., 2.).with_w(12.),
+        6.,
+        rgb(0xffffff),
+    );
 }

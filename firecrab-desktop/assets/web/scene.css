@@ -10,6 +10,7 @@
   --night:light-dark(#26251e12,#ffffff10); --hold:light-dark(#de2f1c,#ff5b48);
   --ubuntu:light-dark(#e95420,#f0683a); --debian:light-dark(#b8123e,#ec5a7c);
   --fedora:light-dark(#3c6eb4,#74a5e4); --alpine:light-dark(#0d597f,#58a6d0);
+  --podbag:light-dark(#8b65bf,#b99be0);
   --nginx:light-dark(#009639,#35b866); --postgres:light-dark(#4169e1,#7f9bf0);
   --slack:light-dark(#b8175a,#f0598f);
   --white:#fff; --close:#ff5f57; --minimize:#febc2e; --expand:#28c840;

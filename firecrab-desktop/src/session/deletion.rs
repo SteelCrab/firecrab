@@ -80,7 +80,7 @@ impl Session {
         self.job(move |host| {
             let action = Action::Delete(key.clone());
             let result = try_job(|| {
-                turn_off(host, &vm, words, save)?;
+                turn_off(host, &vm, words, save, "sandbox.not_deleted")?;
                 if let Some(send) = progress {
                     send(Msg::Deleting(key.clone()));
                 }
@@ -100,7 +100,13 @@ impl Session {
 
 // Keep the same host and id through both operations. A successful stop request
 // can precede the final state, particularly when a second client stopped it.
-fn turn_off(host: &dyn Host, vm: &Vm, words: Words, save: bool) -> Result<(), String> {
+pub(super) fn turn_off(
+    host: &dyn Host,
+    vm: &Vm,
+    words: Words,
+    save: bool,
+    failure: &'static str,
+) -> Result<(), String> {
     let current = || {
         host.snapshot()
             .map_err(|e| match e {
@@ -125,7 +131,7 @@ fn turn_off(host: &dyn Host, vm: &Vm, words: Words, save: bool) -> Result<(), St
         match current()?.map(|v| v.state) {
             Some(VmState::Stopped) => return Ok(()),
             Some(VmState::Stopping) => std::thread::sleep(Duration::from_secs(1)),
-            _ => return Err(words.t("sandbox.not_deleted").into()),
+            _ => return Err(words.t(failure).into()),
         }
     }
 }

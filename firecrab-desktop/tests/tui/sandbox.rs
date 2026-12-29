@@ -205,13 +205,15 @@ fn enter_keeps_the_reason_visible_in_a_small_form() {
 fn the_startup_reason_and_the_previous_shutdown_are_shown_in_order() {
     for korean in [true, false] {
         let w = if korean { Words::KO } else { Words::EN };
-        let mock = Arc::new(failed_start());
-        let (mut app, rx) = threaded(mock.clone(), korean);
+        let (mock, mut app) = open(failed_start(), Store::sample(), korean);
         keys(&mut app, &[Tab, Char('2')]);
         let notes = w.notices(&mock.snapshot().unwrap().vms[1]);
         for busy in [false, true] {
             if busy {
+                assert!(matches!(key(&mut app, Enter), Some(Effect::Shell { .. })));
+            } else {
                 key(&mut app, Char('s'));
+                assert!(mock.asked().is_empty());
             }
             let page = screen(&mut app);
             let page = page
@@ -231,7 +233,6 @@ fn the_startup_reason_and_the_previous_shutdown_are_shown_in_order() {
                 "{page}"
             );
         }
-        receive(&mut app, &rx);
     }
 }
 
@@ -326,9 +327,13 @@ fn clicking_turn_off_uses_the_same_question_and_an_orderly_stop_does_not_ask() {
             .orderly_stop = orderly;
         let (mock, mut app) = open(mock, Store::sample(), false);
         let page = screen(&mut app);
-        let row = page.lines().nth(13).unwrap();
-        let x = row[..row.find("s Turn off").unwrap()].width() as u16;
-        click(&mut app, x, 13);
+        let (y, row) = page
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("[ ●]"))
+            .unwrap();
+        let x = row[..row.find("[ ●]").unwrap()].width() as u16;
+        click(&mut app, x, y as u16);
         if !orderly {
             assert!(mock.asked().is_empty());
             assert!(screen(&mut app).contains("sync"));

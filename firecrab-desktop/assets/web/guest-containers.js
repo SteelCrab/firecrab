@@ -248,6 +248,28 @@ function engineAction(view) {
   return view.version ? 'ai.update' : 'containers.install'
 }
 
+export function aboutPodbag() {
+  const question = button('▷ ' + t('about.what'), () => {}, 'about-link')
+  const film = document.createElement('scene-card')
+  film.key = 'podbag'
+  film.trigger = question
+  const ubuntu = element('span')
+  mark(ubuntu, { logo: 'ubuntu', on: true }, 20)
+  const cube = svg('svg', { width: 20, height: 20, viewBox: '0 0 24 24', 'aria-hidden': true })
+  cube.append(svg('path', { d: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9' }))
+  const meaning = (logo, name, key) => element('div', '', logo, element('b', '', name), element('span', '', t(key)))
+  const legend = element('div', 'about-legend',
+    meaning(ubuntu, t('scene.all.sandbox'), 'about.sandbox'),
+    meaning(podbagMark(20), 'Podbag', 'about.podbag'),
+    meaning(cube, t('scene.ctl.container'), 'about.container'))
+  film.fold = (_, folded) => {
+    attr(question, 'aria-expanded', String(!folded))
+    visible(legend, !folded)
+  }
+  film.fold('', true)
+  return { question, film, legend }
+}
+
 export function enginePanel(vm, context) {
   let view
   const version = element('span', 'row-detail')
@@ -263,24 +285,26 @@ export function enginePanel(vm, context) {
   menu.firstChild.title = t('containers.settings')
   attr(menu.firstChild, 'aria-label', menu.firstChild.title)
   menu.classList.add('row-end')
-  const name = element('span', 'row-title', element('b', '', 'podbag'), version)
+  const { question, film, legend } = aboutPodbag()
+  const name = element('span', 'row-title', element('b', '', 'Podbag'), version, question)
   const progress = element('span', 'row-state')
   const node = element('section', 'engine-panel list-row', podbagMark(28), name, progress, prepare, menu)
   attr(node, 'aria-label', t('containers.engine'))
-  node.update = value => {
+  const panel = element('div', 'engine-area', node, film, legend)
+  panel.update = value => {
     view = value
-    text(version, view.rows?.version || view.version || '')
+    text(version, view.rows?.version || view.version || t('about.engine'))
     const action = engineAction(view)
     const doing = busy(vm, '@engine')
     visible(prepare, action && !doing)
     text(progress, doing?.text || '')
     text(prepare, action ? t(action) : '')
   }
-  return node
+  return panel
 }
 
 function containers(vm, context) {
-  const engine = enginePanel(vm, context)
+  const engine = context.manage ? null : enginePanel(vm, context)
   const count = element('small')
   const create = button(icon('plus'), key => context.add(key, vm), 'icon')
   attr(create, 'aria-label', t('containers.add'))
@@ -290,13 +314,12 @@ function containers(vm, context) {
   const empty = element('div')
   const list = element('div', 'container-list')
   const detail = element('div')
-  const node = element('div', 'guest-containers list-rows', engine, head, secrets, empty, list, detail)
+  const node = element('div', 'guest-containers list-rows', ...(engine ? [engine] : []), head, secrets, empty, list, detail)
   node.update = (sandbox, data) => {
     const items = data.containers.rows
     const first = !items.length && !data.pending.length
-    visible(engine, !context.manage)
     visible(head, !context.manage)
-    engine.update(data.engine)
+    engine?.update(data.engine)
     text(count, String(items.length))
     passwords(vm, secrets)
     if (first && !empty.firstChild) {

@@ -235,7 +235,11 @@ impl Tui {
                 match lack {
                     Lack::Off => r.action(label::TURN_ON, Do::TurnOn),
                     Lack::Starting => {}
-                    Lack::Podbag { .. } => r.action(lack.prepare_label(), Do::Prepare),
+                    Lack::Podbag { .. } => {
+                        if self.nav.page() != &Page::Containers(Group::Containers) {
+                            r.action(lack.prepare_label(), Do::Prepare);
+                        }
+                    }
                     Lack::Kernel(_) => {
                         r.detail = lack.kernel_parts().unwrap_or_default();
                         r.action(label::NEW, Do::NewSandbox);
@@ -440,7 +444,11 @@ impl Tui {
             }
             Group::Engine => {
                 let e = &data.engine;
-                let mut r = Row::new(vm, "@engine", format!("podbag {}", e.version));
+                let mut r = Row::new(
+                    vm,
+                    "@engine",
+                    w.fill("containers.service", &[("version", &e.version)]),
+                );
                 if let Some(bytes) = e.disk_used {
                     r.detail = w.fill("cimages.used", &[("size", &size(w, bytes))]);
                 }

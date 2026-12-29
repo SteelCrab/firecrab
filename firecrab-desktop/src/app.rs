@@ -8,6 +8,7 @@ mod chat;
 mod chips;
 mod commands;
 mod containers;
+mod controls;
 mod edit;
 mod exit;
 mod film;
@@ -177,6 +178,7 @@ pub struct Desktop {
     remap: Option<Arc<dyn Fn(Msg) + Send + Sync>>,
     hints: Hints,
     picker: icon_choice::Picker,
+    controls: controls::Controls,
     fonts: fonts::Fonts,
     preferences: crate::settings::Settings,
     shown_tip: Option<Text>,
@@ -381,6 +383,7 @@ impl Desktop {
             words,
             dialog: None,
             picker: Default::default(),
+            controls: Default::default(),
             tray_stops: VecDeque::new(),
             messages: messages::Messages::default(),
             menu: MenuState::default(),
@@ -671,30 +674,6 @@ impl Desktop {
             ui.tooltip(id, at, self.session.state_text(vm));
         }
         tools.right
-    }
-
-    fn power_label(&self, vm: &Vm) -> &'static str {
-        self.words.of(if vm.state.can_start() {
-            label::TURN_ON
-        } else {
-            label::TURN_OFF
-        })
-    }
-
-    fn power_button(&mut self, ui: &mut Ui, vm: &Vm, id: Id, at: Rect) {
-        let off = vm.state.can_start();
-        let free = !self.session.opening(&vm.id) && !self.session.is_busy(&vm.id);
-        let enabled = free && (off || self.can_stop(&vm.id));
-        if !look::button(ui, id, at, self.power_label(vm), Kind::Soft, enabled) {
-            return;
-        }
-        if off {
-            self.act(Action::Start(vm.id.clone()));
-        } else if self.session.stop_question(&vm.id).is_some() {
-            self.ask_to_stop(vm.id.clone());
-        } else {
-            self.act(Action::Stop(vm.id.clone()));
-        }
     }
 
     fn paint_folders(&mut self, ui: &mut Ui, area: Rect, vm: &Vm) -> f32 {
@@ -1322,6 +1301,7 @@ impl UiApp for Desktop {
         while let Some(reply) = self.session.inline_reply() {
             self.apply(reply);
         }
+        self.controls.begin(ui, &self.session);
         self.fonts.apply(ui, self.words.lang);
         self.update_frame(ui);
         #[cfg(target_os = "linux")]
@@ -1352,7 +1332,7 @@ impl UiApp for Desktop {
             }
         }
         if self.dialog.is_none() && !self.quitting && !(terminal && guest_keyboard) {
-            if self.nav.page() == &Page::Sandbox && ui.shortcut('j', false) {
+            if ui.shortcut('j', false) {
                 self.toggle_chat(ui);
             } else if ui.shortcut('k', false) {
                 self.open_commands(ui);
@@ -1387,6 +1367,7 @@ impl UiApp for Desktop {
         if self.quitting {
             self.quit_dialog(ui);
         } else {
+            self.sandbox_popup(ui);
             self.paint_dialog(ui);
             self.picker.paint(ui, self.words, self.hints.store_mut());
         }
@@ -1408,6 +1389,8 @@ impl UiApp for Desktop {
             && self.port.is_none()
             && self.network.form.is_none()
             && self.edit.is_none()
+            && !ui.has_focus(Id::of("sandbox-rename"))
+            && !ui.has_focus(Id::of("title-power"))
             && !ui.has_focus(Id::of("address"))
             && !ui.p.focused().is_some_and(|id| ui.selection(id).is_some())
         {
@@ -1448,6 +1431,10 @@ impl UiApp for Desktop {
             }
             Msg::ReducedMotion(reduced) => {
                 self.updater.reduced = Some(reduced);
+                if let Some((_, card)) = &mut self.guest.about {
+                    card.reduced = reduced;
+                    card.pause();
+                }
                 for card in [
                     &mut self.commands.film,
                     &mut self.ssh.film,

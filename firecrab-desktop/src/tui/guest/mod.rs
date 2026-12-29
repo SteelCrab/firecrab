@@ -139,6 +139,7 @@ pub(in crate::tui) enum Out {
 
 #[derive(Default)]
 pub(super) struct State {
+    about: Option<String>,
     rows: Vec<Row>,
     page: Option<(What, Option<String>)>,
     places: std::collections::HashMap<Option<String>, Place>,
@@ -298,6 +299,7 @@ impl Tui {
         let filter = self.guest_filter().map(str::to_owned);
         let page = (what, filter.clone());
         if self.guest.page.as_ref() != Some(&page) {
+            self.guest.about = None;
             if let Some((What::Podbag(Group::Containers), filter)) = self.guest.page.take()
                 && let Some(row) = self.guest.rows.get(self.guest.at)
                 && !row.actions.is_empty()
@@ -373,6 +375,12 @@ impl Tui {
             .or(first)
             .or_else(|| rows.iter().position(|r| !r.actions.is_empty()))
             .unwrap_or_default();
+        if let Some(id) = &self.guest.about
+            && self.nav.page() != &Page::Sandbox
+            && !rows.iter().any(|r| r.name == "@vm" && r.vm == *id)
+        {
+            self.guest.about = None;
+        }
         self.guest.rows = rows;
         if what == What::Podbag(Group::Containers)
             && let Some(r) = self.guest.rows.get(self.guest.at)
@@ -504,6 +512,28 @@ impl Tui {
         self.row_icon(self.guest.rows.get(self.guest.at)?)
     }
 
+    pub(super) fn toggle_podbag_guide(&mut self, row: Option<usize>) {
+        let target = self.guest.rows.get(row.unwrap_or(self.guest.at));
+        let vm = target
+            .filter(|r| !r.vm.is_empty() && r.name != "@off")
+            .map(|r| r.vm.clone())
+            .or_else(|| self.guest_filter().map(str::to_owned))
+            .or_else(|| {
+                self.guest
+                    .rows
+                    .iter()
+                    .skip(self.guest.offset)
+                    .find(|r| r.name == "@vm")
+                    .map(|r| r.vm.clone())
+            });
+        if self.guest.about.is_some() && (row.is_none() || self.guest.about == vm) {
+            self.guest.about = None;
+        } else {
+            self.guest.about = vm;
+        }
+        self.scene = None;
+    }
+
     pub(super) fn guest_key(&mut self, key: KeyCode) -> Option<Effect> {
         let what = self.guest_page()?;
         let manage = self.nav.page() != &Page::Sandbox;
@@ -608,6 +638,10 @@ impl Tui {
     }
 
     pub(super) fn guest_click(&mut self, at: usize, key: KeyCode) -> Option<Effect> {
+        if key == F(6) {
+            self.toggle_podbag_guide(Some(at));
+            return Some(Effect::Redraw);
+        }
         self.guest.at = at;
         self.guest.detail = self
             .guest

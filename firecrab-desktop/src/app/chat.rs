@@ -516,16 +516,16 @@ impl Desktop {
                 if ui.clicked(shade) {
                     self.toggle_chat(ui);
                 }
-                self.chat_column(ui, r.cut_left(WIDTH), &vm);
+                self.chat_column(ui, r.cut_right(WIDTH), &vm);
             });
             self.chats.covered = false;
         } else {
             let width = self.chat_width(ui, r);
-            self.chat_column(ui, r.cut_left(width), &vm);
+            self.chat_column(ui, r.cut_right(width), &vm);
             self.paint_page(ui, r);
             self.chat_banner(ui, r, current.as_ref());
             let id = Id::of("chat-handle");
-            let zone = Rect::new(r.x - 4., r.y, 8., r.h);
+            let zone = Rect::new(r.x + r.w - 4., r.y, 8., r.h);
             ui.focusable(id, FocusKind::Group, zone.pad(3., 3.), 1.);
             ui.tooltip(id, zone, self.words.t("ai.chat.handle"));
             ui.on_layer(layer::POPUP, |ui| {
@@ -566,7 +566,7 @@ impl Desktop {
                 && let Some(p) = ui.pointer()
                 && ((p.x - start).abs() >= 3. || original != before)
             {
-                next = ((f32::from(width) + p.x - start).round() as u16).clamp(CHAT_MIN, max);
+                next = ((f32::from(width) + start - p.x).round() as u16).clamp(CHAT_MIN, max);
             }
             if !ui.is_active(id) || ui.released(id) {
                 self.chats.drag = None;
@@ -577,9 +577,9 @@ impl Desktop {
             next = CHAT_MIN;
         } else if ui.key_for(id, NamedKey::End) {
             next = max;
-        } else if ui.key_for(id, NamedKey::ArrowLeft) {
-            next = shown.saturating_add_signed(-STEP).max(CHAT_MIN);
         } else if ui.key_for(id, NamedKey::ArrowRight) {
+            next = shown.saturating_add_signed(-STEP).max(CHAT_MIN);
+        } else if ui.key_for(id, NamedKey::ArrowLeft) {
             next = shown.saturating_add_signed(STEP).min(max);
         }
         if self.chats.drag.is_some() {
@@ -660,7 +660,7 @@ impl Desktop {
     fn chat_column(&mut self, ui: &mut Ui, mut r: Rect, vm: &Vm) {
         let t = ui.theme;
         ui.p.fill(r, t.page);
-        ui.p.fill(r.with_w(1.).translate(r.w - 1., 0.), t.line);
+        ui.p.fill(r.with_w(1.), t.line);
         let mut head = r.cut_top(TABS);
         let bar = head;
         ui.p.hitbox(head, TITLEBAR, CursorIcon::Default);

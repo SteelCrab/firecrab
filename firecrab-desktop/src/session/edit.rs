@@ -341,6 +341,30 @@ impl Session {
         self.remember_edit(id, Wish::default());
     }
 
+    pub(crate) fn rename(&mut self, draft: &Draft) -> Vec<News> {
+        let Some(vm) = self.vm(&draft.id) else {
+            return Vec::new();
+        };
+        if vm.name != draft.opened.name || vm.name == draft.name {
+            return Vec::new();
+        }
+        if self.is_busy(&vm.id) || self.opening(&vm.id) || vm.state.moving() {
+            return vec![News::Said(self.words.t("web.busy").into(), true)];
+        }
+        let mut name = self.draft(vm);
+        name.name.clone_from(&draft.name);
+        if !self.can_save_edit(&name) {
+            return Vec::new();
+        }
+        self.write_edit(
+            &draft.id,
+            Change {
+                name: Some(name.name),
+                ..Default::default()
+            },
+        )
+    }
+
     pub fn save_edit(&mut self, draft: Draft) -> Vec<News> {
         if !self.can_save_edit(&draft) {
             return Vec::new();
@@ -416,6 +440,24 @@ impl Session {
     }
 
     pub(super) fn apply_edit(&mut self, id: &str, wish: Wish, restart: bool) -> Vec<News> {
+        if restart && wish == Wish::default() {
+            self.read_edits();
+            let Some(vm) = self.vm(id) else {
+                return Vec::new();
+            };
+            // An answer to the earlier question cannot approve a new edit.
+            if self.pending_edit(id) {
+                return vec![News::Said(
+                    self.words.fill("stop.changed", &[("sandbox", &vm.name)]),
+                    true,
+                )];
+            }
+            let power = self.power(vm);
+            if power.enabled && power.on {
+                return self.restart_unchanged(vm.clone());
+            }
+            return Vec::new();
+        }
         if self.edits.pending.get(id) != Some(&wish)
             || self.is_busy(id)
             || self.vm(id).is_none_or(|vm| self.network_missing(vm))

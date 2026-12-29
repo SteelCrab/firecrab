@@ -17,6 +17,9 @@ use podbag_ui::{
     Id, KeyPress, ModifiersState, NamedKey, Point, ScrollDelta, Synthetic, WindowFrame,
 };
 
+#[path = "window/controls.rs"]
+mod controls;
+
 type Window = Harness<UiView<Desktop>>;
 
 fn open(mock: Mock) -> (Arc<Mock>, Window) {
@@ -81,12 +84,12 @@ fn the_first_sandbox_shows_with_its_folders() {
 #[test]
 fn a_running_sandbox_turns_off_and_on() {
     let (mock, mut h) = open(Mock::sample());
-    h.click_id(Id::of("stop"));
+    h.click_id(Id::of("title-power"));
     assert_eq!(mock.asked(), [Action::Stop("1".into())]);
     assert!(h.shows("꺼짐"));
     // A reserved address remains editable while off.
     assert!(h.shows("172.31.240.10"));
-    h.click_id(Id::of("start"));
+    h.press_key(KeyPress::named(NamedKey::Space));
     assert_eq!(mock.asked()[1], Action::Start("1".into()));
     assert!(h.shows("172.31.240.10"));
 }
@@ -216,8 +219,15 @@ fn a_menu_works_with_the_keys() {
     h.click_id(Id::of(("vm", "2")));
     h.click_id(Id::of("more"));
     use NamedKey::{ArrowDown, ArrowUp, Enter};
-    // Down to deleting, back past the icon to the terminal.
-    for key in [ArrowDown, ArrowDown, ArrowDown, ArrowUp, ArrowUp, Enter] {
+    // The second item starts the sandbox and opens its terminal.
+    for key in [
+        NamedKey::End,
+        NamedKey::Home,
+        ArrowDown,
+        ArrowDown,
+        ArrowUp,
+        Enter,
+    ] {
         assert!(mock.asked().is_empty());
         h.press_key(KeyPress::named(key));
     }
@@ -275,7 +285,7 @@ fn without_the_shell_command_a_stopped_sandbox_can_still_open_a_terminal() {
     assert!(h.hitbox(Id::of("connect")).is_none());
     h.press_key(KeyPress::named(NamedKey::Escape));
     assert!(h.shows("켜고 터미널 열기"));
-    assert!(h.hitbox(Id::of("start")).is_some());
+    assert!(h.hitbox(Id::of("title-power")).is_some());
     h.click_id(Id::of("terminal"));
     assert!(mock.asked().is_empty());
     h.click_id(Id::of(("terminal-window", "2")));
@@ -393,7 +403,7 @@ fn a_new_sandbox_gets_the_form_and_is_chosen() {
             network: None,
         })]
     );
-    h.click_id(Id::of("stop"));
+    h.click_id(Id::of("title-power"));
     assert_eq!(mock.asked()[1], Action::Stop("new".into()));
 }
 
@@ -719,7 +729,7 @@ fn a_startup_failure_and_stop_notices_stay_above_the_folders_and_can_be_copied()
         h.press_key(KeyPress::shortcut('a'));
         h.press_key(KeyPress::shortcut('c'));
         assert_eq!(h.clipboard().read().as_ref(), notices.first());
-        h.click_id(Id::of("start"));
+        choose(&mut h, Id::of("more"), Id::of("menu-start"));
         assert!(h.shows(if words == Words::KO {
             "켜는 중"
         } else {
@@ -763,13 +773,14 @@ fn the_window_asks_before_a_stop_that_could_lose_files() {
             mock.state.lock().unwrap().as_mut().unwrap().vms[0].state = state;
             let (mock, mut h) = in_language(mock, korean);
             h.click_id(Id::of(("vm", "1")));
-            h.click_id(Id::of("stop"));
+            h.click_id(Id::of("title-power"));
             assert!(mock.asked().is_empty());
             let (title, warning) = words.stop("dev");
             assert!(h.shows(&title) && h.shows(warning));
             h.click_id(Id::of("stop-dialog").with(1_u64).with("cancel"));
             assert!(mock.asked().is_empty());
-            h.click_id(Id::of("stop"));
+            assert!(h.shows(words.vm_state(state)));
+            h.click_id(Id::of("title-power"));
             confirm_stop(&mut h, 2);
             assert_eq!(mock.asked(), [Action::Stop("1".into())]);
         }
@@ -839,7 +850,7 @@ fn an_answered_tray_question_does_not_return_when_the_sandbox_restarts() {
 #[test]
 fn a_redundant_start_leaves_a_stop_question_for_the_person_to_decide() {
     let (mock, mut h, _) = with_replies(old_version(), false);
-    h.click_id(Id::of("stop"));
+    h.click_id(Id::of("title-power"));
     h.message(Msg::Menu(MenuChoice::Start("1".into())));
     h.click_id(Id::of("stop-dialog").with(1_u64).with("cancel"));
     assert!(mock.asked().is_empty());
@@ -909,10 +920,10 @@ fn a_failure_shows_what_the_command_said() {
     let mock = Mock::sample();
     *mock.failure.lock().unwrap() = Some("the disk is full".into());
     let (_, mut h) = open(mock);
-    h.click_id(Id::of("stop"));
+    h.click_id(Id::of("title-power"));
     assert!(h.shows("the disk is full"));
     // Still there, and it can be tried again.
-    assert!(h.hitbox(Id::of("stop")).is_some());
+    assert!(h.hitbox(Id::of("title-power")).is_some());
 }
 
 #[test]
@@ -2823,11 +2834,12 @@ fn the_menus_open_the_icon_picker_at_the_originating_button() {
     h.click_id(Id::of("more"));
     assert!(h.shows("Change the icon"));
     h.click_id(card.with("change"));
-    let palette = h.hitbox(card.with("icons")).unwrap();
-    let anchor = h.hitbox(card).unwrap();
-    assert!(palette.y > anchor.y + anchor.h / 2. + 94.);
+    let tab = Id::of(("vm", "1"));
+    let palette = h.hitbox(tab.with("icons")).unwrap();
+    let anchor = h.hitbox(tab).unwrap();
+    assert!(palette.y > anchor.y + anchor.h / 2.);
     h.press_key(KeyPress::named(NamedKey::Escape));
-    assert_eq!(h.focused(), Some(card));
+    assert_eq!(h.focused(), Some(tab));
     h.click_id(Id::of((
         "section",
         firecrab_desktop::nav::Section::Containers,
@@ -2898,10 +2910,10 @@ fn the_chat_column_makes_room_for_the_sandbox_and_remembers_the_choice() {
     let edge = Id::of("sidebar-handle");
     assert!(h.hitbox(chat).is_none());
     h.press_key(KeyPress::shortcut('j'));
-    assert_eq!(h.hitbox(chat).unwrap().x, 212.);
+    assert_eq!(h.hitbox(chat).unwrap().x, 1000. - 304.);
     h.resize(936., 660.);
     assert_eq!(h.hitbox(edge).unwrap().x, 48.);
-    assert_eq!(h.hitbox(chat).unwrap().x, 52.);
+    assert_eq!(h.hitbox(chat).unwrap().x, 936. - 304.);
     assert!(h.hitbox(Id::of("chat-shade")).is_none());
     h.resize(735., 660.);
     assert!(h.hitbox(Id::of("chat-shade")).is_some());
@@ -2980,7 +2992,7 @@ fn service_errors_show_only_the_reason_until_details_are_opened() {
     let raw = r#"HTTP 409: {"error":{"code":"invalid_state","fields":{"state":"starting"},"requestId":"hidden"}}"#;
     *host.failure.lock().unwrap() = Some(raw.into());
     w.click_id(Id::of(("vm", "2")));
-    w.click_id(Id::of("start"));
+    w.click_id(Id::of("title-power"));
     assert!(w.shows("legacy · Turn on failed"));
     assert!(w.shows("Sandbox is starting"));
     assert!(!w.shows("legacy is starting"));
@@ -2996,7 +3008,7 @@ fn a_notice_identifies_the_sandbox_and_leaves_when_it_is_on() {
     let (host, mut w) = open(Mock::sample());
     *host.failure.lock().unwrap() = Some("sample failure".into());
     w.click_id(Id::of(("vm", "2")));
-    w.click_id(Id::of("start"));
+    w.click_id(Id::of("title-power"));
     assert!(w.shows("legacy · 켜기 실패"));
     w.message(Msg::Snapshot(host.snapshot()));
     assert!(w.shows("sample failure"));
@@ -3065,8 +3077,8 @@ fn the_title_keeps_power_in_place_on_every_tab() {
         .set_terminals(firecrab_desktop::mock::terminals("true"));
     w.repaint();
     let power = Id::of("title-power");
-    assert!(w.hitbox(power).is_none());
-    assert!(w.hitbox(Id::of("stop")).is_some());
+    assert!(w.hitbox(power).is_some());
+    assert!(w.hitbox(Id::of("stop")).is_none());
     let mut title_y = None;
     for tab in [
         #[cfg(unix)]

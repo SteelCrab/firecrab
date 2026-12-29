@@ -5,6 +5,13 @@ class SceneCard extends HTMLElement {
   connectedCallback() {
     const { scenes, labels } = words.films
     const key = 'scene.' + this.key
+    if (this.key === 'podbag') {
+      this.fold(key, true)
+      this.stop = Film.card(this, [scenes.podbag], labels, {
+        trigger: this.trigger, open: false, fold: this.fold, title: this.trigger.textContent,
+      })
+      return
+    }
     this.stop = Film.card(this, [scenes[this.key]], labels, {
       open: !state.folded_films.includes(key) && (!state.seen_films.includes(key) || state.open_films.includes(key)),
       trigger: this.trigger,

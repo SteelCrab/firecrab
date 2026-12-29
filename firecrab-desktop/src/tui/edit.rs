@@ -15,6 +15,12 @@ pub(super) struct Form {
 }
 
 impl Tui {
+    pub(super) fn edit_cpu(&mut self) {
+        if let Some(form) = &mut self.edit {
+            form.row = 1;
+        }
+    }
+
     pub(super) fn begin_edit(&mut self) {
         let Some(vm) = self.session.chosen() else {
             return;

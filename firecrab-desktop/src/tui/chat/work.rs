@@ -96,6 +96,16 @@ impl Tui {
         };
         let w = self.words;
         let mut y = 2;
+        if let Some(vm) = self.session.chosen() {
+            let x = s.fit(2, y, s.w.saturating_sub(22), &vm.name, BOLD);
+            let x = self.power_switch(s, vm, x + 1, y);
+            let status = self
+                .session
+                .wait_text(vm)
+                .unwrap_or_else(|| self.session.state_text(vm).into());
+            s.fit(x + 1, y, s.w.saturating_sub(x + 2), &status, DIM);
+            y += 1;
+        }
         let mut x = 2;
         let current = self.chat.tab.unwrap_or_else(|| {
             shown

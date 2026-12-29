@@ -136,6 +136,7 @@ pub struct Press {
 /// Input queued since the last frame.
 #[derive(Default)]
 struct Input {
+    context: Option<(Point, Id)>,
     pressed: Option<(Press, Option<Id>)>,
     released: Option<(Point, Option<Id>)>,
     scroll: Vec<(Option<Id>, ScrollDelta)>,
@@ -148,7 +149,8 @@ struct Input {
 
 impl Input {
     fn is_empty(&self) -> bool {
-        self.pressed.is_none()
+        self.context.is_none()
+            && self.pressed.is_none()
             && self.released.is_none()
             && self.scroll.is_empty()
             && self.keys.is_empty()
@@ -253,6 +255,17 @@ impl Ui<'_, '_> {
             return true;
         }
         false
+    }
+
+    /// A secondary press leaves focus alone until its owner opens a menu.
+    pub fn right_clicked(&mut self, id: Id) -> Option<Point> {
+        let (pos, hit) = self.input.context?;
+        if hit != id {
+            return None;
+        }
+        self.input.context = None;
+        self.consumed = true;
+        Some(pos)
     }
 
     /// Enter (not a click or Space) activated `id` this frame. Like `clicked`, it uses the
@@ -867,6 +880,10 @@ impl<A: UiApp> View for UiView<A> {
 
     fn event(&mut self, event: Event<A::Message>, cx: &mut Cx) {
         match event {
+            Event::Context { pos, hit } => {
+                self.input.context = Some((pos, hit));
+                cx.notify();
+            }
             Event::PointerDown {
                 pos,
                 hit,

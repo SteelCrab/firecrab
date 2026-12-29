@@ -76,8 +76,9 @@ export function changeButton(size) {
   return node
 }
 
-function choose(opener) {
-  const { iconKey: key, original } = opener.dataset
+export function choose(opener, vm) {
+  const key = vm ? 'vm:' + vm.id : opener.dataset.iconKey
+  const original = vm ? vm.defaultIcon : opener.dataset.original
   const current = state.icons[key] ?? original
   const input = element('input')
   input.type = 'file'
@@ -87,7 +88,7 @@ function choose(opener) {
   const warning = element('div', 'problem')
   attr(warning, 'role', 'alert')
   const popup = element('dialog', 'icon-palette', tiles, warning, input)
-  attr(popup, 'aria-label', opener.title)
+  attr(popup, 'aria-label', words.text['icon.change'])
   function problem(error) {
     text(warning, words.text[error])
     popup.position()
@@ -130,7 +131,7 @@ function choose(opener) {
   for (const item of rest) if (item.value.startsWith('logo:')) tile(item.value, item.name, current === item.value)
   tile(null, words.text['icon.png'], current.startsWith('png:'))
   popup.position = () => {
-    if (!opener.getClientRects().length || opener.dataset.iconKey !== key) return popup.close()
+    if (!opener.getClientRects().length || (vm ? opener.key !== vm.id : opener.dataset.iconKey !== key)) return popup.close()
     const rect = opener.getBoundingClientRect()
     const facts = opener.closest('.card-top')?.querySelector('.card-facts')
     const clear = (facts?.getBoundingClientRect().bottom ?? rect.bottom) + 6
@@ -164,6 +165,7 @@ function choose(opener) {
   })
   popup.addEventListener('close', () => {
     window.removeEventListener('resize', popup.position)
+    window.removeEventListener('scroll', popup.position, true)
     popup.remove()
     attr(opener, 'aria-expanded', false)
     opener.focus({ preventScroll: true })
@@ -173,5 +175,6 @@ function choose(opener) {
   popup.showModal()
   popup.position()
   window.addEventListener('resize', popup.position)
+  window.addEventListener('scroll', popup.position, true)
   buttons.find(node => node.tabIndex === 0).focus()
 }

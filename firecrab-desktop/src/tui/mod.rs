@@ -2,6 +2,7 @@
 
 mod chat;
 mod commands;
+mod controls;
 mod dialog;
 mod draw;
 mod edit;
@@ -40,6 +41,8 @@ use logos::Colors;
 pub use shell::{run, run_with_pictures};
 
 enum Dialog {
+    Controls(String, crate::session::controls::Control),
+    Rename(Box<controls::Rename>),
     Icon(crate::identity::Target, usize),
     Networks(Box<networks::Panel>),
     Ports(Box<ports::Panel>),
@@ -354,6 +357,8 @@ impl Tui {
                 self.dialog,
                 Some(
                     Dialog::Stop(_)
+                        | Dialog::Controls(..)
+                        | Dialog::Rename(_)
                         | Dialog::Delete(_)
                         | Dialog::Connect { .. }
                         | Dialog::Conflict { .. }
@@ -370,6 +375,18 @@ impl Tui {
             self.folder = None;
         }
         let gone = match &self.dialog {
+            Some(Dialog::Controls(id, _)) => self.session.vm(id).is_none(),
+            Some(Dialog::Rename(r)) => {
+                self.session.sandbox_ids() != r.ids
+                    || self
+                        .session
+                        .vm(&r.draft.id)
+                        .is_none_or(|vm| vm.name != r.original)
+            }
+            Some(Dialog::Icon(target, _)) => target
+                .key
+                .strip_prefix("vm:")
+                .is_some_and(|id| self.session.vm(id).is_none()),
             Some(Dialog::Networks(panel)) => self.session.vm(&panel.id).is_none(),
             Some(Dialog::Ports(ports)) => self.session.vm(&ports.id).is_none(),
             Some(Dialog::Stop(id)) => {

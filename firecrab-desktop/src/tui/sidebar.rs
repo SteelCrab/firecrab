@@ -27,6 +27,7 @@ pub(super) const SECTIONS: [Section; 4] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Link {
     Search,
+    Talk,
     Chat(String, crate::ai::ChatId),
     More(String, String),
     Ai(super::chat::Page),
@@ -49,6 +50,7 @@ pub(super) struct Bar {
     pub focus: Option<Link>,
     pub width: usize,
     pub cols: usize,
+    pub power_click: Option<(String, Instant)>,
     hover: Option<Link>,
     bright: bool,
     drag: Option<Grab>,
@@ -59,6 +61,7 @@ pub(super) struct Bar {
 fn sign(link: &Link) -> &'static str {
     match link {
         Link::Search => "/",
+        Link::Talk => "c",
         Link::ManageMore => "…",
         Link::Ai(page) => page.sign(),
         Link::Containers => "C",
@@ -199,7 +202,7 @@ impl Tui {
     }
 
     fn links(&self) -> Vec<Link> {
-        let mut links = vec![Link::Search];
+        let mut links = vec![Link::Search, Link::Talk];
         if self.bar.width != 5
             && let Some(s) = self.session.snapshot()
         {
@@ -244,6 +247,7 @@ impl Tui {
         let w = self.words;
         match link {
             Link::Search => w.of(label::FIND_COMMAND),
+            Link::Talk => w.t("ai.chat"),
             Link::Chat(..) => w.t("ai.chat"),
             Link::More(_, title) => title,
             Link::ManageMore => w.t(if self.hints.store().get().manage_more {
@@ -282,6 +286,7 @@ impl Tui {
         self.bar.hover = None;
         match link {
             Link::Search => self.open_commands(),
+            Link::Talk => self.toggle_chat(),
             Link::Chat(vm, id) => self.open_chat(&vm, Some(id)),
             Link::More(vm, _) => self.more_chats(&vm),
             Link::ManageMore => {
@@ -325,6 +330,12 @@ impl Tui {
             .position(|l| Some(l) == self.bar.focus.as_ref())
             .unwrap_or_default();
         match key {
+            Char(' ' | '.') => {
+                if let Link::Sandbox(id) = &links[at] {
+                    self.open_controls(id);
+                }
+            }
+            Char('c') => self.open_link(Link::Talk),
             Enter | Right => self.open_link(links[at].clone()),
             Esc | Tab | BackTab => self.bar.focus = None,
             Char('1'..='9') => {
@@ -425,12 +436,6 @@ impl Tui {
             s.hit(x, y, end, Hit::Section(section));
             x = end + gap;
         }
-        let label = format!("c {}", w.t("ai.chat"));
-        if x + label.width() < s.w && !self.chat_open() {
-            let start = s.w - 1 - label.width();
-            s.put(start, y, &label, BOLD);
-            s.hit(start, y, s.w, Hit::Chat(super::chat::Act::Toggle));
-        }
     }
 
     pub(super) fn sidebar(&mut self, s: &mut Screen<'_>) {
@@ -474,20 +479,31 @@ impl Tui {
         }
         s.put(edge - 2, 0, if narrow { "›" } else { "‹" }, BOLD);
         s.hit(edge - 3, 0, edge, Hit::Toggle);
-        for (y, link) in [(1, Link::Search), (s.h - 1, Link::Menu)] {
+        for (y, link) in [(1, Link::Search), (2, Link::Talk), (s.h - 1, Link::Menu)] {
             let title = if narrow {
                 sign(&link).into()
             } else {
                 format!("{} {}", sign(&link), self.link_title(&link))
             };
-            s.fit(if narrow { 2 } else { 1 }, y, edge - 2, &title, ink(&link));
+            let style = if link != Link::Talk {
+                ink(&link)
+            } else if self.session.chosen().is_none() {
+                DIM
+            } else if self.bar.focus.as_ref() == Some(&link) {
+                REVERSE.add_modifier(Modifier::BOLD)
+            } else if self.chat_open() {
+                BOLD
+            } else {
+                REVERSE
+            };
+            s.fit(if narrow { 2 } else { 1 }, y, edge - 2, &title, style);
             s.hit(0, y, edge, Hit::Link(link));
         }
         let mut rows = Vec::new();
         if !narrow {
             rows.push(None)
         }
-        for link in &links[1..links.len() - 1] {
+        for link in &links[2..links.len() - 1] {
             if !narrow
                 && (matches!(link, Link::Ai(super::chat::Page::All))
                     || (*link == Link::Containers && rows.last() != Some(&Some(&Link::ManageMore))))
@@ -496,7 +512,7 @@ impl Tui {
             }
             rows.push(Some(link));
         }
-        let room = s.h - 3;
+        let room = s.h - 4;
         let mut offset = self.bar.offset.min(rows.len().saturating_sub(room));
         if let Some(i) = rows
             .iter()
@@ -506,7 +522,7 @@ impl Tui {
         }
         self.bar.offset = offset;
         for (i, row) in rows.iter().enumerate().skip(offset).take(room) {
-            let y = i + 2 - offset;
+            let y = i + 3 - offset;
             let Some(link) = row else {
                 let text = if i == 0 {
                     w.t("group.sandbox.name")

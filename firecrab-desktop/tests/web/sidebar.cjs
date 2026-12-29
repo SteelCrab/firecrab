@@ -21,8 +21,8 @@ test('the shell prompt opens the selected sandbox and the tab explains both chat
   const context={
     current, selected:'1', restore:null, document:{activeElement:null}, state:{ai:{vms:{1:{heads:[{running:true,questions:[{}]}]}}}},
     changeButton:()=>({ update(...args){ this.choice=args } }),
-    card:(menu,start,stop,terminal,badge,shell,log)=>({
-      ...element('section','screen',menu,element('div','card-top',badge),element('div','prompt',shell,log,start,stop,terminal)),
+    attachMenu:node=>{node.updateMenu=()=>{}},card:(menu,terminal,badge,shell,log)=>({
+      ...element('section','screen',menu,element('div','card-top',badge),element('div','prompt',shell,log,terminal)),
       show(){},
     }),
     words:{logos:{ubuntu:{ dark:'#f0683a' }},TERMINAL:'Terminal',text:{'sandbox.ring':'Ring: working','sandbox.dot':'Dot: waiting'}},side:{active:'sandbox'},
@@ -116,4 +116,39 @@ test('sidebar hover checks the visible label again after each resize', () => {
   label.getClientRects = () => []
   tip(event)
   assert.equal(row.title, label.textContent)
+})
+
+test('the status in the title is readable without announcing every tick', () => {
+  const element = (tag, cls, ...children) => ({
+    tag, cls, children, append(n) { children.push(n) }, classList: { toggle() {} },
+  })
+  const create = vm.runInNewContext(src.slice(src.indexOf('function sections('), src.indexOf('const tabId')) + '\nsections', {
+    element, words: { text: { 'controls.power': '{name} · {state}' } },
+    button: (name, run, cls) => element('button', cls), attr(node, k, v) { node[k] = v },
+    text(node, value) { if (node) node.value = value }, mark() {}, enabled() {}, visible() {},
+    hasWork() {}, touching() {}, count() {},
+  })
+  const head = create()
+  const [, power, status] = head.node.children[0].children
+  for (const progress of ['Stopping 1 s', 'Stopping 2 s']) {
+    head.update({ name: 'dev', progress, switch: { on: true, moving: true }, can: {} }, 'overview')
+    assert.equal(status.value, progress)
+    assert.equal(power['aria-label'], 'dev · ' + progress)
+    assert.notEqual(status.role, 'status')
+    assert.equal(status['aria-live'], undefined)
+  }
+})
+
+test('Chat from Manage reports unavailable AI without claiming an open chat', () => {
+  const js = fs.readFileSync('assets/web/ai.js', 'utf8')
+  const openVMs = new Set()
+  const notes = [], visits = []
+  const toggle = vm.runInNewContext(js.slice(js.indexOf('  function open(vm, chat)'), js.indexOf('  async function load(older')) + '\ntoggle', {
+    page: 'containers', chosen: { id: 'dev' }, state: { ai: null }, openVMs, watchScreen() {},
+    label: key => key, failure: key => notes.push(key), choose: id => visits.push(id),
+  })
+  toggle()
+  assert.deepEqual(notes, ['guest.elsewhere'])
+  assert.equal(openVMs.size, 0)
+  assert.deepEqual(visits, [])
 })

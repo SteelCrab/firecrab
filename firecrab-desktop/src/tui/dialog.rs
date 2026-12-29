@@ -246,6 +246,11 @@ impl Tui {
         let cancel = Button::new("Esc", w.of(label::CANCEL));
         let pick = Button::new("↑↓", w.t("word.choose"));
         match dialog {
+            Dialog::Controls(id, selected) => self.controls_panel(s, id, *selected),
+            Dialog::Rename(r) => {
+                self.rename_row(s, r);
+                0
+            }
             Dialog::Guest(popup) => self.guest_dialog(s, popup),
             Dialog::Command(popup) => self.command_popup(s, popup),
             Dialog::Menu(at) => {

@@ -37,7 +37,7 @@ impl Tui {
                 super::frames::layers(&mut scene.parts);
                 let folded = self.hints.store_mut().get().folded(&scene.seen_key());
                 let mut card = crate::tui::scene::Card::new(scene, self.remote, self.reduced);
-                card.folded = folded;
+                card.folded = key != "podbag" && folded;
                 card
             });
         }
@@ -48,18 +48,37 @@ impl Tui {
             card.pause();
             return y;
         }
+        let f = if key == "container"
+            && self
+                .guest
+                .page
+                .as_ref()
+                .is_some_and(|(what, _)| *what == What::Podbag(Group::Containers))
+        {
+            7
+        } else {
+            6
+        };
         if card.folded {
             card.pause();
             let x = s.w.saturating_sub(7);
-            let end = s.put(x, head, "F6 ▷", DIM);
-            s.hit(x, head, end, Hit::Key(KeyCode::F(6)));
+            let end = s.put(x, head, &format!("F{f} ▷"), DIM);
+            s.hit(x, head, end, Hit::Key(KeyCode::F(f)));
             return y;
         }
-        let action = self.words.t("scene.card.fold");
-        let end = s.fit(2, y, s.w - 4, &format!("F6 {action}"), DIM);
-        s.hit(2, y, end, Hit::Key(KeyCode::F(6)));
-        let y = y + 1;
-        let room = room - 1;
+        let (y, room) =
+            if key == "podbag" && self.nav.page() == &Page::Containers(Group::Containers) {
+                (y, room)
+            } else {
+                let action = self.words.t(if key == "podbag" {
+                    "about.what"
+                } else {
+                    "scene.card.fold"
+                });
+                let end = s.fit(2, y, s.w - 4, &format!("F{f} {action}"), DIM);
+                s.hit(2, y, end, Hit::Key(KeyCode::F(f)));
+                (y + 1, room - 1)
+            };
         let area = Rect::new((s.left + 2) as u16, y as u16, (s.w - 4) as u16, room as u16);
         let height = card.draw(
             s.buf,
@@ -205,7 +224,9 @@ impl Tui {
                 x = end + gap;
             }
             y += 1;
-            y = self.scene_card(s, scene, line, y, s.h.saturating_sub(y + 9));
+            if self.guest.about.is_none() {
+                y = self.scene_card(s, scene, line, y, s.h.saturating_sub(y + 9));
+            }
         } else if let Some(vm) = self.session.chosen() {
             let start = if matches!(what, What::Podbag(_)) && s.picture(2, y - 1, Picture::Podbag) {
                 s.put(2, y - 1, "   ", NORMAL)
@@ -219,15 +240,30 @@ impl Tui {
                 &crate::cells::shorten(&vm.name, s.w.saturating_sub(22)),
                 BOLD,
             ) + 2;
+            x = self.power_switch(s, vm, x, y - 1);
+            let status = self
+                .session
+                .wait_text(vm)
+                .unwrap_or_else(|| self.session.state_text(vm).into());
+            x = s.fit(x + 1, y - 1, s.w.saturating_sub(x + 2), &status, DIM) + 2;
             for button in self.actions(vm) {
                 let b = match button.code() {
                     Enter => Button::new("t", w.of(label::IN_A_TERMINAL)),
-                    Char('s') => button,
                     _ => continue,
                 };
                 if x + b.width() < s.w {
                     x = s.button(x, y - 1, &b) + 2;
                 }
+            }
+        }
+        if !manage && what == What::Podbag(Group::Containers) && y + 6 < s.h {
+            if self.guest.about.is_some() {
+                y = self.podbag_guide(s, y, s.h - 2);
+            } else {
+                let link = format!("Podbag  F6 ▷ {}", w.t("about.what"));
+                let end = s.fit(2, y, s.w.saturating_sub(4), &link, DIM);
+                s.hit(2, y, end, Hit::Key(F(6)));
+                y += 1;
             }
         }
         if let Some(secret) = &self.guest.secret
@@ -317,13 +353,25 @@ impl Tui {
             .guest
             .rows
             .iter()
-            .filter(|r| !r.name.starts_with('@'))
+            .filter(|r| !r.name.starts_with('@') || (r.name == "@engine" && !r.detail.is_empty()))
             .map(|r| r.title.width())
             .max()
             .unwrap_or(0);
         columns.detail = columns.detail.min(columns.name + longest.max(10) + 2);
+        let about = self.guest.about.as_ref().and_then(|vm| {
+            self.guest
+                .rows
+                .iter()
+                .position(|r| r.name == "@vm" && r.vm == *vm)
+        });
         let mut line = y;
-        for (i, row) in self.guest.rows.iter().enumerate().skip(offset).take(room) {
+        for (i, notice) in notices
+            .iter()
+            .enumerate()
+            .skip(about.unwrap_or(offset))
+            .take(room)
+        {
+            let row = &self.guest.rows[i];
             if line >= y + room {
                 break;
             }
@@ -331,12 +379,15 @@ impl Tui {
                 && !row.actions.is_empty()
                 && self.bar.focus.is_none()
                 && self.dialog.is_none();
-            if notices[i].is_empty() {
+            if notice.is_empty() {
                 self.draw_guest_row(s, row, i, line, on, columns);
                 line += 1;
+                if about == Some(i) {
+                    line = self.podbag_guide(s, line, y + room);
+                }
                 continue;
             }
-            for sentence in &notices[i] {
+            for sentence in notice {
                 if line >= y + room {
                     break;
                 }
@@ -358,6 +409,7 @@ impl Tui {
                 line += 1;
             }
         }
+        let row = self.guest.rows.get(at);
         if let (Some(detail), Some(row)) = (detail, row)
             && lines >= 2
         {
@@ -394,6 +446,23 @@ impl Tui {
                 x = s.button(x, bottom + 1, &btn) + 2;
             }
         }
+    }
+
+    fn podbag_guide(&mut self, s: &mut Screen<'_>, y: usize, end: usize) -> usize {
+        let w = self.words;
+        let mut y = self.scene_card(s, "podbag", y, y, end.saturating_sub(y + 2));
+        if y + 5 <= end {
+            for (title, key) in [
+                (w.t("scene.all.sandbox"), "about.sandbox"),
+                ("Podbag", "about.podbag"),
+                (w.t("scene.ctl.container"), "about.container"),
+            ] {
+                let text = format!("{title} · {}", w.t(key));
+                s.fit(2, y, s.w.saturating_sub(4), &text, DIM);
+                y += 1;
+            }
+        }
+        y
     }
 
     fn draw_guest_row(
@@ -505,6 +574,25 @@ impl Tui {
             }
         }
         x = x.max(columns.name);
+        if group && self.nav.page() == &Page::Containers(Group::Containers) {
+            let name = s.fit(x, y, right.saturating_sub(x + 3), &r.title, ink);
+            let mut link = name + 1;
+            let engine = self.session.inside.engine(&r.vm).known().map(|e| {
+                self.words
+                    .fill("containers.service", &[("version", &e.version)])
+            });
+            let title = engine.as_deref().unwrap_or("Podbag");
+            if link + title.width() + 5 <= right {
+                link = s.put(link + 1, y, title, DIM) + 2;
+            }
+            let prompt = format!("F6 ▷ {}", self.words.t("about.what"));
+            let room = right.saturating_sub(link);
+            let text = if room < 5 { "F6" } else { &prompt };
+            let end = s.fit(link, y, room, text, DIM);
+            s.hit(link, y, end, Hit::Guest(i, F(6)));
+            s.fit(end + 2, y, right.saturating_sub(end + 2), &r.detail, DIM);
+            return;
+        }
         let max = if r.detail.is_empty() || group {
             right.saturating_sub(x)
         } else {

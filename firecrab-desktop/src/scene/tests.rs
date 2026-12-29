@@ -550,7 +550,7 @@ fn the_bag_and_the_engine_version_appear_in_the_same_frame() {
                 matches!(
                     s.kind,
                     Kind::Text {
-                        value: "podbag 0.6.1",
+                        value: "Podbag 0.6.1",
                         ..
                     }
                 )
@@ -576,4 +576,32 @@ fn the_edit_film_keeps_the_files_on_screen_through_one_restart() {
     }
     let last = serde_json::to_string(&scene.at(11.8)).unwrap();
     assert!(last.contains("127.0.0.1:8080"));
+}
+
+#[test]
+fn the_podbag_film_adds_the_engine_then_two_containers_and_a_port() {
+    let film = Scene::ready("podbag").unwrap();
+    assert_eq!(film.steps.len(), 4);
+    for step in 0..4 {
+        let shapes = film.at(film.still(step));
+        for (name, first) in [("ubuntu", 0), ("podbag", 1), ("nginx", 2), ("postgres", 2)] {
+            assert_eq!(
+                shapes.iter().any(
+                    |s| matches!(s.kind, Kind::Logo { name: key, .. } if key == name)
+                        && s.opacity > 0.5
+                ),
+                step >= first
+            );
+        }
+        assert_eq!(
+            shapes.iter().any(|s| matches!(
+                s.kind,
+                Kind::Text {
+                    value: "localhost:8080",
+                    ..
+                }
+            ) && s.opacity > 0.5),
+            step == 3
+        );
+    }
 }

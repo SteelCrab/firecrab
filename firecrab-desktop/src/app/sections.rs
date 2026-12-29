@@ -166,21 +166,7 @@ impl Desktop {
     }
 
     fn sandbox_title(&mut self, ui: &mut Ui, mut head: Rect, vm: &Vm) {
-        let t = ui.theme;
-        let dark = self.dark(ui);
         head.cut_right(INSET);
-        let text = self.words.t("ai.chat");
-        let width = look::button_width(ui, text);
-        if look::button(
-            ui,
-            Id::of("chat-toggle"),
-            head.cut_right(width).center_v(27.),
-            text,
-            Kind::Soft,
-            true,
-        ) {
-            self.toggle_chat(ui);
-        }
         if self.work_open() {
             head.cut_right(8.);
             let free = !self.session.is_busy(&vm.id)
@@ -223,46 +209,7 @@ impl Desktop {
         self.sandbox_logo(ui, head.cut_left(17.).center_v(17.), vm);
         head.cut_left(9.);
         let style = ui.style().with_size(14.).weight(600);
-        let progress = self.session.progress(vm);
-        if progress.is_some() {
-            ui.repaint_at(ui.now() + std::time::Duration::from_secs(1));
-        }
-        let state = progress.as_deref().unwrap_or_else(|| self.short_state(vm));
-        let small = ui.style().with_size(12.5);
-        let dot = vm.state == VmState::Running && !self.session.is_busy(&vm.id);
-        let overview = !self.work_open() && self.nav.section(&vm.id) == Section::Overview;
-        let moving = progress.is_some() || vm.state.moving();
-        let state = if overview && moving { "" } else { state };
-        let power = if overview || moving {
-            0.
-        } else {
-            look::button_width(ui, self.power_label(vm))
-        };
-        let reserve = power + 19. + if dot { 12. } else { 0. };
-        let state_width =
-            (ui.text(state, small).width.ceil() + 1.).min((head.w - reserve - 24.).max(0.));
-        let name = cut(ui, &vm.name, head.w - reserve - state_width, style);
-        let width = ui.text(&name, style).width.ceil() + 1.;
-        let at = head.cut_left(width);
-        ui.caption(at, &name, style, t.ink);
-        if name != vm.name {
-            ui.tooltip(Id::of(("section-name", &vm.id)), at, &vm.name);
-        }
-        head.cut_left(9.);
-        if dot {
-            sidebar::dot(ui, head.cut_left(6.), dark);
-            head.cut_left(6.);
-        }
-        ui.caption(head.cut_left(state_width), state, small, t.muted);
-        head.cut_left(9.);
-        if power > 0. {
-            self.power_button(
-                ui,
-                vm,
-                Id::of("title-power"),
-                head.cut_left(power).center_v(27.),
-            );
-        }
+        self.title_controls(ui, head, style, vm);
     }
 
     fn sections(&mut self, ui: &mut Ui, area: &mut Rect, vm: &Vm, current: Section) {

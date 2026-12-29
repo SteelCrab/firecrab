@@ -4,6 +4,23 @@ use serde_json::{Value, json};
 pub(super) fn labels(words: Words) -> Value {
     let mut text = json!({});
     for key in [
+        "terminal.open",
+        "terminal.on_and_open",
+        "sandbox.delete_menu",
+        "sandbox.stop_delete_menu",
+        "about.what",
+        "about.engine",
+        "about.sandbox",
+        "about.podbag",
+        "about.container",
+        "scene.ctl.container",
+        "controls.rename",
+        "controls.resources",
+        "controls.chat_key",
+        "controls.chat_mac",
+        "controls.add_first",
+        "controls.power",
+        "controls.menu",
         "ssh.title",
         "ssh.copy_command",
         "ssh.copy_public",

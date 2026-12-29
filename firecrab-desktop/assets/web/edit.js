@@ -66,7 +66,7 @@ function options(field, change) {
   return row
 }
 
-export function card(more, start, stop, terminal, logo, shell, log) {
+export function card(more, terminal, logo, shell, log) {
   const t = key => words.text[key]
   let current, draft
   const facts = element('dl', 'card-facts')
@@ -115,8 +115,12 @@ export function card(more, start, stop, terminal, logo, shell, log) {
     const answer = await act('saveEdit', { draft: form }, save)
     if (answer !== undefined && form === draft) close()
   }, 'button strong')
-  const bar = element('div', 'prompt', message, shell, log, undo, open, start, stop, restart, terminal, cancel, save)
+  const bar = element('div', 'prompt', message, shell, log, undo, open, restart, terminal, cancel, save)
   const section = element('section', 'screen sandbox-card', more, about, bar)
+  section.resources = () => {
+    if (!draft) open.click()
+    if (draft) rows[2].control.focusValue()
+  }
   function close() {
     draft = null
     section.update(current)
@@ -163,7 +167,7 @@ export function card(more, start, stop, terminal, logo, shell, log) {
     attr(name, 'aria-invalid', !!problem)
     visible(cancel, editing)
     visible(save, editing)
-    visible(open, !editing && !vm.moving && !vm.progress)
+    visible(open, !editing)
     visible(undo, !editing && edit.pending && !vm.busy)
     visible(restart, !editing && edit.pending && !vm.moving && !vm.progress)
     text(restart, vm.off ? t('edit.save') : t('containers.restart'))
@@ -171,8 +175,7 @@ export function card(more, start, stop, terminal, logo, shell, log) {
     enabled(restart, edit.ready)
     const blocked = editing && edit.stack && (renamed || draft.diskGb !== draft.opened.diskGb)
     enabled(save, editing && edit.ready && !problem && !blocked && (renamed || fields.some(k => draft[k] !== draft.opened[k])))
-    const progress = vm.progress || vm.moving ? [vm.progress ?? vm.state, vm.step].filter(Boolean).join(' · ') : ''
-    const note = editing ? problem : progress || edit.error || edit.working || (edit.pending ? t('edit.pending') : vm.running ? '' : vm.state)
+    const note = editing ? problem : edit.error || edit.working || (edit.pending ? t('edit.pending') : '')
     visible(message, !vm.prompt || editing || !!note)
     message.classList.toggle('pending', !editing && edit.pending && !edit.error && !edit.working)
     message.classList.toggle('failed', !!(editing ? problem : edit.error))

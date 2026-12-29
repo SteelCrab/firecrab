@@ -86,7 +86,7 @@ A sandbox is a small Linux computer that runs on yours.
 1. Open **Firecrab** and choose **Start setup**.
 2. Choose <kbd>+</kbd> beside **Sandboxes** and pick a Linux.
 3. Choose **Create and start**.
-4. Choose **Open terminal**. You are in Linux.
+4. Choose **Open a terminal**. You are in Linux.
 
 [Get started](https://firecrab.dev/en/docs/start) shows each step, also for Linux apps, containers and AI.
 

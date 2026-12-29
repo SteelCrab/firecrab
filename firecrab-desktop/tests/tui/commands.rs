@@ -1001,6 +1001,34 @@ fn a_new_default_network_is_announced_even_without_alternatives() {
 }
 
 #[test]
+fn c_checks_again_on_the_update_page_with_or_without_history() {
+    for latest in ["0.4.4", "0.5.3"] {
+        let mut mock = Mock::sample();
+        mock.release.as_mut().unwrap()["latest"] = latest.into();
+        let (host, mut app) = open(mock, Store::sample(), false);
+        find(&mut app, "version");
+        let before = host.update_reads.load(Ordering::Relaxed);
+        assert!(before > 0);
+        key(&mut app, Char('c'));
+        assert_eq!(host.update_reads.load(Ordering::Relaxed), before + 1);
+    }
+}
+
+#[test]
+fn c_retries_a_service_that_did_not_answer_and_opens_chat_when_available() {
+    let (host, mut app) = open(Mock::sample(), Store::sample(), false);
+    find(&mut app, "service");
+    app.apply(Msg::Snapshot(Err(Trouble::Other("offline".into()))));
+    assert!(screen(&mut app).contains("[c] Try again"));
+    let before = host.resource_reads.load(Ordering::Relaxed);
+    key(&mut app, Char('c'));
+    assert!(host.resource_reads.load(Ordering::Relaxed) > before);
+    assert!(!screen(&mut app).contains("[c] Try again"));
+    key(&mut app, Char('c'));
+    assert!(screen(&mut app).contains("Claude"));
+}
+
+#[test]
 fn the_update_page_keeps_release_notes_closed_until_requested() {
     let (host, mut app) = open(Mock::sample(), Store::sample(), true);
     find(&mut app, "version");

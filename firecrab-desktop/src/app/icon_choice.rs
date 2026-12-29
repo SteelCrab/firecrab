@@ -46,6 +46,12 @@ impl Picker {
         ui.focus(Some(id));
     }
 
+    pub(super) fn anchor(&mut self, id: Id, at: Rect) {
+        if let Some(choice) = self.0.as_mut().filter(|c| c.id == id) {
+            choice.at = Some(at);
+        }
+    }
+
     pub(super) fn clear_facts(&mut self, anchor: Id, facts: Rect) {
         if let Some(choice) = self.0.as_mut().filter(|c| c.id == anchor) {
             choice.below_facts = Some(facts.bottom());
