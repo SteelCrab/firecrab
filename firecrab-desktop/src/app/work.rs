@@ -197,15 +197,15 @@ impl Desktop {
             self.tell(|desk| desk.stop(&head.chat));
             return;
         }
-        if std::mem::take(&mut live.images) {
-            self.nav.manage("image");
-            ui.repaint();
-        }
         if std::mem::take(&mut live.repair) {
             self.chats.repair = self
                 .session
                 .inside
                 .package_plan(&vm.id, crate::guest::apps::Act::Repair);
+        }
+        if std::mem::take(&mut live.images) {
+            self.open_group("image");
+            ui.repaint();
         }
     }
 

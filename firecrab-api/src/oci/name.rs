@@ -147,7 +147,7 @@ fn is_valid_alias(alias: &str) -> bool {
             .all(|part| !part.is_empty() && is_valid_component(part))
 }
 
-fn display_reference(reference: &ImageReference) -> String {
+pub(super) fn display_reference(reference: &ImageReference) -> String {
     match &reference.version {
         ImageVersion::Tag(tag) => format!(
             "{}/{repository}:{tag}",

@@ -636,7 +636,14 @@ impl Tui {
                         ));
                         spans.push(Span::raw("   "));
                     }
-                    let hint = if row.installed {
+                    let hint = if let Some(job) = self
+                        .session
+                        .imports
+                        .get(row.reference)
+                        .filter(|d| !d.failed())
+                    {
+                        line_for_image(job.meter(w))
+                    } else if row.installed {
                         w.t("cimages.have").to_owned()
                     } else if let Some(size) = row.size {
                         w.fill(
@@ -739,6 +746,16 @@ impl Tui {
         ];
         p.draw(s, w.of(label::NEW), &keys, 0, 1, 0)
     }
+}
+
+fn line_for_image(line: crate::session::imports::Meter) -> String {
+    let bar = line
+        .fraction
+        .map(|v| super::gauge(v, 8))
+        .unwrap_or_default();
+    format!("{} {bar} {}", line.text, line.percent)
+        .trim()
+        .to_owned()
 }
 
 fn field_name(indent: usize, name: &'static str) -> Span<'static> {

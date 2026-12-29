@@ -73,6 +73,13 @@ pub async fn start_oci_import(
     ValidatedJson(body): ValidatedJson<OciImportRequest>,
 ) -> Result<(StatusCode, Json<ImageInstallResponse>), AppError> {
     let reference = parse_reference(&body.reference, request_id.0)?;
+    let alias = template_name_from_reference(&reference)
+        .map_err(|error| validation_reference(error.to_string(), request_id.0))?
+        .alias;
+    let operation = state.oci_imports.operation_lock(&alias);
+    let _guard = operation
+        .try_lock()
+        .map_err(|_| AppError::conflict("import_in_progress", "image is busy", request_id.0))?;
     let named = match claim_template_name(&reference, &state.templates) {
         Ok(named) => named,
         Err(ResolveError::AliasCollision { .. }) => {
@@ -86,7 +93,10 @@ pub async fn start_oci_import(
     };
 
     let credential = stored_credential_for(&state, &reference.registry, request_id).await?;
-    let response = match state.oci_imports.begin_with(&named.alias, "import started") {
+    let response = match state
+        .oci_imports
+        .begin_import(&named.alias, body.reference.trim())
+    {
         Ok(snapshot) => snapshot,
         Err("running") => {
             return Err(AppError::conflict(
@@ -158,6 +168,11 @@ pub(crate) async fn stored_credential_for(
         .map_err(|_| AppError::internal(request_id.0))
 }
 
+/// Active imports and failures from the last ten minutes.
+pub async fn list_oci_imports(State(state): State<AppState>) -> Json<Vec<ImageInstallResponse>> {
+    Json(state.oci_imports.imports())
+}
+
 /// `GET /api/oci/import/{alias}` — latest import snapshot, including idle.
 pub async fn get_oci_import(
     State(state): State<AppState>,
@@ -191,6 +206,29 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn deletion_refuses_an_import_even_before_the_template_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let state = empty_state(root.path()).await;
+        state.oci_imports.begin("test").unwrap();
+        let error = crate::handlers::images::delete_image(
+            State(state),
+            Path("test".into()),
+            axum::Extension(RequestId(uuid::Uuid::new_v4())),
+        )
+        .await
+        .unwrap_err();
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"]["code"],
+            "import_in_progress"
+        );
+    }
 
     async fn empty_state(root: &std::path::Path) -> AppState {
         let templates = TemplateRegistry::from_specs(root, std::iter::empty()).unwrap();

@@ -2681,15 +2681,18 @@ fn typing_a_category_previews_the_highlighted_recipe_instead_of_a_name_error() {
 }
 
 #[test]
-fn the_linux_image_list_pairs_each_name_with_its_alias() {
+fn sandbox_images_show_names_and_versions_and_keep_aliases_in_the_tooltip() {
     let (_, mut h) = open(Mock::sample());
     h.resize(1000., 1100.);
-    h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "image")));
-    assert!(h.shows("Ubuntu 26.04"));
-    assert!(h.shows("ubuntu-26.04"));
-    assert!(h.shows("Debian 13"));
-    assert!(h.shows("debian-13"));
+    for name in ["Ubuntu", "26.04", "Debian", "13"] {
+        assert!(h.shows(name), "{name}");
+    }
+    assert!(!h.shows("ubuntu-26.04"));
+    assert!(
+        h.hitbox(Id::of(("image-row", "ubuntu-26.04")).with("more"))
+            .is_some()
+    );
 }
 
 #[test]
@@ -3103,14 +3106,16 @@ fn more_pages_start_folded_and_keep_the_selected_page_when_folded() {
     let item = |key| Id::of(("manage", key));
     let more = Id::of("manage-more");
     assert!(h.hitbox(item("container")).is_some() && h.hitbox(item("app")).is_some());
-    assert!(h.hitbox(item("image")).is_none());
-    h.click_id(more);
-    h.click_id(item("image"));
-    h.click_id(more);
-    assert!(h.hitbox(item("image")).is_some());
     assert!(h.hitbox(item("network")).is_none());
+    assert!(h.hitbox(item("image")).is_some());
+    h.click_id(more);
+    h.click_id(item("network"));
+    assert!(h.hitbox(item("image")).is_some());
+    h.click_id(more);
+    assert!(h.hitbox(item("network")).is_some());
+    assert!(h.hitbox(item("volume")).is_none());
     h.click_id(item("container"));
-    assert!(h.hitbox(item("image")).is_none());
+    assert!(h.hitbox(item("network")).is_none());
 }
 
 #[test]

@@ -210,6 +210,12 @@ pub(super) fn for_face(report: &mut Value, window: bool) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Updates {
+    #[serde(skip)]
+    rate: crate::download::Rate,
+    #[serde(skip)]
+    rate_started: std::time::Instant,
+    #[serde(skip)]
+    reading: crate::download::Reading,
     pub current: String,
     pub latest: Option<String>,
     pub total: u64,
@@ -271,6 +277,9 @@ impl Updates {
             latest: None,
             total: 0,
             bytes: 0,
+            rate: Default::default(),
+            rate_started: std::time::Instant::now(),
+            reading: Default::default(),
             step: None,
             failure: None,
             waiting: false,
@@ -533,7 +542,10 @@ impl Updates {
         if let Some(i) = self.step {
             let text = w.t(self.step_key(i));
             return if i == 0 && self.total > 0 {
-                format!("{text} {} / {}", self.bytes / 1_000_000, size())
+                format!(
+                    "{text} {}",
+                    super::imports::transfer(w, self.bytes, Some(self.total), self.reading)
+                )
             } else {
                 text.into()
             };
@@ -662,6 +674,9 @@ impl Session {
         }
         u.step = Some(0);
         u.bytes = 0;
+        u.rate = Default::default();
+        u.rate_started = std::time::Instant::now();
+        u.reading = Default::default();
         if self.sample {
             u.demo = Some(std::time::Instant::now());
             return;
@@ -738,6 +753,11 @@ impl Session {
         u.bytes = event.bytes;
         if event.total > 0 {
             u.total = event.total
+        }
+        if u.step == Some(0) {
+            u.reading = u
+                .rate
+                .sample(u.rate_started.elapsed(), u.bytes, Some(u.total));
         }
         if event.event == "closing"
             && u.window

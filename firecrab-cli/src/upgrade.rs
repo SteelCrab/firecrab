@@ -413,8 +413,7 @@ fn wait_for_power(
 
 fn execute(
     plan: &Plan,
-    base: &str,
-    tag: &str,
+    (base, tag): (&str, &str),
     events: &mut Events,
     desktop: &Desktop,
     path: Option<&Path>,
@@ -717,8 +716,7 @@ pub fn run(app: bool, apply: bool, json: bool, desktop: Desktop) -> i32 {
             if !plan.files.is_empty() {
                 execute(
                     &plan,
-                    &base,
-                    tag,
+                    (&base, tag),
                     &mut events,
                     &desktop,
                     path.as_deref(),

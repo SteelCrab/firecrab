@@ -3,6 +3,7 @@ pub(super) mod login;
 pub(super) mod models;
 mod quota;
 pub use login::{Credentials, valid_url};
+mod download;
 mod pinned;
 use super::driver::{string, text};
 use super::wire::{Got, Wire, quote, remote_line};
@@ -10,6 +11,7 @@ use super::*;
 use crate::guest::shell::Shell;
 use crate::guest::{Lack, Place};
 use crate::words::Words;
+pub(crate) use download::Download;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
@@ -439,24 +441,33 @@ fn preparation(
 ) -> Result<(), String> {
     let mut clock = PreparationClock::new(Instant::now());
     let mut current: Option<Step> = None;
+    let mut rate = crate::download::Rate::default();
+    let publish = |step| {
+        let _ = tx.send(Msg::Notice(Box::new(News::Prepared {
+            vm: vm.into(),
+            provider,
+            step,
+        })));
+    };
     let mut report = |next: Option<Step>, state| {
+        if let Some(ref next) = next
+            && next.download.is_some()
+        {
+            if let Some(step) = current.as_mut().filter(|s| s.id == next.id) {
+                step.download = next.download.clone();
+                publish(step.clone());
+            }
+            return;
+        }
         if let Some(mut step) = current.take() {
             step.state = state;
             step.took = SystemTime::now().duration_since(step.at).ok();
-            let _ = tx.send(Msg::Notice(Box::new(News::Prepared {
-                vm: vm.into(),
-                provider,
-                step,
-            })));
+            publish(step);
         }
         if let Some(mut step) = next {
             step.at = SystemTime::now();
             current = Some(step.clone());
-            let _ = tx.send(Msg::Notice(Box::new(News::Prepared {
-                vm: vm.into(),
-                provider,
-                step,
-            })));
+            publish(step);
         }
     };
     // The shared job owns its transaction. Cancel only at the two boundaries.
@@ -502,6 +513,11 @@ fn preparation(
                     if !wire.send(&json!(decision)) {
                         report(None, StepState::Failed);
                         return Err(String::new());
+                    }
+                }
+                Got::Line(v) if v.get("downloaded").is_some() => {
+                    if let Some(step) = download::sample(&v, &mut rate, clock.start.elapsed()) {
+                        report(Some(step), StepState::Running);
                     }
                 }
                 Got::Line(v) if v == "resources" => {

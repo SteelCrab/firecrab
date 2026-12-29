@@ -1,3 +1,4 @@
+import { meter as downloadMeter } from './meter.js'
 import { attr, button, element, failure, iconButton, menuButton, request, state, svg, words } from './app.js'
 import { scene } from './scenes.js'
 import { demonstration } from './film.js'
@@ -13,10 +14,8 @@ function updateStatus(work) {
 }
 
 function meter() {
-  const bar = element('progress')
-  bar.max = 1
-  bar.value = state.updateProgress
-  attr(bar, 'aria-label', state.updateStatus)
+  const bar = downloadMeter()
+  bar.update({ text: state.updateStatus, fraction: state.updateProgress })
   return bar
 }
 

@@ -5,6 +5,7 @@ import { card, controlWidth } from './edit.js'
 import { mixedLabels } from './scene.js'
 import { attachMenu, entries, refreshRename } from './controls.js'
 import { sidebar, tabHeaders } from './sidebar.js'
+import { showMeter } from './meter.js'
 import { createSandbox } from './sandbox.js'
 import { openTerminal } from './terminal.js'
 
@@ -68,6 +69,7 @@ function svg(tag, attributes) {
 }
 
 const lines = {
+  box: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9',
   key: 'M2.5 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12.5 12h9m-1 0v4m-4-4v3',
   prompt: 'M5 7.5l5 4.5-5 4.5M12.5 17H19',
   copy: 'M8.5 8.5V6.2c0-1 .7-1.7 1.7-1.7h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7h-2.3M6.2 8.5h7.6c1 0 1.7.7 1.7 1.7v7.6c0 1-.7 1.7-1.7 1.7H6.2c-1 0-1.7-.7-1.7-1.7v-7.6c0-1 .7-1.7 1.7-1.7z',
@@ -754,6 +756,7 @@ function showReasons(values, issue) {
 function showMaking() {
   const { making: line, makingWords: rest } = state
   visible(making, line)
+  if (line && state.makingMeter) return showMeter(making, line, state.makingMeter)
   if (!line || line === making.textContent) return
   // Only the name can shrink. The words come before it in some languages.
   const first = line.startsWith(rest)
@@ -868,7 +871,7 @@ function notice(value) {
     main.replaceChildren(crab, element('h1'), status, noticeButton, element('div'))
   }
   text(main.children[1], value.title)
-  text(main.children[2], value.text)
+  showMeter(main.children[2], value.text, state.makingMeter)
   visible(noticeButton, value.action)
   enabled(noticeButton, !value.busy)
   text(noticeButton, value.button ?? '')
@@ -1291,11 +1294,11 @@ function connect(vm, path, folder, byKey) {
   })
 }
 
-function newSandbox(byKey, size = words.sizes[words.medium]) {
+function newSandbox(byKey, size = words.sizes[words.medium], alias) {
   createSandbox(byKey, size, creation => {
     wanted = creation
     if (wanted && !disconnected) render()
-  })
+  }, alias)
 }
 
 // ----- First steps -----

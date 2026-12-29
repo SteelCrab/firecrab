@@ -20,7 +20,7 @@ use crate::session::inside::{Key, Look, What};
 use super::{State, lock};
 pub(super) use action::Task;
 
-const EXPIRY: Duration = Duration::from_secs(25);
+pub(super) const EXPIRY: Duration = Duration::from_secs(25);
 const TICK: Duration = Duration::from_millis(250);
 
 #[derive(Deserialize)]

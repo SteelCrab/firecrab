@@ -25,9 +25,7 @@ pub(super) struct State {
 
 fn progress(ui: &mut Ui, at: Rect, u: &updates::Updates) {
     if let Some(fraction) = u.progress() {
-        let rail = Rect::new(at.x, at.bottom() - 3., at.w, 3.);
-        ui.p.fill(rail, ui.theme.line);
-        ui.p.fill(rail.with_w(rail.w * fraction), ui.theme.ink);
+        super::meter::bar(ui, at, Some(fraction), u.step != Some(0));
     }
 }
 

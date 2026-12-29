@@ -3,6 +3,7 @@ use crate::create::{Linux, Tried};
 
 pub(super) struct NewForm {
     pub(super) name: TextInput,
+    pub(super) alias: Option<String>,
     size: Size,
     search: Option<TextInput>,
     results: images::Picker,
@@ -13,6 +14,27 @@ pub(super) struct NewForm {
     pub(super) choices: Option<Result<Choices, String>>,
 }
 
+impl NewForm {
+    pub(super) fn preselect(&mut self) {
+        self.image = self
+            .alias
+            .as_ref()
+            .and_then(|alias| {
+                self.choices
+                    .as_ref()?
+                    .as_ref()
+                    .ok()?
+                    .linuxes()
+                    .iter()
+                    .position(|o| o.installed && o.reference == alias)
+            })
+            .unwrap_or(0);
+        if self.image >= 7 {
+            self.search = Some(inside::input(Id::of("linux-search"), ""));
+        }
+    }
+}
+
 impl Desktop {
     pub(super) fn open_new(&mut self, size: Size) {
         let style = TextStyle::new(13.).line_height(19.);
@@ -21,6 +43,7 @@ impl Desktop {
         name.set_content(&free_name(|name| self.session.is_taken(name)));
         self.dialog = Some(Dialog::New(Box::new(NewForm {
             name,
+            alias: None,
             size,
             search: None,
             results: Default::default(),
@@ -161,6 +184,7 @@ impl Desktop {
                             &mut form.image,
                             self.words,
                             self.dark(ui),
+                            &self.session.imports,
                         ) {
                             let search = inside::input(
                                 Id::of("linux-search"),
@@ -180,6 +204,19 @@ impl Desktop {
                         if !ready {
                             let hint = self.words.t("sandbox.unavailable");
                             y += look::paragraph(ui, (r.x, y), r.w, hint, small, t.muted) + 6.;
+                        } else if let Some(d) = self
+                            .session
+                            .imports
+                            .get(row.reference)
+                            .filter(|d| !d.failed())
+                        {
+                            meter::compact(
+                                ui,
+                                Rect::new(r.x, y, r.w, 26.),
+                                row.name,
+                                &d.meter(self.words),
+                            );
+                            y += 32.;
                         } else if let Some(hint) = row.hint(self.words) {
                             y += look::paragraph(ui, (r.x, y), r.w, hint, small, t.muted) + 6.;
                         }
@@ -350,6 +387,7 @@ fn cards_of_linux(
     image: &mut usize,
     w: Words,
     dark: bool,
+    imports: &crate::session::imports::State,
 ) -> bool {
     let t = ui.theme;
     let width = (at.w - 24.) / 4.;
@@ -385,8 +423,23 @@ fn cards_of_linux(
             if chosen {
                 *image = index;
             }
-            ui.p.icon(Icon::logo(distro.logo), icon, rgb(distro.color(dark)));
-            if row.needs_update {
+            let download = imports
+                .get(row.reference)
+                .filter(|d| !d.failed())
+                .map(|d| d.meter(w));
+            meter::logo(
+                ui,
+                icon,
+                &distro,
+                dark,
+                download
+                    .as_ref()
+                    .map_or(1., |d| d.fraction.unwrap_or_default()),
+            );
+            if let Some(line) = download {
+                meter::bar(ui, card.pad(6., 4.), line.fraction, line.working);
+                note = line.percent;
+            } else if row.needs_update {
                 note = w.t("guest.needs_update").into();
             } else if row.tried == Tried::Unknown {
                 note = w.t("sandbox.untested").into();

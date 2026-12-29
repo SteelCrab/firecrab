@@ -182,6 +182,7 @@ pub struct Tracker {
     removing: bool,
     visible: AtomicBool,
     counts: Mutex<[u64; 4]>,
+    rate: Mutex<(crate::download::Rate, crate::download::Reading)>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -205,6 +206,7 @@ impl Tracker {
             removing: matches!(plan.act, Act::Remove(_)),
             visible: AtomicBool::new(false),
             counts: Mutex::default(),
+            rate: Mutex::default(),
             wake: Box::new(wake),
         }))
     }
@@ -225,6 +227,11 @@ impl Tracker {
         if parts.next().is_some() {
             return Err(Problem::Invalid);
         }
+        let mut rate = self.rate.lock().map_err(|_| Problem::Invalid)?;
+        rate.1 = rate
+            .0
+            .sample(self.start.elapsed(), counts[0], self.download);
+        drop(rate);
         *self.counts.lock().map_err(|_| Problem::Invalid)? = counts;
         (self.wake)();
         Ok(())
@@ -265,7 +272,12 @@ impl Tracker {
         let text = if key == "install.downloading" {
             let (key, scale) = unit(total);
             let count = format!("{} / {}", amount(part, scale), amount(total, scale));
-            format!("{label} {}", w.amount(key, &count))
+            let reading = self.rate.lock().map(|r| r.1).unwrap_or_default();
+            if reading.bytes_per_second.is_some() {
+                crate::session::imports::transfer(w, part, Some(total), reading)
+            } else {
+                format!("{label} {}", w.amount(key, &count))
+            }
         } else {
             format!("{label} {part} / {total}")
         };

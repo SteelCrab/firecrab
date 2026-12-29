@@ -55,6 +55,11 @@ impl Cli {
     }
 
     fn imports(&self, at: &At) -> Vec<Import> {
+        if let Some(rows) = self.query::<Vec<Import>>("image import --list", at, None, READ_LIMIT)
+            && !rows.is_empty()
+        {
+            return rows;
+        }
         let deadline = Instant::now() + READ_LIMIT;
         let Ok(table) = self.list("image list", at, None) else {
             return vec![];

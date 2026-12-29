@@ -1,3 +1,4 @@
+import { showMeter } from './meter.js'
 import { act, attr, button, copy, element, icon, iconButton, mark, menuButton, newSandbox, state, words } from './app.js'
 import { action, label, providerMark } from './ai.js'
 import { openTerminal } from './terminal.js'
@@ -129,6 +130,12 @@ export function accounts(context) {
       if (a.method === 'Paste') credentials(false)
       add(element('i', 'provider-ring'), task('word.cancel', 'cancel'))
     } else if (busy(a)) {
+      const transfer = progress.find(step => step.meter)?.meter
+      if (transfer) {
+        const line = element('div')
+        showMeter(line, transfer.text, transfer)
+        box.append(line)
+      }
       add(element('i', 'provider-ring'), task('word.cancel', 'cancel'))
     } else if (a.rejected) {
       add(element('span', 'provider-error', label('ai.bad_key')), task('ai.logout', 'logout'))

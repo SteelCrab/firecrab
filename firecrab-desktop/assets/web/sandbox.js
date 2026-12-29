@@ -1,3 +1,4 @@
+import { meter, showMeter } from './meter.js'
 import { personal } from './icons.js'
 import { act, attr, button, dialog, element, enabled, iconButton, input, mark, state, text, visible, words } from './app.js'
 import { imageSearch } from './plan.js'
@@ -24,10 +25,12 @@ function imageCard(image, choose) {
   }
   if (image.warning) card.append(element('small', '', image.warning))
   if (image.untested) card.append(element('small', '', words.text['sandbox.untested']))
+  card.bar = meter()
+  card.append(card.bar)
   return card
 }
 
-export function createSandbox(byKey, preset, created) {
+export function createSandbox(byKey, preset, created, alias) {
   const name = input(state.name)
   name.dir = 'ltr'
   const problem = element('span', 'problem')
@@ -105,7 +108,8 @@ export function createSandbox(byKey, preset, created) {
     visible(error, unavailable || choices?.error)
     text(error, unavailable ? words.text['sandbox.unavailable'] : choices?.error ?? '')
     visible(networkRow, choices?.showNetwork)
-    const signature = JSON.stringify(choices)
+    // Progress changes several times a second. Keep keyboard focus on the card.
+    const signature = JSON.stringify(choices, (field, value) => field === 'meter' ? undefined : value)
     if (choices?.images && seen !== signature) {
       const previous = network.value
       network.replaceChildren(...choices.networks.map(([id, label, note]) => {
@@ -115,21 +119,27 @@ export function createSandbox(byKey, preset, created) {
         return option
       }))
       networkIcon()
-      if (!seen) key = choices.images[0]?.key
+      if (!seen) key = alias ? 'image:' + alias : choices.images[0]?.key
       seen = signature
-      cards.replaceChildren(...choices.images.filter(row => !row.more).map(row => imageCard(row, next => {
+      const visibleImages = choices.images.filter(row => !row.more)
+      const selected = choices.images.find(row => row.key === key)
+      if (selected?.more) visibleImages.splice(6, 1, selected)
+      cards.replaceChildren(...visibleImages.map(row => imageCard(row, next => {
         key = next
         refresh()
       })), more)
     }
     for (const card of cards.children) {
-      if (card !== more) attr(card, 'aria-pressed', card.dataset.key === key)
+      if (card === more) continue
+      attr(card, 'aria-pressed', card.dataset.key === key)
+      card.bar.update(choices?.images?.find(row => row.key === card.dataset.key)?.meter)
     }
     words.sizes.forEach((option, i) => attr(sizes.children[i], 'aria-pressed', option === size))
     text(facts, size.facts)
     const picked = choices?.images?.find(row => row.key === key)
-    text(hint, picked?.hint ?? '')
-    visible(hint, picked?.hint)
+    const line = picked?.meter
+    showMeter(hint, line ? [line.text, line.percent].join(' ') : picked?.hint ?? '', line)
+    visible(hint, picked?.hint || line)
     text(small, picked && size.disk < picked.min ? picked.problem : '')
     visible(small, small.textContent)
     enabled(ok, problem.hidden && small.hidden && choices?.images && (picked || key?.startsWith('catalog:')) && !state.creating)

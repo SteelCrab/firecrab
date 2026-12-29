@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 mod around;
 mod catalog;
 mod distro;
+mod images;
 mod issue;
 pub use issue::Issue;
 pub(crate) use issue::{Repair, explain};
@@ -46,12 +47,14 @@ pub struct Cli {
     #[cfg(target_os = "linux")]
     update: Mutex<Option<terminal::Receipt>>,
     help: Mutex<Option<Arc<Help>>>,
+    ubuntu_pin: std::sync::OnceLock<Option<String>>,
     old_service: Arc<AtomicBool>,
     catalog: Mutex<Option<(Identity, Catalog)>>,
     names: Mutex<std::collections::HashMap<String, String>>,
 }
 
 struct Help {
+    wait: std::sync::OnceLock<bool>,
     identity: Identity,
     shell: Result<String, String>,
     abilities: Abilities,
@@ -233,6 +236,7 @@ impl Cli {
                     .is_ok_and(|output| output.ok && old_version(&output.out) == Some(true)),
         };
         let help = Arc::new(Help {
+            wait: Default::default(),
             identity,
             shell,
             abilities,
@@ -254,7 +258,11 @@ impl Cli {
         }
     }
 
-    fn create(&self, new: &NewSandbox, downloaded: &mut dyn FnMut()) -> Result<(), String> {
+    fn create(
+        &self,
+        new: &NewSandbox,
+        downloaded: &mut dyn FnMut(Option<crate::session::imports::Job>),
+    ) -> Result<(), String> {
         if !valid_name(&new.name) {
             return Err(self.words().fill("cli.not_a_name", &[("name", &new.name)]));
         }
@@ -269,6 +277,11 @@ impl Cli {
         {
             let abilities = self.effective(self.help(&self.path()?).abilities);
             if let Some(distro) = abilities.shell_distro(reference) {
+                if self.wait_supported()? {
+                    let source = self.shell_reference(reference)?;
+                    self.import_image(&source, downloaded)?;
+                    downloaded(None);
+                }
                 let disk = new.disk_gb.to_string();
                 let mut args = vec!["shell", &new.name, "--distro", distro, "--yes"];
                 if abilities.no_folder {
@@ -290,8 +303,8 @@ impl Cli {
         let (alias, disk) = match image {
             SandboxImage::Installed(alias) => (alias.clone(), new.disk_gb),
             SandboxImage::Download(_, reference) => {
-                let alias = self.import(reference)?;
-                downloaded();
+                let alias = self.import_image(reference, downloaded)?;
+                downloaded(None);
                 let images: Vec<ImageRow> = self.read(&["image", "list", "--json"])?;
                 let minimum = images
                     .iter()
@@ -866,10 +879,48 @@ impl Host for Cli {
         Ok(choices.ordered())
     }
 
+    fn image_library(&self) -> Result<crate::session::imports::Library, String> {
+        let mut images: Vec<ImageRow> = self.read(&["image", "list", "--json"])?;
+        for image in &mut images {
+            image.pinned_ubuntu = image.installed && self.pinned_ubuntu(&image.alias);
+        }
+        let pools = self.read(&["pool", "list", "--json"]).unwrap_or_default();
+        Ok(crate::session::imports::Library { images, pools })
+    }
+
+    fn image_imports(&self) -> Result<Vec<crate::session::imports::Job>, String> {
+        if self.wait_supported()? {
+            let mut jobs: Vec<crate::session::imports::Job> =
+                self.read(&["image", "import", "--list", "--json"])?;
+            for job in &mut jobs {
+                job.pinned_ubuntu = self.pinned_ubuntu(&job.alias);
+            }
+            Ok(jobs)
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    fn import_image(
+        &self,
+        reference: &str,
+        progress: &mut dyn FnMut(Option<crate::session::imports::Job>),
+    ) -> Result<String, String> {
+        if self.wait_supported()? {
+            self.wait_for_image(reference, progress)
+        } else {
+            self.import(reference)
+        }
+    }
+
+    fn delete_image(&self, alias: &str) -> Result<(), String> {
+        self.change(&["image", "delete", alias, "--json"]).map(drop)
+    }
+
     fn act_with_progress(
         &self,
         action: &Action,
-        downloaded: &mut dyn FnMut(),
+        downloaded: &mut dyn FnMut(Option<crate::session::imports::Job>),
     ) -> Result<(), String> {
         match action {
             Action::StartService => {
@@ -960,24 +1011,7 @@ fn run<S: AsRef<OsStr>>(
     args: &[S],
     limit: Option<Duration>,
 ) -> Result<Output, String> {
-    let mut command = Command::new(path);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // The foreground shell owns Ctrl+C and Ctrl+Z.
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut command = piped(path, args);
     let failed = |error: std::io::Error| format!("{}: {error}", path.display());
     let mut child = command.spawn().map_err(failed)?;
     let out = child.stdout.take().map(drain);
@@ -1009,6 +1043,28 @@ fn run<S: AsRef<OsStr>>(
         out: text(out),
         err: text(err),
     })
+}
+
+fn piped<S: AsRef<OsStr>>(path: &Path, args: &[S]) -> Command {
+    let mut command = Command::new(path);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // The foreground shell owns Ctrl+C and Ctrl+Z.
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 fn drain(mut from: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {

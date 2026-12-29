@@ -411,6 +411,7 @@ mod tests {
             firecrab_api_types::ImageInstallStatus::Cancelled
         );
         assert_eq!(finished.cancelling, Some(false));
+        assert!(finished.log.contains("kernel installation cancelled"));
         assert!(finished.ended_at_ms.is_some());
         let response =
             cancel_kernel_install(State(state.clone()), Path("7.2.15".into()), request_id())
@@ -453,7 +454,7 @@ mod tests {
                 cancellation.changed().await.unwrap();
             }
             worker_release.notified().await;
-            worker_tracker.finish_cancelled("7.2.15");
+            worker_tracker.finish_cancelled("7.2.15", "kernel installation cancelled");
         });
         let delete_state = state.clone();
         let deletion = tokio::spawn(async move {

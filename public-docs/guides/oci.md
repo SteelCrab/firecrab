@@ -27,8 +27,11 @@ firecrab image import nginx:1.27
 firecrab image import-status nginx-1.27
 ```
 
-Import returns when the API accepts the background job.
-Poll the alias until `succeeded` or `failed`; a failed CLI snapshot exits `1` with its last nonempty log line.
+By default the command returns when the API accepts the background job.
+Run `firecrab image import --list` to see active and recently failed jobs.
+Use `firecrab image import nginx:1.27 --wait` to start or join a download.
+Ctrl+C stops waiting and leaves the import running.
+A failed CLI snapshot exits `1` with its last nonempty log line.
 Success makes the alias available on **Images** and in VM creation.
 `nginx:1.27` becomes `nginx-1.27`.
 

@@ -240,20 +240,6 @@ export function installDetails(view) {
   return details
 }
 
-export function meter() {
-  const node = element('progress', 'guest-meter')
-  node.max = 1
-  node.update = line => {
-    node.classList.toggle('active', Boolean(line))
-    node.hidden = line?.fraction == null
-    if (!node.hidden) {
-      node.value = line.fraction
-      attr(node, 'aria-label', line.text)
-    }
-  }
-  return node
-}
-
 function confirm(plan, job) {
   const { vm, id, ticket, data, packages, goes } = plan
   const details = plan.install ? installDetails(plan.install) : element('div', 'guest-plan')

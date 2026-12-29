@@ -89,12 +89,7 @@ impl Tui {
             add(w.t("update.in_app"), NORMAL, None)
         }
         if let Some(progress) = u.progress() {
-            let cells = (progress * width as f32).round() as usize;
-            add(
-                &format!("{}{}", "━".repeat(cells), "─".repeat(width - cells)),
-                DIM,
-                None,
-            );
+            add(&crate::tui::gauge(progress, width), DIM, None);
         }
         if u.cancellable() {
             add(&format!("[x] {}", w.t("word.cancel")), BOLD, Some('x'))

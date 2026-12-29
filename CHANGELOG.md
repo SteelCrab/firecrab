@@ -30,8 +30,10 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 
 ### Added
 
+- Manage sandbox images in the window, browser and terminal. Create a sandbox from an image or review and delete unused images.
 - Open the same sandbox menu from the sidebar and Overview. Rename a sandbox in its row.
 - Choose **What is Podbag?** in Containers for a four-step guide before or after installation.
+- Follow image downloads with `firecrab image import REF --wait`. Add `--json` for one snapshot per change. Use `image import --list` to find running and recently failed imports.
 
 ### Changed
 
@@ -44,6 +46,10 @@ Sections are **Added**, **Changed**, **Deprecated**, **Fixed**, and **Improved**
 - All three interfaces check memory, ports and the data path before adding a container. A failed process refresh clears the previous list.
 - Browser terminals stay with their sandbox. A failed close restores the tab if the terminal is still open.
 - Late browser replies from terminals, chat and sign-in respect the current selection.
+
+### Improved
+
+- Show download progress and speed during sandbox creation, image imports, program installation and updates. Show layer counts for container images.
 
 ## [0.5.3] - 2026-12-28
 

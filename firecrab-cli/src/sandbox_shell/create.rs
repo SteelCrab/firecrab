@@ -104,12 +104,24 @@ pub(super) fn follow(
 ) -> Result<Sandbox, Failure> {
     let began = Instant::now();
     let mut shown = "";
+    let mut meter = crate::image::Line::default();
     // When the step that is shown began, and whether it was said to take long.
     let (mut since, mut told) = (began, false);
     loop {
         let step = step(setup.phase);
+        let download = setup
+            .image_import
+            .as_ref()
+            .filter(|_| setup.phase == Phase::Image && setup.state != State::Failed);
+        if let Some(job) = download {
+            meter.draw(job);
+        } else {
+            meter.finish();
+        }
         if step != shown && setup.state != State::Failed {
-            (context.say)(step);
+            if download.is_none() || !meter.terminal() {
+                (context.say)(step);
+            }
             shown = step;
             (since, told) = (Instant::now(), false);
         }
@@ -128,12 +140,15 @@ pub(super) fn follow(
                 "\nRun the same command again to keep waiting.",
             )));
         }
-        if !told && since.elapsed() >= context.notice {
+        if download.is_none() && !told && since.elapsed() >= context.notice {
             (context.say)(STILL_WORKING);
             told = true;
         }
-        // Every second.
-        thread::sleep(context.poll * 2);
+        thread::sleep(if download.is_some() {
+            context.poll
+        } else {
+            context.poll * 2
+        });
         setup = context
             .api
             .get(&format!("{SETUPS}/{}", setup.id))

@@ -139,6 +139,7 @@ pub(super) struct Form {
     pub field: Field,
     pub choices: Option<Result<Choices, String>>,
     pub image: usize,
+    pub alias: Option<String>,
     pub search: Option<Edit>,
     pub selected: usize,
     pub more: bool,
@@ -153,6 +154,7 @@ impl Form {
             field: Field::Name,
             choices: None,
             image: 0,
+            alias: None,
             search: None,
             selected: 0,
             more: false,
@@ -162,7 +164,16 @@ impl Form {
 
     pub fn loaded(&mut self, choices: Result<Choices, String>) {
         self.choices = Some(choices);
-        self.image = 0;
+        self.image = self
+            .alias
+            .take()
+            .and_then(|alias| {
+                self.choices()?
+                    .linuxes()
+                    .iter()
+                    .position(|row| row.installed && row.reference == alias)
+            })
+            .unwrap_or(0);
         self.more = false;
         self.network = 0;
         if !self.fields().contains(&self.field) {

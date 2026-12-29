@@ -125,7 +125,7 @@ impl Mock {
             alias: alias.into(),
             installed: true,
             min_disk_gb: 2,
-            kernel_version: None,
+            ..ImageRow::default()
         };
         Self {
             available: Arc::new(Mutex::new(
@@ -281,7 +281,7 @@ impl Mock {
                 alias: alias.clone(),
                 installed: true,
                 min_disk_gb: 2,
-                kernel_version: None,
+                ..ImageRow::default()
             });
         }
         Ok(alias)
@@ -528,10 +528,73 @@ impl Host for Mock {
         Ok(self.choices.lock().unwrap().clone().ordered())
     }
 
+    fn follows_imports(&self) -> bool {
+        false
+    }
+    fn image_library(&self) -> Result<crate::session::imports::Library, String> {
+        let mut images = self.choices()?.images;
+        for image in &mut images {
+            image.rootfs_size_bytes = match image.alias.split('-').next().unwrap_or_default() {
+                "ubuntu" => 191,
+                "debian" => 118,
+                "alpine" => 46,
+                "fedora" => 290,
+                "almalinux" => 303,
+                "rocky" => 285,
+                _ => 192,
+            } * 1_000_000;
+        }
+        Ok(crate::session::imports::Library {
+            images,
+            pools: vec![],
+        })
+    }
+
+    fn image_imports(&self) -> Result<Vec<crate::session::imports::Job>, String> {
+        Ok(vec![])
+    }
+
+    fn import_image(
+        &self,
+        reference: &str,
+        progress: &mut dyn FnMut(Option<crate::session::imports::Job>),
+    ) -> Result<String, String> {
+        if self.interactive {
+            for i in 0..=24 {
+                progress(Some(crate::session::imports::Job {
+                    alias: reference.replace([':', '/'], "-"),
+                    reference: reference.into(),
+                    status: "running".into(),
+                    step: Some(if i < 24 { "downloading" } else { "unpacking" }.into()),
+                    downloaded_bytes: Some(i * 10_000_000),
+                    total_bytes: Some(240_000_000),
+                    ..Default::default()
+                }));
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+        self.download(reference)
+    }
+
+    fn delete_image(&self, alias: &str) -> Result<(), String> {
+        if self
+            .snapshot()
+            .is_ok_and(|s| s.vms.iter().any(|v| v.template == alias))
+        {
+            return Err("in_use".into());
+        }
+        self.choices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .images
+            .retain(|i| i.alias != alias);
+        Ok(())
+    }
+
     fn act_with_progress(
         &self,
         action: &Action,
-        downloaded: &mut dyn FnMut(),
+        downloaded: &mut dyn FnMut(Option<crate::session::imports::Job>),
     ) -> Result<(), String> {
         self.asked.lock().unwrap().push(action.clone());
         let mut template = String::new();
@@ -544,7 +607,7 @@ impl Host for Mock {
                 Some(SandboxImage::Installed(alias)) => alias.clone(),
                 Some(SandboxImage::Download(_, reference)) => {
                     let alias = self.download(reference)?;
-                    downloaded();
+                    downloaded(None);
                     alias
                 }
             };

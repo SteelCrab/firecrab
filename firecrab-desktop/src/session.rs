@@ -21,6 +21,7 @@ mod deletion;
 pub(crate) use deletion::Deletion;
 pub mod edit;
 mod files;
+pub mod imports;
 pub mod inside;
 mod launcher;
 pub mod networks;
@@ -94,6 +95,7 @@ pub enum Msg {
         after: stopping::After,
         saved: bool,
     },
+    Images(Box<imports::Reply>),
     Downloaded,
     /// The stop was verified and the delete request can begin.
     Deleting(String),
@@ -211,6 +213,7 @@ pub fn key_of(action: &Action) -> String {
 pub struct Session {
     work: Arc<std::sync::Mutex<work::Face>>,
     pub ssh: ssh::State,
+    pub imports: imports::State,
     networks: networks::Networks,
     ports: HashMap<String, ports::Page>,
     edits: edit::Edits,
@@ -349,6 +352,7 @@ impl Session {
         Self {
             work: hub.work.join(),
             ssh: ssh::State::default(),
+            imports: imports::State::default(),
             terminals: crate::terminals::Terminals::join(&hub.terminals, source, wake),
             inside: inside::Pages::new(host.guests(), &jobs, words),
             launchers: Vec::new(),
@@ -484,6 +488,11 @@ impl Session {
 
     /// What happens to the sandbox `name` that is being made.
     pub fn making_text(&self, name: &str) -> String {
+        if let Some(meter) = self.making_meter() {
+            return format!("{name} · {} {}", meter.text, meter.percent)
+                .trim()
+                .into();
+        }
         match self.downloading {
             Some(distro) => self.words.downloading(name, distro),
             None => self.words.making(name),
@@ -491,6 +500,9 @@ impl Session {
     }
 
     pub fn making_notice(&self, name: &str) -> String {
+        if self.making_meter().is_some() {
+            return self.making_text(name);
+        }
         match self.downloading {
             Some(distro) => self.words.fill(
                 "sandbox.downloading_long",
@@ -501,6 +513,9 @@ impl Session {
     }
 
     pub fn making_hint(&self) -> Option<&'static str> {
+        if self.making_meter().is_some() {
+            return None;
+        }
         self.downloading
             .map(|_| self.words.of(label::DOWNLOAD_HINT))
     }
@@ -652,15 +667,22 @@ impl Session {
         }
         let mut progress = None;
         if let Action::Create(new) = &action
-            && let Some(SandboxImage::Download(name, _)) = new.image
+            && let Some(SandboxImage::Download(name, reference)) = new.image
             && let Jobs::Threads { send, .. } = &self.jobs
         {
             self.downloading = Some(name);
-            progress = Some(send.clone());
+            progress = Some((send.clone(), reference));
         }
-        let mut downloaded = move || {
-            if let Some(send) = &progress {
-                send(Msg::Downloaded);
+        let mut downloaded = move |job| {
+            if let Some((send, reference)) = &progress {
+                if let Some(job) = job {
+                    send(Msg::Images(Box::new(imports::Reply::Progress(
+                        job,
+                        (*reference).into(),
+                    ))));
+                } else {
+                    send(Msg::Downloaded);
+                }
             }
         };
         let removed = match &action {
@@ -774,7 +796,17 @@ impl Session {
             Msg::Choices(..) => Vec::new(),
             Msg::CheckedStop { number, active } => self.checked_stop(number, active),
             Msg::FilesSaved { vms, after, saved } => self.after_save(vms, after, saved),
+            Msg::Images(reply) => {
+                self.image_reply(*reply);
+                vec![]
+            }
             Msg::Downloaded => {
+                if let Some(Action::Create(new)) = self.doing(CREATE)
+                    && let Some(SandboxImage::Download(_, reference)) = new.image
+                    && self.imports.get(reference).is_some()
+                {
+                    self.image_reply(imports::Reply::End(reference.into(), Ok(String::new())));
+                }
                 self.downloading = None;
                 Vec::new()
             }
@@ -807,6 +839,16 @@ impl Session {
                 }
                 let mut news = Vec::new();
                 if key == CREATE {
+                    if self.downloading.is_some()
+                        && let Action::Create(new) = &action
+                        && let Some(SandboxImage::Download(_, reference)) = new.image
+                        && self.imports.get(reference).is_some()
+                    {
+                        self.image_reply(imports::Reply::End(
+                            reference.into(),
+                            result.clone().map(|_| String::new()),
+                        ));
+                    }
                     self.downloading = None;
                 }
                 match result {
@@ -911,6 +953,9 @@ impl Session {
         self.setup_snapshot(&state);
         self.state = Some(state);
         self.observe_starts();
+        if self.snapshot().is_some() {
+            self.sync_images();
+        }
         self.sync_ssh();
         self.sync_abilities();
         self.keep_selection();

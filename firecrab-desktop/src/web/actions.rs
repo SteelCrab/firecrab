@@ -41,6 +41,12 @@ pub(super) fn download(reference: &str) -> Option<Source<'static>> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Ask {
+    ImportImage {
+        reference: String,
+    },
+    DeleteImages {
+        aliases: Vec<String>,
+    },
     Ssh {
         task: crate::session::ssh::Act,
     },
@@ -380,6 +386,26 @@ impl State {
                     return Err(400);
                 }
                 let _ = self.session.confirmed_stop(&vm);
+            }
+            Ask::ImportImage { reference } => {
+                if reference.len() > 1024
+                    || reference.is_empty()
+                    || reference.chars().any(char::is_control)
+                {
+                    return Err(400);
+                }
+                s.add_image(&reference);
+            }
+            Ask::DeleteImages { aliases } => {
+                let rows = s.image_rows();
+                if aliases.is_empty()
+                    || !aliases
+                        .iter()
+                        .all(|a| rows.iter().any(|row| row.alias == *a && row.unused()))
+                {
+                    return Err(409);
+                }
+                s.delete_images(&aliases);
             }
             Ask::Ssh { task } => {
                 if !s.ssh_act(task) {

@@ -61,7 +61,9 @@ impl Page {
     pub(crate) fn exists(&self, catalog: &crate::commands::Catalog) -> bool {
         match self {
             Self::Manage(key) => {
-                key == "ssh" || key.starts_with("ai.") || catalog.group(key).is_some()
+                matches!(key.as_str(), "ssh" | "image")
+                    || key.starts_with("ai.")
+                    || catalog.group(key).is_some()
             }
             Self::Command { path } => catalog.command(path).is_some(),
             _ => true,

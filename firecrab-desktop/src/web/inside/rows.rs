@@ -75,7 +75,7 @@ impl Inside {
                 let id = self.events.iter().find(|e| e.key == row.key).map(|e| e.id);
                 json!({"name":name,"image":row.image,"logo":logo(&row.image),
                 "defaultIcon":crate::identity::Target::container(vm,name,&row.image).default.value(),
-                "text":text,"id":id,"error":row.error})
+                "text":text,"install":pages.installing(vm,Some(name)),"id":id,"error":row.error})
             })
             .collect::<Vec<_>>();
         let snapshot = [

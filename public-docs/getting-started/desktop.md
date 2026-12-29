@@ -185,7 +185,15 @@ Choose a name and press Enter. To add a PNG file, use the window or browser.
 
 A sandbox's **Images** tab lists container images. Download an image by
 name or use one to create a container. Images in use cannot be deleted.
-Under **Manage**, **Linux images** lists systems for creating sandboxes.
+Open **Manage** → **Sandbox images** to see the systems you can use for a new
+sandbox. Select **Add**, then choose a Linux version. You can also enter an
+image address such as `fedora:44` and press Enter. Closing the app leaves
+the download running. Open the page again to follow it or retry a failed download.
+
+Open **…** on an image to create a sandbox with it or delete it. A sandbox
+or pool that uses an image keeps it in the list. **Clean up unused images**
+shows what you can remove and how much space you can free. Review the list
+before you choose **Delete**.
 
 ## AI in a sandbox
 

@@ -244,7 +244,8 @@ impl Setup {
                         .iter()
                         .map(|step| {
                             let line = view::line(step, words);
-                            json!({"label":line.label,"state":step.state,"took":line.took})
+                            json!({"label":line.label,"state":step.state,"took":line.took,
+                                "meter":step.download_line(words)})
                         })
                         .collect(),
                 );

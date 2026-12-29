@@ -20,14 +20,16 @@ pub(super) fn template_alias(job: &SavedSetup) -> Result<Option<String>, AppErro
     Ok(Some(format!("{}-kernel-{version}", named.alias)))
 }
 
-pub(super) fn log(state: &AppState, job: &SavedSetup) -> String {
-    let mut log = job.progress.log.clone();
+pub(super) fn progress(state: &AppState, job: &mut SavedSetup) {
     if let Ok(reference) = reference(job)
         && let Ok(named) = oci::template_name_from_reference(&reference)
     {
-        log.push_str(&state.oci_imports.snapshot(&named.alias).log);
+        let snapshot = state.oci_imports.snapshot(&named.alias);
+        job.progress.log.push_str(&snapshot.log);
+        if snapshot.status == ImageInstallStatus::Running {
+            job.progress.image_import = Some(snapshot);
+        }
     }
-    log
 }
 
 async fn record(state: &AppState, job: &mut SavedSetup, message: String) -> Result<(), AppError> {
@@ -109,36 +111,69 @@ pub(super) async fn prepare(state: &AppState, job: &mut SavedSetup) -> Result<St
         ),
     )
     .await?;
-    let kernel = match oci::kernel::ensure_managed_kernel(
+    let source_alias = oci::template_name_from_reference(&source)
+        .map_err(|_| failed(request))?
+        .alias;
+    let operation = state.oci_imports.operation_lock(&source_alias);
+    let guard = operation.lock().await;
+    let importing = state.templates.resolve_alias(&source_alias).is_none()
+        && state
+            .oci_imports
+            .begin_import(
+                &source_alias,
+                job.image_reference.as_deref().unwrap_or(SOURCE),
+            )
+            .is_ok();
+    // An existing source is not busy while a new kernel is being prepared.
+    let guard = importing.then_some(guard);
+    let prepare_kernel = oci::kernel::ensure_managed_kernel(
         state.templates.image_root_path(),
         Architecture::HOST,
         &requested,
         state.kernel_installs.base_url(),
         None,
-    )
-    .await
-    {
+    );
+    let kernel = if importing {
+        oci::progress::follow(&state.oci_imports, &source_alias, prepare_kernel).await
+    } else {
+        prepare_kernel.await
+    };
+    let kernel = match kernel {
         Ok(kernel) => kernel,
-        Err(error) => return Err(preparation_failed(state, job, error).await),
+        Err(error) => {
+            if importing {
+                state
+                    .oci_imports
+                    .finish_err_with(&source_alias, format!("import failed: {error}"));
+            }
+            return Err(preparation_failed(state, job, error).await);
+        }
     };
     job.kernel_version = crate::kernel_manager::version_for_path(&kernel);
     let alias = template_alias(job)?.ok_or_else(|| failed(request))?;
-    save(state, job).await?;
+    if let Err(error) = save(state, job).await {
+        if importing {
+            state
+                .oci_imports
+                .finish_err_with(&source_alias, "import failed: could not save setup");
+        }
+        return Err(error);
+    }
     if state.templates.resolve_alias(&alias).is_some() {
+        if importing {
+            state
+                .oci_imports
+                .finish_ok_with(&source_alias, "workspace already prepared");
+        }
         return Ok(alias);
     }
 
-    let source_alias = oci::template_name_from_reference(&source)
-        .map_err(|_| failed(request))?
-        .alias;
-    let operation = state.oci_imports.operation_lock(&source_alias);
-    let _guard = operation.lock().await;
-    if state.templates.resolve_alias(&source_alias).is_none() {
-        if state
-            .oci_imports
-            .begin_with(&source_alias, "Ubuntu workspace OCI import")
-            .is_ok()
-        {
+    let _guard = match guard {
+        Some(guard) => guard,
+        None => operation.lock().await,
+    };
+    if importing || state.templates.resolve_alias(&source_alias).is_none() {
+        if importing {
             oci::run_oci_import(
                 state.oci_imports.clone(),
                 (*state.templates).clone(),

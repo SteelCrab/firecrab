@@ -590,7 +590,7 @@ pub struct ResolvedImage {
 #[derive(Debug, Error)]
 pub enum ResolveError {
     /// The caller cancelled the managed kernel installation.
-    #[error("kernel installation cancelled")]
+    #[error("installation cancelled")]
     Cancelled,
     /// The registry could not be reached or answered malformed bytes.
     #[error("registry request failed: {0}")]
@@ -1787,7 +1787,10 @@ impl BlobCache {
         let path = self.path_for(&descriptor.digest);
 
         match verify_cache_file(&path, descriptor).await {
-            Ok(CacheFileState::Valid) => return Ok(path),
+            Ok(CacheFileState::Valid) => {
+                progress::received(&descriptor.digest, descriptor.size);
+                return Ok(path);
+            }
             Ok(CacheFileState::Missing) => {}
             Ok(CacheFileState::Corrupt) => remove_cache_file(&path).await?,
             Err(error) => return Err(error),
@@ -1859,6 +1862,7 @@ impl BlobCache {
                     actual: downloaded,
                 });
             }
+            progress::received(&descriptor.digest, downloaded);
             hasher.update(&chunk);
             file.write_all(&chunk)
                 .await
@@ -2106,6 +2110,7 @@ mod merge;
 #[cfg(test)]
 mod merge_tests;
 
+pub(crate) mod progress;
 pub(crate) mod provision;
 
 #[cfg(test)]
@@ -3313,13 +3318,23 @@ async fn run_import(
     credential: Option<RegistryCredential>,
     cache_owner: Option<crate::persistence::Store>,
 ) {
-    if let Err(error) = import_oci_image(
-        &tracker,
-        &templates,
-        &reference,
+    tracker.import_step(
         &alias,
-        credential.as_ref(),
-        cache_owner.as_ref(),
+        "waiting",
+        Some(name::display_reference(&reference)),
+        None,
+    );
+    if let Err(error) = progress::follow(
+        &tracker,
+        &alias,
+        import_oci_image(
+            &tracker,
+            &templates,
+            &reference,
+            &alias,
+            credential.as_ref(),
+            cache_owner.as_ref(),
+        ),
     )
     .await
     {
@@ -3444,6 +3459,7 @@ async fn import_oci_image_in_scratch(
     )
     .await?;
 
+    progress::step("unpacking");
     tracker.append_log(alias, "reading image process config");
     let process = read_cached_process_config(&cached).await?;
 
@@ -3490,6 +3506,7 @@ async fn import_oci_image_in_scratch(
         }
     };
 
+    progress::step("building");
     tracker.append_log(alias, "provisioning guest runtime");
     let options = GuestRuntimeOptions {
         image_root,
@@ -3500,6 +3517,7 @@ async fn import_oci_image_in_scratch(
     };
     let provisioned = provision_merged_rootfs(merged, &options).await?;
 
+    progress::step("building");
     tracker.append_log(alias, "installing image service");
     install_oci_service(&provisioned, &process)?;
 
@@ -3509,6 +3527,7 @@ async fn import_oci_image_in_scratch(
     tracker.append_log(alias, "pairing host kernel");
     let bootable = pair_ext4_with_host_kernel(ext4, image_root).await?;
 
+    progress::step("finishing");
     tracker.append_log(alias, "naming template");
     let named = name_oci_image(bootable, reference, templates)?;
 
@@ -4266,6 +4285,7 @@ async fn cache_image_blobs_with_parallelism(
         .filter(|descriptor| seen.insert(descriptor.digest.clone()))
         .cloned()
         .collect();
+    progress::blobs(&work);
     let repository = reference.repository.clone();
     let completed: Vec<(Sha256Digest, PathBuf)> = stream::iter(work)
         .map(|descriptor| {

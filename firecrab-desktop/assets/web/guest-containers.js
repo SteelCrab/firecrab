@@ -1,3 +1,4 @@
+import { showMeter } from './meter.js'
 import { changeButton, personal, podbagMark } from './icons.js'
 import { attr, button, dialog, element, icon, input, mark, menuButton, request, rows, state,
   svg, text, visible, words } from './app.js'
@@ -232,11 +233,11 @@ function pendingRow(vm) {
   const node = element('div', 'guest-container pending list-row with-picture', name, image, progress,
     element('span', 'guest-primary row-action'), element('span', 'menu-at row-end'))
   node.update = item => {
-    const notice = item.error || item.text || words.LOADING
+    const notice = item.error || item.install?.text || item.text || words.LOADING
     personal(node, 'container:' + vm + '/' + item.name, item.defaultIcon, 28, false)
     text(name, item.name)
     text(image, item.image)
-    text(progress, item.error ? t('cell.failed') : notice)
+    showMeter(progress, item.error ? t('cell.failed') : notice, item.error ? null : item.install)
     progress.classList.toggle('problem', Boolean(item.error))
     node.title = [item.name, item.image, notice].join(' · ')
   }
@@ -297,7 +298,7 @@ export function enginePanel(vm, context) {
     const action = engineAction(view)
     const doing = busy(vm, '@engine')
     visible(prepare, action && !doing)
-    text(progress, doing?.text || '')
+    showMeter(progress, doing?.text || '', doing?.install)
     text(prepare, action ? t(action) : '')
   }
   return panel

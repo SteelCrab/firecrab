@@ -126,7 +126,9 @@ impl Tui {
             }
             if s.w > 0 {
                 self.header(&mut s);
-                if self.ssh_page() {
+                if self.image_page() {
+                    self.draw_images(&mut s);
+                } else if self.ssh_page() {
                     self.draw_ssh(&mut s);
                 } else if self.ai_page().is_some() {
                     self.draw_ai_page(&mut s);
@@ -244,15 +246,23 @@ impl Tui {
         }
     }
 
+    fn making_line(&self, name: &str) -> String {
+        let text = self.session.making_text(name);
+        if let Some(fraction) = self.session.making_meter().and_then(|m| m.fraction) {
+            return format!("{} {text}", super::gauge(fraction, 8));
+        }
+        text
+    }
+
     fn header(&self, s: &mut Screen<'_>) {
         let w = self.words;
         s.line(1);
         let help = Button::new("?", w.t("word.help"));
         if self.bar.width > 5 {
             if let Some(name) = self.session.making() {
-                let text = self.session.making_text(&tail(
+                let text = self.making_line(&tail(
                     name,
-                    s.w.saturating_sub(56 + self.session.making_text("").width()),
+                    s.w.saturating_sub(56 + self.making_line("").width()),
                 ));
                 let x = s.w.saturating_sub(text.width() + 2);
                 s.put(x, 0, &text, DIM);
@@ -266,7 +276,7 @@ impl Tui {
         };
         let vms = &snapshot.vms;
         let making = self.session.making().filter(|_| !vms.is_empty());
-        let words = making.map_or(0, |_| self.session.making_text("").width());
+        let words = making.map_or(0, |_| self.making_line("").width());
         let available = !self.session.is_busy(CREATE);
         let new = Button::new("n", w.of(label::NEW));
         let tabs = vms
@@ -323,7 +333,7 @@ impl Tui {
         if let Some(name) = making {
             let x = x.min(end.saturating_sub(words));
             let name = tail(name, end.saturating_sub(x + 1 + words));
-            s.put(x, 0, &self.session.making_text(&name), DIM);
+            s.put(x, 0, &self.making_line(&name), DIM);
         }
     }
 

@@ -286,7 +286,7 @@ mod tests {
             alias: alias.into(),
             installed: true,
             min_disk_gb: 8,
-            kernel_version: None,
+            ..ImageRow::default()
         });
         let rows = linuxes(&images);
         assert_eq!(
@@ -390,7 +390,7 @@ mod tests {
             alias: alias.into(),
             installed: true,
             min_disk_gb: 8,
-            kernel_version: None,
+            ..ImageRow::default()
         });
         let choices = sources(&images);
         assert_eq!(
@@ -427,7 +427,7 @@ mod tests {
             alias: "ubuntu-latest".into(),
             installed: true,
             min_disk_gb: 24,
-            kernel_version: None,
+            ..ImageRow::default()
         };
         let installed = Source::Installed(&image);
         for words in [Words::KO, Words::EN] {

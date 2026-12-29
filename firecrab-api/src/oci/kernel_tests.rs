@@ -494,7 +494,7 @@ async fn cancelling_a_stalled_kernel_download_closes_it_and_removes_partial_file
         )
         .await;
         assert!(matches!(&result, Err(ResolveError::Cancelled)));
-        worker_tracker.finish_cancelled("7.2.15");
+        worker_tracker.finish_cancelled("7.2.15", "kernel installation cancelled");
     });
     tokio::time::timeout(Duration::from_secs(5), async {
         while tracker.snapshot("7.2.15").downloaded_bytes != Some(1024) {
@@ -536,7 +536,7 @@ async fn cancelling_a_kernel_builder_stops_its_compiler_descendants_before_compl
         )
         .await;
         assert!(matches!(result, Err(ResolveError::Cancelled)));
-        worker_tracker.finish_cancelled("7.2.15");
+        worker_tracker.finish_cancelled("7.2.15", "kernel installation cancelled");
     });
     let heartbeat = directory.path().join("heartbeat");
     tokio::time::timeout(Duration::from_secs(5), async {

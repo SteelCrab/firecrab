@@ -52,7 +52,11 @@ impl Desktop {
         if let Some((_, step)) = busy {
             let mut state = cells.state.with_w(cells.state.w + cells.button.w);
             work::spinner(ui, state.cut_left(20.));
-            ui.caption(state, &progress(w, step), ui.style(), t.muted);
+            if let Some(line) = self.session.inside.installing(id, Some("@engine")) {
+                crate::app::meter::line(ui, state, &line);
+            } else {
+                ui.caption(state, &progress(w, step), ui.style(), t.muted);
+            }
         } else if let (Some(lack), Some(action)) = (lack, action) {
             let width = look::button_width(ui, w.t(action)).clamp(72., 104.);
             prepare = look::button(

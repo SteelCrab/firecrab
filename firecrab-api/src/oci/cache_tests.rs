@@ -115,6 +115,7 @@ struct BlobReply {
     digest_header: Option<String>,
     delay: Duration,
     gate: Option<Arc<Notify>>,
+    half: Option<Arc<Notify>>,
 }
 
 impl BlobReply {
@@ -124,6 +125,7 @@ impl BlobReply {
             digest_header: Some(descriptor.digest.to_string()),
             delay: Duration::ZERO,
             gate: None,
+            half: None,
         }
     }
 
@@ -133,6 +135,7 @@ impl BlobReply {
             digest_header: Some(digest.to_string()),
             delay: Duration::ZERO,
             gate: None,
+            half: None,
         }
     }
 
@@ -312,9 +315,23 @@ async fn serve_blob(
     // A one-item stream deliberately carries no Content-Length. This forces
     // the cache to discover short/long bodies while streaming to a partial.
     let bytes = reply.bytes.as_ref().clone();
-    let body = Body::from_stream(futures_util::stream::once(async move {
-        Ok::<Bytes, Infallible>(Bytes::from(bytes))
-    }));
+    let body = if let Some(gate) = reply.half {
+        let bytes = Bytes::from(bytes);
+        let split = bytes.len() / 2;
+        Body::from_stream(
+            stream::once(std::future::ready(Ok::<_, Infallible>(
+                bytes.slice(..split),
+            )))
+            .chain(stream::once(async move {
+                gate.notified().await;
+                Ok(bytes.slice(split..))
+            })),
+        )
+    } else {
+        Body::from_stream(stream::once(std::future::ready(Ok::<_, Infallible>(
+            Bytes::from(bytes),
+        ))))
+    };
     let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "application/octet-stream");
@@ -1499,4 +1516,92 @@ async fn concurrent_calls_share_the_process_wide_decompression_permits() {
             .unwrap(),
         second_payload
     );
+}
+
+#[tokio::test]
+async fn a_slow_import_counts_cached_and_parallel_blobs_once_before_the_last_byte() {
+    let config = config_blob(&[]);
+    let cached = FixtureBlob::new(LAYER_MEDIA_TYPE, b"cached");
+    let slow = FixtureBlob::new(LAYER_MEDIA_TYPE, vec![3; 65536]);
+    let gate = Arc::new(Notify::new());
+    let mut reply = BlobReply::for_descriptor(&slow);
+    reply.half = Some(gate.clone());
+    let registry = TestRegistry::start(
+        ordinary_manifest(&config, &[cached.clone(), slow.clone(), slow.clone()]),
+        [
+            (config.digest.clone(), BlobReply::for_descriptor(&config)),
+            (slow.digest.clone(), reply),
+        ],
+    )
+    .await;
+    let root = tempdir().unwrap();
+    let cache = BlobCache::new(root.path());
+    std::fs::create_dir_all(&cache.root).unwrap();
+    std::fs::write(cache.path_for(&cached.digest), &cached.bytes).unwrap();
+    let tracker = ImageInstallTracker::default();
+    tracker.begin("demo").unwrap();
+    let reference = registry.reference();
+    let total = (config.bytes.len() + cached.bytes.len() + slow.bytes.len()) as u64;
+    let watch = async {
+        loop {
+            let snapshot = tracker.snapshot("demo");
+            if snapshot.downloaded_bytes == Some(total - 32768) {
+                assert_eq!(snapshot.total_bytes, Some(total));
+                assert_eq!(snapshot.step.as_deref(), Some("downloading"));
+                gate.notify_one();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let load = progress::follow(
+        &tracker,
+        "demo",
+        cache_image_blobs_with_parallelism(&reference, Architecture::X86_64, true, &cache, None, 3),
+    );
+    let (result, ()) =
+        tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(load, watch) })
+            .await
+            .unwrap();
+    result.unwrap();
+    assert_eq!(tracker.snapshot("demo").downloaded_bytes, Some(total));
+    assert_eq!(registry.blob_requests(&cached.digest), 0);
+    assert_eq!(registry.blob_requests(&slow.digest), 1);
+}
+
+#[tokio::test]
+async fn a_short_or_long_stream_without_content_length_never_overruns_its_manifest() {
+    let config = config_blob(&[]);
+    let layer = FixtureBlob::new(LAYER_MEDIA_TYPE, b"abc");
+    for body in ["a", "abcd"] {
+        let registry = TestRegistry::start(
+            ordinary_manifest(&config, std::slice::from_ref(&layer)),
+            [
+                (config.digest.clone(), BlobReply::for_descriptor(&config)),
+                (
+                    layer.digest.clone(),
+                    BlobReply::with_bytes(&layer.digest, body.as_bytes()),
+                ),
+            ],
+        )
+        .await;
+        let tracker = ImageInstallTracker::default();
+        tracker.begin("demo").unwrap();
+        let root = tempdir().unwrap();
+        let result = progress::follow(
+            &tracker,
+            "demo",
+            cache_image_blobs(
+                &registry.reference(),
+                Architecture::X86_64,
+                true,
+                &BlobCache::new(root.path()),
+                None,
+            ),
+        )
+        .await;
+        assert!(matches!(result, Err(ResolveError::SizeMismatch { .. })));
+        let snapshot = tracker.snapshot("demo");
+        assert!(snapshot.downloaded_bytes.unwrap() < snapshot.total_bytes.unwrap());
+    }
 }

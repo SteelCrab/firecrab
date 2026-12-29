@@ -198,6 +198,8 @@ pub struct Step {
     pub reach: Reach,
     pub state: StepState,
     pub what: What,
+    #[serde(skip)]
+    pub(crate) download: Option<Box<super::setup::Download>>,
     pub output: Tail,
     pub took: Option<Duration>,
     pub code: Option<i32>,
@@ -211,6 +213,7 @@ impl Step {
             reach: what.reach(),
             state: StepState::Running,
             what,
+            download: None,
             output: Tail::default(),
             took: None,
             code: None,

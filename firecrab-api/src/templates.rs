@@ -419,6 +419,35 @@ impl TemplateRegistry {
         self.image_root_path.join(&artifact.relative_path)
     }
 
+    /// Share an opaque identity across aliases and count allocated blocks for sparse images.
+    pub(crate) fn image_files(
+        &self,
+        image: &TemplateVersion,
+    ) -> Vec<firecrab_api_types::ImageFile> {
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::MetadataExt;
+        [&image.rootfs, &image.kernel]
+            .into_iter()
+            .chain(image.initrd.iter())
+            .filter(|artifact| {
+                let path = artifact.relative_path();
+                crate::kernel_manager::version_for_path(path).is_none()
+                    && catalog_owner_of(path).is_none_or(|owner| owner == image.name)
+            })
+            .map(|artifact| {
+                let bytes = std::fs::metadata(self.artifact_path(artifact))
+                    .map(|m| m.blocks().saturating_mul(512))
+                    .unwrap_or(artifact.length());
+                firecrab_api_types::ImageFile {
+                    id: hex::encode(Sha256::digest(
+                        artifact.relative_path().as_os_str().as_encoded_bytes(),
+                    )),
+                    bytes,
+                }
+            })
+            .collect()
+    }
+
     /// Canonical image root directory (where install places downloaded artifacts).
     pub fn image_root_path(&self) -> &Path {
         &self.image_root_path

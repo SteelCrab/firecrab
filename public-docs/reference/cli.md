@@ -100,7 +100,7 @@ These commands use normal host selection; see [Stack ownership and planning](../
 | Deploy | `microservice rollout ID --file JSON`, `releases ID`, `rollback ID --release UUID`, `retry ID`; rollout and rollback accept `--strategy rolling\|blue_green`, `--operation-id UUID`, `--expected-release UUID`, `--no-wait`, and `--timeout SECONDS`; see [Deploy](../guides/deploy.md) |
 | Console | `vm console VM` (`terminal` alias) |
 | Network | `network list`, `create NAME [--subnet CIDR]`, `delete ID` |
-| Image | `image list`, `inspect REFERENCE`, `import REFERENCE`, `import-status ALIAS`, `delete ALIAS` |
+| Image | `image list`, `inspect REFERENCE`, `import REFERENCE [--wait] [--json]`, `import --list`, `import-status ALIAS`, `delete ALIAS` |
 | Host profile | `host add`, `list`, `use`, `show`, `remove` |
 | Pipe AI | `ai login`, `login-status`, `connect`, `list`, `verify`, `get-default`, `set-default`, `respond`, `disconnect`; see [Pipe AI](../guides/pipe-ai.md) |
 | Local MCP | `mcp`; serves typed tools over stdio through the selected REST host |
@@ -121,6 +121,14 @@ firecrab image import-status alpine-3.24
 ```
 
 Import runs in the background. Repeat `import-status` until `succeeded` or `failed`.
+To follow a new or running import, use `firecrab image import alpine:3.24 --wait`.
+The terminal shows the current step, bytes, percent, speed and a time estimate
+when available. Ctrl+C stops waiting. The host continues the import.
+
+`--wait --json` writes one JSON object per change, including the final state.
+A failed import exits with code 1. Without `--wait`, `--json` returns one snapshot.
+`firecrab image import --list [--json]` includes running imports and failures from
+the last ten minutes. Older services omit the list and detailed progress.
 A failed status exits `1` and includes the last nonempty log line.
 See [OCI images](../guides/oci.md) for registry access and import limits.
 

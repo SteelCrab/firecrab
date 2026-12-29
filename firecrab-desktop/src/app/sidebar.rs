@@ -9,10 +9,10 @@ const STRIP: f32 = 52.;
 const PINNED: &[(&str, Icon)] = &[
     ("container", Icon::Bag),
     ("app", Icon::Win),
+    ("image", Icon::Box),
     ("ssh", Icon::Key),
 ];
 const MANAGE: &[(&str, Icon)] = &[
-    ("image", Icon::Image),
     ("network", Icon::Net),
     ("volume", Icon::Disk),
     ("pool", Icon::Pool),
@@ -306,6 +306,7 @@ impl Desktop {
                     let label = match key {
                         "container" => "sidebar.containers",
                         "app" => "sidebar.apps",
+                        "image" => "sidebar.linux_images",
                         "ssh" => "ssh.title",
                         _ => {
                             let Some(group) =
@@ -313,11 +314,7 @@ impl Desktop {
                             else {
                                 continue;
                             };
-                            if key == "image" {
-                                "sidebar.linux_images"
-                            } else {
-                                group.name
-                            }
+                            group.name
                         }
                     };
                     let name = self.words.t(label);
@@ -551,12 +548,16 @@ impl Desktop {
         }
         if let Some(name) = self.session.making() {
             let row = list.with_h(30.).pad(20., 0.);
-            ui.caption(
-                row,
-                &self.session.making_text(name),
-                ui.style().with_size(12.),
-                t.muted,
-            );
+            if let Some(meter) = self.session.making_meter() {
+                meter::compact(ui, row, name, &meter);
+            } else {
+                ui.caption(
+                    row,
+                    &self.session.making_text(name),
+                    ui.style().with_size(12.),
+                    t.muted,
+                );
+            }
             list.y += 31.;
         }
     }

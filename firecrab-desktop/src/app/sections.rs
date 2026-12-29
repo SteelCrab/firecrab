@@ -123,6 +123,13 @@ impl Desktop {
         if let Some(card) = &mut self.ssh.film {
             card.leave(&self.preferences);
         }
+        if matches!(self.nav.page(), Page::Manage(key) if key == "image") {
+            self.sandbox_images(ui, area);
+            return;
+        }
+        if let Some(card) = &mut self.images.film {
+            card.leave(&self.preferences);
+        }
         if let Some(key) = self.agent_page() {
             self.paint_agents(ui, area, key);
             return;

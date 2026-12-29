@@ -16,8 +16,22 @@ trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM PIPE
 mkdir "$stage/bin" "$stage/home"
 printf '%s\n' '"download"'
+printf '{"downloaded":0,"total":%s}\n' "$size"
+(
+    trap - EXIT HUP INT TERM PIPE
+    while [ -d "$stage" ] && [ ! -f "$stage/end" ] && kill -0 "$$" 2>/dev/null; do
+        if [ -f "$stage/pkg" ]; then
+            printf '{"downloaded":%s,"total":%s}\n' "$(wc -c <"$stage/pkg")" "$size"
+        fi
+        sleep 0.25
+    done
+) &
+watcher=$!
 curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 600 -o "$stage/pkg" "$url"
+touch "$stage/end"
+wait "$watcher"
 [ "$(wc -c <"$stage/pkg")" -eq "$size" ]
+printf '{"downloaded":%s,"total":%s}\n' "$size" "$size"
 printf '%s  %s\n' "$sha" "$stage/pkg" | sha256sum -c - >/dev/null
 printf '%s\n' '"install"'
 @unpack@

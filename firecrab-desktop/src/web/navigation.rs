@@ -1,5 +1,6 @@
 //! The page belongs to a browser tab. Settings and the sandbox list are shared.
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use crate::nav::{Nav, Page, Section};
 use serde::Deserialize;
@@ -22,29 +23,43 @@ pub(super) enum Destination {
 }
 
 #[derive(Default)]
-pub(super) struct Tabs(VecDeque<(String, Nav)>);
+pub(super) struct Tabs(VecDeque<(String, Nav, Instant)>);
 
 impl Tabs {
     pub(super) fn open(&mut self, tab: String) -> &mut Nav {
-        let current = self
+        let nav = self
             .0
             .iter()
-            .position(|(key, _)| *key == tab)
+            .position(|(key, ..)| *key == tab)
             .and_then(|i| self.0.remove(i))
-            .unwrap_or((tab, Nav::default()));
+            .map(|(_, nav, _)| nav)
+            .unwrap_or_default();
         self.0.truncate(95);
-        self.0.push_front(current);
+        self.0.push_front((tab, nav, Instant::now()));
         &mut self.0[0].1
     }
 
+    pub(super) fn touch(&mut self, tab: &str, now: Instant) {
+        if let Some((_, _, seen)) = self.0.iter_mut().find(|(key, ..)| key == tab) {
+            *seen = now;
+        }
+    }
+
+    pub(super) fn images_visible(&self, now: Instant) -> bool {
+        self.0.iter().any(|(_, nav, seen)| {
+            matches!(nav.page(), Page::Manage(key) if key == "image")
+                && now.saturating_duration_since(*seen) < super::inside::EXPIRY
+        })
+    }
+
     pub fn keep(&mut self, catalog: &crate::commands::Catalog) {
-        for (_, nav) in &mut self.0 {
+        for (_, nav, _) in &mut self.0 {
             nav.keep(|page| page.exists(catalog));
         }
     }
 
     pub fn forget(&mut self, id: &str) {
-        for (_, nav) in &mut self.0 {
+        for (_, nav, _) in &mut self.0 {
             nav.forget(id);
         }
     }
@@ -67,6 +82,12 @@ impl State {
                     _ => return Err(400),
                 }
                 self.session.choose(vm);
+            }
+            Destination::Manage { key } if key == "image" => {
+                nav.manage(key);
+                self.session.open_images();
+                self.publish();
+                return Ok(json!({"page":"image"}));
             }
             Destination::Manage { key } if key == "ssh" => {
                 nav.manage(key);
