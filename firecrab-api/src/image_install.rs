@@ -115,6 +115,8 @@ struct ImageInstallJob {
     alias: String,
     status: ImageInstallStatus,
     log: Vec<String>,
+    reference: Option<String>,
+    step: Option<String>,
     started_at_ms: Option<u64>,
     ended_at_ms: Option<u64>,
     downloaded_bytes: Option<u64>,
@@ -175,6 +177,8 @@ impl ImageInstallTracker {
                 alias: alias.to_owned(),
                 status: ImageInstallStatus::Idle,
                 log: String::new(),
+                reference: None,
+                step: None,
                 started_at_ms: None,
                 ended_at_ms: None,
                 downloaded_bytes: None,
@@ -196,6 +200,23 @@ impl ImageInstallTracker {
         alias: &str,
         started_message: &str,
     ) -> Result<ImageInstallResponse, &'static str> {
+        self.start(alias, started_message, None)
+    }
+
+    pub(crate) fn begin_import(
+        &self,
+        alias: &str,
+        reference: &str,
+    ) -> Result<ImageInstallResponse, &'static str> {
+        self.start(alias, "import started", Some(reference.to_owned()))
+    }
+
+    fn start(
+        &self,
+        alias: &str,
+        started_message: &str,
+        reference: Option<String>,
+    ) -> Result<ImageInstallResponse, &'static str> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(existing) = jobs.get(alias)
             && existing.status == ImageInstallStatus::Running
@@ -207,6 +228,8 @@ impl ImageInstallTracker {
             alias: alias.to_owned(),
             status: ImageInstallStatus::Running,
             log: vec![format!("[{}] {started_message}", clock(now))],
+            step: reference.as_ref().map(|_| "waiting".into()),
+            reference,
             started_at_ms: Some(now),
             ended_at_ms: None,
             downloaded_bytes: None,
@@ -217,6 +240,51 @@ impl ImageInstallTracker {
         let response = job.to_response();
         jobs.insert(alias.to_owned(), job);
         Ok(response)
+    }
+
+    pub(crate) fn imports(&self) -> Vec<ImageInstallResponse> {
+        self.imports_at(now_ms())
+    }
+
+    fn imports_at(&self, now: u64) -> Vec<ImageInstallResponse> {
+        let jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
+        let mut visible: Vec<_> = jobs
+            .values()
+            .filter(|job| {
+                job.status == ImageInstallStatus::Running
+                    || (job.status == ImageInstallStatus::Failed
+                        && job
+                            .ended_at_ms
+                            .is_some_and(|end| now.saturating_sub(end) < 600_000))
+            })
+            .map(ImageInstallJob::to_response)
+            .collect();
+        visible.sort_by(|a, b| {
+            b.started_at_ms
+                .cmp(&a.started_at_ms)
+                .then(a.alias.cmp(&b.alias))
+        });
+        visible
+    }
+
+    pub(crate) fn import_step(
+        &self,
+        alias: &str,
+        step: &str,
+        reference: Option<String>,
+        bytes: Option<(u64, Option<u64>)>,
+    ) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(job) = jobs.get_mut(alias)
+            && job.status == ImageInstallStatus::Running
+        {
+            if job.reference.is_none() {
+                job.reference = reference;
+            }
+            job.step = Some(step.to_owned());
+            job.downloaded_bytes = bytes.map(|(done, _)| done);
+            job.total_bytes = bytes.and_then(|(_, total)| total);
+        }
     }
 
     pub fn append_log(&self, alias: &str, line: impl Into<String>) {
@@ -333,12 +401,11 @@ impl ImageInstallTracker {
         }
     }
 
-    pub(crate) fn finish_cancelled(&self, alias: &str) {
+    pub(crate) fn finish_cancelled(&self, alias: &str, message: &str) {
         let mut jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(job) = jobs.get_mut(alias) {
             let now = now_ms();
-            job.log
-                .push(format!("[{}] kernel installation cancelled", clock(now)));
+            job.log.push(format!("[{}] {message}", clock(now)));
             job.status = ImageInstallStatus::Cancelled;
             job.ended_at_ms = Some(now);
             job.completion.send_replace(true);
@@ -385,6 +452,8 @@ impl ImageInstallJob {
             alias: self.alias.clone(),
             status: self.status,
             log: self.log.join("\n"),
+            reference: self.reference.clone(),
+            step: self.step.clone(),
             started_at_ms: self.started_at_ms,
             ended_at_ms: self.ended_at_ms,
             downloaded_bytes: self.downloaded_bytes,
@@ -1604,4 +1673,36 @@ mod tests {
         );
         assert!(templates.resolve_alias("alpine-3.24.1").is_some());
     }
+}
+
+#[test]
+fn only_running_and_recently_failed_imports_are_listed() {
+    let tracker = ImageInstallTracker::default();
+    for alias in ["first", "second", "past", "ok"] {
+        tracker.begin_import(alias, alias).unwrap();
+    }
+    tracker.finish_err("second", "broken");
+    tracker.finish_err("past", "broken");
+    tracker.finish_ok("ok");
+    let mut jobs = tracker.jobs.lock().unwrap();
+    jobs.get_mut("past").unwrap().ended_at_ms = Some(5);
+    jobs.get_mut("second").unwrap().ended_at_ms = Some(6);
+    drop(jobs);
+    let jobs = tracker.imports_at(600_005);
+    assert_eq!(jobs.len(), 2);
+    assert!(
+        jobs.iter()
+            .any(|job| job.alias == "first" && job.step.as_deref() == Some("waiting"))
+    );
+    assert!(jobs.iter().any(|job| job.alias == "second"));
+}
+
+#[test]
+fn cancelling_an_import_does_not_call_it_a_kernel_install() {
+    let tracker = ImageInstallTracker::default();
+    tracker.begin_import("demo", "demo").unwrap();
+    tracker.finish_cancelled("demo", "installation cancelled");
+    let job = tracker.snapshot("demo");
+    assert!(job.log.contains("installation cancelled"));
+    assert!(!job.log.contains("kernel installation"));
 }

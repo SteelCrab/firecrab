@@ -40,9 +40,9 @@ mkdir -p "$dir"
 [ ! -L "$dir" ]
 new=$(mktemp "$dir/.fc-window.XXXXXX")
 trap 'rm -f "$new"' EXIT
-base64 -d > "$new" <<'DATA'
+base64 -d > "$new" <<'FC_WINDOW_BINARY'
 {}
-DATA
+FC_WINDOW_BINARY
 printf '%s  %s\n' '{hash}' "$new" | sha256sum -c - >/dev/null
 chmod 755 "$new"
 mv -fT "$new" "$dir/fc-window"

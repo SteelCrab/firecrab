@@ -870,31 +870,21 @@ fn the_first_available_template_is_ready_and_a_missing_name_keeps_run_off() {
 }
 
 #[test]
-fn the_image_list_includes_the_distribution_name_and_its_alias() {
+fn the_sandbox_image_menu_shows_the_alias_and_keeps_a_used_image() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     draw(&mut app, 120, 32);
     keys(
         &mut app,
         &[
-            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
+            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
         ],
     );
-    keys(&mut app, &[Down, Down]);
     let page = text(&draw(&mut app, 120, 32));
-    let mut lines = page
-        .lines()
-        .skip_while(|line| !line.contains("Ubuntu 26.04"));
-    let name = lines.next().expect("Ubuntu is in view");
     assert!(
-        name.contains("Installed") && !name.contains("ubuntu-26.04"),
+        page.contains("Ubuntu 26.04") && page.contains("ubuntu-26.04"),
         "{page}"
     );
-    assert!(
-        lines
-            .next()
-            .is_some_and(|line| line.contains("ubuntu-26.04")),
-        "{page}"
-    );
+    assert!(page.contains("dev") && page.contains("Used by"), "{page}");
 }
 
 #[test]

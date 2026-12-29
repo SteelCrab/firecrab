@@ -1,5 +1,6 @@
+import { meter } from './meter.js'
 import { act, attr, button, element, input, menuButton, rows, state, text, visible, words } from './app.js'
-import { busy, cancelCheck, checkingPackages, events, info, issue, meter, rowIssue, size, t, task, unavailable } from './guest-actions.js'
+import { busy, cancelCheck, checkingPackages, events, info, issue, rowIssue, size, t, task, unavailable } from './guest-actions.js'
 import { glyph } from './icons.js'
 import { touching } from './ai.js'
 

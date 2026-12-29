@@ -48,12 +48,14 @@ fn when_all_sandboxes_are_off_the_first_one_can_be_started_at_once() {
 }
 
 #[test]
-fn the_page_heading_matches_the_linux_images_entry_in_both_languages() {
+fn the_sandbox_images_page_is_pinned_in_both_languages() {
     for korean in [true, false] {
         let (_, mut h) = in_language(Mock::sample(), korean);
         h.resize(735., 950.);
-        h.click_id(Id::of("manage-more"));
         h.click_id(Id::of(("manage", "image")));
+        assert!(h.hitbox(Id::of("images-add")).is_some());
+        h.click_id(Id::of("images-add"));
+        assert!(h.hitbox(Id::of("images-field")).is_some());
         let w = if korean { Words::KO } else { Words::EN };
         assert!(h.shows(w.t("sidebar.linux_images")));
     }
@@ -146,23 +148,17 @@ fn a_new_default_network_is_announced_even_without_alternatives() {
 #[test]
 fn an_image_named_like_its_alias_uses_a_single_label() {
     let mock = Mock::sample();
-    let images = firecrab_desktop::commands::Table::read(
-        "image list",
-        "ALIAS\tVERSION\tINSTALLED\tMIN_DISK_GIB\ndemo\tsha256:41496c33df82abcf\tyes\t0",
-        "",
+    mock.choices.lock().unwrap().images = serde_json::from_str(
+        r#"[{"alias":"demo","version":"sha256:41496c33df82abcf","installed":true}]"#,
     )
     .unwrap();
-    mock.tables
-        .lock()
-        .unwrap()
-        .insert("image list".into(), images);
     let (_, mut h) = in_language(mock, false);
     h.resize(1050., 1060.);
     h.click_id(Id::of("manage-more"));
     h.click_id(Id::of(("manage", "image")));
     assert_eq!(h.texts().iter().filter(|s| s.as_str() == "demo").count(), 1);
-    assert!(h.shows("41496c33df82"));
-    assert!(h.shows("Installed"));
+    assert!(h.shows("41496c33"));
+    assert!(h.shows("Unused"));
 }
 
 #[test]

@@ -229,7 +229,7 @@ See [immutable inputs and controller ownership](../guides/stack-git-source.md#im
 | Shells | `/api/shells`, `/{id}`, `POST /{id}/revisions`, `GET /{id}/revisions/{revisionId}` |
 | Images | `/api/images`, `/{alias}`, `/{alias}/package`, `/{alias}/install`, `/{alias}/kernel`, `/{alias}/bootstrap` |
 | Kernels | `/api/kernels`, `/{version}/install`, `/{version}` |
-| OCI | `GET /api/oci/inspect`, `POST /api/oci/import`, `GET /api/oci/import/{alias}` |
+| OCI | `GET /api/oci/inspect`, `GET /api/oci/import`, `POST /api/oci/import`, `GET /api/oci/import/{alias}` |
 | Registry | `/api/microregistry`, `/register`, `/register/{alias}`, `/local/{alias}`, `/docker-hub` |
 | Host | `/api/host`, `/api/network`, `/api/info` |
 | Shell access | `GET /api/shell-access`; see [Shell access](#shell-access) |
@@ -392,7 +392,22 @@ The host's stop unit makes this call; see [host shutdown](../guides/operations.m
 
 ## Images and kernels
 
+`POST /api/oci/import` starts a job for a `reference` such as `fedora:44`.
+`GET /api/oci/import` lists running imports and failures from the last ten minutes.
+`GET /api/oci/import/{alias}` returns one job, including a completed job.
+A service restart clears this in-memory history.
+
+Each snapshot has `alias`, `status` and `log`. Optional fields include
+`reference`, `startedAtMs`, `endedAtMs`, `step`, `downloadedBytes` and `totalBytes`.
+The steps are `waiting`, `downloading`, `unpacking`, `building`, `kernel` and
+`finishing`. Accept other values and missing counters. The image total counts
+each config or layer digest once. Cached blobs count as complete.
+During `kernel`, counters describe the toolbox or kernel transfer.
+Deleting an image during its import returns `409 import_in_progress`.
+
 Image list/detail records include installed state, kernel filename, artifact digests, and managed `kernelVersion` when present.
+The optional `files` array reports an opaque `id` and allocated `bytes` per
+image file. Count each ID once across aliases. The kernel cache is independent.
 The kernel catalog lists upstream stable and local versions for the host architecture.
 Inspect `GET /api/kernels`; `POST /api/kernels/stable/install` builds the current stable source on the host.
 

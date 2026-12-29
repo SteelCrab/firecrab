@@ -14,6 +14,8 @@ pub mod commands;
 pub mod create;
 pub mod demo;
 pub mod distro;
+#[path = "../../firecrab-api-types/src/download.rs"]
+pub mod download;
 pub mod first;
 pub mod folders;
 pub mod guest;

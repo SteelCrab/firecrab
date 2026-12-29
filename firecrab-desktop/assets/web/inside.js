@@ -1,7 +1,8 @@
+import { meter } from './meter.js'
 import { controlWidth } from './edit.js'
 import { act, attr, button, closeMenu, element, mark, move, newSandbox, rows, state, text, visible,
   words } from './app.js'
-import { meter, busy, cancelCheck, checkingPackages, events, hear, info, issue, panel, size, t, task, unavailable } from './guest-actions.js'
+import { busy, cancelCheck, checkingPackages, events, hear, info, issue, panel, size, t, task, unavailable } from './guest-actions.js'
 import { appError, programs, where } from './guest-apps.js'
 import { podbagMark } from './icons.js'
 import { aboutPodbag, enginePanel, podbag } from './guest-containers.js'
@@ -73,9 +74,10 @@ function sandboxGroup(id, context) {
     const check = busy(id, 'app:@packages')
     text(all, checkingPackages(check) ? t('word.cancel') : t('apps.update_all'))
     all.disabled = Boolean(check && !checkingPackages(check))
-    bar.update(apps ? data?.installing : null)
-    const note = apps ? data?.installing?.text || data?.activity
-      : data?.skipped ? t('guest.podbag_skipped', { count: data.skipped }) : null
+    const progress = apps || tab === 'images' ? data?.installing : null
+    bar.update(progress)
+    const note = progress?.text || (apps ? data?.activity
+      : data?.skipped ? t('guest.podbag_skipped', { count: data.skipped }) : null)
     visible(message, note)
     text(message, note ?? '')
     visible(asleep, view?.asleep)

@@ -179,6 +179,10 @@ impl Tui {
 
     pub(super) fn manage(&mut self, key: &str) {
         self.pause_film();
+        if key == "image" {
+            self.open_images();
+            return;
+        }
         let Some(index) = self
             .session
             .commands

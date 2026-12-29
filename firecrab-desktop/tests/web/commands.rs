@@ -83,7 +83,9 @@ fn the_same_search_finds_pages_sandboxes_and_commands() {
         ("version", "update"),
         ("ubuntu", "sandbox.new"),
         ("새 대화", "ai.new_chat"),
-        ("리눅스 이미지", "image"),
+        ("샌드박스 이미지", "image"),
+        ("리눅스", "image"),
+        ("이미지", "image"),
     ] {
         assert_eq!(first(word)["page"], route, "{word}");
     }

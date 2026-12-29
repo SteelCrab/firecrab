@@ -4,17 +4,34 @@ An M2Image is a kernel and rootfs template for new VM disks.
 Only installed images can create VMs.
 Use the dashboard **Images** screen for inventory, OCI import, and MicroRegistry.
 
+## Sandbox images in the app
+
+Open **Manage** → **Sandbox images** in the window, browser or terminal.
+Select **Add** and choose a distribution or enter a registry address.
+The download row shows progress, speed and, when the speed is steady, time left.
+After downloading, Firecrab unpacks the layers and builds a disk.
+Use **Try again** if the download stops.
+
+The **…** menu creates a sandbox with the selected image. It also shows why
+an image is still in use. Images with the same root disk share one row.
+Hover over it to see the aliases, kernel and sandbox names. In the terminal,
+press Enter on the row. Removing a row removes all its unused aliases.
+
+**Clean up unused images** lists the images for review. The estimate counts
+each file once and excludes files needed by other images. If an image comes
+into use, Firecrab keeps it and continues with the others.
+
 ## Import
 
 Import an OCI image to create a template on this host.
 
 ```sh
-firecrab image import alpine:3.24
-firecrab image import-status alpine-3.24
+firecrab image import alpine:3.24 --wait
 ```
 
-The import runs in the background. Repeat the status command until it reports
-`succeeded` or `failed`. After success, `firecrab image list` shows the installed
+Omit `--wait` to return as soon as the host accepts the job. Check it later
+with `firecrab image import-status alpine-3.24`.
+After success, `firecrab image list` shows the installed
 template `alpine-3.24`. See [OCI import](oci.md) for registry access and limits.
 
 Firecrab verifies image files under `FIRECRAB_IMAGE_ROOT` before use.

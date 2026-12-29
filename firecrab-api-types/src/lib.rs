@@ -8,6 +8,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod download;
 mod vm_networks;
 pub use vm_networks::*;
 mod workspace_setup;
@@ -1496,6 +1497,9 @@ pub struct ImageResponse {
     /// This is the real artifact size, not the ceiled `min_disk_gb` floor.
     #[serde(default)]
     pub rootfs_size_bytes: u64,
+    /// Image-owned files, rootfs first. Count shared files once across aliases.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ImageFile>,
     /// Whether the artifacts are present and verified on this host.
     pub installed: bool,
     /// Package download URL for this alias when `FIRECRAB_IMAGE_BASE_URL` is
@@ -1568,6 +1572,13 @@ pub struct KernelResponse {
 pub struct UpdateImageKernelRequest {
     /// Managed kernel release to pair with the image.
     pub kernel_version: String,
+}
+
+/// Storage accounting without exposing host paths.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImageFile {
+    pub id: String,
+    pub bytes: u64,
 }
 
 /// Status + log for `GET/POST /api/kernels/{version}/install`.
@@ -1670,6 +1681,12 @@ pub enum ImageInstallStatus {
 pub struct ImageInstallResponse {
     /// Template alias this job targets.
     pub alias: String,
+    /// Import reference for clients that reconnect or retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// Current import step. Unknown steps are valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
     /// Current job status.
     pub status: ImageInstallStatus,
     /// Multi-line progress log (download · verify · register steps).
@@ -1680,11 +1697,10 @@ pub struct ImageInstallResponse {
     /// Epoch millis when the attempt finished, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at_ms: Option<u64>,
-    /// Bytes streamed into the package download cache. Omitted for image
-    /// extraction jobs and before a package server has answered.
+    /// Bytes available for the current transfer, including cached blobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub downloaded_bytes: Option<u64>,
-    /// Total package bytes advertised by the package server, if known.
+    /// Total bytes for this transfer, if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_bytes: Option<u64>,
 }
@@ -2469,6 +2485,7 @@ mod tests {
             initrd_sha256: None,
             min_disk_gb: 2,
             rootfs_size_bytes: 2 * 1024 * 1024 * 1024u64,
+            files: vec![],
             installed: true,
             package_url: Some("http://127.0.0.1:8765/ubuntu-26.04.tar.zst".to_owned()),
             package_staged: true,

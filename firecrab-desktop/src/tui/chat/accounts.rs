@@ -21,6 +21,9 @@ impl Progress {
     }
 
     pub(super) fn text(&self, room: usize, w: Words, now: Instant, reduced: bool) -> String {
+        if let Some(progress) = self.step.download_line(w) {
+            return middle(&crate::tui::meter(progress), room);
+        }
         let dt = now.saturating_duration_since(self.start);
         let at = self.step.at.checked_add(dt).unwrap_or(self.step.at);
         let line = view::line_at(&self.step, at, w);

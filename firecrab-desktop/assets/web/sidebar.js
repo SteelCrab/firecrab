@@ -8,6 +8,8 @@ import { updateCard } from './updater.js'
 import { commandPage } from './commands.js'
 import { cancelCheck } from './guest-actions.js'
 import { inside, count } from './inside.js'
+import { imagesPage } from './sandbox-images.js'
+import { showMeter } from './meter.js'
 import { sshPage } from './ssh.js'
 import { scene } from './scenes.js'
 import { terminalPage } from './terminal.js'
@@ -458,8 +460,8 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   })
   let active = previous?.active ?? 'sandbox', section = previous?.section ?? 'overview'
   let commands = previous?.commands, catalog, loading, error, turn = 0
-  let ssh
-  const command = () => active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
+  let ssh, images
+  const command = () => active !== 'image' && active !== 'ssh' && !active.startsWith('ai/') && !['sandbox', 'containers', 'apps'].includes(active)
   const badge = sample()
 
   let pointed, shown, fromUpdate
@@ -586,7 +588,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       beforeSearch = null
     }
     active = key
-    if (key === 'ssh') navigate('manage', { key }).catch(() => {})
+    if (key === 'ssh' || key === 'image') navigate('manage', { key }).catch(() => {})
     if (command()) {
       if (key === 'search') navigate(key).catch(() => {})
       else navigate('manage', { key }).catch(() => {})
@@ -609,6 +611,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     size.update()
     release.refresh()
     desk.classList.toggle('plain', guide)
+    if ((guide || active !== 'image') && images) { images.dispose(); images = null }
     if ((guide || active !== 'ssh') && ssh) { ssh.dispose(); ssh = null }
     if (guide) {
       head.node.hidden = true
@@ -664,9 +667,9 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       attr(item, 'aria-current', selected)
       attr(item.firstChild, 'aria-current', selected)
     }
-    text(creating, state.making ?? '')
+    showMeter(creating, state.making ?? '', state.makingMeter)
     const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] },
-      { key: 'ssh', name: t['ssh.title'] }]
+      { key: 'image', name: t['sidebar.linux_images'] }, { key: 'ssh', name: t['ssh.title'] }]
     const others = []
     const current = commands?.current ?? active
     visible(toggleGroups, Boolean(catalog))
@@ -676,7 +679,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
     attr(more, 'aria-expanded', Boolean(state.manageMore))
     text(moreLabel, t[state.manageMore ? 'scene.card.fold' : 'word.more'])
     attr(more, 'aria-label', moreLabel.textContent)
-    for (const key of ['image', 'network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
+    for (const key of ['network', 'volume', 'pool', 'schedule', 'host', 'service', 'check', 'update']) {
       const item = catalog?.groups.find(group => group.key === key)
       if (item && (state.manageMore || key === current || (key === 'update' && state.hasUpdate))) others.push(item)
     }
@@ -692,6 +695,17 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       main.id = active === 'sandbox' ? 'sandbox' : 'ai'
       if (active === 'sandbox') attr(main, 'role', 'tabpanel')
       else main.removeAttribute('role')
+      return
+    }
+    if (active === 'image') {
+      guest.hide()
+      look({})
+      main.className = 'sandbox-images'
+      main.id = 'sandbox-images'
+      main.removeAttribute('role')
+      images ??= imagesPage()
+      if (main.firstChild !== images.node) main.replaceChildren(images.node)
+      images.update()
       return
     }
     if (active === 'ssh') {
@@ -764,6 +778,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       height.disconnect()
       children.disconnect()
       ai.dispose()
+      images?.dispose()
       ssh?.dispose()
       term.dispose()
       size.dispose()

@@ -189,6 +189,7 @@ impl Tui {
             Page::Sandbox => self.session.chosen().map(|vm| Link::Sandbox(vm.id.clone())),
             Page::Containers(_) => Some(Link::Containers),
             Page::Apps(_) => Some(Link::Apps),
+            Page::Manage(key) if key == "image" => Some(Link::Group("image")),
             Page::Manage(key) if key == "ssh" => Some(Link::Group("ssh")),
             Page::Manage(key) => self
                 .session
@@ -220,14 +221,18 @@ impl Tui {
             if open && catalog.is_some() {
                 links.push(Link::ManageMore);
             }
-            links.extend([Link::Containers, Link::Apps, Link::Group("ssh")]);
+            links.extend([
+                Link::Containers,
+                Link::Apps,
+                Link::Group("image"),
+                Link::Group("ssh"),
+            ]);
             if let Some(c) = catalog {
                 if !open {
                     links.push(Link::ManageMore);
                 }
                 for key in [
-                    "image", "network", "volume", "pool", "schedule", "host", "service", "check",
-                    "update",
+                    "network", "volume", "pool", "schedule", "host", "service", "check", "update",
                 ] {
                     if c.group(key).is_some()
                         && (open

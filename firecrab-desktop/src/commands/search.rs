@@ -39,7 +39,11 @@ const PAGES: &[(&str, &str, &[&str])] = &[
     ),
     ("apps", "sidebar.apps", &["gui", "앱", "프로그램", "app"]),
     ("ssh", "ssh.title", &["ssh", "key", "키", "github", "git"]),
-    ("image", "sidebar.linux_images", &["image"]),
+    (
+        "image",
+        "sidebar.linux_images",
+        &["image", "이미지", "리눅스", "linux"],
+    ),
     ("network", "group.network.name", &["network"]),
     ("volume", "group.volume.name", &["volume"]),
     ("pool", "group.pool.name", &["pool"]),
@@ -130,7 +134,10 @@ impl Catalog {
         let mut rows = Vec::new();
         for &(page, key, aliases) in PAGES {
             if !page.starts_with("ai.")
-                && !matches!(page, "containers" | "apps" | "ssh" | "sandbox.new")
+                && !matches!(
+                    page,
+                    "containers" | "apps" | "ssh" | "image" | "sandbox.new"
+                )
                 && self.group(page).is_none()
             {
                 continue;
@@ -208,12 +215,18 @@ mod tests {
     fn a_missing_command_group_never_appears_as_a_search_destination() {
         let catalog = Catalog::default();
         for key in [
-            "image", "network", "volume", "pool", "schedule", "host", "service", "check", "update",
+            "network", "volume", "pool", "schedule", "host", "service", "check", "update",
         ] {
             let (_, name, _) = PAGES.iter().find(|p| p.0 == key).unwrap();
             let hits = catalog.results(Words::EN, Words::EN.t(name), &[]);
             assert!(hits.iter().all(|h| h.target != Target::Page(key)), "{key}");
         }
+        assert!(
+            catalog
+                .results(Words::EN, "image", &[])
+                .iter()
+                .any(|h| h.target == Target::Page("image"))
+        );
         assert!(
             catalog
                 .results(Words::EN, "docker", &[])

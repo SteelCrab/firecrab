@@ -7,6 +7,7 @@ mod commands;
 mod film;
 mod http;
 mod icon;
+mod images;
 mod inside;
 mod interrupt;
 mod navigation;

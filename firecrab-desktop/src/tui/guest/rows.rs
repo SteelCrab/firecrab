@@ -20,19 +20,7 @@ pub(in crate::tui) fn size(w: Words, bytes: u64) -> String {
     w.amount(unit, &amount)
 }
 
-fn meter(progress: crate::guest::apps::install::Progress) -> String {
-    if let Some(fraction) = progress.fraction {
-        let done = (fraction * 10.) as usize;
-        format!(
-            "{}  {}{}",
-            progress.text,
-            "━".repeat(done),
-            "─".repeat(10 - done)
-        )
-    } else {
-        progress.text
-    }
-}
+use crate::tui::meter;
 
 fn used(w: Words, names: &[String]) -> String {
     if names.is_empty() {
@@ -114,7 +102,7 @@ impl Tui {
                 }
                 rows.push(row);
             }
-            if matches!(what, What::Apps(_))
+            if matches!(what, What::Apps(_) | What::Podbag(Group::Images))
                 && let Some(line) = self.session.inside.installing(id, None)
             {
                 rows.push(Row::new(id, "@activity", meter(line)));

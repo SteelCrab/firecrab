@@ -975,6 +975,11 @@ impl Desktop {
             }
             Some(Setup::Installing(steps)) => {
                 for step in steps {
+                    if let Some(progress) = step.download_line(w) {
+                        super::meter::line(ui, r.with_h(30.), &progress);
+                        r.y += 36.;
+                        continue;
+                    }
                     let line = view::line(step, w);
                     let mut row = *r;
                     if let Some(took) = line.took {

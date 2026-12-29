@@ -25,11 +25,13 @@ mod linuxes;
 mod live;
 mod menu;
 mod messages;
+mod meter;
 mod networks;
 mod new;
 mod notices;
 mod ports;
 mod review;
+mod sandbox_images;
 pub mod scene;
 mod sections;
 mod sidebar;
@@ -124,6 +126,7 @@ pub enum WindowEvent {
 }
 
 enum Dialog {
+    DeleteImages(Vec<crate::session::imports::Row>, ScrollState),
     DeleteSshKey(String),
     RemoveScreen(String, Option<crate::words::Text>),
     StopChats,
@@ -190,6 +193,7 @@ pub struct Desktop {
     nav: Nav,
     guest: inside::State,
     ssh: ssh::Page,
+    images: sandbox_images::Page,
     appearance: Option<bool>,
     words: Words,
     dialog: Option<Dialog>,
@@ -379,6 +383,7 @@ impl Desktop {
             nav: Nav::default(),
             guest: inside::State::default(),
             ssh: ssh::Page::default(),
+            images: Default::default(),
             appearance: None,
             words,
             dialog: None,
@@ -481,6 +486,8 @@ impl Desktop {
 
     pub fn apply(&mut self, message: Msg) {
         if matches!(message, Msg::Snapshot(_) | Msg::Refreshed(..)) {
+            self.session.imports.opened =
+                !self.hidden && matches!(self.nav.page(), Page::Manage(key) if key == "image");
             self.update_exit_request();
         }
         if let Msg::Menu(MenuChoice::Stop(id)) = &message
@@ -552,7 +559,7 @@ impl Desktop {
                 News::Choices(result) => {
                     if let Some(Dialog::New(form)) = &mut self.dialog {
                         form.choices = Some(result);
-                        form.image = 0;
+                        form.preselect();
                         form.network = 0;
                     }
                 }
@@ -598,7 +605,8 @@ impl Desktop {
             Some(Dialog::Add(add)) => self.session.vm(&add.vm).is_none(),
             Some(Dialog::Review(review)) => self.session.inside.question(&review.key).is_none(),
             Some(
-                Dialog::Details(..)
+                Dialog::DeleteImages(..)
+                | Dialog::Details(..)
                 | Dialog::StopChats
                 | Dialog::Language
                 | Dialog::New(_)
@@ -893,6 +901,14 @@ impl Desktop {
                 y += 36.;
             }
         }
+        if let Some(line) = self.session.making_meter() {
+            meter::bar(
+                ui,
+                Rect::new(x, y - 12., w, 6.),
+                line.fraction,
+                line.working,
+            );
+        }
         let Some((key, label, enabled)) = action else {
             return false;
         };
@@ -1010,6 +1026,7 @@ impl Desktop {
             return;
         };
         let keep = match current {
+            Dialog::DeleteImages(rows, scroll) => self.image_question(ui, rows, scroll),
             Dialog::DeleteSshKey(vm) => self.delete_ssh_key(ui, vm),
             Dialog::RemoveScreen(vm, problem) => self.remove_screen(ui, vm, problem),
             Dialog::StopChats => self.stop_chats(ui),
@@ -1438,6 +1455,7 @@ impl UiApp for Desktop {
                 for card in [
                     &mut self.commands.film,
                     &mut self.ssh.film,
+                    &mut self.images.film,
                     &mut self.guest.containers,
                     &mut self.guest.apps,
                     &mut self.chats.pages.all,

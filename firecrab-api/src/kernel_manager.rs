@@ -123,7 +123,9 @@ pub async fn run_install(
                 "kernel ready — registry package and image verified",
             );
         }
-        Err(crate::oci::ResolveError::Cancelled) => tracker.finish_cancelled(&version),
+        Err(crate::oci::ResolveError::Cancelled) => {
+            tracker.finish_cancelled(&version, "kernel installation cancelled")
+        }
         Err(error) => tracker.finish_err_with(&version, format!("kernel install failed: {error}")),
     }
 }

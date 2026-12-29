@@ -319,17 +319,15 @@ fn overview_explains_how_to_reach_other_sandboxes() {
 }
 
 #[test]
-fn the_catalog_and_sidebar_both_say_linux_images() {
+fn the_page_and_sidebar_both_say_sandbox_images() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     draw(&mut app, 140, 38);
     keys(
         &mut app,
-        &[
-            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
-        ],
+        &[Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter],
     );
     let page = text(&draw(&mut app, 140, 38));
-    assert_eq!(page.matches("Linux images").count(), 2);
+    assert_eq!(page.matches("Sandbox images").count(), 2);
 }
 
 #[test]
@@ -346,20 +344,22 @@ fn program_descriptions_start_in_one_column_after_the_longest_name() {
 }
 
 #[test]
-fn the_image_alias_appears_under_the_name_and_the_state_stays_on_the_first_line() {
+fn a_sandbox_image_shows_its_size_and_keeps_the_raw_alias_in_its_menu() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     draw(&mut app, 140, 48);
     keys(
         &mut app,
-        &[
-            Tab, Down, Down, Down, Down, Down, Down, Down, Down, Down, Enter, Down, Enter,
-        ],
+        &[Tab, Down, Down, Down, Down, Down, Down, Down, Down, Enter],
     );
     let page = text(&draw(&mut app, 140, 48));
     let mut lines = page.lines().skip_while(|line| !line.contains("Debian 13"));
     let first = lines.next().unwrap();
-    assert!(first.contains("Installed") && !first.contains("debian-13"));
-    assert!(lines.next().unwrap().contains("debian-13"));
+    assert!(
+        first.contains("MB") && !first.contains("debian-13"),
+        "{page}"
+    );
+    keys(&mut app, &[Down, Down, Enter]);
+    assert!(text(&draw(&mut app, 140, 48)).contains("debian-13"));
 }
 
 #[test]

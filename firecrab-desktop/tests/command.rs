@@ -35,6 +35,12 @@ impl Fake {
         Self { folder }
     }
 
+    fn image_calls(&self) -> Vec<Vec<String>> {
+        self.calls()
+            .into_iter()
+            .filter(|call| !call.iter().any(|arg| arg == "--help" || arg == "--version"))
+            .collect()
+    }
     fn cli(&self) -> Cli {
         Cli::at(self.folder.join("firecrab"))
     }
@@ -479,11 +485,12 @@ fn a_sandbox_is_created_through_the_shell_command() {
         )))
         .unwrap();
     let calls = fake.calls();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     assert_eq!(calls[0], ["shell", "--help"]);
     assert_eq!(calls[1], ["folder", "--help"]);
+    assert_eq!(calls[2], ["image", "import", "--help"]);
     assert_eq!(
-        calls[2].join(" "),
+        calls[3].join(" "),
         "shell dev --distro ubuntu --yes --no-folder --cpu 2 --ram 4096 --disk-gb 16 -- true"
     );
 }
@@ -777,10 +784,10 @@ esac"#
             Err(format!("dev · {reason}"))
         );
         assert_eq!(
-            fake.calls()[0],
+            fake.image_calls()[0],
             ["image", "import", "ubuntu:latest", "--json"]
         );
-        assert_eq!(fake.calls().len(), 6);
+        assert_eq!(fake.image_calls().len(), 6);
     }
 }
 
@@ -792,10 +799,10 @@ fn an_alias_collision_is_not_a_download_to_wait_for() {
         Err("HTTP 409 Conflict: alias_collision".into())
     );
     assert_eq!(
-        fake.calls()[0],
+        fake.image_calls()[0],
         ["image", "import", "ubuntu:latest", "--json"]
     );
-    assert_eq!(fake.calls().len(), 1);
+    assert_eq!(fake.image_calls().len(), 1);
 }
 
 #[test]
@@ -809,10 +816,10 @@ esac"#,
     let said = fake.cli().act(&download("Debian", "debian:latest"));
     assert_eq!(said, Err("no space left".into()));
     assert_eq!(
-        fake.calls()[0],
+        fake.image_calls()[0],
         ["image", "import", "debian:latest", "--json"]
     );
-    assert_eq!(fake.calls().len(), 2);
+    assert_eq!(fake.image_calls().len(), 2);
 }
 
 #[test]
@@ -871,10 +878,10 @@ esac"#
             Err(expected.into())
         );
         assert_eq!(
-            fake.calls()[0],
+            fake.image_calls()[0],
             ["image", "import", "debian:latest", "--json"]
         );
-        assert_eq!(fake.calls().len(), 1);
+        assert_eq!(fake.image_calls().len(), 1);
     }
 }
 
@@ -985,5 +992,83 @@ fn a_stopped_start_is_identified_by_name() {
             .act(&Action::Start("a".into()))
             .unwrap_err()
             .contains("dev")
+    );
+}
+
+#[test]
+fn a_new_command_reports_every_import_change_before_the_sandbox_is_made() {
+    let fake = Fake::new(
+        r#"case "$*" in
+    "shell --help") echo "--distro <DISTRO> [possible values: fedora]" ;;
+    "image import --help") echo "--wait --list" ;;
+    "image import fedora:latest --wait --json")
+      echo '{"alias":"fedora-latest","step":"downloading","downloadedBytes":3,"totalBytes":7,"status":"running"}'
+      echo '{"alias":"fedora-latest","step":"finishing","status":"succeeded"}' ;;
+    "shell dev --distro fedora "*) ;;
+    "folder --help") ;;
+    *) exit 2 ;;
+    esac"#,
+    );
+    let mut changes = Vec::new();
+    let create = Action::Create(sandbox(
+        "dev",
+        Some(SandboxImage::Download("Fedora", "fedora:latest")),
+    ));
+    fake.cli()
+        .act_with_progress(&create, &mut |job| changes.push(job))
+        .unwrap();
+    assert_eq!(changes[0].as_ref().unwrap().downloaded_bytes, Some(3));
+    assert_eq!(changes[1].as_ref().unwrap().status, "succeeded");
+    assert!(changes.last().unwrap().is_none());
+    assert_eq!(fake.calls().last().unwrap()[0], "shell");
+}
+
+#[test]
+fn a_failed_image_wait_reports_the_final_reason_without_a_timestamp() {
+    let fake = Fake::new(
+        r#"case "$*" in
+    "image import --help") echo "--wait --list" ;;
+    "image import fedora:latest --wait --json")
+      printf '%s\n' '{"alias":"fedora-latest","status":"failed","log":"[10:20:30] import started\n[10:20:31] import failed: connection lost\n\n"}'
+      exit 1 ;;
+    *) exit 2 ;;
+    esac"#,
+    );
+    let error = fake
+        .cli()
+        .act(&download("Fedora", "fedora:latest"))
+        .unwrap_err();
+    assert_eq!(error, "import failed: connection lost");
+}
+
+#[test]
+fn reopening_the_image_page_matches_only_the_pinned_ubuntu_digest_without_a_kernel_copy() {
+    use firecrab_desktop::session::{Jobs, Session};
+    use std::sync::Arc;
+    let fake = Fake::new(
+        r#"case "$*" in
+    "image import --help") echo "--wait --list" ;;
+    "image list --json") echo '[{"alias":"ubuntu-sha256-0123456789ab","installed":true},{"alias":"ubuntu-sha256-ffffffffffff","installed":true}]' ;;
+    "pool list --json") echo '[]' ;;
+    "image inspect ubuntu:26.04 --json") echo '{"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}' ;;
+    "image import --list --json") echo '[{"reference":"docker.io/library/ubuntu@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","alias":"ubuntu-sha256-0123456789ab","status":"running","step":"downloading","downloadedBytes":3,"totalBytes":4}]' ;;
+    *) exit 2 ;;
+    esac"#,
+    );
+    let mut session = Session::new(Arc::new(fake.cli()), Jobs::Inline, Words::EN);
+    session.open_images();
+    session.open_images();
+    let rows = session.image_rows();
+    assert!(rows.iter().any(|row| row.title() == "Ubuntu 26.04"));
+    assert!(rows.iter().any(|row| row.title() == "Ubuntu ffffffff"));
+    let download = session.imports.get("ubuntu:latest").unwrap();
+    assert_eq!(download.title().0, "Ubuntu 26.04");
+    assert_eq!(download.meter(Words::EN).fraction, Some(0.75));
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.get(1).is_some_and(|arg| arg == "inspect"))
+            .count(),
+        1
     );
 }

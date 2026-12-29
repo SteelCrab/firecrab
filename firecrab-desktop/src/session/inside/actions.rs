@@ -503,6 +503,9 @@ struct Work {
     shelf: Vec<apps::Found>,
     key: Key,
     step: Step,
+    rate: crate::download::Rate,
+    reading: crate::download::Reading,
+    began: std::time::Instant,
     stop: Stop,
     follows: bool,
     phase: Phase,
@@ -628,6 +631,9 @@ impl Actions {
 
     pub(super) fn progress(&mut self, key: &Key, step: Step) {
         if let Some(work) = self.work.iter_mut().find(|w| w.key == *key) {
+            if let Step::Downloading { part, of } = step {
+                work.reading = work.rate.sample(work.began.elapsed(), part, of);
+            }
             work.step = step;
         }
     }
@@ -648,7 +654,23 @@ impl Pages {
                     && name.is_none_or(|name| work.key.name == name)
                     && matches!(work.phase, Phase::Running)
             })
-            .find_map(|work| work.tracker.as_ref().map(|t| t.line(self.words)))
+            .find_map(|work| {
+                let w = self.words;
+                match work.step {
+                    Step::Downloading { part, of } if part > 0 || of.is_some() => Some(Progress {
+                        text: crate::session::imports::transfer(w, part, of, work.reading),
+                        fraction: of.filter(|n| *n > 0).map(|n| part.min(n) as f32 / n as f32),
+                    }),
+                    Step::Layer { done, of, .. } if of > 0 => Some(Progress {
+                        text: w.fill(
+                            "simages.layers",
+                            &[("done", &done.to_string()), ("of", &of.to_string())],
+                        ),
+                        fraction: Some(done.min(of) as f32 / of as f32),
+                    }),
+                    _ => work.tracker.as_ref().map(|t| t.line(w)),
+                }
+            })
     }
 
     pub fn added(&self, vm: &str) -> &[String] {
@@ -970,6 +992,9 @@ impl Pages {
             shelf,
             key: key.clone(),
             step: Step::Checking,
+            rate: Default::default(),
+            reading: Default::default(),
+            began: std::time::Instant::now(),
             stop: Stop::default(),
             follows,
             phase,
@@ -1074,14 +1099,15 @@ impl Pages {
                 None
             };
             let run = move || {
-                let mut tell = |step| {
+                let target = key.clone();
+                let tell = move |step| {
                     if let Some(tx) = &tx {
-                        send(tx, Message::Step(key.clone(), step));
+                        send(tx, Message::Step(target.clone(), step));
                     }
                 };
                 let output = try_job(|| {
                     let _claim = link.guests.claim(&key.vm, &key.name)?;
-                    request.run(link, words, &stop, existing, activity, &mut tell)
+                    request.run(link, words, &stop, existing, activity, tell)
                 })
                 .map_err(|_| Failure::said(words.t("guest.failed")))
                 .and_then(|a| a);

@@ -62,7 +62,11 @@ fn explain_service(raw: &str, words: Words, vm: Option<&Vm>, named_in_title: boo
         _ => sandbox,
     };
     let mut repair = None;
-    let text = if crate::host::older_service(raw) {
+    let text = if matches!(code, "import_in_progress" | "alias_collision")
+        || code == "in_use" && (reason.contains("template") || reason.contains("image"))
+    {
+        crate::session::imports::reason(words, raw)
+    } else if crate::host::older_service(raw) {
         repair = Some(Repair::Update);
         words.t("guest.needs_update").into()
     } else if raw.contains("unreachable:")

@@ -399,19 +399,24 @@ async fn cached_oci_rootfs_uses_the_latest_host_kernel_and_pins_it_for_retries()
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     state.kernel_installs =
         ImageInstallTracker::with_base_url(format!("http://{}", listener.local_addr().unwrap()));
-    let router = axum::Router::new().route(
-        "/kernel/catalog.json",
-        axum::routing::get(move || {
-            let catalog = catalog.clone();
-            async move { catalog }
-        }),
-    );
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let reference = format!("docker.io/library/ubuntu@sha256:{}", "a".repeat(64));
     let original_alias =
         oci::template_name_from_reference(&ImageReference::parse(&reference).unwrap())
             .unwrap()
             .alias;
+    let operation = state.oci_imports.operation_lock(&original_alias);
+    let router = axum::Router::new().route(
+        "/kernel/catalog.json",
+        axum::routing::get(move || {
+            assert!(
+                operation.try_lock().is_ok(),
+                "a cached image should be free during kernel preparation"
+            );
+            let catalog = catalog.clone();
+            async move { catalog }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let original_kernel = crate::kernel_manager::cache_path("7.2.12").unwrap();
     std::fs::write(temp.path().join("oci-rootfs"), b"OCI Ubuntu rootfs").unwrap();
     state
@@ -722,4 +727,21 @@ async fn retry_uses_the_edited_vm_and_its_reserved_addresses_without_replaying_c
     assert_eq!(result.progress.disk_gb, 8);
     assert_eq!(state.store.lease_revision().unwrap(), revision);
     assert_eq!(state.store.card_ids(vm.id).unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn setup_only_shows_the_running_import_for_its_source() {
+    let (_temp, state) = fixture().await;
+    let setup = create_without_worker(&state, input()).await.unwrap();
+    let mut job = read(&state, setup.id).await.unwrap();
+    let source = format!("docker.io/library/ubuntu@sha256:{}", "a".repeat(64));
+    let alias = "ubuntu-sha256-aaaaaaaaaaaa";
+    job.image_reference = Some(source.clone());
+    state.oci_imports.begin_import(alias, &source).unwrap();
+    assert!(progress(&state, job.clone()).image_import.is_some());
+    state.oci_imports.finish_ok(alias);
+    assert!(progress(&state, job.clone()).image_import.is_none());
+    state.oci_imports.begin_import(alias, &source).unwrap();
+    state.oci_imports.finish_err(alias, "broken");
+    assert!(progress(&state, job).image_import.is_none());
 }

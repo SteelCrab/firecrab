@@ -1,5 +1,7 @@
 //! One invocation, on the caller's worker. Scripts and their input never enter argv.
 
+pub(crate) mod upload;
+
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -476,13 +478,24 @@ fn run(
         nonblocking(&err)?;
         nonblocking(&input)?;
     }
+    let mut upload = upload::Upload::take(script);
     #[cfg(windows)]
     let _channel = {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let data = script.to_owned();
         std::thread::Builder::new().spawn(move || {
             let mut input = input;
-            if input.write_all(data.as_bytes()).is_ok() && !local {
+            let mut sent = 0;
+            for chunk in data.as_bytes().chunks(65536) {
+                if input.write_all(chunk).is_err() {
+                    return;
+                }
+                sent += chunk.len();
+                if let Some(upload) = &mut upload {
+                    upload.wrote(sent);
+                }
+            }
+            if !local {
                 let _ = tx.send(input);
             }
         })?;
@@ -509,6 +522,9 @@ fn run(
             match input.write(data) {
                 Ok(n) => {
                     *data = &data[n..];
+                    if let Some(upload) = &mut upload {
+                        upload.wrote(script.len() - data.len());
+                    }
                     progress = n != 0;
                     if (data.is_empty() && local) || n == 0 {
                         pending = None;

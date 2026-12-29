@@ -48,7 +48,11 @@ impl Desktop {
             self.session.making_text(&cut(ui, name, room - rest, style))
         });
         let mut wide = |text: &str| ui.text(text, style).width.ceil();
-        let making_width = making.as_deref().map_or(0., |text| wide(text) + 30.);
+        let making_width = if self.session.making_meter().is_some() {
+            MAKING.min((row.w - 162.).max(0.))
+        } else {
+            making.as_deref().map_or(0., |text| wide(text) + 30.)
+        };
         let marks = vms
             .iter()
             .map(|vm| {
@@ -132,7 +136,16 @@ impl Desktop {
         let mut x = view.right() + arrow;
         if let Some(text) = making {
             let at = Rect::new(x, view.y, making_width, view.h - 1.);
-            ui.caption(at.inset(13., 0., 0., 0.), &text, style, t.muted);
+            if let Some(meter) = self.session.making_meter() {
+                meter::compact(
+                    ui,
+                    at.pad(10., 0.),
+                    self.session.making().unwrap_or_default(),
+                    &meter,
+                );
+            } else {
+                ui.caption(at.inset(13., 0., 0., 0.), &text, style, t.muted);
+            }
             x = at.right();
         }
         if self.session.snapshot().is_none() {

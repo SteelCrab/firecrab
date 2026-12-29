@@ -47,6 +47,7 @@ pub(crate) fn installed_response(
             .map(|artifact| artifact.sha256().to_owned()),
         min_disk_gb: min_disk_gb_for(rootfs_size_bytes),
         rootfs_size_bytes,
+        files: templates.image_files(template),
         installed: true,
         package_url,
         package_staged,
@@ -88,6 +89,7 @@ fn not_installed_response(
         initrd_sha256: None,
         min_disk_gb: 0,
         rootfs_size_bytes: 0,
+        files: vec![],
         installed: false,
         package_url,
         package_staged,
@@ -374,6 +376,8 @@ pub async fn get_image_package(
             log: "package ready — using the verified local archive".to_owned(),
             started_at_ms: None,
             ended_at_ms: None,
+            reference: None,
+            step: None,
             downloaded_bytes: None,
             total_bytes: None,
         }));
@@ -564,6 +568,19 @@ pub async fn delete_image(
     Path(alias): Path<String>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<StatusCode, AppError> {
+    let operation = state.oci_imports.operation_lock(&alias);
+    let busy = || {
+        AppError::conflict(
+            "import_in_progress",
+            "an import is running for this image",
+            request_id.0,
+        )
+    };
+    let _guard = operation.try_lock().map_err(|_| busy())?;
+    if state.oci_imports.is_running(&alias) {
+        return Err(busy());
+    }
+
     // Same reason list_images omits it: `__microboot` is internal
     // (see crate::microboot). Deleting it would strip the registration and
     // its cached artifacts out from under an in-flight bootstrap.
@@ -656,6 +673,7 @@ pub async fn delete_image(
     }
 
     state.image_installs.clear(&alias);
+    state.oci_imports.clear_finished(&alias);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1008,6 +1026,9 @@ mod tests {
         assert!(demo.installed);
         assert_eq!(demo.min_disk_gb, 1);
         assert_eq!(demo.rootfs_size_bytes, b"rootfs-content-here".len() as u64);
+        assert_eq!(demo.files.len(), 2);
+        assert!(demo.files[0].bytes > 0);
+        assert!(!demo.files[0].id.contains("rootfs"));
         assert_eq!(demo.kernel_sha256.len(), 64);
     }
 

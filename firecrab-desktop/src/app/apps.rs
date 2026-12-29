@@ -18,14 +18,7 @@ pub(super) fn decode(icon: &apps::Icon) -> Option<Image> {
     Image::png(&icon.bytes).ok()
 }
 
-pub(super) fn meter(ui: &mut Ui, at: Rect, line: &apps::install::Progress) {
-    ui.label(at, &line.text, ui.style().with_size(12.), ui.theme.ink2);
-    if let Some(fraction) = line.fraction {
-        let bar = Rect::new(at.x, at.bottom() - 3., at.w, 3.);
-        ui.p.rounded(bar, 1.5, ui.theme.line);
-        ui.p.rounded(bar.with_w(bar.w * fraction), 1.5, ui.theme.accent);
-    }
-}
+use super::meter::line as meter;
 
 struct Install<'a> {
     key: &'a str,

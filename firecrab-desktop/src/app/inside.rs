@@ -591,13 +591,13 @@ impl Desktop {
 
     fn guest_rows(&mut self, ui: &mut Ui, r: &mut Rect, vm: &Vm, what: What, manage: bool) {
         let id = &vm.id;
-        if let What::Apps(shelf) = what
-            && let Some(progress) = self.session.inside.installing(id, None)
-        {
-            if !self.install_in_list(id, shelf) {
-                super::apps::meter(ui, r.with_h(30.), &progress);
-                r.y += 42.;
-            }
+        let show_progress = match what {
+            What::Apps(shelf) => !self.install_in_list(id, shelf),
+            What::Podbag(tab) => tab == Tab::Images,
+        };
+        if show_progress && let Some(progress) = self.session.inside.installing(id, None) {
+            super::meter::line(ui, r.with_h(30.), &progress);
+            r.y += 42.;
         } else if matches!(what, What::Apps(_))
             && let Some(label) = self.session.inside.activity(id)
         {
@@ -698,9 +698,13 @@ impl Desktop {
             .busy(id, "@engine")
             .or_else(|| self.session.inside.busy(id, "app:@packages"))
         {
-            let text = progress(w, step);
-            let width = ui.text(&text, ui.style()).width.ceil().min(r.w * 0.65);
-            ui.label(tools.take(width), &text, ui.style(), t.muted);
+            if let Some(line) = self.session.inside.installing(id, None) {
+                super::meter::line(ui, tools.take(r.w * 0.55), &line);
+            } else {
+                let text = progress(w, step);
+                let width = ui.text(&text, ui.style()).width.ceil().min(r.w * 0.65);
+                ui.label(tools.take(width), &text, ui.style(), t.muted);
+            }
         } else if let Some(key) = label
             && tools.button(
                 ui,

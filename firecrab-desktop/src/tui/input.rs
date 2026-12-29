@@ -33,6 +33,7 @@ pub(super) enum Hit {
     GuestItem(usize),
     Scene(usize),
     Ssh(usize),
+    Image(usize),
     Section(Section),
     Key(KeyCode),
     Command(super::commands::Target),
@@ -128,6 +129,9 @@ impl Tui {
                 }
                 if !self.editing() || self.failed() || self.small {
                     return None;
+                }
+                if self.image_editing() {
+                    return self.image_paste(&text);
                 }
                 if self.guest_editing() {
                     self.paste_guest(&text);
@@ -234,6 +238,7 @@ impl Tui {
         }
         match self.dialog {
             None if self.guest_page().is_some() => return self.guest_key(key),
+            None if self.image_page() => return self.image_key(key),
             None if self.ssh_page() => return self.ssh_key(key),
             None if self.cmd.active => return self.command_key(key),
             Some(Dialog::Command(_)) => return self.popup_key(key),
@@ -256,6 +261,7 @@ impl Tui {
             Some(Dialog::Guest(_)) => self.guest_editing(),
             Some(Dialog::New(form)) => form.field == Field::Name || form.search.is_some(),
             None if self.finding_provider() => true,
+            None if self.image_editing() => true,
             _ => self.command_editing(),
         }
     }
@@ -452,6 +458,7 @@ impl Tui {
             }
             Hit::Guest(at, key) => return self.guest_click(at, key),
             Hit::GuestItem(at) => return self.guest_item(at),
+            Hit::Image(index) => return self.image_click(index),
             Hit::Ssh(index) => return self.ssh_click(index),
             Hit::Scene(step) => {
                 if let Some(scene) = &mut self.scene {
@@ -661,6 +668,11 @@ impl Tui {
             }
             if self.bar.focus.is_some() {
                 return self.sidebar_key(key);
+            }
+            if self.image_page()
+                && let Some(effect) = self.image_key(key)
+            {
+                return Some(effect);
             }
             if self.ssh_page()
                 && let Some(effect) = self.ssh_key(key)

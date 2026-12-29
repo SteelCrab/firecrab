@@ -785,6 +785,7 @@ pub(crate) async fn download_source(
                 "source archive is too large".to_owned(),
             ));
         }
+        super::progress::kernel(total);
         let mut file = tokio::fs::File::create(&partial)
             .await
             .map_err(|source| cache_io("stage kernel source", partial.clone(), source))?;
@@ -809,6 +810,7 @@ pub(crate) async fn download_source(
                 .await
                 .map_err(|source| cache_io("write kernel source", partial.clone(), source))?;
             hasher.update(&chunk);
+            super::progress::received(expected, written);
             if let Some((tracker, job)) = progress {
                 tracker.set_download_progress(job, written, total);
             }

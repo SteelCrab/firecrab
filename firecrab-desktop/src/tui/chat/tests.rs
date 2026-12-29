@@ -479,6 +479,7 @@ fn a_moving_layer_keeps_the_registry_label_and_the_permission_frame_intact() {
     app.remote = false;
     app.reduced = false;
     app.manage("image");
+    app.image_key(ratatui::crossterm::event::KeyCode::Char('g'));
     screen(&mut app, now, 146, 48);
     for tick in 1..=13 {
         let page = screen(&mut app, now + Duration::from_millis(100 * tick), 146, 48);

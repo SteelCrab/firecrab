@@ -556,7 +556,10 @@ pub fn build_router(state: AppState, config: &HttpConfig) -> Router {
                 .put(handlers::microregistry::put_docker_hub_credential)
                 .delete(handlers::microregistry::delete_docker_hub_credential),
         )
-        .route("/api/oci/import", post(handlers::oci::start_oci_import))
+        .route(
+            "/api/oci/import",
+            get(handlers::oci::list_oci_imports).post(handlers::oci::start_oci_import),
+        )
         .route(
             "/api/oci/import/{alias}",
             get(handlers::oci::get_oci_import),

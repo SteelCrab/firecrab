@@ -148,9 +148,16 @@ pub struct Conflict {
 
 pub(crate) const CONTAINER_KERNEL: [u32; 3] = [7, 3, 11];
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ImageRow {
+    #[serde(skip)]
+    pub pinned_ubuntu: bool,
+    pub version: String,
+    pub rootfs_size_bytes: u64,
+    pub rootfs_sha256: String,
+    pub kernel_image: String,
+    pub files: Vec<crate::session::imports::File>,
     pub alias: String,
     #[serde(default)]
     pub installed: bool,
@@ -406,12 +413,23 @@ pub trait Host: Send + Sync + 'static {
     fn snapshot(&self) -> Result<Snapshot, Trouble>;
     fn choices(&self) -> Result<Choices, String>;
     fn act(&self, action: &Action) -> Result<(), String> {
-        self.act_with_progress(action, &mut || {})
+        self.act_with_progress(action, &mut |_| {})
     }
+    fn follows_imports(&self) -> bool {
+        true
+    }
+    fn image_library(&self) -> Result<crate::session::imports::Library, String>;
+    fn image_imports(&self) -> Result<Vec<crate::session::imports::Job>, String>;
+    fn import_image(
+        &self,
+        reference: &str,
+        progress: &mut dyn FnMut(Option<crate::session::imports::Job>),
+    ) -> Result<String, String>;
+    fn delete_image(&self, alias: &str) -> Result<(), String>;
     fn act_with_progress(
         &self,
         action: &Action,
-        downloaded: &mut dyn FnMut(),
+        downloaded: &mut dyn FnMut(Option<crate::session::imports::Job>),
     ) -> Result<(), String>;
     /// What `Action::Terminal` runs, for a terminal that is open already: the caller runs it
     /// there and waits for its end.

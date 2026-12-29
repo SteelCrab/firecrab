@@ -273,7 +273,7 @@ fn managed(request: RequestId) -> AppError {
 }
 
 fn progress(state: &AppState, mut job: SavedSetup) -> WorkspaceSetup {
-    job.progress.log = image::log(state, &job);
+    image::progress(state, &mut job);
     job.progress
 }
 
@@ -375,6 +375,7 @@ pub async fn create(
                 phase: Phase::Image,
                 error: None,
                 log: String::new(),
+                image_import: None,
             },
             request: input,
         };

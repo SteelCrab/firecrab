@@ -213,6 +213,9 @@ impl App {
             file!("updater.css", "text/css; charset=utf-8"),
             file!("updater.js", "text/javascript; charset=utf-8"),
             file!("commands.js", "text/javascript; charset=utf-8"),
+            file!("sandbox-images.js", "text/javascript; charset=utf-8"),
+            file!("sandbox-images.css", "text/css; charset=utf-8"),
+            file!("meter.js", "text/javascript; charset=utf-8"),
             file!("ssh.js", "text/javascript; charset=utf-8"),
             file!("ssh.css", "text/css; charset=utf-8"),
             file!("sidebar.js", "text/javascript; charset=utf-8"),
@@ -515,7 +518,9 @@ impl App {
                 };
                 let tab = head.tab()?;
                 if let Ok(mut state) = self.state.try_lock() {
-                    state.inside.touch(tab, Instant::now());
+                    let now = Instant::now();
+                    state.inside.touch(tab, now);
+                    state.tabs.touch(tab, now);
                 }
                 return Ok(Stage::Waiting(seen, wait));
             }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::guest::shell::upload;
 use std::time::Instant;
 
 pub(super) enum Output {
@@ -77,14 +78,13 @@ fn change(
 fn program(
     link: Arc<Connection>,
     act: App,
-    approved: Option<Plan>,
-    ask: bool,
+    request: &Request,
     words: Words,
     stop: &Stop,
-    tracker: Option<Arc<Tracker>>,
+    tell: impl FnMut(Step) + Send + 'static,
 ) -> Result<Output, Problem> {
     let real_act = act.clone();
-    if ask {
+    if request.preview {
         // The per-sandbox worker may still be answering a dismissed preview.
         let start = Instant::now();
         let stop = stop.clone();
@@ -97,10 +97,11 @@ fn program(
         return Ok(Output::Question {
             act: act.into(),
             changes: Box::new(Plan::Apps(plan)),
-            changed: approved.is_some(),
+            changed: request.approved.is_some(),
         });
     }
-    let plan = match approved {
+    let tracker = request.tracker.clone();
+    let plan = match request.approved.clone() {
         Some(Plan::Apps(plan)) => Some(plan),
         None if matches!(act, App::Launch(_) | App::Launcher { put: true, .. }) => None,
         _ => return Err(Problem::Invalid),
@@ -109,15 +110,18 @@ fn program(
     let stop = stop.clone();
     let create_menu = matches!(act, App::Launcher { put: true, .. });
     let result = link.programs(words, create_menu, move |apps| {
-        change(
-            apps,
-            &real,
-            &real_act,
-            plan.as_ref(),
-            words,
-            &stop,
-            tracker.as_deref(),
-        )
+        let apply = || {
+            change(
+                apps,
+                &real,
+                &real_act,
+                plan.as_ref(),
+                words,
+                &stop,
+                tracker.as_deref(),
+            )
+        };
+        upload::watch(tell, apply)
     });
     match result {
         Ok(Some(window)) => Ok(Output::Window(window, false)),
@@ -230,7 +234,7 @@ impl Request {
         stop: &Stop,
         existing: Option<Arc<Tunnel>>,
         activity: Option<Activity>,
-        tell: &mut dyn FnMut(Step),
+        mut tell: impl FnMut(Step) + Send + 'static,
     ) -> Result<Output, Failure> {
         if stop.asked() {
             return Err(Lack::Stopped.into());
@@ -244,9 +248,16 @@ impl Request {
             return Ok(Output::Waiting(Box::new(self), wait));
         }
         match self.act {
-            Act::Podbag(act) => {
-                container(&link, act, self.approved, self.preview, stop, tell, None).map_err(pod)
-            }
+            Act::Podbag(act) => container(
+                &link,
+                act,
+                self.approved,
+                self.preview,
+                stop,
+                &mut tell,
+                None,
+            )
+            .map_err(pod),
             Act::Create(mut c) => {
                 if c.pull {
                     let guest = link.long.as_deref().map_err(Clone::clone)?;
@@ -257,7 +268,7 @@ impl Request {
                         return Err(Lack::Stopped.into());
                     }
                     tell(Step::Downloading { part: 0, of: None });
-                    retry(stop, || guest.apply(vm, &pull, &plan, stop, tell)).map_err(pod)?;
+                    retry(stop, || guest.apply(vm, &pull, &plan, stop, &mut tell)).map_err(pod)?;
                 }
                 let secret = c.secret.map(|(name, mut value)| {
                     let index = c.new.environment.len();
@@ -270,7 +281,7 @@ impl Request {
                     self.approved,
                     false,
                     stop,
-                    tell,
+                    &mut tell,
                     secret,
                 )
                 .map_err(pod)
@@ -328,7 +339,7 @@ impl Request {
                 let connection = link.clone();
                 match link
                     .programs(words, false, move |apps| {
-                        apps.open_registered(&connection, &id, words)
+                        upload::watch(tell, || apps.open_registered(&connection, &id, words))
                     })
                     .map_err(app)?
                 {
@@ -336,27 +347,17 @@ impl Request {
                     None => Ok(Output::Done(podbag::Done::default(), None)),
                 }
             }
-            Act::Apps(ref act) => {
-                match program(
-                    link,
-                    act.clone(),
-                    self.approved.clone(),
-                    self.preview,
-                    words,
-                    stop,
-                    self.tracker.clone(),
-                ) {
-                    Ok(result) => Ok(result),
-                    Err(error) => {
-                        let wait = Activity::from_problem(error).map_err(app)?;
-                        let mut request = self;
-                        if request.approved.is_some() {
-                            request.preview = true;
-                        }
-                        Ok(Output::Waiting(Box::new(request), wait))
+            Act::Apps(ref act) => match program(link, act.clone(), &self, words, stop, tell) {
+                Ok(result) => Ok(result),
+                Err(error) => {
+                    let wait = Activity::from_problem(error).map_err(app)?;
+                    let mut request = self;
+                    if request.approved.is_some() {
+                        request.preview = true;
                     }
+                    Ok(Output::Waiting(Box::new(request), wait))
                 }
-            }
+            },
         }
     }
 }

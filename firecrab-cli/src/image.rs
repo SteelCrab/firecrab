@@ -1,3 +1,6 @@
+mod wait;
+pub(crate) use wait::Line;
+
 use std::fmt::Write;
 
 use clap::Subcommand;
@@ -27,8 +30,15 @@ pub enum Command {
     /// Start a background OCI import.
     Import {
         /// OCI reference accepted by `docker pull`, such as `nginx:1.27`.
-        reference: String,
-        /// Emit the initial import snapshot as JSON.
+        #[arg(required_unless_present = "list", conflicts_with = "list")]
+        reference: Option<String>,
+        /// Follow the import to completion. With --json, emit one line per change.
+        #[arg(long, conflicts_with = "list")]
+        wait: bool,
+        /// Show active and recently failed imports.
+        #[arg(long)]
+        list: bool,
+        /// Emit import snapshots as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -56,9 +66,13 @@ pub enum Error {
     /// HTTP, transport, or response decoding failure.
     Api(ApiError),
     /// A background OCI import reached the failed state.
-    ImportFailed { alias: String, detail: String },
+    ImportFailed {
+        alias: String,
+        detail: String,
+    },
     /// The value cannot name an image, so no request is sent for it.
     InvalidAlias(String),
+    Wait(String),
 }
 
 impl From<ApiError> for Error {
@@ -71,6 +85,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Api(error) => error.fmt(f),
+            Self::Wait(reason) => f.write_str(reason),
             Self::ImportFailed { alias, detail } => {
                 write!(f, "OCI import {alias} failed: {detail}")
             }
@@ -109,11 +124,34 @@ pub fn run(client: &ApiClient, command: Command) -> Result<(), Error> {
                 print!("{}", format_inspect(&inspect));
             }
         }
-        Command::Import { reference, json } => {
-            let snapshot: ImageInstallResponse =
-                client.post("/api/oci/import", &OciImportRequest { reference })?;
+        Command::Import {
+            reference: Some(reference),
+            json,
+            wait,
+            ..
+        } => {
+            let snapshot = wait::start(client, reference, wait)?;
+            if wait {
+                return wait::follow(client, snapshot, json);
+            }
             print_import_snapshot(&snapshot, json);
             ensure_import_succeeded_or_active(&snapshot)?;
+        }
+        Command::Import {
+            reference: None,
+            json,
+            ..
+        } => {
+            let jobs = wait::list(client)?;
+            if json {
+                print_json(&jobs);
+            } else if jobs.is_empty() {
+                println!("No active or recently failed imports.");
+            } else {
+                for job in jobs {
+                    print_import_snapshot(&job, false);
+                }
+            }
         }
         Command::ImportStatus { alias, json } => {
             let snapshot: ImageInstallResponse = client.get(&format!("/api/oci/import/{alias}"))?;
@@ -206,6 +244,11 @@ fn format_import_snapshot(snapshot: &ImageInstallResponse) -> String {
         snapshot.alias,
         install_status(snapshot.status)
     );
+    if snapshot.downloaded_bytes.is_some() || snapshot.step.is_some() {
+        output.push_str("  ");
+        output.push_str(&Line::default().text(snapshot));
+        output.push('\n');
+    }
     if !snapshot.log.trim().is_empty() {
         output.push_str("  log:\n");
         for line in snapshot.log.lines() {
@@ -274,6 +317,7 @@ mod tests {
             initrd_sha256: None,
             min_disk_gb: 2,
             rootfs_size_bytes: 0,
+            files: vec![],
             installed,
             package_url: Some("https://example.test/alpine.tar.zst".to_owned()),
             package_staged: staged,
@@ -346,8 +390,8 @@ mod tests {
         assert!(matches!(
             import.command,
             Command::Import {
-                reference,
-                json: false
+                reference: Some(reference),
+                json: false, list:false, wait:false
             } if reference == "nginx:1.27"
         ));
 
@@ -380,6 +424,93 @@ mod tests {
     }
 
     #[test]
+    fn waiting_needs_a_reference_and_listing_takes_none() {
+        for args in [
+            ["import", "--list", "--wait"],
+            ["import", "--list", "demo"],
+            ["import", "--wait", "--json"],
+        ] {
+            assert!(TestCli::try_parse_from(["test"].into_iter().chain(args)).is_err());
+        }
+        assert!(TestCli::try_parse_from(["test", "import", "demo", "--json", "--wait"]).is_ok());
+        assert!(TestCli::try_parse_from(["test", "import", "--json", "--list"]).is_ok());
+    }
+
+    #[test]
+    fn text_status_includes_numbers_and_accepts_future_steps() {
+        let mut job = import_snapshot(ImageInstallStatus::Running);
+        job.downloaded_bytes = Some(121_000_000);
+        job.total_bytes = Some(191_000_000);
+        job.step = Some("new-step".to_owned());
+        let text = format_import_snapshot(&job);
+        assert!(text.contains("121 / 191 MB") && text.contains("63%"));
+    }
+
+    #[test]
+    fn an_unknown_or_missing_step_does_not_claim_to_be_downloading() {
+        let mut job = import_snapshot(ImageInstallStatus::Running);
+        let mut line = Line::default();
+        for step in [None, Some("future")] {
+            job.step = step.map(str::to_owned);
+            assert!(line.text(&job).ends_with(" Importing"));
+        }
+        job.step = Some("downloading".into());
+        assert!(line.text(&job).ends_with(" Downloading"));
+    }
+
+    #[test]
+    fn the_kernel_bar_matches_the_bytes_in_the_current_transfer() {
+        let mut job = import_snapshot(ImageInstallStatus::Running);
+        job.step = Some("kernel".into());
+        job.downloaded_bytes = Some(10_000_000);
+        job.total_bytes = Some(40_000_000);
+        let text = Line::default().text(&job);
+        assert!(text.contains("[━━━─────────]  25% 10 / 40 MB"));
+    }
+
+    #[tokio::test]
+    async fn a_conflict_cannot_join_a_finished_import_during_deletion() {
+        use axum::routing::{get, post};
+        use axum::{Json, Router, http::StatusCode};
+        let app = Router::new()
+            .route(
+                "/api/oci/import",
+                post(async || (StatusCode::CONFLICT, "import_in_progress")).get(async || "[]"),
+            )
+            .route(
+                "/api/oci/inspect",
+                get(async || {
+                    Json(OciInspectResponse {
+                        registry: "docker.io".into(),
+                        repository: "library/nginx".into(),
+                        version: "1.27".into(),
+                        immutable: false,
+                        digest: "sha256:abc".into(),
+                        architecture: "amd64".into(),
+                        single_platform: true,
+                        alias: "nginx-1.27".into(),
+                    })
+                }),
+            )
+            .route(
+                "/api/oci/import/nginx-1.27",
+                get(async || Json(import_snapshot(ImageInstallStatus::Succeeded))),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let result = tokio::task::spawn_blocking(move || {
+            wait::start(&ApiClient::new(base), "nginx:1.27".into(), true)
+        })
+        .await
+        .unwrap();
+        server.abort();
+        assert!(
+            matches!(result, Err(Error::Api(ApiError::Http {status: 409, body})) if body == "import_in_progress")
+        );
+    }
+
+    #[test]
     fn running_import_names_the_poll_command() {
         let output = format_import_snapshot(&import_snapshot(ImageInstallStatus::Running));
         assert!(output.contains("OCI import nginx-1.27: running"));
@@ -406,6 +537,8 @@ mod tests {
             log: "import started".to_owned(),
             started_at_ms: Some(1),
             ended_at_ms: None,
+            reference: None,
+            step: None,
             downloaded_bytes: None,
             total_bytes: None,
         }

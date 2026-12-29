@@ -132,6 +132,7 @@ impl State {
     pub fn hear(&mut self, msg: Msg) {
         let changed = match &msg {
             Msg::Snapshot(next) | Msg::Refreshed(_, next) => {
+                self.session.imports.opened = self.tabs.images_visible(Instant::now());
                 next.as_ref().ok() != self.session.snapshot()
             }
             Msg::Around(_) => true,
@@ -218,6 +219,7 @@ impl State {
     }
 
     pub fn expire(&mut self, now: Instant) {
+        self.session.imports.opened = self.tabs.images_visible(now);
         let before = self.messages.len();
         self.messages
             .retain(|message| message.expires.is_none_or(|end| now < end));
@@ -300,6 +302,7 @@ impl State {
                     let min = source.min_disk_gb();
                     json!({
                         "key": source.key(), "name": source.label(w), "hint": row.hint(w),
+                        "meter":s.imports.get(row.reference).filter(|d|!d.failed()).map(|d|d.meter(w)),
                         "title": row.title(), "reference":row.reference, "size":row.size,
                         "untested":row.tried == crate::create::Tried::Unknown,
                         "warning":row.needs_update.then(||w.t("guest.needs_update")),
@@ -333,6 +336,7 @@ impl State {
             .and_then(|snap| snap.folder_error.as_deref())
             .map(|raw| crate::cli::explain(raw, w, None));
         let mut view = json!({
+            "sandboxImages":self.image_view(), "makingMeter":s.making_meter(),
             "ssh": self.ssh_view(),
             "servicePanel": s.panel("service"),
             "updatePanel": s.panel("update"), "hasUpdate": s.has_update(),

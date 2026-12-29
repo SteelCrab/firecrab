@@ -15,6 +15,7 @@ mod logos;
 mod networks;
 mod pictures;
 mod ports;
+mod sandbox_images;
 pub mod scene;
 mod screen;
 mod shell;
@@ -106,6 +107,7 @@ pub struct Tui {
     guest: guest::State,
     scene: Option<scene::Card>,
     ssh: ssh::Page,
+    images: sandbox_images::Page,
     scope_folders: bool,
     covered: bool,
     remote: bool,
@@ -151,6 +153,7 @@ impl Tui {
             guest: guest::State::default(),
             scene: None,
             ssh: ssh::Page::default(),
+            images: sandbox_images::Page::default(),
             scope_folders: false,
             covered: false,
             remote: std::env::var_os("SSH_CONNECTION").is_some()
@@ -233,6 +236,9 @@ impl Tui {
                 card.pause();
             }
             return true;
+        }
+        if matches!(message, Msg::Snapshot(_) | Msg::Refreshed(..)) {
+            self.session.imports.opened = self.image_page() && !self.covered;
         }
         let same = !self.session.has_finished_actions()
             && matches!(&message, Msg::Snapshot(state) if Some(state) == self.session.state());
@@ -495,13 +501,30 @@ impl Tui {
     }
 
     fn new_form(&mut self, size: Size) {
+        self.new_from_image(size, None);
+    }
+
+    fn new_from_image(&mut self, size: Size, alias: Option<String>) {
         if self.session.is_busy(CREATE) {
             return;
         }
-        let form = Form::new(&self.session, size);
+        let mut form = Form::new(&self.session, size);
+        form.alias = alias;
         self.show(Dialog::New(Box::new(form)));
         let news = self.session.load_choices();
         self.hear(news);
+    }
+}
+
+fn gauge(fraction: f32, width: usize) -> String {
+    let filled = (fraction.clamp(0., 1.) * width as f32).round() as usize;
+    format!("{}{}", "━".repeat(filled), "─".repeat(width - filled))
+}
+fn meter(progress: crate::guest::apps::install::Progress) -> String {
+    if let Some(fraction) = progress.fraction {
+        format!("{}  {}", progress.text, gauge(fraction, 10))
+    } else {
+        progress.text
     }
 }
 

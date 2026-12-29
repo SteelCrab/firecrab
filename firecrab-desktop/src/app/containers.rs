@@ -116,7 +116,11 @@ impl Desktop {
             if let Some((_, step)) = self.session.inside.busy(id, &name) {
                 let mut at = columns.state;
                 work::spinner(ui, at.cut_left(20.));
-                ui.caption(at, &progress(w, step), ui.style(), ui.theme.muted);
+                if let Some(line) = self.session.inside.installing(id, Some(&name)) {
+                    super::meter::line(ui, at, &line);
+                } else {
+                    ui.caption(at, &progress(w, step), ui.style(), ui.theme.muted);
+                }
             }
             r.y += grid::PICTURE_ROW;
             if self.row_failure(ui, columns.state, id, &name, Id::of(("pending", id, &name))) {
@@ -325,6 +329,8 @@ impl Desktop {
         }
         if problem.is_some() {
             self.row_failure(ui, state, vm, name, id.with("problem"));
+        } else if let Some(line) = self.session.inside.installing(vm, Some(name)) {
+            super::meter::line(ui, state, &line);
         } else if let Some(line) = status {
             let ink = if unhealthy { t.red } else { t.ink2 };
             let mut area = state;

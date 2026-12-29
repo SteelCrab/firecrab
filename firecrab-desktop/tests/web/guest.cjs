@@ -129,6 +129,7 @@ test('a container being made uses the same six columns until its real row arrive
     element: dom, icon() {}, button: () => dom('button'), attr() {}, visible() {}, passwords() {},
     enginePanel: () => ({ update() {} }), t: key => key === 'cell.failed' ? 'Failed' : key,
     text(node, value) { node.text = value },
+    showMeter(node, value, line) { node.text = value; node.line = line },
     personal(node, key, original, size, on) { node.children.unshift({ key, original, size, on }) },
     containerRow: () => ({ update(item) { this.name = item.name } }),
     rows(node, items, identify, make) {
@@ -152,6 +153,10 @@ test('a container being made uses the same six columns until its real row arrive
   assert.deepEqual(pending.children.slice(1).map(n => n.text), ['api', 'nginx:1', 'Creating', undefined, undefined])
   assert.match(pending.children[3].style, /\bcontainer-status\b/)
   assert.deepEqual(pending.children.slice(4).map(n => n.style), ['guest-primary row-action', 'menu-at row-end'])
+  item.install = { text: '2 / 6 layers', fraction: 2 / 6 }
+  page.update({}, data)
+  assert.equal(list.children[0].children[3].text, '2 / 6 layers')
+  assert.equal(list.children[0].children[3].line.fraction, 2 / 6)
   item.error = 'Failed'
   page.update({}, data)
   assert.equal(list.children[0].children[3].text, 'Failed')
