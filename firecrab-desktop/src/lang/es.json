@@ -2182,7 +2182,7 @@
   "news.keys.title": "Usa tus propias claves SSH",
   "news.keys.sentence": "Importa una clave, cámbiale el nombre y elige a qué sandboxes da acceso.",
   "news.regular.title": "Una cuenta normal en todas las distribuciones de Linux",
-  "news.regular.sentence": "Los terminales, las aplicaciones de Linux y SSH usan la misma cuenta. Si necesitas permisos de root, usa sudo sin contraseña.",
+  "news.regular.sentence": "Las terminales, las aplicaciones de Linux y SSH usan la misma cuenta. Si necesitas permisos de root, usa sudo sin contraseña.",
   "news.chat.title": "Trabaja con la IA en una pantalla",
   "news.chat.sentence": "Abre aplicaciones en pestañas y sigue cada paso en el chat.",
   "news.providers.title": "Más proveedores, una lista de modelos",

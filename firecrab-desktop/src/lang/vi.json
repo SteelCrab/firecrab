@@ -2134,7 +2134,7 @@
   "news.keys.title": "Dùng khóa SSH của riêng bạn",
   "news.keys.sentence": "Nhập khóa, đổi tên khóa rồi chọn những sandbox có thể truy cập bằng khóa đó.",
   "news.regular.title": "Cùng một tài khoản thông thường trên mọi bản phân phối Linux",
-  "news.regular.sentence": "Thiết bị đầu cuối, ứng dụng Linux và SSH đều dùng tài khoản này. Khi cần quyền root, bạn có thể dùng sudo mà không cần mật khẩu.",
+  "news.regular.sentence": "Terminal, ứng dụng Linux và SSH đều dùng tài khoản này. Khi cần quyền root, bạn có thể dùng sudo mà không cần mật khẩu.",
   "news.chat.title": "Làm việc cùng AI trên một màn hình",
   "news.chat.sentence": "Mở ứng dụng trong các thẻ và theo dõi từng bước trong cuộc trò chuyện.",
   "news.providers.title": "Thêm nhà cung cấp, một danh sách mô hình",

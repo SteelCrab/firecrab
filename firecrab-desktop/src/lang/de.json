@@ -2154,7 +2154,7 @@
   "news.kernels.sentence": "Startet ein neuer Kernel nicht, wechselt Firecrab zum vorherigen zurück.",
   "news.images.title": "Alle Sandbox-Images auf einer Seite",
   "news.images.sentence": "Verfolge einen Download, erstelle eine Sandbox aus einem Image oder lösche ungenutzte Images.",
-  "news.menu.title": "Umbenennen, Größe ändern oder löschen",
+  "news.menu.title": "Umbenennen, Größe ändern, löschen: alles in einem Menü",
   "news.menu.sentence": "Klicke mit der rechten Maustaste auf eine Sandbox. Wähle eine Größe oder gib CPU-Anzahl, Arbeitsspeicher und Festplattengröße selbst ein.",
   "news.keys.title": "Eigene SSH-Schlüssel verwenden",
   "news.keys.sentence": "Importiere einen Schlüssel, benenne ihn um und wähle aus, auf welche Sandboxen er Zugriff gewährt.",

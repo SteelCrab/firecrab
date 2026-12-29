@@ -148,11 +148,10 @@ fn release_060_shows_five_features_and_the_regular_account_in_the_notes() {
 }
 
 #[test]
-fn the_next_version_reads_unreleased_notes_before_it_has_a_date() {
+fn a_version_without_its_own_section_has_no_notes() {
     let [major, minor, patch] = number(CURRENT).unwrap();
-    let next = format!("{major}.{minor}.{}", patch + 1);
-    let (_, rest) = LOG.split_once("\n## [Unreleased]").unwrap();
-    assert_eq!(changelog(&next), rest.split("\n## ").next());
+    assert_eq!(changelog(&format!("{major}.{minor}.{}", patch + 1)), None);
+    assert!(changelog(CURRENT).unwrap().contains("\n### "));
 }
 
 #[test]

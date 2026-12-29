@@ -180,17 +180,8 @@ fn history() -> [Release; 5] {
 }
 
 pub fn changelog(version: &str) -> Option<&'static str> {
-    let entry = LOG
-        .split_once(&format!("\n## [{version}] - "))
-        .or_else(|| {
-            // The development build has the next edition before it has a release date.
-            if number(CURRENT) < number(version) {
-                LOG.split_once("\n## [Unreleased]")
-            } else {
-                None
-            }
-        })?;
-    entry.1.split("\n## ").next()
+    let (_, entry) = LOG.split_once(&format!("\n## [{version}] - "))?;
+    entry.split("\n## ").next()
 }
 
 fn translations(key: Key) -> Value {
