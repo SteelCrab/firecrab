@@ -597,7 +597,11 @@ mod tests {
         let data = state
             .navigate("one".into(), Destination::Updates {})
             .unwrap();
-        assert_eq!(data[0]["features"][0]["place"], "chat");
+        assert_eq!(data[0]["version"], crate::news::CURRENT);
+        for (i, place) in ["usage", "kernels", "images"].into_iter().enumerate() {
+            assert_eq!(data[0]["features"][i]["place"], place);
+        }
+        assert_eq!(data[1]["features"][0]["place"], "chat");
         state.navigate("one".into(), install()).unwrap();
         assert_eq!(state.view["updates"]["step"], 0);
         state.navigate("one".into(), Destination::Back {}).unwrap();

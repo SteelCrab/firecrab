@@ -59,12 +59,12 @@ impl Desktop {
         u.total = 59_000_000;
         u.checked = true;
         u.current = if u.done || u.manual || state == "latest" {
-            "0.5.3"
+            news::CURRENT
         } else {
-            "0.5.2"
+            "0.5.3"
         }
         .into();
-        u.latest = (u.current != "0.5.3").then(|| "0.5.3".into());
+        u.latest = (u.current != news::CURRENT).then(|| news::CURRENT.into());
         u.failure = match state {
             "failure" => Some(format!(
                 "{} · {} {}",
@@ -220,6 +220,9 @@ impl Desktop {
             "ai" => self.nav.manage("ai.all"),
             "accounts" => self.nav.manage("ai.accounts"),
             "ssh-keys" => self.open_group("ssh"),
+            "usage" => self.nav.usage(),
+            "kernels" => self.open_group("kernel"),
+            "images" => self.open_group("image"),
             _ => {
                 let Some(vm) = self.session.chosen().map(|v| v.id.clone()) else {
                     self.updater.back = Some(self.nav.page().clone());
@@ -682,7 +685,7 @@ mod tests {
         );
         d.sample_update("ready", 0, 0.);
         let mut h = Harness::new(UiView::new(d), 1000., 660.);
-        assert!(h.shows("0.5.2 → 0.5.3"));
+        assert!(h.shows(&format!("0.5.3 → {}", news::CURRENT)));
         assert!(h.shows("59 MB"));
         assert!(h.hitbox(Id::of(("go-feature", 0usize))).is_none());
         h.click_id(Id::of("install-now"));
@@ -738,10 +741,13 @@ mod tests {
         );
         d.sample_update("latest", 0, 0.);
         let h = Harness::new(UiView::new(d), 500., 660.);
-        assert!(h.shows("0.5.3"));
+        assert!(h.shows(news::CURRENT));
         assert!(h.shows("Newest version"));
         assert!(h.hitbox(Id::of("install-now")).is_none());
-        assert_eq!(h.view().app.session.updates.editions[0].version, "0.5.3");
+        assert_eq!(
+            h.view().app.session.updates.editions[0].version,
+            news::CURRENT
+        );
     }
 
     #[test]
@@ -760,10 +766,34 @@ mod tests {
     }
 
     #[test]
+    fn update_links_open_usage_kernels_and_images_without_a_sandbox_and_return() {
+        let host = Arc::new(crate::mock::Mock::new(Ok(Snapshot::default())));
+        let mut d = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
+        d.sample_update("latest", 0, 0.);
+        let mut h = Harness::new(UiView::new(d), 1000., 1600.);
+        for (i, page) in [
+            Page::Usage,
+            Page::Manage("kernel".into()),
+            Page::Manage("image".into()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            h.click_id(Id::of(("go-feature", i)));
+            assert_eq!(h.view().app.nav.page(), &page);
+            h.press_key(podbag_ui::KeyPress::named(NamedKey::Escape));
+            assert_eq!(h.view().app.nav.page(), &Page::Manage("update".into()));
+        }
+        assert!(host.asked().is_empty());
+    }
+
+    #[test]
     fn update_links_open_work_and_ssh_without_running_a_command() {
         let host = Arc::new(crate::mock::Mock::interactive());
         let mut d = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
         d.sample_update("latest", 0, 0.);
+        d.session.updates.current = "0.5.3".into();
+        d.session.updates.reload(Words::EN);
         let link = |place| {
             let index = d.session.updates.editions[0]
                 .features
@@ -807,18 +837,25 @@ mod tests {
         let host = Arc::new(crate::mock::Mock::interactive());
         let mut d = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
         d.sample_update("ready", 0, 0.);
+        let terminals = d
+            .session
+            .updates
+            .editions
+            .iter()
+            .position(|e| e.version == "0.5.2")
+            .unwrap();
         let mut h = Harness::new(UiView::new(d), 735., 660.);
-        h.click_id(Id::of(("edition", 1usize)));
+        h.click_id(Id::of(("edition", terminals)));
         assert!(h.shows("Terminals open inside the app"));
         h.click_id(Id::of(("go-feature", 0usize)));
         assert_eq!(h.view().app.nav.page(), &Page::Sandbox);
         assert!(host.asked().is_empty());
-        assert_eq!(h.view().app.updater.selected, 1);
+        assert_eq!(h.view().app.updater.selected, terminals);
         h.press_key(podbag_ui::KeyPress::named(NamedKey::Escape));
         assert_eq!(h.view().app.nav.page(), &Page::Manage("update".into()));
         assert!(h.shows("Terminals open inside the app"));
-        h.click_id(Id::of(("edition", 1usize)));
+        h.click_id(Id::of(("edition", terminals)));
         h.press_key(podbag_ui::KeyPress::named(NamedKey::ArrowRight));
-        assert_eq!(h.view().app.updater.selected, 2);
+        assert_eq!(h.view().app.updater.selected, terminals + 1);
     }
 }
