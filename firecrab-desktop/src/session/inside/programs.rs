@@ -45,42 +45,36 @@ impl Applications for Apps<'_> {
         self.observe(job, stop, tracker)
     }
 
-    fn open_registered(
+    fn launch(
         &mut self,
         link: &Connection,
         id: &str,
         words: Words,
+        registered: bool,
+        making: &mut dyn FnMut(),
     ) -> Result<Option<apps::Window>, Problem> {
+        if registered {
+            self.registered(id)?;
+        }
         let local = link.local_access()?.ok_or(Problem::Invalid)?;
-        Apps::open_registered(
-            self,
+        self.launch_with(
             local.access.as_ref(),
             &local.display,
             id,
             words.lang.tag(),
+            None,
+            making,
         )
         .map(Some)
     }
 
     fn direct(
         &mut self,
-        link: &Connection,
+        _: &Connection,
         act: &Act,
         words: Words,
     ) -> Result<Option<apps::Window>, Problem> {
         match act {
-            Act::Launch(id) => {
-                let local = link.local_access()?.ok_or(Problem::Invalid)?;
-                return self
-                    .launch(
-                        local.access.as_ref(),
-                        &local.display,
-                        id,
-                        words.lang.tag(),
-                        None,
-                    )
-                    .map(Some);
-            }
             Act::Close(id) => self.close(id, &mut |_| false)?,
             Act::Launcher { id, put } => {
                 let row = self
@@ -130,16 +124,19 @@ impl Applications for Mock {
         Ok(())
     }
 
-    fn open_registered(
+    fn launch(
         &mut self,
         link: &Connection,
         id: &str,
         words: Words,
+        registered: bool,
+        _: &mut dyn FnMut(),
     ) -> Result<Option<apps::Window>, Problem> {
-        if !self
-            .installed()?
-            .iter()
-            .any(|app| app.id == id && app.in_launcher)
+        if registered
+            && !self
+                .installed()?
+                .iter()
+                .any(|app| app.id == id && app.in_launcher)
         {
             return Err(Problem::Missing);
         }

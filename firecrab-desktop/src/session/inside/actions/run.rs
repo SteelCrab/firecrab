@@ -59,7 +59,7 @@ fn change(
     if stop.asked() {
         return Err(Lack::Stopped.into());
     }
-    if matches!(act, App::Launch(_) | App::Close(_) | App::Launcher { .. }) {
+    if matches!(act, App::Close(_) | App::Launcher { .. }) {
         return apps.direct(link, act, words);
     }
     let Some(job) = apps.apply(approved.ok_or(Problem::Invalid)?, seconds())? else {
@@ -103,7 +103,7 @@ fn program(
     let tracker = request.tracker.clone();
     let plan = match request.approved.clone() {
         Some(Plan::Apps(plan)) => Some(plan),
-        None if matches!(act, App::Launch(_) | App::Launcher { put: true, .. }) => None,
+        None if matches!(act, App::Launcher { put: true, .. }) => None,
         _ => return Err(Problem::Invalid),
     };
     let real = link.clone();
@@ -234,7 +234,7 @@ impl Request {
         stop: &Stop,
         existing: Option<Arc<Tunnel>>,
         activity: Option<Activity>,
-        mut tell: impl FnMut(Step) + Send + 'static,
+        mut tell: impl FnMut(Step) + Clone + Send + 'static,
     ) -> Result<Output, Failure> {
         if stop.asked() {
             return Err(Lack::Stopped.into());
@@ -247,6 +247,7 @@ impl Request {
         {
             return Ok(Output::Waiting(Box::new(self), wait));
         }
+        let registered = matches!(self.act, Act::Registered(_));
         match self.act {
             Act::Podbag(act) => container(
                 &link,
@@ -335,15 +336,26 @@ impl Request {
                     )),
                 }
             }
-            Act::Registered(id) => {
+            Act::Registered(id) | Act::Apps(App::Launch(id)) => {
                 let connection = link.clone();
+                let stop = stop.clone();
                 match link
                     .programs(words, false, move |apps| {
-                        upload::watch(tell, || apps.open_registered(&connection, &id, words))
+                        if stop.asked() {
+                            return Err(Lack::Stopped.into());
+                        }
+                        let mut step = tell.clone();
+                        let window = upload::watch(tell, || {
+                            apps.launch(&connection, &id, words, registered, &mut || {
+                                step(Step::Account)
+                            })
+                        })?;
+                        step(Step::Starting);
+                        Ok(window)
                     })
                     .map_err(app)?
                 {
-                    Some(window) => Ok(Output::Window(window, true)),
+                    Some(window) => Ok(Output::Window(window, registered)),
                     None => Ok(Output::Done(podbag::Done::default(), None)),
                 }
             }

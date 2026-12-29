@@ -427,7 +427,9 @@ impl Desktop {
         self.app_mark(ui, cells.icon, app);
         let name = format!("app:{}", app.id);
         let package = app.package.as_ref().map(|p| format!("app:{p}"));
-        let busy = self.session.inside.busy(id, &name).is_some();
+        let job = self.session.inside.busy(id, &name);
+        let busy = job.is_some();
+        let making = matches!(job, Some((_, crate::guest::Step::Account)));
         let running = app.runs.is_some();
         let where_open = w.t(if cfg!(target_os = "macos") {
             "apps.system_mac"
@@ -470,6 +472,22 @@ impl Desktop {
                     .with_w(cells.state.w + cells.button.w)
                     .center_v(30.),
                 &progress,
+            );
+            return;
+        }
+        if making {
+            let mut at = cells.state.with_w(cells.state.w + cells.button.w);
+            work::spinner(ui, at.cut_left(20.));
+            let text = w.t("term.account");
+            let style = ui.style().with_size(12.);
+            let height = ui.p.layout_wrapped(text, style, at.w).height;
+            ui.paragraph(
+                at.x,
+                at.center_v(height).y,
+                at.w,
+                text,
+                style,
+                ui.theme.muted,
             );
             return;
         }

@@ -46,6 +46,8 @@ pub(super) struct State {
     #[serde(default)]
     pub accounts: Accounts,
     #[serde(default)]
+    checked_roots: bool,
+    #[serde(default)]
     pub names: BTreeMap<Uuid, String>,
 }
 
@@ -100,10 +102,19 @@ impl State {
         })
     }
 
+    // Earlier commands assumed that every guest without apt needed root.
+    fn forget_old_roots(&mut self) {
+        if !self.checked_roots {
+            self.accounts.by_id.retain(|_, user| user != "root");
+            self.checked_roots = true;
+        }
+    }
+
     pub fn record(&mut self, vm: &ShellAccessVm, account: String, default: &str) {
         if self.keys.is_empty() {
             return;
         }
+        self.forget_old_roots();
         if account == default {
             self.accounts.by_id.remove(&vm.id);
         } else {
@@ -780,6 +791,7 @@ impl Files {
         self.forget_hosts(&old)?;
         let count = state.granted.len() + state.accounts.by_id.len() + state.accounts.legacy.len();
         state.accounts.legacy.clear();
+        state.forget_old_roots();
         state
             .accounts
             .by_id
@@ -834,7 +846,9 @@ impl Files {
         }
         let mut body = String::new();
         for (id, user) in &state.accounts.by_id {
-            if !super::super::choose::valid_account(user) {
+            if (user == "root" && !state.checked_roots)
+                || !super::super::choose::valid_account(user)
+            {
                 continue;
             }
             if let Some(name) = state

@@ -237,8 +237,9 @@ button.guest-select { height: 100%; }
 .guest-app .row-name { font-weight: 600; }
 .guest-app:has(.row-end) .row-name { cursor: pointer; }
 .guest-app .row-state:not(.row-failed) { color: var(--muted); font-size: 12px; position: relative; min-height: 28px; }
+.guest-app .row-state.preparing-account { grid-column: 4 / 6; white-space: normal; line-height: 1.2; }
 .guest-app .row-state > span { overflow: hidden; text-overflow: ellipsis; }
-.guest-app .guest-meter { position: absolute; inset-inline-start: 0; bottom: 0; margin: 0; }
+.guest-app .download-meter { position: absolute; inset-inline-start: 0; bottom: 0; margin: 0; }
 .guest-app .row-action { font-size: 12px; }
 .guest-app .app-running::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--guest-on); }
 .guest-app .working::before {
@@ -294,11 +295,8 @@ button.guest-select { height: 100%; }
 .guest-plan details, .guest-removals { margin-top: 12px; }
 .guest-plan summary { cursor: pointer; font-weight: 600; }
 .guest-removals, .guest-removals .guest-changes li { color: var(--amber); }
-.guest-meter { width: min(100%, 200px); height: 3px; accent-color: var(--ink); display: block; margin: 3px 0 5px; border: 0; }
-.guest-sandbox:has(:is(.guest-row, .guest-app) .guest-meter.active) > :is(.guest-install-status, .guest-meter),
-.guest-meter[hidden] { display: none; }
-.guest-meter::-webkit-progress-bar { background: var(--line); }
-.guest-meter::-webkit-progress-value { background: var(--ink); }
+/* The row that installs has the text and the bar already. */
+.guest-sandbox:has(:is(.guest-row, .guest-app) .download-meter:not([hidden])) > :is(.guest-install-status, .download-meter) { display: none; }
 
 .guest-progress { text-align: center; margin-block: 24vh; color: var(--muted); }
 

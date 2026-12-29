@@ -15,6 +15,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::guest::account::{self, Account};
 use crate::guest::shell::{End, Lack, Limit, Line, Output, Place, Shell, Stop};
 
 use super::grid::Screen;
@@ -326,22 +327,37 @@ fn starting(lack: &Lack) -> bool {
     }
 }
 
-/// Asks the sandbox until it answers, for as long as a start takes. For a shell the question
-/// is its account, empty for root: only when the sandbox said there is none. None once closed.
-fn ask(shared: &Shared, shell: &dyn Shell, start: &Start) -> Result<Option<String>, Lack> {
+/// Ask until the sandbox answers. A closed terminal needs no further work.
+fn ask(
+    shared: &Shared,
+    shell: &dyn Shell,
+    start: &Start,
+) -> Result<Option<(String, String)>, Lack> {
     let end = Instant::now() + WAIT;
     let shell = &Waiting(shell);
     loop {
         let answer = match start.kind {
-            Kind::Shell | Kind::Folder(_) => {
-                crate::guest::account::account(shell, &start.vm, &mut || {
-                    shared.set(State::Account);
+            Kind::Shell | Kind::Folder(_) => account::account(shell, &start.vm, &mut || {
+                shared.set(State::Account);
+            })
+            .map(|answer| {
+                let words = start.words;
+                Some(match answer {
+                    Account::User(user) => (user, words.t("account.earlier").to_owned()),
+                    Account::Root(root) => {
+                        let mut notice =
+                            words.fill("account.terminal", &[("reason", words.t(root.reason))]);
+                        if !root.detail.is_empty() {
+                            notice.push_str("\r\n");
+                            notice.push_str(&root.detail);
+                        }
+                        (String::new(), notice)
+                    }
                 })
-                .map(|found| Some(found.unwrap_or_default()))
-            }
+            }),
             _ => shell
                 .run(&start.vm, "exit 0", &[], PROBE)
-                .map(|_| Some(String::new())),
+                .map(|_| Some((String::new(), String::new()))),
         };
         match answer {
             Err(lack) if starting(&lack) => {
@@ -380,7 +396,7 @@ impl Shell for Waiting<'_> {
 
 fn connect(shared: &Arc<Shared>, start: &Start) -> Result<Option<Child>, Lack> {
     let shell = (start.source)()?;
-    let Some(account) = ask(shared, shell.as_ref(), start)? else {
+    let Some((account, notice)) = ask(shared, shell.as_ref(), start)? else {
         return Ok(None);
     };
     shared.set(State::Starting);
@@ -405,6 +421,9 @@ fn connect(shared: &Arc<Shared>, start: &Start) -> Result<Option<Child>, Lack> {
         &cols,
         &account,
     ];
+    if matches!(start.kind, Kind::Shell | Kind::Folder(_)) {
+        args.extend(["--notice", &notice]);
+    }
     let line;
     match &start.kind {
         Kind::Command(_) => return Err(Lack::Invalid),

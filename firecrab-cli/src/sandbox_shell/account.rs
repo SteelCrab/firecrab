@@ -9,7 +9,7 @@ use super::text::{clean, cut};
 use crate::micromanager::ResourceError;
 use crate::micromanager::guest_ssh::{Output, Target};
 
-pub(super) const SCRIPT: &str = include_str!("guest/account.sh");
+pub(super) const SCRIPT: &str = include!("guest/script.rs");
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Account {
@@ -21,9 +21,12 @@ pub(super) enum Account {
     Missing,
     Outdated,
     Stopping,
-    Unsupported,
-    /// The last error line of `apt-get`, or an empty string.
-    NoPackages(String),
+    Unsupported(String),
+    /// The last package manager error, if any.
+    NoPackages {
+        reason: String,
+        offline: bool,
+    },
     NoName,
 }
 
@@ -115,8 +118,13 @@ pub(super) fn parse(stdout: &[u8], stderr: &[u8]) -> Result<Account, Failure> {
         "missing" => Account::Missing,
         "outdated" => Account::Outdated,
         "stopping" => Account::Stopping,
-        "unsupported" => Account::Unsupported,
-        "no-packages" => Account::NoPackages(error_lines(stderr).pop().unwrap_or_default()),
+        "unsupported" => Account::Unsupported(error_lines(stderr).pop().unwrap_or_default()),
+        "no-packages" => {
+            let lines = error_lines(stderr);
+            let offline = lines.iter().any(|line| line == "offline");
+            let reason = lines.into_iter().rev().find(|line| line != "offline").unwrap_or_default();
+            Account::NoPackages { reason, offline }
+        }
         "no-name" => Account::NoName,
         _ => ready(text).ok_or_else(|| {
             Failure(
@@ -219,8 +227,14 @@ mod tests {
             ("missing\n", Account::Missing),
             ("outdated\n", Account::Outdated),
             ("stopping\n", Account::Stopping),
-            ("unsupported\n", Account::Unsupported),
-            ("no-packages\n", Account::NoPackages("noise".to_owned())),
+            ("unsupported\n", Account::Unsupported("noise".into())),
+            (
+                "no-packages\n",
+                Account::NoPackages {
+                    reason: "noise".to_owned(),
+                    offline: false,
+                },
+            ),
             ("no-name\n", Account::NoName),
         ] {
             answer(root.path(), stdout, "noise\n", 0);
@@ -240,12 +254,17 @@ mod tests {
                 "Err:1 http://archive.ubuntu.com/ubuntu noble InRelease\nE: Unable to locate package git\n\n",
                 "E: Unable to locate package git",
             ),
+            ("offline\n", ""),
+            ("offline\nmirror failed\noffline\n", "mirror failed"),
             ("", ""),
         ] {
             answer(root.path(), "no-packages\n", stderr, 0);
             assert_eq!(
                 check(&target).unwrap(),
-                Reply::Answer(Account::NoPackages(reason.to_owned()))
+                Reply::Answer(Account::NoPackages {
+                    reason: reason.to_owned(),
+                    offline: stderr.starts_with("offline\n")
+                })
             );
         }
     }
@@ -415,7 +434,10 @@ mod tests {
             for folder in ["bin", "etc/firecrab", "var/lib/firecrab"] {
                 fs::create_dir_all(guest.path(folder)).unwrap();
             }
-            for tool in ["cat", "head", "id", "mkdir", "sed"] {
+            for tool in [
+                "awk", "cat", "chmod", "cmp", "grep", "head", "mkdir", "mktemp", "mv", "rm", "sed",
+                "sh", "tail", "tr",
+            ] {
                 let real = ["/bin", "/usr/bin"]
                     .map(|folder| Path::new(folder).join(tool))
                     .into_iter()
@@ -424,6 +446,8 @@ mod tests {
                 std::os::unix::fs::symlink(real, guest.path("bin").join(tool)).unwrap();
             }
             guest.program("flock", "");
+            guest.program("sync", "");
+            guest.program("id", r#"test "$3" = root"#);
             guest.program("sleep", "echo >> ROOT/sleeps");
             guest.program("timeout", "shift; exec \"$@\"");
             guest
@@ -436,6 +460,7 @@ mod tests {
         /// A fake program. `ROOT` in `body` is the folder of the sandbox.
         fn program(&self, name: &str, body: &str) {
             let body = body.replace("ROOT", &self.root.path().to_string_lossy());
+            assert!(!self.path("bin").join(name).is_symlink());
             // A shell writes it: Linux refuses to run a program that is open
             // for writing, also in a child that another test started just now.
             let status = Command::new("/bin/sh")
@@ -462,17 +487,30 @@ mod tests {
             let mut script = SCRIPT.to_owned();
             let path = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin;";
             assert!(script.contains(path));
-            script = script.replace(path, &format!("PATH={root}/bin;"));
+            script = script.replace(path, "PATH=@guest@/bin;");
+            script = script.replace("/usr/etc/skel", "@vendor@");
+            script = script.replace(
+                "/bin/bash /usr/bin/bash",
+                "@guest@/bin/bash @guest@/usr/bin/bash",
+            );
             for folder in [
                 "/var/lib/firecrab",
                 "/run/firecrab",
                 "/etc/firecrab",
-                "/etc/sudoers.d",
+                "/etc/sudoers",
+                "/etc/shells",
+                "/etc/skel",
+                "/root",
+                "/home",
+                "/proc/sys/kernel/hostname",
+                "/var/lib/pacman",
                 "/etc/hosts",
             ] {
-                script = script.replace(folder, &format!("{root}{folder}"));
+                script = script.replace(folder, &format!("@guest@{folder}"));
             }
-            fs::write(self.path("script"), script).unwrap();
+            script = script.replace("@vendor@", "@guest@/usr/etc/skel");
+            // The test folder can itself be under /home or /root.
+            fs::write(self.path("script"), script.replace("@guest@", &root)).unwrap();
             let output = Command::new(shell)
                 .args(["-s", "--", action, "pista"])
                 .env_clear()
@@ -547,5 +585,361 @@ mod tests {
             assert_eq!(guest.lines("sleeps").len(), 2, "{shell}");
             assert!(!guest.lines("apt.calls").is_empty(), "{shell}");
         }
+    }
+
+    #[test]
+    fn each_installer_retries_as_on_first_boot_and_keeps_its_output_out_of_the_answer() {
+        for (manager, packages, commands) in [
+            (
+                "apk",
+                "bash sudo shadow setpriv git less musl-utils",
+                &["--timeout 20 add --no-cache"; 3][..],
+            ),
+            (
+                "dnf",
+                "bash sudo shadow-utils util-linux git-core less",
+                &[
+                    "install -y -q",
+                    "clean metadata",
+                    "install -y -q --setopt=zchunk=False",
+                ][..],
+            ),
+            (
+                "dnf5",
+                "bash sudo shadow-utils util-linux git-core less",
+                &[
+                    "install -y -q",
+                    "clean metadata",
+                    "install -y -q --setopt=zchunk=False",
+                ][..],
+            ),
+            (
+                "microdnf",
+                "bash sudo shadow-utils util-linux git-core less",
+                &["-y install"][..],
+            ),
+            (
+                "yum",
+                "bash sudo shadow-utils util-linux git-core less",
+                &["install -y -q"][..],
+            ),
+            (
+                "zypper",
+                "bash sudo shadow util-linux git-core less",
+                &[
+                    "--non-interactive install -y",
+                    "--non-interactive clean --all",
+                    "--non-interactive install -y",
+                ][..],
+            ),
+            (
+                "pacman",
+                "bash sudo shadow util-linux git less",
+                &["-S --noconfirm --needed", "-Syu --noconfirm --needed"][..],
+            ),
+        ] {
+            let guest = Guest::new();
+            fs::write(guest.path("etc/firecrab/guest-files"), "1\n").unwrap();
+            guest.program(
+                manager,
+                r#"echo "$*" >> ROOT/calls
+echo progress
+case "$*" in *clean*) exit 0;; esac
+echo 'install failed' >&2
+exit 1"#,
+            );
+            guest.program("getent", "exit 0");
+            let (out, err) = guest.run("/bin/sh", "create");
+            assert_eq!(out, "no-packages\n", "{manager} {err}");
+            let calls = guest.lines("calls");
+            assert_eq!(calls.len(), commands.len(), "{manager} {calls:?}");
+            for (call, command) in calls.iter().zip(commands) {
+                assert!(call.starts_with(command), "{call}");
+                if !call.contains("clean") {
+                    for package in packages.split_whitespace() {
+                        assert!(
+                            call.split_whitespace().any(|p| p == package),
+                            "{manager} {call}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(err.lines().last(), Some("install failed"));
+        }
+    }
+
+    fn equipped() -> Guest {
+        let g = Guest::new();
+        fs::write(g.path("etc/firecrab/guest-files"), "1\n").unwrap();
+        fs::write(g.path("etc/hosts"), "").unwrap();
+        fs::create_dir_all(g.path("proc/sys/kernel")).unwrap();
+        fs::write(g.path("proc/sys/kernel/hostname"), "guest\n").unwrap();
+        g.program(
+            "getent",
+            r#"case "$2" in root) exit 0;; esac
+case "$1" in ahostsv4) exit 0;; esac
+exit 2"#,
+        );
+        g.program(
+            "id",
+            r#"case "$*" in *pista*|*dev*) test -e ROOT/user || exit 1;; esac
+echo 1001"#,
+        );
+        g.program(
+            "useradd",
+            r#"case "$1" in --help) exit 0;; esac
+echo "$*" >> ROOT/added
+for name in "$@"; do :; done
+echo "$name" > ROOT/user
+mkdir -p "ROOT/home/$name""#,
+        );
+        g.program(
+            "setpriv",
+            r#"echo "$*" >> ROOT/drop
+case "$*" in *'sudo -n id -u'*) echo 0;; esac"#,
+        );
+        for t in ["usermod", "userdel", "sudo", "visudo", "bash", "chown"] {
+            g.program(t, "exit 0");
+        }
+        g
+    }
+
+    #[test]
+    fn a_guest_without_an_installer_only_needs_the_required_tools_and_a_working_setpriv() {
+        let g = equipped();
+        assert_eq!(g.run("/bin/sh", "check").0, "missing\n");
+        g.program("setpriv", "exit 1");
+        assert_eq!(g.run("/bin/sh", "create").0, "unsupported\n");
+        g.program("apk", "echo \"$*\" >> ROOT/calls; exit 1");
+        assert_eq!(g.run("/bin/sh", "create").0, "no-packages\n");
+        assert!(g.lines("calls")[0].contains("setpriv"));
+        assert!(!g.path("user").exists());
+    }
+
+    #[test]
+    fn a_failed_optional_install_does_not_block_a_new_account_or_rewrite_the_next_login() {
+        let g = equipped();
+        g.program("dnf", "exit 1");
+        let (out, err) = g.run("/bin/sh", "create");
+        assert_eq!(out, "ready pista\n", "{err}");
+        assert!(g.lines("added")[0].contains("-m -U -s "));
+        assert!(
+            g.lines("drop")
+                .iter()
+                .any(|s| s == "--reuid 0 --regid 0 --clear-groups true")
+        );
+        assert!(g.lines("drop").iter().any(|s| s.ends_with("sudo -n id -u")));
+        assert!(g.lines("etc/hosts")[0].ends_with("guest"));
+        let rc = g.path("home/pista/.bashrc");
+        assert!(
+            fs::read_to_string(&rc)
+                .unwrap()
+                .contains("FIRECRAB_SANDBOX")
+        );
+        // Fedora's system prompt reports the kernel hostname to a terminal tab.
+        assert!(fs::read_to_string(&rc).unwrap().contains(r"\e]0;\u@"));
+        fs::write(&rc, "personal\n").unwrap();
+        assert_eq!(g.run("/bin/sh", "create").0, "ready pista\n");
+        assert_eq!(g.lines("home/pista/.bashrc"), ["personal"]);
+        assert_eq!(g.lines("added").len(), 1);
+    }
+
+    #[test]
+    fn a_new_user_gets_a_working_bash_listed_in_etc_shells_before_a_path_alias() {
+        let g = equipped();
+        for (folder, result) in [("broken", 1), ("listed", 0)] {
+            fs::create_dir(g.path(folder)).unwrap();
+            let path = g.path(folder).join("bash");
+            write_program(&path, format!("#!/bin/sh\nexit {result}\n"));
+        }
+        let listed = g.path("listed/bash");
+        fs::write(
+            g.path("etc/shells"),
+            format!(
+                "# login shells\n{}/broken/bash\n{}\n",
+                g.root.path().display(),
+                listed.display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(g.run("/bin/sh", "create").0, "ready pista\n");
+        assert!(g.lines("added")[0].contains(&format!("-s {} ", listed.display())));
+    }
+
+    #[test]
+    fn a_retry_after_useradd_finishes_the_prompt_and_reminder_without_replacing_edits() {
+        for edited in [false, true] {
+            let g = equipped();
+            fs::create_dir(g.path("root")).unwrap();
+            fs::write(g.path("root/work"), "earlier").unwrap();
+            fs::create_dir(g.path("etc/skel")).unwrap();
+            fs::write(g.path("etc/skel/.bashrc"), "# original\n").unwrap();
+            g.program(
+                "useradd",
+                r#"
+[ "$1" != --help ] || exit 0
+echo added >> ROOT/added
+echo pista > ROOT/user
+mkdir -p ROOT/home/pista
+cat ROOT/etc/skel/.bashrc > ROOT/home/pista/.bashrc
+exit 1"#,
+            );
+            assert!(g.run("/bin/sh", "create").0.is_empty());
+            let rc = g.path("home/pista/.bashrc");
+            if edited {
+                fs::write(&rc, "# my settings\n").unwrap();
+            }
+            let (out, err) = g.run("/bin/sh", "create");
+            assert_eq!(out, "ready pista\n", "{err}");
+            let text = fs::read_to_string(&rc).unwrap();
+            if edited {
+                assert_eq!(text, "# my settings\n");
+            } else {
+                assert!(text.starts_with("# original\n"));
+                assert!(text.contains("FIRECRAB_SANDBOX") && text.contains("/shell-name"));
+            }
+            assert!(
+                g.lines("home/pista/.profile")
+                    .iter()
+                    .any(|s| s.contains(".bashrc"))
+            );
+            assert!(g.path("home/pista/.firecrab-earlier-files").is_dir());
+            assert_eq!(g.lines("added"), ["added"]);
+        }
+    }
+
+    #[test]
+    fn a_retry_recognizes_a_vendor_skeleton_and_keeps_an_edited_login_profile() {
+        let g = equipped();
+        fs::create_dir_all(g.path("usr/etc/skel")).unwrap();
+        fs::write(g.path("usr/etc/skel/.bashrc"), "# vendor\n").unwrap();
+        g.program(
+            "useradd",
+            r#"
+[ "$1" != --help ] || exit 0
+echo pista > ROOT/user
+mkdir -p ROOT/home/pista
+cat ROOT/usr/etc/skel/.bashrc > ROOT/home/pista/.bashrc
+exit 1"#,
+        );
+        assert!(g.run("/bin/sh", "create").0.is_empty());
+        fs::write(g.path("home/pista/.bash_profile"), "# mine\n").unwrap();
+        let (out, err) = g.run("/bin/sh", "create");
+        assert_eq!(out, "ready pista\n", "{err}");
+        let text = fs::read_to_string(g.path("home/pista/.bashrc")).unwrap();
+        assert!(text.starts_with("# vendor\n") && text.contains("FIRECRAB_SANDBOX"));
+        assert_eq!(g.lines("home/pista/.bash_profile"), ["# mine"]);
+    }
+
+    #[test]
+    fn a_failed_prompt_write_never_publishes_a_partial_bashrc() {
+        let g = equipped();
+        let cat = g.path("bin/cat");
+        fs::remove_file(&cat).unwrap();
+        g.program(
+            "cat",
+            r#"if [ "$#" = 0 ]; then echo incomplete; exit 1; fi
+exec /bin/cat "$@""#,
+        );
+        assert!(g.run("/bin/sh", "create").0.is_empty());
+        let rc = g.path("home/pista/.bashrc");
+        assert!(!rc.exists());
+        g.program("cat", r#"exec /bin/cat "$@""#);
+        assert_eq!(g.run("/bin/sh", "create").0, "ready pista\n");
+        let text = fs::read_to_string(rc).unwrap();
+        assert_eq!(text.matches("/shell-name\n").count(), 1);
+        assert!(!text.contains("incomplete"));
+        assert_eq!(g.lines("added").len(), 1);
+    }
+
+    #[test]
+    fn a_group_owns_its_name_and_an_existing_home_is_not_reused() {
+        let g = equipped();
+        g.program(
+            "getent",
+            r#"case "$*" in *root|group\ pista) exit 0;; *) exit 2;; esac"#,
+        );
+        fs::create_dir_all(g.path("home/dev")).unwrap();
+        assert_eq!(g.run("/bin/sh", "create").0, "no-name\n");
+        fs::remove_dir(g.path("home/dev")).unwrap();
+        assert_eq!(g.run("/bin/sh", "create").0, "ready dev\n");
+    }
+
+    #[test]
+    fn an_unusable_visudo_is_reported_by_name_without_an_installer() {
+        let g = equipped();
+        g.program("visudo", "exit 1");
+        let (out, err) = g.run("/bin/sh", "create");
+        assert_eq!(out, "unsupported\n");
+        assert!(err.contains("visudo"));
+    }
+
+    #[test]
+    fn a_bad_sudo_rule_is_never_marked_ready_and_a_retry_reuses_the_account() {
+        let g = equipped();
+        let state = "var/lib/firecrab/shell-account";
+        g.program("setpriv", r#"case "$*" in *'sudo -n'*) echo 1001;; esac"#);
+        assert!(g.run("/bin/sh", "create").0.is_empty());
+        assert_eq!(g.lines(state), ["user=pista"]);
+        fs::write(g.path("home/pista/.bashrc"), "edited").unwrap();
+        g.program("setpriv", r#"case "$*" in *'sudo -n'*) echo 0;; esac"#);
+        assert_eq!(g.run("/bin/sh", "create").0, "ready pista\n");
+        assert_eq!(g.lines(state), ["version=1", "user=pista"]);
+        assert_eq!(g.lines("home/pista/.bashrc"), ["edited"]);
+        assert_eq!(g.lines("added").len(), 1);
+    }
+
+    #[test]
+    fn stopping_during_the_install_cancels_even_if_only_optional_tools_are_missing() {
+        let g = equipped();
+        g.program("dnf", ": > ROOT/run/firecrab/stopping");
+        assert_eq!(g.run("/bin/sh", "create").0, "stopping\n");
+        assert!(!g.path("user").exists());
+    }
+
+    #[test]
+    fn a_running_pacman_keeps_its_lock_until_it_finishes() {
+        let g = equipped();
+        fs::create_dir_all(g.path("var/lib/pacman")).unwrap();
+        fs::write(g.path("var/lib/pacman/db.lck"), "").unwrap();
+        g.program("pidof", r#"test ! -f ROOT/sleeps"#);
+        g.program(
+            "sleep",
+            r#"test -f ROOT/var/lib/pacman/db.lck && echo waited > ROOT/sleeps"#,
+        );
+        g.program(
+            "pacman",
+            "test ! -e ROOT/var/lib/pacman/db.lck && echo ok > ROOT/installed",
+        );
+        assert_eq!(g.run("/bin/sh", "create").0, "ready pista\n");
+        assert_eq!(g.lines("sleeps"), ["waited"]);
+        assert_eq!(g.lines("installed"), ["ok"]);
+    }
+
+    #[test]
+    fn a_zypper_restart_request_checks_the_installed_packages() {
+        let g = equipped();
+        g.program("zypper", "exit 106");
+        g.program("rpm", r#"echo "$*" >> ROOT/packages"#);
+        assert_eq!(g.run("/bin/sh", "create").0, "ready pista\n");
+        assert_eq!(
+            g.lines("packages"),
+            ["-q bash sudo shadow util-linux git-core less"]
+        );
+    }
+
+    #[test]
+    fn the_offline_limit_covers_the_whole_package_job() {
+        let g = without_packages("exit 0");
+        g.program(
+            "timeout",
+            r#"echo "$1" >> ROOT/limits
+exit 124"#,
+        );
+        let (out, err) = g.run("/bin/sh", "create");
+        assert_eq!(out, "no-packages\n");
+        assert!(err.contains("offline"));
+        assert_eq!(g.lines("limits"), ["2", "40"]);
+        assert!(g.lines("apt.calls").is_empty());
     }
 }

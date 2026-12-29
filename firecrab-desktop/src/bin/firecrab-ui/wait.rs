@@ -20,7 +20,11 @@ pub(super) fn requested() -> Option<ExitCode> {
     }
     eprintln!("{}", Words { lang }.t("terminal.wait_ssh"));
     let mut shell = Command::new(program);
-    shell.arg("shell").arg(vm).args(option);
+    shell
+        .env("FIRECRAB_SHELL_HINT", Words { lang }.t("account.earlier"))
+        .arg("shell")
+        .arg(vm)
+        .args(option);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

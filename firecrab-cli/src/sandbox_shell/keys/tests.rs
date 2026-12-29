@@ -367,6 +367,74 @@ fn a_first_include_wins_over_the_users_catch_all_without_changing_other_hosts() 
 
 #[cfg(unix)]
 #[test]
+fn only_the_recorded_github_pair_moves_to_the_new_home_and_it_moves_once() {
+    use crate::micromanager::guest_ssh::quote;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let base = root.to_str().unwrap();
+    for folder in ["pins", "admin", "home"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("passwd"),
+        format!("dev:x:1001:1001::{base}/home:/bin/bash\nroot:x:0:0::{base}/admin:/bin/sh\n"),
+    )
+    .unwrap();
+    let script = include_str!("github.sh")
+        .replace("/etc/firecrab/busybox", "toolbox")
+        .replace("/etc/passwd", &format!("{base}/passwd"))
+        .replace("/etc/firecrab/ssh", &format!("{base}/pins"))
+        .replace("/etc/ssh/ssh_config.d", &format!("{base}/conf"))
+        .replace("/root/.ssh", &format!("{base}/admin/.ssh"))
+        .replace("@hosts@", &quote(include_str!("github_hosts")))
+        .replace("@check@", "false");
+    let run = |action: &str| {
+        let fake = r#"answer='ready dev'
+[ "$1" != new ] || answer=unsupported
+# Minimal Rocky images have cmp only in the toolbox.
+if [ "$1" = migrate ]; then
+    cmp() { return 127; }
+    toolbox() { command "$@"; }
+fi
+id() { echo 1001; }
+chown() { :; }
+ssh() { return 1; }
+setpriv() { shift 3; [ "$5" != ssh ] || return 1; "$@"; }"#;
+        std::process::Command::new("sh")
+            .args(["-c", &format!("{fake}\n{script}"), "sh", action, "box"])
+            .output()
+            .unwrap()
+    };
+    assert!(run("new").status.success());
+    let src = root.join("admin/.ssh/firecrab_github");
+    let dst = root.join("home/.ssh/firecrab_github");
+    let saved = fs::read(&src).unwrap();
+    fs::write(&src, "other").unwrap();
+    assert!(run("migrate").status.success());
+    assert!(!dst.exists());
+    fs::write(&src, &saved).unwrap();
+    let reply = run("migrate");
+    assert!(reply.status.success() && reply.stdout.is_empty());
+    assert!(fs::read(&dst).unwrap() == saved);
+    assert_eq!(
+        fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let config = root.join("home/.ssh/config");
+    let settings = fs::read_to_string(&config).unwrap();
+    assert!(settings.contains("IdentityFile ~/.ssh/firecrab_github"));
+    assert!(run("migrate").status.success());
+    assert_eq!(fs::read_to_string(config).unwrap(), settings);
+    fs::write(&dst, "mine").unwrap();
+    assert!(run("migrate").status.success());
+    assert!(fs::read(dst).unwrap() == b"mine");
+    assert!(fs::read(src).unwrap() == saved);
+}
+
+#[cfg(unix)]
+#[test]
 fn github_removal_keeps_unrelated_settings_and_refuses_a_replaced_pair() {
     use crate::micromanager::guest_ssh::quote;
     for system in [false, true] {
@@ -561,6 +629,54 @@ fn a_busy_guest_does_not_block_another_guest_or_listing_and_disabling() {
 }
 
 #[test]
+fn repairing_the_ssh_config_retries_a_login_that_used_to_need_root() {
+    use firecrab_api_types::{ShellAccessVm, VmState};
+    let home = tempfile::tempdir().unwrap();
+    let files = Files::new(home.path().into());
+    let mut state = State::default();
+    let key = files.generate("work").unwrap();
+    files.switch(&mut state, &key, true).unwrap();
+    let vm = ShellAccessVm {
+        id: uuid::Uuid::new_v4(),
+        name: "dev".into(),
+        state: VmState::Running,
+        owner: None,
+    };
+    state.names.insert(vm.id, vm.name.clone());
+    state.accounts.by_id.insert(vm.id, "root".into());
+    files.save(&state).unwrap();
+    // Repair also runs when the service is asleep, without an inventory.
+    files.repair(&state).unwrap();
+    let config = fs::read_to_string(files.dir.join("config")).unwrap();
+    assert!(!config.contains("Host dev.firecrab\n  User root"));
+    files
+        .inventory(&mut state, std::slice::from_ref(&vm))
+        .unwrap();
+    let config = fs::read_to_string(files.dir.join("config")).unwrap();
+    assert!(!config.contains("Host dev.firecrab\n  User root"));
+    assert!(files.state().unwrap().accounts.by_id.is_empty());
+
+    // An unsupported reply from the new command is a confirmed exception.
+    state.record(&vm, "root".into(), "guest");
+    files.save(&state).unwrap();
+    let mut state = files.state().unwrap();
+    files
+        .inventory(&mut state, std::slice::from_ref(&vm))
+        .unwrap();
+    let config = fs::read_to_string(files.dir.join("config")).unwrap();
+    assert!(config.contains("Host dev.firecrab\n  User root"));
+    assert_eq!(state.accounts.by_id.get(&vm.id).unwrap(), "root");
+    state.record(&vm, "guest".into(), "guest");
+    files.save(&state).unwrap();
+    assert!(!files.state().unwrap().accounts.by_id.contains_key(&vm.id));
+    assert!(
+        !fs::read_to_string(files.dir.join("config"))
+            .unwrap()
+            .contains("Host dev.firecrab\n  User root")
+    );
+}
+
+#[test]
 fn renaming_a_sandbox_moves_only_its_own_login_and_reusing_the_name_drops_it() {
     use firecrab_api_types::{ShellAccessVm, VmState};
     let home = tempfile::tempdir().unwrap();
@@ -570,10 +686,10 @@ fn renaming_a_sandbox_moves_only_its_own_login_and_reusing_the_name_drops_it() {
     files.switch(&mut state, &path, true).unwrap();
     let id = uuid::Uuid::new_v4();
     state.names.insert(id, "Dev".into());
-    state.accounts.by_id.insert(id, "root".into());
+    state.accounts.by_id.insert(id, "guest".into());
     files.save(&state).unwrap();
     let config = || fs::read_to_string(files.dir.join("config")).unwrap();
-    assert!(config().contains("Host dev.firecrab\n  User root"));
+    assert!(config().contains("Host dev.firecrab\n  User guest"));
     let public = read_public(&path).unwrap();
     proxy::pin(&files, "dev", &public).unwrap();
     proxy::pin(&files, &id.to_string(), &public).unwrap();
@@ -582,7 +698,7 @@ fn renaming_a_sandbox_moves_only_its_own_login_and_reusing_the_name_drops_it() {
     assert!(!pins().contains("dev.firecrab"));
     assert!(pins().contains(&id.to_string()));
     assert!(!config().contains("Host dev.firecrab"));
-    assert!(config().contains("Host renamed.firecrab\n  User root"));
+    assert!(config().contains("Host renamed.firecrab\n  User guest"));
     let mut state = files.state().unwrap();
     let vm = ShellAccessVm {
         id: uuid::Uuid::new_v4(),
@@ -590,9 +706,9 @@ fn renaming_a_sandbox_moves_only_its_own_login_and_reusing_the_name_drops_it() {
         state: VmState::Running,
         owner: None,
     };
-    assert!(state.stale_login(&vm, "root"));
+    assert!(state.stale_login(&vm, "guest"));
     files.inventory(&mut state, &[vm]).unwrap();
-    assert!(!config().contains("User root\nHost"));
+    assert!(!config().contains("User guest\nHost"));
     assert!(files.state().unwrap().accounts.by_id.is_empty());
     assert!(!pins().contains(&id.to_string()));
 }

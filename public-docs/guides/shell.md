@@ -38,7 +38,7 @@ alex@ubuntu:~$
 The first run needs the internet.
 You get:
 
-- Ubuntu 26.04 with `bash`, `sudo`, `git` and `less`.
+- Ubuntu 26.04 with `bash` and `sudo`. Firecrab also tries to install `git` and `less`.
 - An account with your Mac user name. It is `dev` when that name cannot be used in the sandbox.
 - `sudo` without a password.
 - A shell that starts in the home folder of the account.
@@ -134,7 +134,8 @@ Examples are MicroService replicas and AI environments.
 
 ## Open a VM that you already have
 
-You can open your own VM when it runs Ubuntu or Debian.
+You can open an existing sandbox that runs Ubuntu, Debian, Kali Linux, Alpine Linux,
+Fedora, Rocky Linux, AlmaLinux, Oracle Linux, Amazon Linux, openSUSE or Arch Linux.
 If you saved a current host, read [the note about it](#stop) before you run `firecrab vm`.
 
 ```sh
@@ -149,8 +150,16 @@ The first time, it asks before it changes the VM:
 Add the account alex with password-free sudo to VM_NAME? [Y/n]
 ```
 
-It installs `bash`, `sudo`, `git` and `less` when they are missing.
-This needs the internet.
+The shell uses the same account as the terminals and Linux apps in Firecrab Desktop.
+If the sandbox needs packages, connect it to the internet.
+Firecrab installs the missing account tools. The shell can open without `git` or `less`.
+If Firecrab cannot prepare the account, the command reports the reason and exits with code `125`.
+It does not fall back to a root shell.
+
+Files from an earlier root session stay in `/root`.
+The first interactive shell or Desktop terminal reminds you to run `sudo ls /root`
+if it finds files or folders there whose names do not start with a dot.
+Commands after `--` leave the reminder for your next interactive session.
 
 A VM that an older Firecrab started must be restarted once.
 The command asks first, because programs in the VM stop:
@@ -247,7 +256,7 @@ See [API](../reference/api.md) and [guest SSH](../reference/guest-runtime.md#ssh
 - `su`, `passwd` and `mount` do not work for a normal user in imported images. Use `sudo`.
   The import removes the set-user-ID bits.
 - `firecrab shell` can create only Ubuntu sandboxes.
-  It can open existing VMs with Ubuntu or Debian.
+  You can [open an existing sandbox](#open-a-vm-that-you-already-have) with another Linux distribution.
 - It works on macOS only.
 
 ## Problems and answers
@@ -267,7 +276,8 @@ See [API](../reference/api.md) and [guest SSH](../reference/guest-runtime.md#ssh
 | `` `NAME` was paused again. Run the same command again. `` | Another terminal paused the sandbox while the command waited. Run the same command again |
 | `Still waiting for NAME.` | The command waits up to 10 minutes. Check `firecrab vm logs NAME` |
 | `Not enough disk space` | Delete what you do not need, or use a smaller `--disk-gb` |
-| `works only with Ubuntu and Debian systems` | Use `firecrab vm console NAME` for this VM |
+| `No supported package manager was found` | Use `firecrab vm console NAME` to install the listed tools as root. Run `firecrab shell NAME` again |
+| `No account was added` | Check whether your login name and `dev` are already taken by accounts, groups or home folders |
 | `Firecrab could not write its files to this disk.` | The disk of the VM may be full. Free space with `firecrab vm console NAME`, then restart the VM |
 | `warning: the previous shutdown was not clean` | See [Troubleshooting](troubleshooting.md#previous-shutdown-was-not-clean) |
 

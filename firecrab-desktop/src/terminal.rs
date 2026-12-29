@@ -35,6 +35,17 @@ pub fn open(
     return open_linux(program, args, folder, title, hold, words, None).map(drop);
 }
 
+fn console_notice(
+    words: Words,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Option<String> {
+    let hint = words.console_hint(args)?;
+    Some(format!(
+        "\x1b[2m{}\x1b[0m\n{hint}",
+        words.t("account.console")
+    ))
+}
+
 #[cfg(unix)]
 fn quote(bytes: &[u8], into: &mut Vec<u8>) {
     into.push(b'\'');
@@ -113,7 +124,7 @@ fn shell_script(
         text.push(b'\n');
     }
     text.extend_from_slice(b"trap : INT QUIT\n");
-    if let Some(hint) = words.console_hint(args) {
+    if let Some(hint) = console_notice(words, args) {
         text.extend_from_slice(b"printf '%s\\n' ");
         quote(hint.as_bytes(), &mut text);
         text.push(b'\n');
@@ -278,7 +289,7 @@ pub fn in_terminal() -> Option<std::process::ExitCode> {
     }
     let mut command = Command::new(program);
     command.args(args);
-    if let Some(hint) = words.console_hint(command.get_args()) {
+    if let Some(hint) = console_notice(words, command.get_args()) {
         println!("{hint}");
     }
     let code = match command.status() {

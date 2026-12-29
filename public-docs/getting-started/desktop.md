@@ -62,6 +62,18 @@ macOS, `Ctrl+J` on other systems or `c` in the terminal interface.
 
 ### Terminals in the app
 
+The first terminal prepares a regular account in the sandbox. The prompt
+shows the account and the sandbox name. Run `whoami` to check the account.
+Use `sudo` without a password for commands that need root.
+
+If Firecrab cannot prepare the account, the terminal opens as root. The
+first line explains why. The tab shows `root@NAME`. Open a new terminal
+after you fix the problem. If the sandbox is turning off, wait for it to
+stop and start it again.
+
+Files saved as root stay in `/root`. If that folder contains any visible
+files or folders, the first terminal reminds you to run `sudo ls /root`.
+
 The terminal opens in the **Terminal** tab of the sandbox. Choose **+** for
 another one, up to eight in each sandbox. Each terminal has a chip. Choose
 **×** on it to close the terminal. On macOS, `Cmd+C`, `Cmd+V`, `Cmd+T` and
@@ -134,11 +146,11 @@ Linux window.
 To add an app, open **Linux apps** under **Manage**, choose one
 and review the download and changes. Programs that need X11 cannot open yet.
 
-Apps open as the account that `firecrab shell` uses. Firecrab creates that
-account in the sandbox if it is missing. An app that needs the root user
-opens as root. On a Linux where Firecrab cannot create the account, every app
-does. Files and settings that apps saved as root in an earlier version stay
-in `/root`.
+Linux apps use the same account as the sandbox terminal and
+[`firecrab shell`](../guides/shell.md). If you open an app first, Firecrab
+shows when it is creating the account. If that fails, the app opens as
+root and a notice explains why. Firecrab tries again the next time you
+open an app or a terminal. Apps that require root still open as root.
 
 ## Containers
 

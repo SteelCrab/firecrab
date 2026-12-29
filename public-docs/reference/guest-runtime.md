@@ -27,7 +27,7 @@ It gets this check again after a start with an older version.
 | `/etc/firecrab/rc.console`, `/etc/firecrab/rc.serial` | Fallback / native-init serial console wrappers |
 | `/etc/firecrab/dhcp.script` | Apply DHCP address, route, and DNS |
 | `/etc/firecrab/services.d/app` | OCI Entrypoint, Cmd, Env, and WorkingDir as a service |
-| `/etc/firecrab/services.d/sshd` | Key-only root SSH service |
+| `/etc/firecrab/services.d/sshd` | Key-only SSH service for root and regular accounts |
 | `/etc/firecrab/base-packages.ok` | Successful first-boot package-install marker |
 | `/etc/firecrab/shutdown`, `/etc/firecrab/rc.shutdown` | Orderly stop, started by the host over SSH |
 | `/etc/firecrab/offline-ok` | Present when this start may continue without DNS |
@@ -90,20 +90,36 @@ a start continues with only a warning when some of them do not fit on the disk.
 
 ## `firecrab shell` account
 
-[`firecrab shell`](../guides/shell.md) prepares one account in a Debian or Ubuntu guest, as `root` over SSH.
-A guest without `/etc/firecrab/guest-files` must be restarted first.
+Desktop terminals, Linux apps, [`firecrab shell`](../guides/shell.md) and `ssh NAME.firecrab`
+share one regular account in the Linux guest.
+Firecrab prepares it as root over SSH. A guest without `/etc/firecrab/guest-files` needs a restart first.
+Only one session prepares the account at a time. A later attempt can finish an interrupted setup.
 
 | Path | Purpose |
 | --- | --- |
-| `/var/lib/firecrab/shell-account` | Account name and the version of the finished preparation |
+| `/var/lib/firecrab/shell-account` | Chosen account name, with `version=1` once setup succeeds |
 | `/etc/sudoers.d/firecrab-shell` | `sudo` without a password for that account |
+| `/run/firecrab/shell-name` | Sandbox name for the prompt after an SSH login |
+| `~/.firecrab-earlier-files` | Empty directory removed when the first interactive terminal shows the reminder about `/root` |
 | `~/.firecrab-job-*` | Process group of a command without a terminal, so that signals reach it |
 
-It installs `bash`, `sudo`, `git` and `less` when they are missing.
-It sets the set-user-ID bit of `sudo`, which an image import removes.
-It also adds the VM's name to `/etc/hosts` when the name is not there.
-In the prompt of the new account, the sandbox name replaces the host name.
-The host name of the VM does not change.
+Setup checks `useradd`, `usermod`, `userdel`, `getent`, `bash`, `sudo`, `visudo` and `setpriv`.
+The BusyBox version of `setpriv` on Alpine cannot change the user and group.
+Firecrab looks for `apt-get`, `apk`, `dnf` (also `dnf5`, `microdnf` or `yum`), `zypper` and `pacman`, in that order.
+A guest with the required tools can use the account without a package manager.
+If the DNS check fails, the package job has 40 seconds, including retries.
+Missing `git` or `less` alone does not block account creation.
+
+The account has its own group, home folder and Bash login shell. SSH uses keys only.
+Firecrab restores the set-user-ID bit of `sudo` after image import and checks that
+`sudo -n id -u` returns `0` as the new user.
+It adds the guest host name to `/etc/hosts` if needed.
+It sets up the prompt only when it creates the account.
+The prompt uses `FIRECRAB_SANDBOX` to show the sandbox name. The guest host name stays the same.
+
+If an older guest has a Firecrab GitHub key in `/root/.ssh`, setup verifies both key files
+against `/etc/firecrab/ssh/github.pub` before copying the pair and settings to the new account.
+It leaves other keys and files in place.
 
 ## Orderly stop
 
@@ -183,6 +199,12 @@ At start, the public key is injected into `/root/.ssh/authorized_keys` and per-V
 The same public key in `/etc/firecrab/ssh/authorized_keys` permits logins as any other guest user.
 sshd can refuse an account whose password field in `/etc/shadow` starts with `!`; use `*` for a user without a password.
 `sftp` and `scp` work without extra options.
+
+When Firecrab repairs the SSH configuration, it removes the old default of `root` for a sandbox
+that previously lacked account support. A connection that already requested root can finish as root.
+The proxy prints the warning on stderr so that file transfers get no extra output.
+If required tools are missing and the guest has no supported package manager, use `ssh root@NAME.firecrab`.
+
 The dashboard downloads the private key and displays the guest host-key fingerprint.
 Check that fingerprint before connecting.
 See the [dashboard SSH procedure](../guides/dashboard.md#console-and-ssh) and [API endpoints](api.md#vm-endpoints).

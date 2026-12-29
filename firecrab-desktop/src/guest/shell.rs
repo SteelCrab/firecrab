@@ -62,6 +62,7 @@ pub enum Part {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lack {
     Off,
+    Stopping,
     Starting,
     Elsewhere,
     NoAnswer(String),
@@ -112,6 +113,7 @@ pub enum End {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
+    Account,
     Downloading { part: u64, of: Option<u64> },
     Installing,
     Starting,

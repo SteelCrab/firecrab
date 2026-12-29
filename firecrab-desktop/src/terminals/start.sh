@@ -23,6 +23,12 @@ export TERM COLORTERM
 unset LC_ALL
 [ -n "${LANG:-}" ] || LANG=C.UTF-8
 export LANG
+notice=
+if [ "${1:-}" = --notice ]; then
+    notice=$2
+    shift 2
+    if [ -z "$account" ]; then printf '\033[2m%s\033[0m\n' "$notice"; fi
+fi
 # Change directory after dropping privileges, including when deciding to use home.
 if [ "${1:-}" = --folder ]; then
     set -- sh -c '
@@ -46,6 +52,9 @@ case $uid:$gid in *[!0-9:]* | 0:* | :* | *:) exit 2 ;; esac
 case $home in /*) ;; *) exit 2 ;; esac
 chown -- "$account" "$device" || exit 2
 cd -- "$home" || exit 2
+if [ -n "$notice" ] && rmdir .firecrab-earlier-files 2>/dev/null; then
+    printf '\033[2m%s\033[0m\n' "$notice"
+fi
 login=${login:-/bin/sh}
 [ "$#" -ne 0 ] || set -- "$login" -l
 exec setpriv --reuid="$uid" --regid="$gid" --init-groups \

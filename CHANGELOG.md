@@ -53,6 +53,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 
 ### Fixed
 
+- Desktop terminals, Linux apps, `firecrab shell` and SSH now share a regular account with password-free `sudo` across Linux distributions. If account setup fails, Desktop explains why it opened as root. Earlier files stay in `/root`.
 - Firecrab Desktop keeps browser edits with the selected network or port.
 - All three interfaces check memory, ports and the data path before adding a container. A failed process refresh clears the previous list.
 - Browser terminals stay with their sandbox. A failed close restores the tab if the terminal is still open.
