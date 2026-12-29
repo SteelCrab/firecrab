@@ -16,6 +16,7 @@ mod account;
 pub(crate) use account::AccountAction;
 mod around;
 mod commands;
+pub(crate) mod controls;
 mod deletion;
 pub(crate) use deletion::Deletion;
 pub mod edit;
@@ -96,6 +97,8 @@ pub enum Msg {
     Downloaded,
     /// The stop was verified and the delete request can begin.
     Deleting(String),
+    /// The stop in a restart was verified and the start request can begin.
+    StartingAfterStop(String),
     /// An action ended.
     Done {
         key: String,
@@ -782,6 +785,12 @@ impl Session {
                     _ => Vec::new(),
                 }
             }
+            Msg::StartingAfterStop(key) => {
+                if let Some(action @ Action::Stop(_)) = self.busy.get_mut(&key) {
+                    *action = Action::Start(key);
+                }
+                Vec::new()
+            }
             Msg::Deleting(key) => {
                 if let Some(action @ Action::Stop(_)) = self.busy.get_mut(&key) {
                     *action = Action::Delete(key);
@@ -969,6 +978,37 @@ mod tests {
                 |n| matches!(n, News::Failed(issue) if !issue.resolved(s.snapshot().unwrap()))
             )
         );
+    }
+
+    #[test]
+    fn restart_shows_starting_as_soon_as_the_stop_is_verified() {
+        let host = Arc::new(Mock::sample());
+        let (mut s, _asked, replies) = threaded(host.clone());
+        let _ = s.apply(Msg::Snapshot(host.snapshot()));
+        let _ = s.restart_sandbox("1");
+        assert_eq!(
+            s.state_text(s.vm("1").unwrap()),
+            Words::EN.t("state.stopping")
+        );
+        let _ = s.apply(
+            replies
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+        );
+        let mut vm = s.vm("1").unwrap().clone();
+        vm.state = VmState::Starting;
+        vm.startup_step = Some("startingProcess".into());
+        let text = s.wait_text(&vm).unwrap();
+        assert!(text.starts_with(Words::EN.t("state.starting")));
+        assert!(text.ends_with(Words::EN.t("power.process")));
+        assert!(!s.power(&vm).enabled);
+        let _ = s.apply(
+            replies
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+        );
+        let _ = s.apply(Msg::Refreshed(s.requested, host.snapshot()));
+        assert!(!s.is_busy("1"));
     }
 
     #[test]

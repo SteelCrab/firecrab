@@ -1,7 +1,7 @@
 .chat-column {
   --chat-edge: 16px;
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
-  background: var(--page); border-inline-end: 1px solid var(--line);
+  background: var(--page); border-inline-start: 1px solid var(--line);
 }
 .chat-head, .chat-chip, .chat-buttons, .chat-next, .chat-setup, .chat-actions,
 .chat-model-row, .chat-queue-head, .chat-step, .chat-code-head {

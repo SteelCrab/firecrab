@@ -380,7 +380,11 @@ impl Tui {
                     {
                         return Some(effect);
                     }
-                    self.list_key(key)
+                    if key == Char('c') {
+                        self.toggle_chat();
+                    } else {
+                        self.list_key(key)
+                    }
                 }
                 View::Find => self.find_key(key),
                 View::Form => return self.form_key(key),

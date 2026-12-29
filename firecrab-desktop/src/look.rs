@@ -350,6 +350,7 @@ impl<'a> Entry<'a> {
 /// so the window keeps one of these.
 #[derive(Default)]
 pub struct MenuState {
+    pub(crate) pointer: Option<podbag_ui::Point>,
     pointed: Option<usize>,
     lit: Option<usize>,
     scroll: f32,
@@ -398,7 +399,11 @@ pub fn popup(
 
     let usable = |i: &usize| entries.get(*i).is_some_and(|entry| entry.enabled);
     state.lit = state.lit.filter(usable);
-    if ui.key_for(id, NamedKey::ArrowDown) {
+    if ui.key_for(id, NamedKey::Home) {
+        state.lit = (0..entries.len()).find(usable);
+    } else if ui.key_for(id, NamedKey::End) {
+        state.lit = (0..entries.len()).rev().find(usable);
+    } else if ui.key_for(id, NamedKey::ArrowDown) {
         let next = state.lit.map_or(0, |i| i + 1);
         state.lit = (next..entries.len()).find(usable).or(state.lit);
     } else if ui.key_for(id, NamedKey::ArrowUp) {
@@ -438,7 +443,18 @@ pub fn popup(
     };
     let width = width.min(bounds.w - 16.);
     let x = (at.right() - width).max(8.);
-    let paper = Rect::new(x, y.max(8.), width, height);
+    let paper = if let Some(pos) = state.pointer {
+        let height = content.min(bounds.h - 16.);
+        Rect::new(
+            pos.x.min(bounds.right() - width - 8.).max(8.),
+            pos.y.min(bounds.bottom() - height - 8.).max(8.),
+            width,
+            height,
+        )
+    } else {
+        Rect::new(x, y.max(8.), width, height)
+    };
+    let height = paper.h;
     // Keep the lit entry in sight when the arrow keys move past the edge.
     let most = (content - height).max(0.);
     state.scroll -= ui.take_scroll(id.with("menu"), ROW);
@@ -463,7 +479,13 @@ pub fn popup(
                     ui.p.fill(list.cut_top(9.).pad(10., 4.), t.line);
                 }
                 let row = list.cut_top(ROW);
-                let ink = if entry.enabled { t.ink } else { t.muted };
+                let ink = if !entry.enabled {
+                    t.muted
+                } else if matches!(entry.mark, Some(Mark::Icon(Icon::Trash))) {
+                    t.red
+                } else {
+                    t.ink
+                };
                 if state.lit == Some(i) {
                     ui.p.rounded(row, 6., t.hover);
                 }

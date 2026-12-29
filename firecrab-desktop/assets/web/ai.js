@@ -217,7 +217,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
   let scopeVM
   const pickedProviders = previous?.pickedProviders ?? new Map()
   let draftVM = previous?.draftVM
-  let page, current, head, section, pending, work, column, area, setup, guest, loading
+  let page, current, chosen, head, section, pending, work, column, area, setup, guest, loading
   let nextLoad = 0, timer, earlier
   const watch = new Map()
   const tabs = previous?.tabs ?? new Map()
@@ -360,8 +360,9 @@ export function agents({ desk, main, choose, manage, render, previous }) {
   }
 
   function toggle() {
-    if (!current || page !== 'sandbox') return
+    if (!chosen) return
     if (!state.ai) return failure(label('guest.elsewhere'))
+    if (page !== 'sandbox') return open(chosen.id)
     if (close()) return
     openVMs.add(current.id)
     watchScreen(current.id)
@@ -448,6 +449,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
       if (active !== 'ai/acct') setup = null
     }
     page = active
+    chosen = vm
     current = here || null
     section = here ? tab : null
     head = here ? chooseHead(vm.id) : null

@@ -154,7 +154,7 @@ export const Film = (() => {
       if(el.getComputedTextLength()>v.room)el.textContent=''
     }
   }
-  function card(root,scenes,words,{open=true,use=false,seen=()=>{},fold=()=>{},trigger}={}) {
+  function card(root,scenes,words,{open=true,use=false,seen=()=>{},fold=()=>{},trigger,title}={}) {
     const calm=matchMedia('(prefers-reduced-motion: reduce)')
     const events=new AbortController(),signal=events.signal
     const key='scene.'+scenes[0].key.split('/').at(-1)
@@ -239,8 +239,8 @@ export const Film = (() => {
     function build(){
       cancel()
       root.replaceChildren()
-      const name=txt(scenes.length>1?'both':'structure')
-      trigger.hidden=open
+      const name=title||txt(scenes.length>1?'both':'structure')
+      trigger.hidden=open&&!title
       trigger.title=name
       trigger.setAttribute('aria-label',name)
       root.hidden=!open

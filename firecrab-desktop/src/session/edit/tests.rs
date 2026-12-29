@@ -234,6 +234,38 @@ fn saving_before_the_next_refresh_keeps_another_sessions_wish() {
 }
 
 #[test]
+fn a_restart_question_does_not_approve_an_edit_added_by_another_session() {
+    use crate::{
+        nav::Tab,
+        session::inside::{Look, What},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let mock = Mock::sample();
+    let mut first = setup(&mock, Store::at(file.clone()));
+    let mut second = setup(&mock, Store::at(file));
+    first.inside.frame(
+        Instant::now(),
+        &[Look {
+            vm: "1",
+            what: What::Podbag(Tab::Containers),
+        }],
+    );
+    let _ = first.restart_sandbox("1");
+    let number = first.stop_prompt().unwrap().0;
+    let mut draft = second.draft(second.vm("1").unwrap());
+    draft.cpu = 2;
+    let _ = second.save_edit(draft);
+    let _ = first.refresh();
+    let news = first.answer_stop(number, true);
+    let changed = Words::EN.fill("stop.changed", &[("sandbox", "dev")]);
+    assert!(matches!(&news[..], [News::Said(text, true)] if text == &changed));
+    assert!(first.pending_edit("1"));
+    assert_eq!(first.vm("1").unwrap().cpu, 4);
+    assert!(mock.asked().is_empty());
+}
+
+#[test]
 fn restart_checks_packages_and_containers_together_before_applying_the_change() {
     use crate::{
         nav::Tab,

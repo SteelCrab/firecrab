@@ -34,11 +34,31 @@ For a build without a verified signature, check the download before you continue
    choose **Start service**.
 3. Choose **+** beside **Sandboxes**. Pick a Linux distribution.
    Check the name and size. Choose **Create and start**.
-4. Select your sandbox and choose **Open terminal**. Run `uname -a` to see
+4. Select your sandbox and choose **Open a terminal**. Run `uname -a` to see
    the Linux system. Type `exit` to leave the shell.
 
 If a check fails, read the message on that row. Follow the suggested fix
 and try again. Choose **Show commands** to see what setup runs.
+
+### Control a sandbox
+
+Use the switch next to the sandbox name to turn it on or off. While
+Firecrab starts or stops the sandbox, the switch stays in the middle.
+If chats or containers are running, review the list before turning it off.
+
+Choose **…** on the sandbox row or on its **Overview** card. You can also
+right-click the row, press and hold it on a touch screen, or use
+`Shift+F10` with the row focused. On a narrow screen, use the sandbox tab.
+In the terminal interface, press `Space` or `.` on a sidebar row. Press
+`s` on the sandbox page to turn it on or off.
+
+Choose **Rename** to edit the name in the row. Press `Enter` to save or
+`Esc` to cancel. To change the sandbox size, choose **Change CPU, memory,
+disk**. Review pending changes before restarting.
+
+Choose **Chat** below **Find a command** to open the selected sandbox’s
+chat. Choose it again to close the chat. You can also press `Cmd+J` on
+macOS, `Ctrl+J` on other systems or `c` in the terminal interface.
 
 ### Terminals in the app
 
@@ -122,7 +142,10 @@ in `/root`.
 
 ## Containers
 
-Open **Containers** in a sandbox. The Podbag panel shows the engine version.
+Open **Containers** in a sandbox or under **Manage**. Choose **What is
+Podbag?** for a four-step guide. It is available before and after you
+install Podbag. In the terminal interface, press `F6` to show or hide it.
+The Podbag panel shows the installed version.
 Choose **Install** or **Update** if that button appears. The panel menu
 opens storage and engine settings.
 

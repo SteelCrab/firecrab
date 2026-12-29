@@ -142,3 +142,32 @@ test('account fields match text fields and the model search keeps its compact la
     await browser.close()
   }
 })
+
+test('a tap on a hidden menu selects the row and the next tap reaches its visible menu', async () => {
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage({ hasTouch: true })
+    await page.setContent(`<div id="sidebar">
+      <div class="vm-row">
+        <button class="side-row" style="height:30px">dev</button>
+        <div class="menu-at"><button class="icon">…</button></div>
+      </div>
+    </div>`)
+    await page.addStyleTag({ path: fileURLToPath(new URL('../../assets/web/controls.css', import.meta.url)) })
+    await page.evaluate(() => {
+      const row = document.querySelector('.vm-row')
+      row.querySelector('.side-row').onclick = () => row.setAttribute('aria-current', 'true')
+      row.querySelector('.icon').onclick = () => row.setAttribute('data-open', 'true')
+    })
+    const row = page.locator('.vm-row')
+    const box = await row.locator('.icon').boundingBox()
+    const tap = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    await tap()
+    assert.equal(await row.getAttribute('aria-current'), 'true')
+    assert.equal(await row.getAttribute('data-open'), null)
+    await tap()
+    assert.equal(await row.getAttribute('data-open'), 'true')
+  } finally {
+    await browser.close()
+  }
+})

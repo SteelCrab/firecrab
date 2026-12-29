@@ -379,6 +379,10 @@ impl Tui {
             && self.head().is_some()
     }
 
+    pub(super) fn finding_provider(&self) -> bool {
+        self.ai_page() == Some(Page::Accounts) && self.chat.provider_find.is_some()
+    }
+
     pub(super) fn ai_page(&self) -> Option<Page> {
         let Place::Manage(key) = self.nav.page() else {
             return None;

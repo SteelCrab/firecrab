@@ -173,7 +173,7 @@ fn five_thousand_items_only_draw_visible_replies_while_scrolling_and_writing() {
     };
     assert!(visible(&h) < 32);
     h.input(Synthetic::Scroll(
-        Point::new(272., 76.),
+        Point::new(h.hitbox(Id::of("chat-title")).unwrap().x + 16., 76.),
         ScrollDelta::Pixels(0., 500_000.),
     ));
     assert!(h.shows("answer-0"));
@@ -952,20 +952,20 @@ fn chat_width_stops_at_the_page_and_returns_when_there_is_space() {
     h.resize(1500., 700.);
     let id = Id::of("chat-handle");
     let x = h.hitbox(id).unwrap().x + 4.;
-    assert_eq!(x, 212. + 304.);
-    h.drag(Point::new(x, 250.), Point::new(x + 400., 250.));
-    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 640.);
+    assert_eq!(x, 1500. - 304.);
+    h.drag(Point::new(x, 250.), Point::new(x - 400., 250.));
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 1500. - 640.);
     h.resize(1000., 700.);
-    assert_eq!(h.hitbox(id).unwrap().x + 4., 1000. - 480.);
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 480.);
     h.resize(735., 700.);
     assert!(h.hitbox(id).is_none());
     h.resize(1500., 700.);
-    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 640.);
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 1500. - 640.);
     h.click_id(id);
     h.press_key(KeyPress::named(NamedKey::Home));
-    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 304.);
-    h.press_key(KeyPress::named(NamedKey::ArrowRight));
-    assert_eq!(h.hitbox(id).unwrap().x + 4., 212. + 320.);
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 1500. - 304.);
+    h.press_key(KeyPress::named(NamedKey::ArrowLeft));
+    assert_eq!(h.hitbox(id).unwrap().x + 4., 1500. - 320.);
 }
 
 #[test]

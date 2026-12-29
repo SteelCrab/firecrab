@@ -208,6 +208,8 @@ impl App {
             file!("edit.js", "text/javascript; charset=utf-8"),
             file!("edit.css", "text/css; charset=utf-8"),
             file!("app.js", "text/javascript; charset=utf-8"),
+            file!("controls.js", "text/javascript; charset=utf-8"),
+            file!("controls.css", "text/css; charset=utf-8"),
             file!("updater.css", "text/css; charset=utf-8"),
             file!("updater.js", "text/javascript; charset=utf-8"),
             file!("commands.js", "text/javascript; charset=utf-8"),

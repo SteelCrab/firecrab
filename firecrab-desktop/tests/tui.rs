@@ -20,6 +20,8 @@ use unicode_width::UnicodeWidthStr;
 
 #[path = "tui/commands.rs"]
 mod commands;
+#[path = "tui/controls.rs"]
+mod controls;
 #[path = "tui/sandbox.rs"]
 mod sandbox;
 
@@ -137,19 +139,19 @@ fn a_running_sandbox_shows_its_facts_and_folders() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │         ▄▄▄▄ ▄██▄▖        dev  켜짐
-  L │      ▗▟█▛▀▀▘▐████▌
-  C │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
-  A │   ▄███▄          ▐█▙      CPU       4개
-  K │   █████           ██      메모리    4 GB
-  … │    ▀▀▀           ▐█▛      디스크    16 GB
-    │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
+  R │      ▗▟█▛▀▀▘▐████▌
+  L │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
+  C │   ▄███▄          ▐█▙      CPU       4개
+  A │   █████           ██      메모리    4 GB
+  K │    ▀▀▀           ▐█▛      디스크    16 GB
+  … │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
     │      ▝▜██▄▄ █████
     │         ▀▀▀▘▝▜█▛▀
     │
-    │   Enter 터미널    a 네트워크   p 포트   e 수정   s 끄기   f 폴더 연결
+    │   Enter 터미널    a 네트워크   p 포트   e 수정   f 폴더 연결
     │  d 끄고 삭제…   C 주소 복사   Tab 다른 샌드박스
     │  연결된 폴더
     │    ~/work/hello                      최신 상태
@@ -170,15 +172,15 @@ fn the_actions_follow_the_chosen_folder() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │         ▄▄▄▄ ▄██▄▖        dev  켜짐
-  L │      ▗▟█▛▀▀▘▐████▌
-  C │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
-  A │   ▄███▄          ▐█▙      CPU       4개
-  K │   █████           ██      메모리    4 GB
-  … │    ▀▀▀           ▐█▛      디스크    16 GB
-    │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
+  R │      ▗▟█▛▀▀▘▐████▌
+  L │     ▝▀▀▘     ▀▀▛▀ ▄▖      리눅스    Ubuntu 26.04
+  C │   ▄███▄          ▐█▙      CPU       4개
+  A │   █████           ██      메모리    4 GB
+  K │    ▀▀▀           ▐█▛      디스크    16 GB
+  … │     ▜█▙▖    ▗▄▟▄▖▀▛       네트워크  sandbox  172.31.240.10
     │      ▝▜██▄▄ █████
     │         ▀▀▀▘▝▜█▛▀
     │
@@ -205,20 +207,20 @@ fn a_failure_stays_under_the_sandbox_that_is_off() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │        ▄▄████▄▄▄          legacy  꺼짐
-  L │      ▗█▛▀     ▝▜█▖
-  C │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
-  A │     █    ▐      ▐▌        CPU       4개
-  K │     █    ▐      ▟▘        메모리    4 GB
-  … │     █▖    ▀▄▄▄▞▀          디스크    16 GB
-    │     ▝█▖                   네트워크  sandbox
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │        ▄▄████▄▄▄          legacy  [● ] 꺼짐
+  R │      ▗█▛▀     ▝▜█▖
+  L │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
+  C │     █    ▐      ▐▌        CPU       4개
+  A │     █    ▐      ▟▘        메모리    4 GB
+  K │     █▖    ▀▄▄▄▞▀          디스크    16 GB
+  … │     ▝█▖                   네트워크  sandbox
     │      ▝▜▖
     │        ▝▀▄
     │
-    │   Enter 켜고 터미널    a 네트워크   p 포트   e 수정   s 켜기
-    │  f 폴더 연결   d 삭제   Tab 다른 샌드박스
+    │   Enter 켜고 터미널    a 네트워크   p 포트   e 수정   f 폴더 연결
+    │  d 삭제   Tab 다른 샌드박스
     │  연결된 폴더
     │    이 컴퓨터의 폴더를 연결하면 샌드박스에서 같은 파일로 작업할 수
     │    있습니다.
@@ -238,15 +240,15 @@ fn a_taken_name_is_marked_in_the_form() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │      ╭─ 새 샌드박스 ──────────────────────────────────────────╮
-  R │      │                                                        │
-  L │      │   이름      dev                                        │
-  C │     ▝│             이미 있는 이름입니다.                      │
-  A │   ▄██│   › Ubuntu 26.04  있음                                 │
-  K │   ███│     Debian 13  있음                                    │
-  … │    ▀▀│     Fedora  내려받기                                   │
-    │     ▜│     Alpine  내려받기                                   │
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │      ╭─ 새 샌드박스 ──────────────────────────────────────────╮
+  @ │      │                                                        │
+  R │      │   이름      dev                                        │
+  L │     ▝│             이미 있는 이름입니다.                      │
+  C │   ▄██│   › Ubuntu 26.04  있음                                 │
+  A │   ███│     Debian 13  있음                                    │
+  K │    ▀▀│     Fedora  내려받기                                   │
+  … │     ▜│     Alpine  내려받기                                   │
     │      │     Rocky Linux  내려받기                              │
     │      │     AlmaLinux  내려받기  시험 안 됨                    │
     │      │     openSUSE Leap  내려받기                            │
@@ -277,15 +279,15 @@ fn a_folder_can_be_completed_from_the_list() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │         ▄▄▄▄ ▄██▄▖        dev  켜짐
-  L │      ▗▟█▛▀▀▘▐████▌
-  C │   ╭─ 연결할 폴더 ────────────────────────────────────────────────╮
-  A │   │                                                              │
-  K │   │   ~/work/                                                    │
-  … │   │                                                              │
-    │   │   ~/work/api/                                                │
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
+  R │      ▗▟█▛▀▀▘▐████▌
+  L │   ╭─ 연결할 폴더 ────────────────────────────────────────────────╮
+  C │   │                                                              │
+  A │   │   ~/work/                                                    │
+  K │   │                                                              │
+  … │   │   ~/work/api/                                                │
     │   │   ~/work/hello/                                              │
     │   │   ~/work/shop-api/                                           │
     │   │   ~/work/site/                                               │
@@ -312,15 +314,15 @@ fn the_connection_question_shows_all_three_warnings() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │   ╭─ dev에 이 폴더를 연결할까요? ────────────────────────────────╮
-  L │   │                                                              │
-  C │   │   ~/work/new project                                         │
-  A │   │                                                              │
-  K │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
-  … │   │   계속됩니다.                                                │
-    │   │                                                              │
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │   ╭─ dev에 이 폴더를 연결할까요? ────────────────────────────────╮
+  R │   │                                                              │
+  L │   │   ~/work/new project                                         │
+  C │   │                                                              │
+  A │   │   수정과 삭제가 양쪽에 모두 반영됩니다. 앱을 닫아도          │
+  K │   │   계속됩니다.                                                │
+  … │   │                                                              │
     │   │   샌드박스의 프로그램이 이 폴더의 파일을 읽고 바꿀 수        │
     │   │   있습니다. 비밀번호나 키 파일은 폴더 밖으로 옮기세요.       │
     │   │                                                              │
@@ -345,15 +347,15 @@ fn the_delete_question_highlights_cancel() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │        ▄▄████▄▄▄          legacy  꺼짐
-  L │      ▗█▛▀     ▝▜█▖
-  C │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
-  A │     █    ▐      ▐▌        CPU       4개
-  K │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
-  … │     │                                                          │
-    │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │        ▄▄████▄▄▄          legacy  [● ] 꺼짐
+  R │      ▗█▛▀     ▝▜█▖
+  L │     ▟▛    ▗▖    ▜▛        리눅스    Debian 13
+  C │     █    ▐      ▐▌        CPU       4개
+  A │     ╭─ legacy 샌드박스를 삭제할까요? ──────────────────────────╮
+  K │     │                                                          │
+  … │     │   샌드박스와 그 디스크를 삭제합니다. 되돌릴 수 없습니다. │
     │     │   연결된 폴더의 파일은 이 컴퓨터에 남습니다.             │
     │     │                                                          │
     │     │                                                          │
@@ -378,15 +380,15 @@ fn the_conflict_question_says_where_the_other_file_goes() {
     expect(
         screen(&mut app),
         r"  › │ ● dev   ○ legacy   ● web-test                    n 새 샌드박스   ? 도움말
-  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱                      c 대화
-  @ │
-  R │         ▄▄▄▄ ▄██▄▖        dev  켜짐
-  L │      ▗▟█▛▀▀▘▐████▌
-  C │   ╭─ 어느 파일을 남길까요? ──────────────────────────────────────╮
-  A │   │                                                              │
-  K │   │   config.toml                                                │
-  … │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
-    │   │                                                              │
+  / │  1 개요   2 컨테이너   3 이미지   4 리눅스 앱
+  c │
+  @ │         ▄▄▄▄ ▄██▄▖        dev  [ ●] 켜짐
+  R │      ▗▟█▛▀▀▘▐████▌
+  L │   ╭─ 어느 파일을 남길까요? ──────────────────────────────────────╮
+  C │   │                                                              │
+  A │   │   config.toml                                                │
+  K │   │   양쪽에서 모두 고친 파일입니다. 남은 파일은 2개입니다.      │
+  … │   │                                                              │
     │   │   › 이 컴퓨터의 파일                                         │
     │   │     샌드박스의 파일                                          │
     │   │                                                              │
@@ -411,15 +413,15 @@ fn help_lists_the_keys() {
     expect(
         screen(&mut app),
         r"  › │ ●╭─ 도움말 ───────────────────────────────────────────────────────╮도움말
-  / │  │   Ctrl+Tab     다른 샌드박스                                   │c 대화
-  @ │  │   Tab          사이드바와 페이지 사이를 이동합니다.            │
-  R │  │   b  <  >      사이드바 너비 조절                              │
-  L │  │   1–4          섹션 선택                                       │
-  C │  │   m            메뉴                                            │
-  A │  │   ↑ ↓          폴더 고르기                                     │
-  K │  │   Enter        터미널 열기                                     │
-  … │  │   s            켜기, 끄기                                      │
-    │  │   n            새 샌드박스                                     │
+  / │  │   Ctrl+Tab     다른 샌드박스                                   │
+  c │  │   Tab          사이드바와 페이지 사이를 이동합니다.            │
+  @ │  │   b  <  >      사이드바 너비 조절                              │
+  R │  │   1–4          섹션 선택                                       │
+  L │  │   m            메뉴                                            │
+  C │  │   ↑ ↓          폴더 고르기                                     │
+  A │  │   Enter        터미널 열기                                     │
+  K │  │   s            켜기, 끄기                                      │
+  … │  │   n            새 샌드박스                                     │
     │  │   f            폴더 연결                                       │
     │  │   r            양쪽에서 고친 파일 해결                         │
     │  │   d            샌드박스 삭제, 폴더 연결 해제                   │
@@ -482,14 +484,14 @@ fn a_service_that_is_off_can_be_started() {
         screen(&mut app),
         r"  › │ Firecrab                                                         ? 도움말
   / │───────────────────────────────────────────────────────────────────────────
+  c │
   @ │
   R │
-  L │
-  C │     ▄▄
-  A │    ▀▀▀▄▄▀▀
-  K │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
-  … │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
-    │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
+  L │     ▄▄
+  C │    ▀▀▀▄▄▀▀
+  A │   ▀▀▀▀▀▀▀▀    ▀▀             Firecrab 서비스가 꺼져 있습니다
+  K │    ▀▀▀▀▀▀ ▄▀▀▀▀▀▀▀▄▄    ▄▄
+  … │     ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀ ▄▀▀▀ ▄ 샌드박스를 사용하려면 서비스를 시작하세요.
     │      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ 몇 분 걸릴 수 있습니다.
     │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
     │     ▄▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
@@ -514,9 +516,9 @@ fn a_narrow_screen_leaves_out_the_logo() {
     expect(
         text(&draw(&mut app, 50, 20)),
         r" ● dev   ○ legacy   ● web-test               n  ?
-  개요 컨테이너 이미지 리눅스 앱           c 대화
+  개요 컨테이너 이미지 리눅스 앱
 
-  dev  켜짐
+  dev  [ ●] 켜짐
   리눅스    Ubuntu 26.04
   CPU       4개
   메모리    4 GB
@@ -524,8 +526,8 @@ fn a_narrow_screen_leaves_out_the_logo() {
   네트워크  sandbox  172.31.240.10
 
    Enter 터미널    a 네트워크   p 포트   e 수정
-  s 끄기   f 폴더 연결   d 끄고 삭제…
-  C 주소 복사   Tab 다른 샌드박스
+  f 폴더 연결   d 끄고 삭제…   C 주소 복사
+  Tab 다른 샌드박스
   연결된 폴더
     ~/work/hello        최신 상태
     ~/work/shop-api     ! 양쪽에서 고친 파일 2개
@@ -739,7 +741,7 @@ fn an_older_command_offers_both_start_and_terminal_but_no_folders() {
     assert!(!before.contains("cannot connect folders"));
     assert!(!before.contains("Connected folders"));
     assert!(!before.contains("f Connect"));
-    assert!(before.contains("s Turn on") && before.contains("Enter Start and open"));
+    assert!(before.contains("[● ] Off") && before.contains("Enter Start and open"));
     keys(&mut app, &[Char('f'), Char('s')]);
     assert_eq!(mock.asked(), [Action::Start("2".into())]);
     key(&mut app, Char('s'));
@@ -757,10 +759,10 @@ fn only_the_sandbox_opening_a_terminal_is_marked_as_starting() {
     assert!(matches!(key(&mut app, Enter), Some(Effect::Shell {vm, ..}) if vm == "2"));
     let starting = screen(&mut app);
     assert!(starting.contains("Turning on") && starting.contains("Starting"));
-    assert!(!starting.contains("legacy  Off"));
+    assert!(!starting.contains("legacy  [● ] Off"));
     keys(&mut app, &[Tab, Char('1')]);
     let other = screen(&mut app);
-    assert!(other.contains("dev  Off"));
+    assert!(other.contains("dev  [● ] Off"));
     assert!(!other.contains("Turning on"));
 }
 
@@ -1189,7 +1191,7 @@ fn the_busy_state_and_the_name_of_a_new_sandbox_come_from_the_session() {
     assert!(screen(&mut app).contains("Creating dev-2"));
     app.apply(rx.recv().unwrap());
     app.apply(Msg::Snapshot(mock.snapshot()));
-    assert!(screen(&mut app).contains("dev-2  On"));
+    assert!(screen(&mut app).contains("dev-2  [ ●] On"));
 }
 
 #[test]

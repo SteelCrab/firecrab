@@ -461,7 +461,7 @@ impl State {
         json!({
             "defaultIcon":crate::identity::Target::sandbox(vm).default.value(),
             "id": vm.id, "name": vm.name, "shortName":vm.short_name(), "logo": distro.logo.key(),
-            "power":w.of(if vm.state.can_start(){label::TURN_ON}else{label::TURN_OFF}),
+            "switch":s.power(vm), "menu":s.sandbox_menu(vm),
             "bootLog":s.boot_log(&vm.id).map(|_|w.t("power.boot_log")),
             "more": w.fill("word.more_for", &[("item", &vm.name)]),
             "opening": (vm.state.can_start() && s.opening(&vm.id)) || vm.state == VmState::Starting || matches!(s.doing(&vm.id), Some(Action::Start(_))),

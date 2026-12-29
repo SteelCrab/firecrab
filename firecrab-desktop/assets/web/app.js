@@ -3,11 +3,12 @@ import { networkSection } from './networks.js'
 import { portSection } from './ports.js'
 import { card, controlWidth } from './edit.js'
 import { mixedLabels } from './scene.js'
+import { attachMenu, entries, refreshRename } from './controls.js'
 import { sidebar, tabHeaders } from './sidebar.js'
 import { createSandbox } from './sandbox.js'
 import { openTerminal } from './terminal.js'
 
-export { remedies, attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
+export { deleteSandbox, remedies, attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, enabled, mark, move, newSandbox, request, rows, state, stopSandbox, svg, text, visible, words, films, seenFilm, foldFilm }
 
 const key = location.hash.slice(1)
@@ -324,11 +325,11 @@ async function watch() {
 
 function closeMenu(focus = false) {
   if (!popup) return
-  const { menu, opener } = popup
+  const { menu, opener, previous } = popup
   popup = null
   menu.remove()
   attr(opener, 'aria-expanded', false)
-  if (focus) opener.focus({ preventScroll: true })
+  if (focus) (previous?.isConnected ? previous : opener).focus({ preventScroll: true })
 }
 
 function move(event, nodes, previous, next) {
@@ -349,6 +350,14 @@ function positionMenu() {
   if (!popup) return
   const { menu, opener } = popup
   const box = opener.getBoundingClientRect()
+  if (popup.floating) {
+    if (!opener.getClientRects().length) return closeMenu()
+    const x = popup.point?.x ?? (words.dir === 'rtl' ? box.right - menu.offsetWidth : box.left)
+    const y = popup.point?.y ?? box.bottom + 4
+    menu.style.left = Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px'
+    menu.style.top = Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px'
+    return
+  }
   // A menu inside a clipped box, such as the screen, stays inside it.
   const room = opener.closest('.menu-room')?.getBoundingClientRect()
   const bottom = Math.min(innerHeight - (tip?.offsetHeight ?? 0), room?.bottom ?? Infinity)
@@ -363,29 +372,34 @@ function positionMenu() {
   menu.style.maxHeight = height > space ? Math.max(120, space) + 'px' : ''
 }
 
-function menuButton(app, entries, name) {
+function menuButton(app, entries, name, floating = false) {
   const opener = name ? button(name, key => toggle(key), 'button')
     : iconButton(app ? 'menu' : 'more', app ? words.MENU : words.MORE, key => toggle(key))
   attr(opener, 'aria-haspopup', 'menu')
   attr(opener, 'aria-expanded', false)
   const wrap = element('div', 'menu-at', opener)
-  function toggle(byKey, last = false) {
-    if (popup?.opener === opener) return closeMenu(true)
+  wrap.context = (anchor, point) => toggle(true, false, anchor, point)
+  function toggle(byKey, last = false, anchor, point) {
+    if (!anchor && popup?.opener === opener) return closeMenu(true)
     closeMenu()
     const menu = element('div', 'menu')
     menu.classList.toggle('by-key', byKey)
     attr(menu, 'role', 'menu')
-    attr(menu, 'aria-label', name ?? opener.title)
-    attr(opener, 'aria-expanded', true)
-    popup = { menu, opener, entries }
-    wrap.append(menu)
+    const target = anchor ?? opener
+    attr(menu, 'aria-label', name ?? target.title)
+    attr(target, 'aria-expanded', true)
+    popup = { menu, opener: target, entries, floating, point, previous: anchor ? document.activeElement : null }
+    if (floating) {
+      menu.classList.add('sandbox-menu')
+      document.body.append(menu)
+    } else wrap.append(menu)
     updateMenu()
     const items = () => Array.from(menu.children)
     menu.addEventListener('keydown', event => {
       if (event.key === 'Tab') return closeMenu(true)
       move(event, items(), 'ArrowUp', 'ArrowDown')?.focus()
     })
-    if (byKey) items().at(last ? -1 : 0)?.focus()
+    if (byKey || floating) items().at(last ? -1 : 0)?.focus({ preventScroll: true })
     else opener.focus({ preventScroll: true })
   }
   opener.addEventListener('keydown', event => {
@@ -430,7 +444,7 @@ function updateMenu() {
 }
 
 document.addEventListener('pointerdown', event => {
-  if (popup && !popup.opener.parentNode.contains(event.target)) closeMenu()
+  if (popup && !popup.menu.contains(event.target) && !popup.opener.contains(event.target)) closeMenu()
 })
 document.addEventListener('keydown', event => {
   if (event.isComposing || disconnected || modal?.node.open || !state) return
@@ -438,7 +452,7 @@ document.addEventListener('keydown', event => {
   if (shortcut && event.code === 'KeyB' && !guide) {
     event.preventDefault()
     if (!event.repeat) side.flip(true)
-  } else if (shortcut && event.code === 'KeyJ' && !guide && side.active === 'sandbox') {
+  } else if (shortcut && event.code === 'KeyJ' && !guide) {
     event.preventDefault()
     if (!event.repeat) side.ai.toggle()
   } else if (shortcut && event.code === 'KeyK' && !guide && state.commands) {
@@ -453,7 +467,7 @@ document.addEventListener('keydown', event => {
     else if (!side.close() && side.commands && !side.back() && current) side.choose(current.id)
   }
 })
-window.addEventListener('scroll', positionMenu)
+window.addEventListener('scroll', positionMenu, true)
 
 function appMenu() {
   const entries = []
@@ -564,9 +578,11 @@ function select(id) {
 function tabFor(id) {
   const label = element('span')
   const tab = button(label, () => side.choose(id), 'tab')
+  attachMenu(tab, id, true)
   attr(tab, 'role', 'tab')
   attr(tab, 'aria-controls', 'sandbox')
   tab.update = vm => {
+    tab.updateMenu(vm.name)
     mark(tab, vm, 14)
     const chats = state.ai?.vms[id]?.heads ?? []
     const asks = chats.some(h => h.asks || h.questions.length)
@@ -627,39 +643,24 @@ function setup() {
   side = sidebar({ bar, menu: appButton, main, select, render, previous: side })
 }
 
+export async function editResources(id) {
+  await side.choose(id, 'overview')
+  if (side.overview && current?.id === id) screen.resources()
+}
+
 function makeScreen() {
   const badge = changeButton(120)
-  const more = menuButton(false, () => {
-    const vm = current
-    const items = []
-    if (vm.off) {
-      items.push({ id: 'terminal', label: words.ON_AND_TERMINAL, disabled: !vm.can.terminal,
-        run: () => act('terminal', { vm: vm.id }) })
-    }
-    if (vm.edit.pending && !vm.off) {
-      items.push({ id: 'stop', label: words.TURN_OFF, disabled: !vm.can.stop,
-        run: byKey => vm.stopQuestion ? stopSandbox(vm, byKey) : act('stop', { vm: vm.id }) })
-    }
-    const ssh = state.ssh?.vms.find(item => item.id === vm.id)?.command
-    if (ssh) items.push({ id: 'ssh', label: words.text['ssh.copy_command'], run: () => copy(ssh) })
-    items.push({ id: 'icon', label: words.text['icon.change'], run: () => badge.click() })
-    items.push({ id: 'delete', label: vm.off ? words.DELETE_SANDBOX : words.STOP_DELETE_MENU,
-      disabled: !vm.can.delete && !vm.can.stopAndDelete, run: byKey => deleteSandbox(vm, byKey) })
-    return items
-  })
+  const more = menuButton(false, () => entries(current), undefined, true)
   const command = (action, label, cls) => button(label, (byKey, node, clicks) => {
     if (clicks >= 2) return
-    if (action === 'stop' && current.stopQuestion) return stopSandbox(current, byKey)
     act(action, { vm: current.id }, node)
   }, cls)
-  const start = command('start', words.TURN_ON, 'button')
-  const stop = command('stop', words.TURN_OFF, 'button')
   const terminal = command('terminal', words.TERMINAL, 'button strong')
   const log = button('', () => bootLog(current.id), 'button')
   const shell = command('terminal', '', 'shell')
   shell.dir = 'ltr'
   shell.title = words.TERMINAL
-  const section = card(more, start, stop, terminal, badge, shell, log)
+  const section = card(more, terminal, badge, shell, log)
   section.update = vm => {
     section.show(vm)
     badge.update('vm:' + vm.id, vm.defaultIcon, vm.on)
@@ -670,24 +671,11 @@ function makeScreen() {
     attr(shell, 'aria-label', vm.name + ' · ' + words.TERMINAL)
     visible(log, vm.bootLog && !section.editing)
     text(log, vm.bootLog ?? '')
-    const focused = restore ?? document.activeElement
-    const controlsVisible = !section.editing && !vm.progress && !vm.moving
-    visible(start, vm.off && controlsVisible && !vm.edit.pending)
-    visible(stop, !vm.off && controlsVisible && !vm.edit.pending)
-    visible(terminal, controlsVisible)
+    visible(terminal, !section.editing)
     text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
     terminal.title = vm.can.terminal ? '' : vm.state
     attr(more.firstChild, 'aria-label', vm.more)
-    enabled(start, vm.can.start)
-    enabled(stop, vm.can.stop)
     enabled(terminal, vm.can.terminal && !(vm.off && vm.edit.pending))
-    if (section.contains(focused) && focused.hidden && !section.editing && !vm.edit.pending) {
-      const replacement = vm.off ? start : stop
-      if (replacement.disabled || replacement.hidden) {
-        focusPage()
-        restore = replacement
-      } else replacement.focus({ preventScroll: true })
-    }
   }
   return section
 }
@@ -914,6 +902,7 @@ function render() {
   const title = side.active !== 'sandbox' && !guide ? words.COMMANDS + ' - Firecrab'
     : vm && !guide ? vm.name + ' - Firecrab' : 'Firecrab'
   if (document.title !== title) document.title = title
+  refreshRename()
   side.update(vm, tabs, Boolean(guide))
   visible(tip, !guide && side.overview && state.tip)
   if (!tip.hidden) tip.update()
@@ -1174,8 +1163,8 @@ function stopSandbox(vm, byKey) {
 function deleteSandbox(vm, byKey) {
   const [title, explanation] = vm.delete
   const stop = vm.can.stopAndDelete
-  const canDelete = () => current?.id === vm.id && current.name === vm.name &&
-    (stop ? current.can.stopAndDelete : current.can.delete)
+  const canDelete = () => state.vms?.some(v => v.id === vm.id && v.name === vm.name &&
+    (stop ? v.can.stopAndDelete : v.can.delete))
   const label = stop ? words.STOP_DELETE : words.DELETE
   dialog(byKey, 'delete', title, [element('p', '', explanation)], label, node => {
     node.close()

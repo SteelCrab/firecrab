@@ -25,6 +25,7 @@ pub(super) fn ink(name: &str, dark: bool, ai: bool) -> Color {
         "debian" => (rgb(0xb8123e), rgb(0xec5a7c)),
         "fedora" => (rgb(0x3c6eb4), rgb(0x74a5e4)),
         "alpine" => (rgb(0x0d597f), rgb(0x58a6d0)),
+        "podbag" => (rgb(0x8b65bf), rgb(0xb99be0)),
         "nginx" => (rgb(0x009639), rgb(0x35b866)),
         "postgres" => (rgb(0x4169e1), rgb(0x7f9bf0)),
         "slack" => (rgb(0xb8175a), rgb(0xf0598f)),

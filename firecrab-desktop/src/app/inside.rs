@@ -4,7 +4,7 @@ use super::*;
 use crate::look::grid::{self, Caption};
 #[cfg(test)]
 mod tests;
-use crate::guest::{Lack, apps, podbag};
+use crate::guest::{Lack, apps};
 use crate::nav::{Shelf, Tab};
 use crate::session::inside::{Key, News, Plan, Secret, View, What};
 use podbag_ui::widgets::logs::LogView;
@@ -40,6 +40,7 @@ pub(super) struct State {
     positions: HashMap<String, f32>,
     plans: VecDeque<(Key, Plan)>,
     loading: HashMap<String, Instant>,
+    pub about: Option<(String, scene::Card)>,
     pub containers: Option<scene::Card>,
     pub apps: Option<scene::Card>,
     here: Option<(What, Option<String>)>,
@@ -219,6 +220,7 @@ impl Desktop {
             },
         );
         if self.guest.here.as_ref() != Some(&here) {
+            self.guest.about = None;
             if let Some((What::Podbag(Tab::Containers), filter)) = self.guest.here.take() {
                 self.guest.places.insert(
                     filter,
@@ -363,12 +365,16 @@ impl Desktop {
                     }
                     match what {
                         What::Podbag(Tab::Engine) => {}
+                        What::Podbag(Tab::Containers) => self.podbag_heading(ui, group, vm),
                         What::Podbag(_) => self.engine_version(ui, group, vm),
                         _ => {
                             ui.label(group, &detail, ui.style().with_size(12.), ui.theme.muted);
                         }
                     }
                     body.y += 42.;
+                    if what == What::Podbag(Tab::Containers) {
+                        self.podbag_guide(ui, &mut body, &vm.id);
+                    }
                 }
                 self.guest_rows(ui, &mut body, vm, what, manage);
                 body.y += 14.;
@@ -632,7 +638,9 @@ impl Desktop {
                 }
                 r.y += 108.;
             }
-            View::Lack(lack @ Lack::Podbag { .. }) => {
+            View::Lack(lack @ Lack::Podbag { .. })
+                if !manage || what != What::Podbag(Tab::Containers) =>
+            {
                 self.engine_panel(ui, r, vm, Some(&lack.clone()))
             }
             View::Lack(lack) => self.guest_lack(ui, r, vm, lack.clone()),
@@ -679,8 +687,8 @@ impl Desktop {
         };
         let label = match &lack {
             Lack::Off => Some(label::TURN_ON),
-            Lack::Starting => None,
-            Lack::Podbag { .. } | Lack::Windows => Some(lack.prepare_label()),
+            Lack::Starting | Lack::Podbag { .. } => None,
+            Lack::Windows => Some(lack.prepare_label()),
             Lack::Kernel(_) => Some(label::NEW),
             _ => Some(label::TRY_AGAIN),
         };
@@ -704,9 +712,6 @@ impl Desktop {
         {
             match &lack {
                 Lack::Off => self.act(Action::Start(id.clone())),
-                Lack::Podbag { .. } => {
-                    self.session.inside.plan(id, podbag::Act::Prepare);
-                }
                 Lack::Windows => {
                     self.session
                         .inside

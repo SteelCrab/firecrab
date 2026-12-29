@@ -148,6 +148,16 @@ impl<V: View> Harness<V> {
         self.press_key(KeyPress::named(NamedKey::Tab).with_mods(ModifiersState::SHIFT));
     }
 
+    pub fn right_click(&mut self, pos: Point) {
+        for down in [true, false] {
+            self.input(Synthetic::Button {
+                button: crate::RawButton::Secondary,
+                down,
+                pos,
+            });
+        }
+    }
+
     pub fn click(&mut self, at: Point) {
         self.input(Synthetic::Click(at));
     }

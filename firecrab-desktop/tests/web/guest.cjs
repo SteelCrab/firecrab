@@ -111,7 +111,7 @@ test('a container keeps state, health, uptime and address in its accessible name
 
 test('the engine panel offers one action only when it needs attention', () => {
   const src = fs.readFileSync('assets/web/guest-containers.js', 'utf8')
-  const code = src.slice(src.indexOf('function engineAction('), src.indexOf('export function enginePanel('))
+  const code = src.slice(src.indexOf('function engineAction('), src.indexOf('export function aboutPodbag('))
   const action = vm.runInNewContext(code + '\nengineAction')
   assert.equal(action({state:'known', rows:{version:'0.6.1'}}), null)
   assert.equal(action({state:'lack',action:'prepare',version:null}), 'containers.install')
@@ -334,4 +334,29 @@ test('selecting Processes while it is loading follows the same request', async (
   page.read()
   assert.equal(page.calls.length, 1)
   assert.equal(page.show({ type: 'processes', id: 2, lines: ['PID 456'] }), 'PID 456')
+})
+
+test('Manage puts the guide under each container group and keeps the engine panel out of the list', () => {
+  const inside = fs.readFileSync('assets/web/inside.js', 'utf8')
+  const containers = fs.readFileSync('assets/web/guest-containers.js', 'utf8')
+  const script = inside.slice(inside.indexOf('function sandboxGroup('), inside.indexOf('function noticesFor('))
+    + containers.slice(containers.indexOf('function containers('), containers.indexOf('function usedBy('))
+  const data = { engine: { rows: { version: '0.6.1' } }, containers: { state: 'known', rows: [{}] }, pending: [] }
+  const node = (...args) => ({ ...element(...args), toggleAttribute() {}, replaceChildren(...items) { this.children = items } })
+  const about = { question: node('button'), film: node('scene-card'), legend: node('div') }
+  const render = vm.runInNewContext(script + '\nfunction podbag(id, tab, ctx) { return containers(id, ctx) }\nsandboxGroup', {
+    state: { inside: { vms: { dev: data } } }, element: node, button: () => node('button'),
+    meter: () => ({ update() {} }), t: key => key, source: tab => tab, podbagMark: () => node('svg'),
+    busy() {}, checkingPackages() {}, text() {}, attr() {}, mark() {}, visible() {}, info() {},
+    icon() {}, passwords() {}, rows() {}, panel: (_, key, create) => create(),
+    enginePanel: () => assert.fail('unexpected engine panel'), aboutPodbag: () => about,
+  })
+  const group = render('dev', { manage: true, tab: 'containers', chosen() {} })
+  group.update({ id: 'dev', can: {} })
+  assert.ok(group.children[0].children.includes(about.question))
+  assert.equal(group.children[1], about.film)
+  assert.equal(group.children[2], about.legend)
+  data.containers = { state: 'lack', action: 'prepare', text: 'Missing engine' }
+  group.update({ id: 'dev', can: {} })
+  assert.ok(group.children[0].children.includes(about.question))
 })

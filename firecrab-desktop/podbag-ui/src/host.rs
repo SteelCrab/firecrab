@@ -47,6 +47,10 @@ pub enum Event<M> {
         mods: ModifiersState,
         clicks: u8,
     },
+    Context {
+        pos: Point,
+        hit: Id,
+    },
     PointerUp {
         pos: Point,
         hit: Option<Id>,
@@ -423,6 +427,20 @@ impl<V: View> Host<V> {
         let hit = self.hover;
         let raw = self.raw.button(button, pressed, pos, hit);
         self.dirty |= raw;
+        // Raw fields own their buttons, including Ctrl+click in a terminal.
+        let context = button == RawButton::Secondary
+            || (cfg!(target_os = "macos")
+                && button == RawButton::Primary
+                && self.mods.control_key());
+        if context
+            && pressed
+            && !raw
+            && self.pointer.is_some()
+            && let Some(hit) = hit
+        {
+            self.dispatch(Event::Context { pos, hit });
+            return;
+        }
         if button != RawButton::Primary || (!raw && self.pointer.is_none()) {
             return;
         }

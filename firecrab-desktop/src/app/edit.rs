@@ -24,74 +24,8 @@ impl Desktop {
         self.card_rows(ui, top, vm);
         self.card_bar(ui, bar, vm);
 
-        let off = vm.state.can_start();
-        let free = !self.session.is_busy(&vm.id) && !self.session.opening(&vm.id);
-        let mut entries = Vec::new();
-        if off {
-            entries.push(Entry::new(
-                Id::of("menu-terminal"),
-                self.words.of(label::ON_AND_TERMINAL),
-                free,
-            ));
-        }
-        if !off && self.session.pending_edit(&vm.id) {
-            entries.push(Entry::new(
-                Id::of("menu-stop"),
-                self.words.of(label::TURN_OFF),
-                self.can_stop(&vm.id),
-            ));
-        }
-        let ssh = self.session.ssh.command(&vm.id);
-        let copy = Id::of("ssh-copy");
-        if ssh.is_some() {
-            entries.push(Entry::new(copy, self.words.t("ssh.copy_command"), true));
-        }
-        let icon = Id::of(("sandbox-icon", &vm.id));
-        entries.push(Entry::new(
-            icon.with("change"),
-            self.words.t("icon.change"),
-            true,
-        ));
-        entries.push(Entry::new(
-            Id::of("delete"),
-            self.words.of(if off {
-                label::DELETE_SANDBOX
-            } else {
-                label::STOP_DELETE_MENU
-            }),
-            self.session.deletion(&vm.id).is_some(),
-        ));
         let at = Rect::new(r.right() - 38., r.y + 10., 28., 28.);
-        let tip = self.words.of(label::MORE);
-        let chosen = look::menu(
-            ui,
-            Id::of("more"),
-            at,
-            (Icon::More, tip),
-            &entries,
-            self.appearance,
-            &mut self.menu,
-        );
-        if chosen == Some(Id::of("menu-terminal")) {
-            ui.focus(None);
-            self.show_terminal(&vm.id, true);
-        } else if chosen == Some(Id::of("menu-stop")) {
-            self.stop_from_card(vm);
-        } else if chosen == Some(copy)
-            && let Some(command) = ssh
-        {
-            self.copy_ssh(ui, command);
-        } else if chosen == Some(icon.with("change")) {
-            self.picker.open(
-                ui,
-                self.hints.icons(),
-                icon,
-                card_icon(top),
-                crate::identity::Target::sandbox(vm),
-            );
-        } else if chosen == Some(Id::of("delete")) {
-            self.dialog = self.session.deletion(&vm.id).map(Dialog::Delete);
-        }
+        self.controls.more(ui, vm, at, self.words, true);
         ui.theme = window;
     }
 
@@ -297,14 +231,6 @@ impl Desktop {
             }
             return;
         }
-        if let Some(wait) = self.session.wait_text(vm) {
-            bar_text(ui, line, &wait, t.muted);
-            return;
-        }
-        if vm.state.moving() {
-            bar_text(ui, line, self.session.state_text(vm), t.muted);
-            return;
-        }
         let busy = self.session.is_busy(&vm.id);
         let free = !busy && !self.session.opening(&vm.id) && !vm.state.moving();
         let off = vm.state.can_start();
@@ -324,8 +250,8 @@ impl Desktop {
             ui.focus(None);
             self.show_terminal(&vm.id, true);
         }
-        if pending {
-            if button(
+        if pending
+            && button(
                 ui,
                 "restart",
                 self.words.t(if off {
@@ -335,35 +261,13 @@ impl Desktop {
                 }),
                 Kind::Soft,
                 free,
-            ) {
-                let news = self.session.restart_edit(&vm.id);
-                self.hear(news);
-            }
-        } else if off {
-            if button(ui, "start", self.words.of(label::TURN_ON), Kind::Soft, free) {
-                self.act(Action::Start(vm.id.clone()));
-            }
-        } else if button(
-            ui,
-            "stop",
-            self.words.of(label::TURN_OFF),
-            Kind::Soft,
-            self.can_stop(&vm.id),
-        ) {
-            self.stop_from_card(vm);
+            )
+        {
+            let news = self.session.restart_edit(&vm.id);
+            self.hear(news);
         }
         if button(ui, "edit", self.words.t("edit.open"), Kind::Soft, free) {
-            let draft = self.session.draft(vm);
-            let mut name = TextInput::new(
-                Id::of("edit-name"),
-                "",
-                ui.style().mono().with_size(13.),
-                t.ink,
-            );
-            name.set_content(&draft.name);
-            self.edit = Some(Form { draft, name });
-            let news = self.session.load_limits();
-            self.hear(news);
+            self.open_edit(ui, vm);
         }
         if !busy
             && self.session.boot_log(&vm.id).is_some()
@@ -394,18 +298,7 @@ impl Desktop {
         } else if pending {
             ui.p.rounded(line.cut_left(16.).with_w(7.).center_v(7.), 3.5, t.amber);
             bar_text(ui, line, self.words.t("edit.pending"), t.muted);
-        } else if vm.state != VmState::Running || busy {
-            bar_text(
-                ui,
-                line,
-                self.session.state_text(vm),
-                if vm.state == VmState::Error {
-                    t.amber
-                } else {
-                    t.muted
-                },
-            );
-        } else if line.w >= 54. {
+        } else if vm.state == VmState::Running && !busy && line.w >= 54. {
             let mono = ui.style().mono();
             let end = ui.text(":~$", mono).width;
             let prompt = cut(ui, &vm.name, line.w - 16. - end, mono) + ":~$";
@@ -428,7 +321,28 @@ impl Desktop {
         }
     }
 
-    fn stop_from_card(&mut self, vm: &Vm) {
+    pub(super) fn open_edit(&mut self, ui: &mut Ui, vm: &Vm) {
+        if self
+            .edit
+            .as_ref()
+            .is_some_and(|form| form.draft.id == vm.id)
+        {
+            return;
+        }
+        let draft = self.session.draft(vm);
+        let mut name = TextInput::new(
+            Id::of("edit-name"),
+            "",
+            ui.style().mono().with_size(13.),
+            ui.theme.ink,
+        );
+        name.set_content(&draft.name);
+        self.edit = Some(Form { draft, name });
+        let news = self.session.load_limits();
+        self.hear(news);
+    }
+
+    pub(super) fn stop_from_card(&mut self, vm: &Vm) {
         if self.session.stop_question(&vm.id).is_some() {
             self.ask_to_stop(vm.id.clone());
         } else {

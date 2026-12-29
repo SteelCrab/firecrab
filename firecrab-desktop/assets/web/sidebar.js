@@ -1,5 +1,6 @@
 import { act, attr, button, closeMenu, element, enabled, failure, iconButton, mark, move,
-  newSandbox, remedies, request, rows, state, stopSandbox, svg, text, visible, words } from './app.js'
+  newSandbox, remedies, request, rows, state, svg, text, visible, words } from './app.js'
+import { attachMenu, flip as flipPower } from './controls.js'
 import { agents, chats, chatRow, pages, touching } from './ai.js'
 import { podbagMark } from './icons.js'
 import { edge } from './edge.js'
@@ -12,7 +13,7 @@ import { scene } from './scenes.js'
 import { terminalPage } from './terminal.js'
 
 const signs = {
-  chat: 'M3 4h18v13H9l-6 4zM7 9h10M7 13h6',
+  chat: 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
   'ai/all': 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   'ai/ctl': 'M12 3 4 6v5q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
   'ai/acct': 'M14 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM3 20q0-5 7-5t7 5M17 5q5 3 0 6m1 4q3 1 3 5',
@@ -125,7 +126,7 @@ function resize(desk, side, toggle, phone, signal) {
       case 'Home': saveChat(304); break
       case 'End': saveChat(640); break
       case 'ArrowLeft':
-      case 'ArrowRight': saveChat(size + ((e.key === 'ArrowRight') !== rtl ? rules.step : -rules.step)); break
+      case 'ArrowRight': saveChat(size + ((e.key === 'ArrowLeft') !== rtl ? rules.step : -rules.step)); break
       default: return
     }
     e.preventDefault()
@@ -141,7 +142,7 @@ function resize(desk, side, toggle, phone, signal) {
     const diff = fromStart(e.clientX) - moving.x
     if (!moving.changed && Math.abs(diff) < 3) return
     moving.changed = true
-    chatWish = Math.min(available, Math.max(304, Math.round(moving.size + diff)))
+    chatWish = Math.min(available, Math.max(304, Math.round(moving.size - diff)))
     paint()
   }
   divider.onlostpointercapture = e => {
@@ -263,27 +264,27 @@ function sandboxRow(id, choose) {
   const status = element('span', 'side-state')
   const row = button(name, () => choose(id), 'side-row')
   row.append(status)
-  row.update = vm => {
+  const wrap = element('div', 'vm-row', row)
+  attachMenu(wrap, id)
+  wrap.update = vm => {
+    wrap.updateMenu(vm.name)
     mark(row, vm, 15)
     text(name, vm.name)
     attr(row, 'aria-label', vm.name + ' · ' + vm.state)
     status.classList.toggle('running', vm.running && !vm.error)
     status.classList.toggle('attention', vm.error)
-    text(status, vm.running && !vm.error ? '' : statusOf(vm))
+    status.title = statusOf(vm)
   }
-  return row
+  return wrap
 }
 
 function hasWork(vm) {
   return Boolean(vm)
 }
 
-function sections(choose, ai) {
+function sections(choose) {
   const title = element('bdi')
-  const status = element('span')
-  const chat = button(sign('chat'), ai.toggle, 'button show-chat')
-  chat.append(words.text['ai.chat'])
-
+  const status = element('span', 'sandbox-status')
   const list = element('div', 'sections')
   attr(list, 'role', 'tablist')
   attr(list, 'aria-label', words.text['sidebar.sections'])
@@ -302,16 +303,12 @@ function sections(choose, ai) {
     const next = move(event, Array.from(list.children).filter(tab => !tab.hidden), 'ArrowLeft', 'ArrowRight')
     if (next) { next.click(); next.focus() }
   }
-  const power = button('', (byKey, node, clicks) => {
-    if (clicks >= 2) return
-    if (current.off) act('start', { vm: current.id }, node)
-    else if (current.stopQuestion) stopSandbox(current, byKey)
-    else act('stop', { vm: current.id }, node)
-  }, 'button')
+  const power = button('', (byKey, node, clicks) => flipPower(current, byKey, clicks), 'row-switch')
+  attr(power, 'role', 'switch')
   const terminal = button(words.TERMINAL, (_, node, clicks) => {
     if (clicks < 2) act('terminal', { vm: current.id }, node)
   }, 'button strong')
-  const name = element('div', 'sandbox-name', title, status, power, chat)
+  const name = element('div', 'sandbox-name', title, power, status)
   const controls = element('div', 'sandbox-actions', terminal)
   const node = element('header', 'sandbox-head', name, element('div', 'section-line', list, controls))
   return {
@@ -324,11 +321,14 @@ function sections(choose, ai) {
       text(title, vm.shortName)
       title.title = vm.name
       const moving = vm.progress || vm.moving
-      visible(status, active !== 'overview' || !moving)
-      visible(power, active !== 'overview' && !moving)
-      text(status, vm.progress ?? statusOf(vm))
+      const message = [vm.progress ?? statusOf(vm), vm.step].filter(Boolean).join(' · ')
+      text(status, message)
       status.classList.toggle('attention', vm.error)
-      attr(chat, 'aria-pressed', ai.openVMs.has(vm.id))
+      power.title = words.text['controls.power'].replace('{name}',vm.name).replace('{state}',message)
+      attr(power, 'aria-label', power.title)
+      attr(power, 'aria-checked', vm.switch.on)
+      attr(power, 'aria-disabled', !vm.switch.enabled)
+      power.classList.toggle('moving', vm.switch.moving)
       for (const tab of list.children) {
         if (tab.key === 'work') visible(tab, hasWork(vm))
         const type = { containers: 'Container', apps: 'App' }[tab.key]
@@ -341,8 +341,6 @@ function sections(choose, ai) {
         text(tab.lastChild, n == null ? '' : String(n))
       }
       visible(controls, active !== 'overview' && active !== 'terminal' && !moving)
-      text(power, vm.power)
-      enabled(power, vm.off ? vm.can.start : vm.can.stop)
       text(terminal, vm.opening ? words.TURNING_ON : vm.off ? words.ON_AND_TERMINAL : words.TERMINAL)
       enabled(terminal, vm.can.terminal)
     },
@@ -444,7 +442,12 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   const size = resize(desk, side, toggle, phone, signal)
   const ai = agents({ desk, main, choose, manage, render, previous: previous?.ai })
   const work = previous?.work ?? new Set()
-  const head = sections(choose, ai)
+  const head = sections(choose)
+  const talk = button(sign('chat'), ai.toggle, 'talk')
+  talk.append(element('span', '', t['ai.chat']), element('kbd', '', t[mac ? 'controls.chat_mac' : 'controls.chat_key']))
+  search.after(talk)
+  const mobile = button(sign('chat'), ai.toggle, 'talk mobile')
+  mobile.append(t['ai.chat'])
   main.before(head.node)
   const guest = inside({ manage, scene, look, section: choose, signal })
   const term = terminalPage({
@@ -614,6 +617,14 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
       return
     }
     if (bar.firstChild !== phone) bar.replaceChildren(phone, badge, tabs)
+    const chatParent = active === 'sandbox' && vm ? head.node.querySelector('.sandbox-name') : bar
+    if (mobile.parentNode !== chatParent) chatParent.append(mobile)
+    for (const control of [talk,mobile]) {
+      enabled(control, !!vm)
+      control.title = vm ? t['ai.chat'] : t['controls.add_first']
+      attr(control,'aria-label',control.title)
+      attr(control,'aria-pressed',active === 'sandbox' && ai.openVMs.has(vm?.id))
+    }
     if (state.commands && !catalog && !loading && !error) read()
     if (!state.commands) {
       catalog = null
@@ -651,6 +662,7 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
         item.scrollIntoView({ block: 'nearest' })
       }
       attr(item, 'aria-current', selected)
+      attr(item.firstChild, 'aria-current', selected)
     }
     text(creating, state.making ?? '')
     const items = [{ key: 'containers', name: t['sidebar.containers'] }, { key: 'apps', name: t['sidebar.apps'] },

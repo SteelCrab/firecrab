@@ -25,6 +25,8 @@ use crate::nav::{Page as Route, Section};
 #[derive(Clone)]
 pub(super) enum Hit {
     Link(Link),
+    Power,
+    Control(crate::session::controls::Control),
     Chat(super::chat::Act),
     Toggle,
     Guest(usize, KeyCode),
@@ -111,6 +113,10 @@ impl Tui {
                 self.key(key, quiet)
             }
             Event::Paste(text) => {
+                if let Some(Dialog::Rename(r)) = &mut self.dialog {
+                    r.paste(&text);
+                    return Some(Effect::Redraw);
+                }
                 self.last_key = Some(now);
                 if self.chat_input() && !self.failed() && !self.small {
                     self.paste_chat(&text);
@@ -137,6 +143,12 @@ impl Tui {
                 Some(effect)
             }
             Event::Mouse(mouse) if !self.small => {
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && matches!(self.dialog, Some(Dialog::Rename(_)))
+                {
+                    self.rename_key(KeyCode::Enter);
+                    return Some(Effect::Redraw);
+                }
                 if self.dialog.is_none() && self.hints.guide().is_none() && !self.failed() {
                     if matches!(
                         mouse.kind,
@@ -169,6 +181,18 @@ impl Tui {
                 let hit = match mouse.kind {
                     MouseEventKind::ScrollDown => return self.wheel(KeyCode::Down),
                     MouseEventKind::ScrollUp => return self.wheel(KeyCode::Up),
+                    MouseEventKind::Down(MouseButton::Right)
+                        if self.dialog.is_none() && !self.failed() =>
+                    {
+                        let pos = Position::new(mouse.column, mouse.row);
+                        let (_, Hit::Link(Link::Sandbox(id))) =
+                            self.hits.iter().rev().find(|(r, _)| r.contains(pos))?
+                        else {
+                            return None;
+                        };
+                        self.open_controls(&id.clone());
+                        return Some(Effect::Redraw);
+                    }
                     MouseEventKind::Down(MouseButton::Left) => {
                         let at = Position::new(mouse.column, mouse.row);
                         self.hits
@@ -228,9 +252,10 @@ impl Tui {
         match &self.dialog {
             Some(Dialog::Networks(p)) => p.editing(),
             Some(Dialog::Ports(p)) => p.editing(),
-            Some(Dialog::Path(_)) => true,
+            Some(Dialog::Path(_) | Dialog::Rename(_)) => true,
             Some(Dialog::Guest(_)) => self.guest_editing(),
             Some(Dialog::New(form)) => form.field == Field::Name || form.search.is_some(),
+            None if self.finding_provider() => true,
             _ => self.command_editing(),
         }
     }
@@ -285,7 +310,24 @@ impl Tui {
         }
         if key.code == F(6)
             && self.dialog.is_none()
-            && self.hits.iter().any(|(_, h)| matches!(h, Hit::Key(F(6))))
+            && self.guest_page()
+                == Some(crate::session::inside::What::Podbag(
+                    crate::nav::Tab::Containers,
+                ))
+            && self
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::Key(F(6)) | Hit::Guest(_, F(6))))
+        {
+            self.toggle_podbag_guide(None);
+            return Some(Effect::Redraw);
+        }
+        if matches!(key.code, F(6 | 7))
+            && self.dialog.is_none()
+            && self
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::Key(k) if *k == key.code))
             && let Some(card) = &mut self.scene
         {
             card.folded = !card.folded;
@@ -396,6 +438,18 @@ impl Tui {
         match hit {
             Hit::Chat(action) => return self.chat_action(action),
             Hit::Link(link) => self.open_link(link),
+            Hit::Control(item) => return Some(self.run_control(item)),
+            Hit::Power => {
+                let id = &self.session.chosen()?.id;
+                if self.bar.power_click.as_ref().is_some_and(|(last, at)| {
+                    last == id
+                        && self.now.saturating_duration_since(*at) < Duration::from_millis(500)
+                }) {
+                    return None;
+                }
+                self.bar.power_click = Some((id.clone(), self.now));
+                return self.toggle_power();
+            }
             Hit::Guest(at, key) => return self.guest_click(at, key),
             Hit::GuestItem(at) => return self.guest_item(at),
             Hit::Ssh(index) => return self.ssh_click(index),
@@ -460,7 +514,7 @@ impl Tui {
         }
     }
 
-    fn show_section(&mut self, section: Section) {
+    pub(super) fn show_section(&mut self, section: Section) {
         self.chat.leave_work();
         if let Some(vm) = self.session.chosen() {
             self.nav.show(&vm.id, section);
@@ -501,14 +555,7 @@ impl Tui {
                         self.guest_icon()
                     };
                 if let Some(target) = target {
-                    let selected = self.hints.icons().get(&target);
-                    let at = target
-                        .tiles()
-                        .0
-                        .iter()
-                        .position(|a| a == &selected)
-                        .unwrap_or_default();
-                    self.show(Dialog::Icon(target, at));
+                    self.open_icon(target);
                     return Some(Effect::Redraw);
                 }
             }
@@ -595,6 +642,12 @@ impl Tui {
                         self.show(Dialog::Menu(0));
                         return Some(Effect::Redraw);
                     }
+                    Char('/')
+                        if self.bar.focus.is_none()
+                            && self.ai_page() == Some(super::chat::Page::Accounts) =>
+                    {
+                        return self.ai_page_key(key);
+                    }
                     Char('/' | ':') => {
                         self.open_commands();
                         return Some(Effect::Redraw);
@@ -636,12 +689,12 @@ impl Tui {
             {
                 return Some(effect);
             }
-            if key == Char('c') && self.nav.page() == &Route::Sandbox && !self.cmd.active {
-                self.toggle_chat();
-                return Some(Effect::Redraw);
-            }
             if let Some(effect) = self.ai_page_key(key) {
                 return Some(effect);
+            }
+            if key == Char('c') && !self.cmd.active && !self.editing() {
+                self.toggle_chat();
+                return Some(Effect::Redraw);
             }
             if (matches!(key, Tab | BackTab) && !self.in_form())
                 || (key == Left && !self.on_updates() && (!self.cmd.active || self.in_list()))
@@ -778,12 +831,6 @@ impl Tui {
                 buttons.push(Button::new("u", w.t("edit.undo")));
             }
         }
-        if free && (off || matches!(vm.state, VmState::Running | VmState::Paused)) {
-            buttons.push(Button::new(
-                "s",
-                w.of(if off { label::TURN_ON } else { label::TURN_OFF }),
-            ));
-        }
         if self.place().abilities.folder && !self.session.is_busy(&format!("connect {}", vm.id)) {
             buttons.push(Button::new("f", w.of(label::CONNECT_FOLDER)));
         }
@@ -814,6 +861,9 @@ impl Tui {
     pub(super) fn sandbox_key(&mut self, key: KeyCode) -> Option<Effect> {
         use KeyCode::*;
         let vm = self.session.chosen()?;
+        if key == Char('s') {
+            return self.toggle_power();
+        }
         if !self.actions(vm).iter().any(|button| button.code() == key) {
             return None;
         }
@@ -842,9 +892,6 @@ impl Tui {
                 let news = self.session.restart_edit(&id);
                 self.hear(news);
             }
-            Char('s') if vm.state.can_start() => self.act(Action::Start(id)),
-            Char('s') if self.session.stop_question(&id).is_some() => self.show(Dialog::Stop(id)),
-            Char('s') => self.act(Action::Stop(id)),
             Char('f') => {
                 let path = PathField::new(id);
                 let text = path.edit.text.clone();
@@ -983,6 +1030,11 @@ impl Tui {
             _ => {}
         }
         let action = match dialog {
+            Dialog::Controls(..) => return self.control_key(key),
+            Dialog::Rename(_) => {
+                self.rename_key(key);
+                return Effect::Redraw;
+            }
             Dialog::Help if key == Char('v') => {
                 self.choose_pictures();
                 None

@@ -223,13 +223,21 @@ impl Card {
     }
 
     fn controls(&mut self, ui: &mut Ui, controls: &mut Rect, words: Words) {
-        if control(ui, controls, "×", words.t("scene.card.fold"), false) {
+        let podbag = self.player.scene.key == "podbag";
+        if control(ui, controls, podbag, "×", words.t("scene.card.fold"), false) {
             self.toggle_fold(ui);
         }
         if self.layout == Layout::List {
             return;
         }
-        if control(ui, controls, "↻", words.t("scene.card.again"), false) {
+        if control(
+            ui,
+            controls,
+            podbag,
+            "↻",
+            words.t("scene.card.again"),
+            false,
+        ) {
             self.player.seek(0);
             ui.repaint();
         }
@@ -240,7 +248,7 @@ impl Card {
             } else {
                 ("Ⅱ", "scene.card.pause")
             };
-            if control(ui, controls, symbol, words.t(key), false) {
+            if control(ui, controls, podbag, symbol, words.t(key), false) {
                 self.player.hold(!held);
                 ui.repaint();
             }
@@ -263,7 +271,7 @@ impl Card {
         for (label, usage) in [("scene.card.usage", true), ("scene.card.structure", false)] {
             let title = words.t(label);
             let selected = self.player.scene.key.starts_with("use/") == usage;
-            if control(ui, controls, title, title, selected)
+            if control(ui, controls, false, title, title, selected)
                 && !selected
                 && let Some(next) = self.other.take()
             {
@@ -327,7 +335,14 @@ fn tab_width(ui: &mut Ui, label: &str) -> f32 {
     ui.text(label, TextStyle::new(13.).weight(600)).width + 16.
 }
 
-fn control(ui: &mut Ui, line: &mut Rect, label: &str, title: &str, active: bool) -> bool {
+fn control(
+    ui: &mut Ui,
+    line: &mut Rect,
+    podbag: bool,
+    label: &str,
+    title: &str,
+    active: bool,
+) -> bool {
     let icon = label != title;
     let style = if icon {
         TextStyle::new(18.)
@@ -337,7 +352,14 @@ fn control(ui: &mut Ui, line: &mut Rect, label: &str, title: &str, active: bool)
     let width = if icon { 28. } else { tab_width(ui, label) };
     let r = line.cut_right(width).pad(0., 5.);
     line.cut_right(4.);
-    let id = Id::of(("film-control", title));
+    let id = Id::of((
+        if podbag {
+            "podbag-control"
+        } else {
+            "film-control"
+        },
+        title,
+    ));
     if active || ui.hovered(id) {
         ui.p.rounded(
             r,

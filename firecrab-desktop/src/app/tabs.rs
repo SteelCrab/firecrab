@@ -149,6 +149,12 @@ impl Desktop {
     fn paint_tab(&mut self, ui: &mut Ui, r: Rect, vm: &Vm, asking: Option<bool>) {
         let t = ui.theme;
         let id = tab_id(&vm.id);
+        self.controls.row(ui, vm, r, &mut self.picker);
+        if self.controls.renaming(vm) {
+            self.controls
+                .field(ui, &self.session, r.pad(4., 0.), r, true);
+            return;
+        }
         ui.p.hitbox(tab_area(ui, r), id, CursorIcon::Default);
         ui.focusable(id, FocusKind::Activate, r.inset(5., 5., 5., 5.), 5.);
         if ui.clicked(id) {

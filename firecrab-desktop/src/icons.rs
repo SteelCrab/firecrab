@@ -62,6 +62,8 @@ pub enum Icon {
     Podbag,
     PodbagInk,
     Pencil,
+    Chat,
+    Trash,
     /// The first of `Logo::ALL`, which follow here.
     Logos,
 }
@@ -291,6 +293,14 @@ pub fn install() {
     all.push(solid(path(crate::identity::PODBAG, 1)));
     all.push(solid(path(crate::identity::PODBAG, 2)));
     all.push(line("M5 19l.8-3.6L15.6 5.6l2.8 2.8L8.6 18.2z", 1.6));
+    all.push(line(
+        "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+        1.8,
+    ));
+    all.push(line(
+        "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5",
+        1.8,
+    ));
     all.extend(Logo::ALL.map(|logo| solid(logo.outline())));
     crate::app::scene::marks::install(&mut all);
     for mark in MARKS.iter() {

@@ -30,7 +30,7 @@ fn draw() -> Vec<Part> {
                 logo(480, 25, "podbag", 15., 1.)
                     .tint("ink")
                     .alpha(p(1., 1.5)),
-                text(574, 38, "podbag 0.6.1", "s", 180.)
+                text(574, 38, "Podbag 0.6.1", "s", 180.)
                     .end()
                     .alpha(p(1., 1.5)),
             ],

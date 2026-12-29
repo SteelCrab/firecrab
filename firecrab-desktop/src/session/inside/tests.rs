@@ -939,13 +939,13 @@ fn setup_explains_the_download_and_the_next_boot() {
     let mut pages = sample();
     let key = pages.plan("1", p::Act::Prepare).unwrap();
     let q = pages.question(&key).unwrap();
-    assert_eq!(q.heading(Words::EN), "Set up podbag in dev?");
+    assert_eq!(q.heading(Words::EN), "Set up Podbag in dev?");
     assert_eq!(Words::EN.t(q.confirm), "Set up");
     assert_eq!(Words::KO.t(q.confirm), "준비");
     let message = q.message(Words::EN).unwrap();
-    assert!(message.contains("MB from GitHub (podbag 0.6.1)."));
+    assert!(message.contains("MB from GitHub (Podbag 0.6.1)."));
     assert!(message.contains("Containers in this sandbox start again when the sandbox starts."));
-    assert_eq!(q.heading(Words::KO), "dev에 podbag을 준비할까요?");
+    assert_eq!(q.heading(Words::KO), "dev에 Podbag을 준비할까요?");
 }
 
 #[test]

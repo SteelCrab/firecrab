@@ -389,9 +389,9 @@ fn a_sandbox_that_turns_on_for_its_terminal_says_so_once() {
     h.message(Msg::Snapshot(Ok(snapshot)));
     h.repaint();
     let turning = Words::KO.t("power.turning_on");
-    // In the list of sandboxes, in the header and once on the page.
+    // The sidebar uses a dot. The header and terminal page report progress.
     let shown = h.texts().iter().filter(|t| t.starts_with(turning)).count();
-    assert_eq!(shown, 3, "{:?}", h.texts());
+    assert_eq!(shown, 2, "{:?}", h.texts());
 }
 
 /// Whether the focus ring of podbag-ui, 2 px wide and 4 px out, stands around `id`.
@@ -569,4 +569,21 @@ fn opening_a_linux_terminal_app_uses_the_last_terminal_unless_its_menu_requests_
     assert!(h.hitbox(screen("1")).is_none());
     h.click_id(Id::of(("program", "1", "gimp")));
     assert!(!h.shows("리눅스 창으로 열기"));
+}
+
+#[test]
+fn a_right_click_reaches_the_terminal_and_the_sidebar_menu_returns_its_focus() {
+    let mut h = window(
+        r"printf '\033[?1000h\033[?1006hready\r\n'; dd bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d '[:space:]'; printf '\r\n'; exec cat",
+    );
+    h.click_id(tab());
+    wait(&mut h, "ready");
+    let at = h.hitbox(screen("1")).unwrap();
+    h.right_click(Point::new(at.x + 22., at.y + 18.));
+    wait(&mut h, "1b5b3c32");
+    let row = h.hitbox(Id::of(("vm", "2"))).unwrap();
+    h.right_click(Point::new(row.x + 22., row.y + 12.));
+    assert!(h.hitbox(Id::of("menu-start")).is_some());
+    h.press_key(KeyPress::named(NamedKey::Escape));
+    assert_eq!(h.focused(), Some(screen("1")));
 }

@@ -1329,8 +1329,12 @@ fn the_page_receives_the_whole_name_to_fit() {
 fn the_title_offers_the_right_power_action() {
     let page = Page::new(Mock::sample());
     let s = page.ready();
-    assert_eq!(s["state"]["vms"][0]["power"], "Turn off");
-    assert_eq!(s["state"]["vms"][1]["power"], "Turn on");
+    for (index, on) in [(0, true), (1, false)] {
+        assert_eq!(
+            s["state"]["vms"][index]["switch"],
+            json!({"on":on,"moving":false,"enabled":true})
+        );
+    }
 }
 
 #[test]

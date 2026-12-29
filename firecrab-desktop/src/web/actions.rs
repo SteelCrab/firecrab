@@ -65,6 +65,15 @@ pub(super) enum Ask {
         vm: String,
     },
     EditLimits {},
+    Rename {
+        vm: String,
+        ids: Vec<String>,
+        original: String,
+        name: String,
+    },
+    RestartSandbox {
+        vm: String,
+    },
     SaveEdit {
         draft: crate::session::edit::Draft,
     },
@@ -438,6 +447,34 @@ impl State {
                 }
                 s.dismiss_network_warning(&vm);
             }
+            Ask::Rename {
+                vm,
+                ids,
+                original,
+                name,
+            } => {
+                let target = s.vm(&vm).ok_or(409_u16)?;
+                if target.name != original || ids != s.sandbox_ids() || s.opening(&vm) {
+                    return Err(409);
+                }
+                let mut draft = s.draft(target);
+                draft.name = name;
+                if !s.can_save_edit(&draft) {
+                    return Err(400);
+                }
+                let news = s.rename(&draft);
+                self.notices(news);
+            }
+            Ask::RestartSandbox { vm } => {
+                let target = s.vm(&vm).ok_or(409_u16)?;
+                if !s.sandbox_menu(target).iter().any(|entry| {
+                    entry.name == crate::session::controls::Control::Restart && entry.enabled
+                }) {
+                    return Err(409);
+                }
+                let news = s.restart_sandbox(&vm);
+                self.notices(news);
+            }
             Ask::EditLimits {} => {
                 let _ = s.load_limits();
             }
@@ -778,4 +815,102 @@ fn the_page_refuses_to_remove_the_last_network_and_stages_the_address_by_id() {
     assert_eq!(row["address"], "172.31.240.20");
     assert_eq!(row["internet"], false);
     assert_eq!(row["pending"], true);
+}
+
+#[cfg(test)]
+#[test]
+fn the_page_receives_the_session_list_and_rejects_a_rename_from_an_old_list() {
+    let mut state = State::new(
+        std::sync::Arc::new(crate::mock::Mock::sample()),
+        crate::session::Jobs::Inline,
+        crate::settings::Store::sample(),
+        crate::words::Words::EN,
+    );
+    let _ = state.session.refresh();
+    state.publish();
+    let s = &state.session;
+    for row in state.view["vms"].as_array().unwrap() {
+        let vm = s.vm(row["id"].as_str().unwrap()).unwrap();
+        assert_eq!(row["menu"], json!(s.sandbox_menu(vm)));
+    }
+    let rename = |ids: Vec<String>| {
+        serde_json::from_value(json!({
+            "action":"rename","vm":"1","original":"dev","name":"new-name","ids":ids
+        }))
+        .unwrap()
+    };
+    assert_eq!(state.ask(rename(vec!["1".into()])), Err(409));
+    state.ask(rename(state.session.sandbox_ids())).unwrap();
+    assert_eq!(state.session.vm("1").unwrap().name, "new-name");
+}
+
+#[cfg(all(test, feature = "window"))]
+#[test]
+fn the_window_and_terminal_show_every_page_action_in_session_order() {
+    use crate::{app::Desktop, mock::Mock, session::Jobs, settings::Store, tui::Tui, words::Words};
+    use podbag_ui::{Id, Point, testing::Harness, ui::UiView};
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    };
+    use std::sync::Arc;
+    let host = Arc::new(Mock::sample());
+    let mut page = State::new(host.clone(), Jobs::Inline, Store::sample(), Words::EN);
+    let _ = page.session.refresh();
+    page.publish();
+    for row in page.view["vms"].as_array().unwrap() {
+        let id = row["id"].as_str().unwrap();
+        let vm = page.session.vm(id).unwrap();
+        let menu = page.session.sandbox_menu(vm);
+        assert_eq!(row["menu"], json!(menu));
+        let desktop = Desktop::new(host.clone(), Jobs::Inline, Words::EN);
+        let mut window = Harness::new(UiView::new(desktop), 1000., 800.);
+        let target = window.hitbox(Id::of(("vm", id))).unwrap();
+        window.right_click(Point::new(target.x + 12., target.y + 12.));
+        let mut tui = Tui::new(host.clone(), Jobs::Inline, Store::sample(), Words::EN);
+        let mut terminal = Terminal::new(TestBackend::new(140, 38)).unwrap();
+        let mut draw = |tui: &mut Tui| {
+            terminal.draw(|frame| tui.draw(frame)).unwrap();
+            let buf = terminal.backend().buffer();
+            (0..38)
+                .map(|y| (0..140).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        let lines = draw(&mut tui);
+        let y = lines
+            .iter()
+            .position(|s| s.chars().take(25).collect::<String>().contains(&vm.name))
+            .unwrap();
+        tui.event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: 4,
+            row: y as u16,
+            modifiers: KeyModifiers::NONE,
+        }));
+        let lines = draw(&mut tui);
+        let mut y = 0.;
+        let mut at = 0;
+        for (action, entry) in row["menu"].as_array().unwrap().iter().zip(menu) {
+            let name = action["name"].as_str().unwrap();
+            let key = entry.key;
+            let item = match name {
+                "delete" => Id::of("delete"),
+                "copy" => Id::of("ssh-copy"),
+                "icon" => Id::of(("sandbox-icon", id)).with("change"),
+                _ => Id::of(format!("menu-{name}")),
+            };
+            let rect = window
+                .hitbox(item)
+                .unwrap_or_else(|| panic!("missing {id} {name}"));
+            assert!(rect.y >= y);
+            y = rect.bottom();
+            let label = Words::EN.t(key);
+            let next = lines[at..]
+                .iter()
+                .position(|s| s.contains(label))
+                .unwrap_or_else(|| panic!("missing {id} {label}"));
+            at += next + 1;
+        }
+    }
 }

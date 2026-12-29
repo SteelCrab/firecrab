@@ -242,7 +242,7 @@ fn the_editor_can_regain_focus_beside_the_work_page() {
     draw(&mut app, 146, 36);
     key(&mut app, F(4));
     draw(&mut app, 146, 36);
-    click(&mut app, 33, 33);
+    click(&mut app, 146 - 40 + 8, 33);
     app.event(Event::Paste("another question".into()));
     let image = text(&draw(&mut app, 146, 36));
     assert!(image.contains("› another question"));

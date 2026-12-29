@@ -4,7 +4,7 @@ import { act, attr, button, closeMenu, element, mark, move, newSandbox, rows, st
 import { meter, busy, cancelCheck, checkingPackages, events, hear, info, issue, panel, size, t, task, unavailable } from './guest-actions.js'
 import { appError, programs, where } from './guest-apps.js'
 import { podbagMark } from './icons.js'
-import { enginePanel, podbag } from './guest-containers.js'
+import { aboutPodbag, enginePanel, podbag } from './guest-containers.js'
 import { addContainer, clearPasswords, picker } from './guest-draft.js'
 
 const tabs = {
@@ -55,13 +55,16 @@ function sandboxGroup(id, context) {
     task(id, { kind: 'upgrade' })
   }, 'button')
   const brand = podbagMark(18)
-  const label = element('div', 'guest-group', name, brand, linux, use, all)
+  const about = context.manage && context.tab === 'containers' ? aboutPodbag() : null
+  const label = element('div', 'guest-group', name, brand, linux, ...(about ? [about.question] : []), use, all)
   const asleep = element('p', 'guest-muted')
   const message = element('p', 'guest-muted guest-install-status')
   attr(message, 'role', 'status')
   const bar = meter()
   const body = element('div')
-  const node = element('section', 'guest-sandbox list-rows', label, asleep, message, bar, body)
+  const node = element('section', 'guest-sandbox list-rows', label)
+  if (about) node.append(about.film, about.legend)
+  node.append(asleep, message, bar, body)
   node.update = vm => {
     const data = state.inside?.vms[id]
     const { tab, apps } = context
@@ -81,9 +84,10 @@ function sandboxGroup(id, context) {
     mark(label, vm, 15)
     info(name, vm.shortName)
     name.title = vm.name
-    const version = !apps && data?.engine?.rows?.version
-    brand.toggleAttribute('hidden', !version)
-    info(linux, apps ? vm.facts[0][1] : version || '')
+    const version = !apps && (data?.engine?.rows?.version || view?.version)
+    brand.toggleAttribute('hidden', !version && !about)
+    if (about) info(linux, version ? t('containers.service', { version }) : 'Podbag')
+    else info(linux, apps ? vm.facts[0][1] : version || '')
     info(use, apps ? heading(vm, data, apps) : '')
     if (!context.manage && vm.progress) {
       body.replaceChildren(element('p', 'guest-progress', [vm.progress, vm.step].filter(Boolean).join(' · ')))
@@ -94,7 +98,10 @@ function sandboxGroup(id, context) {
       return
     }
     if (!apps && view?.action === 'prepare') {
-      panel(body, 'prepare', () => enginePanel(id, context)).update(view)
+      if (about) {
+        const note = panel(body, 'missing', () => element('p', 'guest-muted'))
+        text(note, busy(id, '@engine')?.text || view.text)
+      } else panel(body, 'prepare', () => enginePanel(id, context)).update(view)
       return
     }
     if (view?.state !== 'known') {

@@ -118,10 +118,11 @@ impl Tui {
             let chat_width = self.chat_width(area.width as usize, s.w);
             if chat_width > 0 {
                 let remaining = s.w - chat_width;
+                s.left += remaining;
                 s.w = chat_width;
                 self.draw_chat(&mut s, remaining > 0);
                 s.w = remaining;
-                s.left += chat_width;
+                s.left -= remaining;
             }
             if s.w > 0 {
                 self.header(&mut s);
@@ -180,7 +181,7 @@ impl Tui {
             }
             if let Some((x, _)) = &mut s.cursor {
                 *x += if chat_width > 0 {
-                    self.bar.width as u16
+                    (s.left + s.w) as u16
                 } else {
                     s.left as u16
                 };
@@ -204,7 +205,9 @@ impl Tui {
             && let Some(dialog) = &self.dialog
         {
             s.cursor = None;
-            s.hits.clear();
+            if !matches!(dialog, Dialog::Rename(_)) {
+                s.hits.clear();
+            }
             for cell in &mut s.buf.content {
                 if *cell != ratatui::buffer::Cell::EMPTY {
                     cell.set_style(Style::reset().patch(DIM));
@@ -471,10 +474,11 @@ impl Tui {
         if failed {
             state.insert_str(0, "! ");
         }
-        let room = s.w.saturating_sub(x + state.width() + 3).max(3);
+        let room = s.w.saturating_sub(x + state.width() + 8).max(3);
         let end = s.fit(x, top, room, &crate::cells::shorten(&vm.name, room), BOLD);
+        let end = self.power_switch(s, vm, end + 2, top);
         s.put(
-            end + 2,
+            end + 1,
             top,
             &state,
             if failed { s.colors.attention() } else { DIM },

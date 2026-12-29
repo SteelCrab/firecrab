@@ -237,7 +237,7 @@ impl Tui {
         let focus = self.chat_input();
         if split {
             for y in 0..s.h {
-                s.put(s.w - 1, y, "│", DIM);
+                s.put(0, y, "│", DIM);
             }
         }
         if let Some(key) = self.chat.unavailable {
