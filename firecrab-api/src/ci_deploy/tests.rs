@@ -34,7 +34,6 @@ async fn fixture(root: &std::path::Path) -> (AppState, MicroServiceDeployment, R
         allowed_origins: vec![],
         max_concurrent_requests: 128,
         request_timeout: std::time::Duration::from_secs(10),
-        static_root: None,
     };
     let operator = build_router(state.clone(), &config).layer(Extension(LocalOperator));
     let ci = ci_deploy_router(state.clone());
@@ -315,7 +314,6 @@ async fn token_management_requires_verified_operator_and_bounds_names_lifetimes_
         allowed_origins: vec![],
         max_concurrent_requests: 128,
         request_timeout: std::time::Duration::from_secs(10),
-        static_root: None,
     };
     assert_eq!(
         call(

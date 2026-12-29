@@ -19,7 +19,7 @@ Passing build or unit checks does not establish MicroVM boot, SSH, or host port 
 
 | Workflow | When | What |
 | --- | --- | --- |
-| [`ci.yml`](../../.github/workflows/ci.yml) | Pull requests, pushes to `main` | Builds and tests the workspace on Linux, the CLI on macOS and Windows, the macOS manager, and the dashboard |
+| [`ci.yml`](../../.github/workflows/ci.yml) | Pull requests, pushes to `main` | Builds and tests the workspace on Linux, the CLI on macOS and Windows and the macOS manager |
 | [`desktop.yml`](../../.github/workflows/desktop.yml) | Changes in `firecrab-desktop` | Builds and tests Firecrab Desktop on macOS, Windows and Linux (x86_64 and ARM64), and its guest tools |
 | [`release.yml`](../../.github/workflows/release.yml) | A `v*` tag | Builds and packages the release files, and makes a draft release |
 
@@ -42,11 +42,7 @@ python3 scripts/check-changelog.py
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-items
 python3 -m unittest scripts/test_check_changelog.py scripts/test_write_release_notes.py scripts/test_micromanager_pr_report.py
 cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
-npm run test:runner --prefix firecrab-e2e
-npm ci --prefix firecrab-frontend
-npm run lint --prefix firecrab-frontend
-npm run build --prefix firecrab-frontend
-npm test --prefix firecrab-frontend
+cargo test --manifest-path firecrab-desktop/Cargo.toml --workspace --no-default-features --locked
 ```
 
 For native Windows and macOS CLI changes, run `cargo clippy -p firecrab-cli --all-targets -- -D warnings` and `cargo test -p firecrab-cli --locked` on that OS.
@@ -64,9 +60,7 @@ The runner selects GNU `chown` and Homebrew e2fsprogs on macOS.
 The macOS-protected system `chown` cannot use fakeroot's ownership interception.
 The tests create real ext4 images and verify root ownership without changing the source tree's ownership.
 This subset does not establish MicroVM boot support for the native macOS API binary.
-Run `npm ci --prefix firecrab-e2e` before its runner checks.
-The React frontend uses Vite. The E2E-only `typecheck:pipe` uses [tsrs](https://github.com/oxc-project/tsrs), which ships binaries for macOS arm64 and Linux x64/arm64 only.
-On Windows or Intel macOS, run the E2E type check in WSL2 or on Linux.
+For the app’s browser tests, see [Contributing](../../CONTRIBUTING.md#tests).
 
 ## Installer and platform checks
 
@@ -126,13 +120,13 @@ cargo build -p firecrab-cli --locked
 
 | Option | Meaning |
 | --- | --- |
-| `-Phase` | `gate`, `shell`, `api`, `nginx`, `guest`, `lifetime`, `browser`, or `all` (default) |
+| `-Phase` | `gate`, `shell`, `api`, `nginx`, `guest`, `lifetime` or `all` (default) |
 | `-Cli` | Windows CLI under test; defaults to `firecrab.exe` |
 | `-Source` | Deploy the specified checkout with `service dev`; omission does not request source deployment |
 | `-Release` | Build source API/helper with the release profile; requires `-Source` |
 | `-LinuxCli` | Optional Linux binary for CLI checks inside Debian; otherwise uses its installed CLI |
-| `-WaitFactor` | nginx/SSH guest wait multiplier, default 1; does not extend package-install or Playwright deadlines |
-| `-ResultsDir` | Windows transcript/summary/browser archive destination; defaults to `target/qa/windows/<run-id>` |
+| `-WaitFactor` | nginx/SSH guest wait multiplier, default 1 |
+| `-ResultsDir` | Windows results directory, default `target/qa/windows/<run-id>` |
 
 `gate` checks doctor, installs or reuses microManager, optionally deploys source, checks service status, and requires the Windows localhost API.
 An explicit `-Source` also runs the gate before an individual QA phase.
@@ -144,24 +138,15 @@ cargo test -p firecrab-cli --test windows_service_shell -- --ignored --test-thre
 ```
 
 These eight tests require an installed management distribution; hosted CI compiles them and leaves them explicitly ignored. `FIRECRAB_WINDOWS_SHELL_CLI` optionally selects an existing native CLI.
-`all` requires the gate and QA setup, then runs **shell → API → nginx → guest → lifetime → browser**, collecting every phase even after a test failure.
+`all` requires the gate and QA setup, then runs shell, API, nginx, guest and lifetime checks even after a test failure.
 It exits 1 if any phase fails; individual phases retain their failure exit codes in `summary.json`.
 The guest script also checks later OCI references after a failed reference and cleans each run's imported alias.
-To exercise only Chromium, run it separately:
-
-```powershell
-.\scripts\ci-qa-windows-e2e.ps1 -Phase browser -Cli .\target\debug\firecrab.exe -Source .
-```
 
 API, nginx, and guest scripts execute inside `firecrab-debian`.
 `lifetime` runs R1–R7/X7 in that distribution: VM units, external stop, fast restart, API restart/adoption, crash while the API is down, interrupted start, and unit cleanup.
 nginx also requires HTTP 200 on Windows `127.0.0.1:18080`.
-Chromium, Vite, and the local OCI registry execute inside WSL, with real guest boot enabled and `FIRECRAB_E2E_REUSE_SERVER=1`.
-The browser phase installs Linux npm/Chromium/SSH dependencies and excludes Windows `node_modules` when staging the checkout.
-This verifies the dashboard in Linux Chromium; native Windows API/forwarded HTTP checks are separate gates.
-
 The runner stages QA under `/root/firecrab-qa/<run-id>`, normalizes shell CRLF endings, and keeps the distribution and development caches.
-Each run retains `run.log`, `summary.json`, and any browser results in `browser-results.tar.gz` on Windows.
+Each run retains `run.log` and `summary.json` on Windows.
 The summary reports `RUNNING` until completion and records unrun phases as `WARNING` after a failed prerequisite.
 Resource cleanup does not uninstall QA dependencies or undo manual lab configuration changes.
 The [Windows guide](../getting-started/windows.md#known-limitation) explains why stock pinned-release runtime results differ from source results.
@@ -169,11 +154,10 @@ The [Windows guide](../getting-started/windows.md#known-limitation) explains why
 ## macOS runtime E2E
 
 Use a native M3-or-later Mac with nested virtualization and the signed helper.
-`scripts/ci-qa-macos-e2e.sh` provides `gate`, `shell`, `repair`, `browser`, `api`, `nginx`, `guest`, `lifetime`, `sandbox`, and `all` phases.
+`scripts/ci-qa-macos-e2e.sh` provides `gate`, `shell`, `repair`, `api`, `nginx`, `guest`, `lifetime`, `sandbox` and `all` phases.
 The `sandbox` phase tests `firecrab shell` end to end with a real sandbox.
 The gate requires isolated `FIRECRAB_INSTALL_DIR` and `FIRECRAB_MICROMANAGER_HOME` paths.
-For source services, deploy with `service dev` and use the browser command in the [E2E guide](../../firecrab-e2e/README.md).
-Chromium runs on macOS; the registry and workload IPv6 SSH use the Debian management VM through SSH.
+For source services, deploy with `service dev` first.
 Missing required management SSH configuration is a failure.
 The script defaults `FIRECRAB_QA_WAIT_FACTOR` to 3 for nginx/SSH waits.
 The [repair phase](macos-repair.md) checks G7/G7a on an idle installed
@@ -185,15 +169,12 @@ native runtime evidence remains a separate Mac check.
 ## Results and evidence
 
 Follow the [QA reporting rules](qa.md#prepare-and-report).
-Full browser mode expects **16 passed, 1 existing explicit skip**; B5 has no real failure trigger.
-Runtime runners reject contradictory import-only configuration.
-Windows retains `run.log`, `summary.json`, and browser archives in the selected results directory.
+Windows retains `run.log` and `summary.json` in the selected results directory.
 See [Validation history](validation-history.md) for dated platform evidence and its limits.
 
 ## Related
 
 - [Contributing](../../CONTRIBUTING.md)
-- [Browser E2E](../../firecrab-e2e/README.md)
 - [QA work list](qa.md)
 - [Operations](../guides/operations.md)
 - [Troubleshooting](../guides/troubleshooting.md)

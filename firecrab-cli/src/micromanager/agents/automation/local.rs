@@ -141,18 +141,14 @@ fn start(guest: &guest::Guest, app_port: u16, log: &Path) -> Result<View, Error>
     Err(invalid("The local app port did not become ready."))
 }
 
-/// Ports whose `http://127.0.0.1:<port>` origin the resource server trusts. The VM's app
-/// must never be served there, even while that dashboard is stopped.
+/// Keep service ports and the legacy port reserved while old clients exist.
 fn trusted_ports(guest: &guest::Guest) -> BTreeSet<u16> {
-    use crate::micromanager::dev::{dashboard, instance};
+    use crate::micromanager::dev::instance;
     let mut ports = BTreeSet::from([5523, 5524, 8080]);
-    if let Some(home) = guest.controller_home() {
-        if let Ok(Some(state)) = instance::load(home) {
-            ports.extend([state.api_port, state.resource_port]);
-        }
-        if let Ok(port) = dashboard::port(home) {
-            ports.insert(port);
-        }
+    if let Some(home) = guest.controller_home()
+        && let Ok(Some(state)) = instance::load(home)
+    {
+        ports.extend([state.api_port, state.resource_port]);
     }
     ports
 }

@@ -191,8 +191,7 @@ pub fn resume() -> Result<(), Error> {
 }
 
 /// Leaves the Windows and WSL versions where the guest's API reports them.
-/// Refreshed on every start, since Windows and WSL updates change both; a
-/// failure only costs the dashboard's Host view, so it never stops a start.
+/// Refresh both versions at startup. Missing details must not prevent startup.
 fn publish_host_platform() {
     let windows = wsl::run_program("cmd.exe", &["/c", "ver"]).unwrap_or_default();
     let wsl_version = wsl::run(&["--version"])

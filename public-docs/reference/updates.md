@@ -27,7 +27,7 @@ with `event`, `step`, `bytes`, `total` and `error`. Steps are `fetch`, `check`,
 
 On a server, use `sudo firecrab update --apply`. Apply stages a SHA-256-verified host bundle under `$DATADIR/updates/<uuid>`.
 `--apply` displays each stage with a gauge and overall percent.
-The helper rechecks it and replaces binaries/dashboard in the installed layout.
+The helper rechecks it and replaces binaries in the installed layout.
 To update the systemd unit files, rerun the installer. See [Operations](../guides/operations.md#upgrade).
 
 | Variable | Default |
@@ -40,7 +40,7 @@ To update the systemd unit files, rerun the installer. See [Operations](../guide
 ## macOS and Windows
 
 The same flags target the running managed guest.
-The command verifies the release installer and upgrades the API, CLI, helper, dashboard and systemd units together.
+The command verifies the release installer and upgrades the API, CLI, helper and systemd units together.
 An active development build blocks the update.
 The update removes development overrides.
 If installation fails, it restores the previous development settings and keeps VM data.

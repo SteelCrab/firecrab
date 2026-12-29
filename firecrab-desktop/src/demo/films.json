@@ -1213,7 +1213,7 @@
   "service dev": {
     "values": {},
     "out": [
-      "[PASS] Dashboard: http://127.0.0.1:8080/"
+      "[PASS] API: http://127.0.0.1:5523/"
     ],
     "before": {
       "things": [
@@ -1232,7 +1232,7 @@
   "service dev start": {
     "values": {},
     "out": [
-      "[PASS] Dashboard: http://127.0.0.1:8080/"
+      "[PASS] API: http://127.0.0.1:5523/"
     ],
     "before": {
       "things": [
@@ -1252,7 +1252,7 @@
   "service dev stop": {
     "values": {},
     "out": [
-      "[PASS] development dashboard: stopped"
+      "[PASS] development services stopped"
     ],
     "before": {
       "things": [
@@ -1272,7 +1272,7 @@
   "service dev restart": {
     "values": {},
     "out": [
-      "[PASS] Dashboard: http://127.0.0.1:8080/"
+      "[PASS] API: http://127.0.0.1:5523/"
     ],
     "before": {
       "things": [
@@ -1424,7 +1424,7 @@
     "values": {},
     "out": [
       "==> units removed",
-      "==> binaries and dashboard removed"
+      "==> binaries removed"
     ],
     "before": {
       "things": [
@@ -1445,7 +1445,7 @@
     "values": {},
     "out": [
       "==> units removed",
-      "==> binaries and dashboard removed"
+      "==> binaries removed"
     ],
     "before": {
       "things": [
@@ -1525,7 +1525,7 @@
   "linux:service dev": {
     "values": {},
     "out": [
-      "[PASS] Dashboard: http://127.0.0.1:8080/"
+      "[PASS] API: http://127.0.0.1:5523/"
     ],
     "before": {
       "things": [

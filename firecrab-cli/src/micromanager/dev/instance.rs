@@ -359,13 +359,8 @@ fn reserved_ports(root: &Path) -> io::Result<HashSet<u16>> {
 
 /// Only a Git-linked checkout selects a private VM on managed desktop hosts.
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
-pub fn resolve(
-    source: &Path,
-    primary_home: &Path,
-    create: bool,
-    dashboard_port: u16,
-) -> io::Result<Option<Instance>> {
-    resolve_inner(source, primary_home, create, dashboard_port, false)
+pub fn resolve(source: &Path, primary_home: &Path, create: bool) -> io::Result<Option<Instance>> {
+    resolve_inner(source, primary_home, create, false)
 }
 
 /// Prevent a registered source with missing or changed Git metadata from selecting primary services.
@@ -408,7 +403,6 @@ fn resolve_inner(
     source: &Path,
     primary_home: &Path,
     create: bool,
-    dashboard_port: u16,
     primary_container: bool,
 ) -> io::Result<Option<Instance>> {
     let primary_home = absolute(primary_home)?;
@@ -438,7 +432,7 @@ fn resolve_inner(
     if !create && !home.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "no development instance for this worktree; run service dev --port PORT first",
+            "no development instance for this worktree; run service dev first",
         ));
     }
     if !root.exists() {
@@ -455,11 +449,6 @@ fn resolve_inner(
         .open(lock_path)?;
     lock.lock_exclusive()?;
     let mut reserved = reserved_ports(&root)?;
-    if ![0, 5523, 5524, 8080].contains(&dashboard_port) && reserved.contains(&dashboard_port) {
-        return Err(invalid(
-            "dashboard port is reserved by a development instance's backend",
-        ));
-    }
     if home.exists() {
         let instance = load(&home)?.ok_or_else(|| invalid("missing private instance metadata"))?;
         if instance.source != identity.source
@@ -468,11 +457,6 @@ fn resolve_inner(
         {
             return Err(invalid("development instance belongs to another checkout"));
         }
-        if [instance.api_port, instance.resource_port].contains(&dashboard_port) {
-            return Err(invalid(
-                "dashboard port conflicts with this instance's API/resource port",
-            ));
-        }
         return Ok(Some(instance));
     }
     if directory.exists() {
@@ -480,7 +464,6 @@ fn resolve_inner(
             "incomplete development instance; refusing to overwrite it",
         ));
     }
-    reserved.insert(dashboard_port);
     let api = super::ports::available(&reserved)?;
     let api_port = api.local_addr()?.port();
     reserved.insert(api_port);
@@ -507,11 +490,6 @@ struct Options<'a> {
     control: Option<super::super::DevCommand>,
     /// Explicit source root for builds, otherwise the process working directory.
     source: Option<&'a Path>,
-    /// Existing backend selected explicitly for a foreground dashboard.
-    connect_source: Option<&'a Path>,
-    dashboard_only: bool,
-    /// Requested dashboard port, separate from reserved backend ports.
-    port: u16,
     /// Build the uploaded source with the guest release profile.
     release: bool,
     /// Restore the selected environment's installed release instead of uploading source.
@@ -527,18 +505,12 @@ fn command_options(command: &super::super::Command) -> Option<Options<'_>> {
         super::super::Command::Dev {
             command,
             source,
-            port,
             release,
             restore,
             yes,
-            dashboard_only,
-            connect_source,
         } => Some(Options {
             control: *command,
             source: source.as_deref(),
-            connect_source: connect_source.as_deref(),
-            dashboard_only: *dashboard_only,
-            port: *port,
             release: *release,
             restore: *restore,
             yes: *yes,
@@ -547,42 +519,12 @@ fn command_options(command: &super::super::Command) -> Option<Options<'_>> {
     }
 }
 
-/// Reject foreign dashboard state or listeners before changing a private backend.
-fn preflight_dashboard(
-    home: &Path,
-    control: Option<super::super::DevCommand>,
-    requested_port: u16,
-    restore: bool,
-) -> io::Result<()> {
-    use super::super::DevCommand;
-    if matches!(control, Some(DevCommand::Start | DevCommand::Restart))
-        && !super::dashboard::has_session(home).map_err(|error| invalid(error.to_string()))?
-    {
-        return Err(invalid(
-            "development dashboard settings are missing; run service dev --port PORT first",
-        ));
-    }
-    let saved_port = super::dashboard::port(home).map_err(|error| invalid(error.to_string()))?;
-    if !restore && !matches!(control, Some(DevCommand::Stop | DevCommand::Clean)) {
-        let port = if control.is_none() {
-            requested_port
-        } else {
-            saved_port
-        };
-        super::dashboard::check_port(home, port).map_err(|error| invalid(error.to_string()))?;
-    }
-    Ok(())
-}
-
 /// Re-execute only the selected command with private paths, never process-global env changes.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn dispatch(command: &super::super::Command) -> io::Result<Option<i32>> {
     let Some(Options {
         control,
         source,
-        connect_source,
-        dashboard_only,
-        port,
         release,
         restore,
         yes,
@@ -616,7 +558,6 @@ pub fn dispatch(command: &super::super::Command) -> io::Result<Option<i32>> {
                 "private development process belongs to another checkout",
             ));
         }
-        preflight_dashboard(&instance.managed_home, control, port, restore)?;
         return Ok(None);
     }
     #[cfg(target_os = "macos")]
@@ -634,25 +575,15 @@ pub fn dispatch(command: &super::super::Command) -> io::Result<Option<i32>> {
         ));
     }
     let cwd = std::env::current_dir()?;
-    if dashboard_only {
-        let connection =
-            connect_source.ok_or_else(|| invalid("--dashboard-only requires --connect-source"))?;
-        let instance = resolve(connection, &primary_home, false, port)?
-            .ok_or_else(|| invalid("the selected worktree has no existing development instance"))?;
-        return super::dashboard::serve_existing(source.unwrap_or(&cwd), &instance, port)
-            .map(Some)
-            .map_err(|error| invalid(error.to_string()));
-    }
     let create = control.is_none() && !restore;
-    let Some(instance) = resolve(source.unwrap_or(&cwd), &primary_home, create, port)? else {
+    let Some(instance) = resolve(source.unwrap_or(&cwd), &primary_home, create)? else {
         return Ok(None);
     };
     #[cfg(target_os = "windows")]
-    return run_container(&instance, control, port, release, restore, yes).map(Some);
+    return run_container(&instance, control, release, restore, yes).map(Some);
     #[cfg(target_os = "macos")]
     {
         let _ = (release, yes);
-        preflight_dashboard(&instance.managed_home, control, port, restore)?;
         let status = ProcessCommand::new(std::env::current_exe()?)
             .args(std::env::args_os().skip(1))
             .env(CHILD, &instance.id)
@@ -664,47 +595,21 @@ pub fn dispatch(command: &super::super::Command) -> io::Result<Option<i32>> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-/// Change only the selected container and its owned host dashboard after preflight checks.
+/// Change only the selected container.
 pub fn run_container(
     instance: &Instance,
     command: Option<super::super::DevCommand>,
-    requested_port: u16,
     release: bool,
     restore: bool,
     yes: bool,
 ) -> io::Result<i32> {
     use super::super::DevCommand;
-    let home = &instance.managed_home;
-    preflight_dashboard(home, command, requested_port, restore)?;
-    let frontend = if restore || matches!(command, Some(DevCommand::Stop | DevCommand::Clean)) {
-        None
-    } else {
-        let source = if command.is_none() {
-            super::dashboard::prepare(&instance.source)
-                .map_err(|error| invalid(error.to_string()))?
-        } else {
-            super::dashboard::source(home).map_err(|error| invalid(error.to_string()))?
-        };
-        let port = if command.is_none() {
-            requested_port
-        } else {
-            super::dashboard::port(home).map_err(|error| invalid(error.to_string()))?
-        };
-        Some((source, port))
-    };
     let code = super::container::run(instance, command, release, restore, yes)?;
     if code != 0 {
         return Ok(code);
     }
     if command == Some(DevCommand::Clean) {
-        super::dashboard::clean(home).map_err(|error| invalid(error.to_string()))?;
-    } else if restore || command == Some(DevCommand::Stop) {
-        super::dashboard::stop(home).map_err(|error| invalid(error.to_string()))?;
-    } else if let Some((source, port)) = frontend {
-        if command == Some(DevCommand::Restart) {
-            super::dashboard::stop(home).map_err(|error| invalid(error.to_string()))?;
-        }
-        super::dashboard::start(&source, home, port).map_err(|error| invalid(error.to_string()))?;
+        super::clean_legacy_files(&instance.managed_home)?;
     }
     Ok(0)
 }
@@ -714,7 +619,6 @@ pub fn run_container(
 pub fn linux_dev(
     command: Option<super::super::DevCommand>,
     source: Option<&Path>,
-    port: u16,
     release: bool,
     restore: bool,
     yes: bool,
@@ -735,11 +639,10 @@ pub fn linux_dev(
         source.unwrap_or(&cwd),
         &home,
         command.is_none() && !restore,
-        port,
         true,
     )?
     .ok_or_else(|| invalid("development checkout was not selected"))?;
-    run_container(&instance, command, port, release, restore, yes)
+    run_container(&instance, command, release, restore, yes)
 }
 
 #[cfg(test)]
@@ -769,7 +672,3 @@ pub fn test_instance(directory: &Path, id: &str, api_port: u16, resource_port: u
 #[cfg(test)]
 #[path = "instance_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "instance_control_tests.rs"]
-mod control_tests;

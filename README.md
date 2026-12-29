@@ -114,9 +114,9 @@ The command and the service work without the app. They are not a preview. The se
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Then open the dashboard at `http://127.0.0.1:5523/`. It creates microVMs, networks and images, and [deploys container images as services](public-docs/guides/microservices.md). `sudo firecrab update --apply` installs a new version.
+Open the Firecrab app or run `firecrab-ui --web`. See [MicroServices](public-docs/guides/microservices.md) to deploy container images. To update, run `sudo firecrab update --apply`.
 
-More: [installation](public-docs/getting-started/installation.md), [dashboard](public-docs/guides/dashboard.md), [operations](public-docs/guides/operations.md), [REST API](public-docs/reference/api.md).
+More: [installation](public-docs/getting-started/installation.md), [Firecrab app](public-docs/getting-started/desktop.md), [operations](public-docs/guides/operations.md), [REST API](public-docs/reference/api.md).
 
 ## How it works
 

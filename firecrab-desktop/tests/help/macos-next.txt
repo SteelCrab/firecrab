@@ -1102,14 +1102,14 @@ Commands:
   repair     Repair the resident service using the existing managed VM and installed binaries
   uninstall  Remove microManager and optionally all managed VM data
   start      Start the resident management VM and wait for the local API
-  stop       Stop the resident management VM; keep the development dashboard running
-  restart    Restart the resident management VM and wait for the local API; keep the dev dashboard
+  stop       Stop the resident management VM
+  restart    Restart the resident management VM and wait for the local API
   status     Show the resident service, VM readiness, and local API status
   doctor     Check that this host can run the managed Debian VM
   validate   Show and validate the managed Debian VM configuration
   settings   Edit microManager settings in a terminal (no workload management)
   debug      Diagnose the managed VM without changing its state
-  dev        Build/deploy guest services and start the source dashboard
+  dev        Build and deploy guest services from source
   shell      Open a root shell in the managed Debian guest, or run one command there
   help       Print this message or the help of the given subcommand(s)
 
@@ -1196,7 +1196,7 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service stop
-Stop the resident management VM; keep the development dashboard running
+Stop the resident management VM
 
 Usage: firecrab service stop [OPTIONS]
 
@@ -1206,7 +1206,7 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service restart
-Restart the resident management VM and wait for the local API; keep the dev dashboard
+Restart the resident management VM and wait for the local API
 
 Usage: firecrab service restart [OPTIONS]
 
@@ -1272,15 +1272,15 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service dev
-Build/deploy guest services and start the source dashboard
+Build and deploy guest services from source
 
 Usage: firecrab service dev [OPTIONS]
        firecrab service dev <COMMAND>
 
 Commands:
-  start    Start the deployed API/helper and dashboard without rebuilding or booting the VM
-  stop     Stop the API/helper if the VM is running, and stop the development dashboard
-  restart  Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM
+  start    Start the deployed API/helper without rebuilding or booting the VM
+  stop     Stop the API/helper if the VM is running
+  restart  Restart the deployed API/helper without rebuilding or rebooting the VM
   clean    Stop workload MicroVMs, restore installed services, and remove development state
   help     Print this message or the help of the given subcommand(s)
 
@@ -1291,12 +1291,6 @@ Options:
           Use a named host from ~/.firecrab/config.toml
       --source <SOURCE>
           Checkout root (defaults to the current directory)
-      --dashboard-only
-          Run only the dashboard against an existing worktree's development instance
-      --connect-source <CONNECT_SOURCE>
-          Worktree whose existing API and VM data the dashboard should use
-      --port <PORT>
-          Development dashboard port (does not change the API port) [default: 8080]
       --release
           Build optimized guest binaries instead of debug binaries
       --restore
@@ -1307,7 +1301,7 @@ Options:
           Print help
 
 ##### firecrab service dev start
-Start the deployed API/helper and dashboard without rebuilding or booting the VM
+Start the deployed API/helper without rebuilding or booting the VM
 
 Usage: firecrab service dev start [OPTIONS]
 
@@ -1317,7 +1311,7 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service dev stop
-Stop the API/helper if the VM is running, and stop the development dashboard
+Stop the API/helper if the VM is running
 
 Usage: firecrab service dev stop [OPTIONS]
 
@@ -1327,7 +1321,7 @@ Options:
   -h, --help         Print help
 
 ##### firecrab service dev restart
-Restart the deployed API/helper and dashboard without rebuilding or rebooting the VM
+Restart the deployed API/helper without rebuilding or rebooting the VM
 
 Usage: firecrab service dev restart [OPTIONS]
 

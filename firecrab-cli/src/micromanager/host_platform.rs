@@ -1,5 +1,5 @@
 //! The description of this machine that microManager leaves inside its Linux
-//! VM, so the dashboard's Host view can show what Firecrab really runs on.
+//! VM. Report the physical host separately from the guest.
 
 use firecrab_api_types::{HostOs, HostPlatformDescriptor};
 

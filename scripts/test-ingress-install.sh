@@ -37,7 +37,7 @@ for _attempt in 1 2; do
         PREFIX="$scratch/installed" DATADIR="$scratch/data" \
         CONFDIR="$scratch/config" UNITDIR="$scratch/units" \
         FIRECRAB_USER=root FIRECRAB_GROUP=root \
-        bash "$root/install.sh" --bin-dir "$scratch/bin" --no-deps --no-frontend \
+        bash "$root/install.sh" --bin-dir "$scratch/bin" --no-deps \
         >"$scratch/install.log" 2>&1 || { cat "$scratch/install.log" >&2; exit 1; }
     cmp "$engine/firecrab-ingress" "$scratch/installed/lib/firecrab/firecrab-ingress"
     [ -x "$scratch/installed/lib/firecrab/firecrab-ingress" ]

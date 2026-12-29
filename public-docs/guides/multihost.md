@@ -86,7 +86,7 @@ fraction, then CPU fraction, then host UUID. One SQLite `IMMEDIATE` transaction
 chooses the owner and reserves its capacity, including across independent
 database connections.
 
-## CLI and dashboard
+## CLI
 
 Existing `firecrab host` commands still select saved API profiles. Use the
 controller profile with the separate `cluster` namespace:
@@ -123,11 +123,6 @@ after an unknown result. A different specification with the same key returns
 an intentionally new VM. `requiredLabels` restricts candidates; `env` and
 `egressPolicy` follow normal VM semantics.
 
-Open **Compute → Cluster** in the controller dashboard to inspect hosts,
-drain/resume them, select per-host networks/storage, and place or manage VMs.
-An unacknowledged request and retry key survive reload in session storage.
-Heartbeat refreshes preserve the form's values, cursor, and focus.
-
 Drain prevents new placement without stopping or migrating existing VMs. Later
 operations still use their recorded host. Direct worker VM mutations, stack
 adoption, data-volume attachment, and host-local schedules cannot override
@@ -148,7 +143,7 @@ controller ownership.
 | `POST /api/cluster/placements/{id}/start` | Record and dispatch start intent |
 | `POST /api/cluster/placements/{id}/stop` | Record and dispatch stop intent |
 | `DELETE /api/cluster/placements/{id}` | Record and dispatch delete intent |
-| `POST /api/cluster/placements/{id}/delete` | CLI/dashboard deletion alias |
+| `POST /api/cluster/placements/{id}/delete` | CLI deletion alias |
 | `POST /api/cluster/placements/{id}/reconcile` | Query/retry the recorded owner |
 
 The private `GET, PUT /api/cluster/worker/placements/{id}` protocol authenticates
@@ -257,17 +252,14 @@ local operations failed; reconciliation cleans them before retrying the same
 reserved deployment ID. Direct host-local service and replica mutations return
 `409 controller_owned_service`.
 
-The Cluster dashboard creates and edits releases, shows host deployments and
-resource IDs, and offers Stop, Reconcile and operation history. It saves outgoing
-mutation requests in session storage before sending them. An unknown result offers
-the saved request for retry.
+Keep the request and idempotency key until the controller acknowledges the operation. Reuse both after an unknown result.
 
 | Endpoint | Contract |
 | --- | --- |
 | `GET, POST /api/cluster/services` | List services or create a digest-pinned `ClusterServiceSpec` |
 | `GET /api/cluster/services/{id}` | Identity, generations, desired/observed status and host deployments |
 | `PUT /api/cluster/services/{id}` | Replace a release with `{expectedGeneration,spec}` |
-| `POST /api/cluster/services/{id}/update` | CLI/dashboard update alias |
+| `POST /api/cluster/services/{id}/update` | CLI update alias |
 | `POST /api/cluster/services/{id}/stop` | Persist `{expectedGeneration}` before host cleanup |
 | `POST /api/cluster/services/{id}/reconcile` | Queue retries of the recorded intents |
 | `GET /api/cluster/services/{id}/operations` | Accepted requests, retry keys and recorded outcomes |

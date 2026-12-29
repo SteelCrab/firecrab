@@ -309,7 +309,7 @@ pub async fn update_image_kernel(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let users: Vec<String> = vms
             .values()
-            .filter(|vm| vm.template == alias && vm.purpose == crate::model::VmPurpose::Instance)
+            .filter(|vm| vm.template == alias && vm.purpose != crate::model::VmPurpose::Builder)
             .map(|vm| {
                 format!(
                     "{} [{}]",
@@ -408,7 +408,7 @@ pub async fn start_image_package(
     };
 
     // Replacing a cache while it is being extracted would make the two
-    // dashboard actions race.  A completed cache may be downloaded again so
+    // client actions race.  A completed cache may be downloaded again so
     // an operator can repair it after a failed image install.
     if state.image_installs.is_running(&alias) {
         return Err(AppError::conflict(
@@ -629,13 +629,13 @@ pub async fn delete_image(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Builder VMs are deliberately excluded. They are transient build
         // artifacts, not user resources: `list_vms` hides them, so the
-        // dashboard's recovery flow (which offers to delete the listed VMs
+        // client's recovery flow (which offers to delete the listed VMs
         // and retry) can neither show nor remove one — a bootstrap in flight
         // would block the delete with a conflict the operator can't act on.
         // `handlers::bootstrap` owns their lifecycle instead.
         let users: Vec<String> = vms
             .values()
-            .filter(|vm| vm.template == alias && vm.purpose == crate::model::VmPurpose::Instance)
+            .filter(|vm| vm.template == alias && vm.purpose != crate::model::VmPurpose::Builder)
             .map(|vm| {
                 format!(
                     "{} [{}]",
@@ -1093,7 +1093,7 @@ mod tests {
     /// host without one — the common dev case, and exactly the case web
     /// bootstrap exists for — a freshly staged archive showed up as
     /// "No package URL" with no way to install it. `packageStaged` reports
-    /// the local archive independently, which is what the dashboard's local
+    /// the local archive independently, which is what the client's local
     /// install button keys off.
     #[tokio::test]
     async fn list_images_reports_a_staged_package_even_with_no_remote_base_url() {
@@ -1558,6 +1558,29 @@ mod tests {
         );
     }
 
+    async fn refuse(state: &AppState) {
+        let result = delete_image(
+            State(state.clone()),
+            Path("demo".to_owned()),
+            Extension(RequestId(uuid::Uuid::nil())),
+        )
+        .await;
+        let response = result.err().unwrap().into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "in_use");
+        assert_eq!(json["error"]["fields"]["count"], "1");
+        assert!(
+            json["error"]["fields"]["vms"]
+                .as_str()
+                .unwrap()
+                .contains("blocker")
+        );
+    }
+
     #[tokio::test]
     async fn delete_image_refuses_when_vm_uses_template() {
         let directory = tempdir().unwrap();
@@ -1579,34 +1602,18 @@ mod tests {
         let state = AppState::with_db_file(templates, root.join("state.db"))
             .await
             .unwrap();
-        {
-            let mut vms = state.vms.lock().unwrap();
+        for purpose in [
+            crate::model::VmPurpose::Instance,
+            crate::model::VmPurpose::Queue,
+        ] {
             let mut vm =
-                crate::handlers::vms::test_support::record("blocker", uuid::Uuid::new_v4());
+                crate::handlers::vms::test_support::record("blocker", uuid::Uuid::from_u128(1));
             vm.template = "demo".to_owned();
             vm.state = crate::model::VmState::Stopped;
-            vms.insert(vm.id, vm);
+            vm.purpose = purpose;
+            state.vms.lock().unwrap().insert(vm.id, vm);
+            refuse(&state).await;
         }
-        let result = delete_image(
-            State(state),
-            Path("demo".to_owned()),
-            Extension(RequestId(uuid::Uuid::nil())),
-        )
-        .await;
-        let response = result.err().unwrap().into_response();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["error"]["code"], "in_use");
-        assert_eq!(json["error"]["fields"]["count"], "1");
-        assert!(
-            json["error"]["fields"]["vms"]
-                .as_str()
-                .unwrap()
-                .contains("blocker")
-        );
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-//! Public MicroRegistry catalog for the Images dashboard.
+//! Public MicroRegistry catalog for image clients.
 //!
 //! The browser calls this endpoint rather than the R2 public bucket directly:
 //! it keeps registry topology in one server-side configuration point and avoids
@@ -49,7 +49,7 @@ struct CatalogImage {
 }
 
 /// Accept both the first publisher's numeric version and the current string
-/// version. The dashboard always receives a string, keeping its type stable.
+/// version. The client always receives a string, keeping its type stable.
 fn catalog_version<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -313,7 +313,7 @@ pub async fn list_microregistry(
 
 /// `GET /api/microregistry/docker-hub` — whether a login is stored, and whose.
 ///
-/// The secret is never read back. The dashboard only needs to know that a
+/// The secret is never read back. The client only needs to know that a
 /// login exists and which account it belongs to.
 pub async fn get_docker_hub_credential(
     State(state): State<AppState>,

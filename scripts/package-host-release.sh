@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
-# Assemble a FireCrab host bundle from binaries, dashboard, host files, and
+# Assemble a FireCrab host bundle from binaries, host files, and
 # release-compliance material.
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s <arch> <bin-dir> <dashboard-dir> <output.tar.gz> [compliance-dir]\n' "$0" >&2
+    printf 'Usage: %s <arch> <bin-dir> <output.tar.gz> [compliance-dir]\n' "$0" >&2
     exit 2
 }
 
-if (( $# < 4 || $# > 5 )); then
+if (( $# < 3 || $# > 4 )); then
     usage
 fi
 arch=$1
 bin_dir=$2
-dashboard_dir=$3
-output=$4
-compliance_dir=${5:-}
+output=$3
+compliance_dir=${4:-}
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
@@ -48,7 +47,10 @@ if ! firecrab_assert_binary_arch "$bin_dir/firecrab" "$arch"; then
     printf '%s is not a %s ELF (wrong architecture)\n' "$bin_dir/firecrab" "$arch" >&2
     exit 1
 fi
-[ -f "$dashboard_dir/index.html" ] || { printf 'missing %s/index.html\n' "$dashboard_dir" >&2; exit 1; }
+[ -x "$bin_dir/firecrab-ui" ] && firecrab_assert_binary_arch "$bin_dir/firecrab-ui" "$arch" || {
+    printf 'missing or wrong architecture: %s\n' "$bin_dir/firecrab-ui" >&2
+    exit 1
+}
 [ -f "$root/LICENSE" ] || { printf 'missing %s/LICENSE\n' "$root" >&2; exit 1; }
 [ -f "$root/licenses/GPL-2.0-only.txt" ] || {
     printf 'missing %s/licenses/GPL-2.0-only.txt\n' "$root" >&2
@@ -68,7 +70,7 @@ fi
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/systemd" "$stage/dashboard" "$stage/licenses"
+mkdir -p "$stage/systemd" "$stage/licenses"
 
 install -m 0755 "$bin_dir/firecrab-api" "$stage/firecrab-api"
 install -m 0755 "$bin_dir/firecrab-helper" "$stage/firecrab-helper"
@@ -76,6 +78,8 @@ install -m 0755 "$bin_dir/firecrab-helper" "$stage/firecrab-helper"
 # Their self-update extractor deliberately rejects symlinks and hardlinks.
 install -m 0755 "$bin_dir/firecrab-helper" "$stage/firecrab-net-helper"
 install -m 0755 "$bin_dir/firecrab" "$stage/firecrab"
+install -m 0755 "$bin_dir/firecrab-ui" "$stage/firecrab-ui"
+install -m 0755 "$root/packaging/firecrab-ui.sh" "$stage/firecrab-ui.sh"
 install -m 0755 "$bin_dir/firecrab-ingress" "$stage/firecrab-ingress"
 cp -R "$bin_dir/ingress" "$stage/ingress"
 if [ -f "$bin_dir/firecrab-guest-console" ]; then
@@ -100,12 +104,16 @@ sed -e 's/firecrab-helper/firecrab-net-helper/g' -e '/^Alias=/d' \
     > "$stage/systemd/firecrab-net-helper.service"
 sed 's/firecrab-helper/firecrab-net-helper/g' "$stage/systemd/firecrab-api.service" > "$stage/systemd/firecrab-api.service.tmp"
 mv "$stage/systemd/firecrab-api.service.tmp" "$stage/systemd/firecrab-api.service"
-cp -a "$dashboard_dir/." "$stage/dashboard/"
+
+# The installer embedded in 0.5.3 requires this file. Remove it after one release.
+mkdir -p "$stage/dashboard"
+tr '\n' ' ' <"$root/firecrab-api/src/server/service.html" >"$stage/dashboard/index.html"
+printf '\n' >>"$stage/dashboard/index.html"
 
 mkdir -p "$(dirname -- "$output")"
 members=(
     firecrab-api firecrab-helper firecrab-net-helper extract-vmlinux extract-arm64-image
-    firecrab firecrab-ingress ingress systemd dashboard LICENSE licenses
+    firecrab firecrab-ui firecrab-ui.sh firecrab-ingress ingress systemd LICENSE licenses dashboard
 )
 if [ -f "$stage/firecrab-guest-console" ]; then members+=(firecrab-guest-console guest-console); fi
 if [ -n "$compliance_dir" ]; then

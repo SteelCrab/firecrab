@@ -90,7 +90,7 @@ impl Hosts {
             ));
         }
 
-        // Follow a link to the dashboard, but never embed it on another site.
+        // Allow top-level links and sign-in redirects, but never cross-site embeds.
         let navigation = matches!(*request.method(), Method::GET | Method::HEAD)
             && headers
                 .get("sec-fetch-mode")

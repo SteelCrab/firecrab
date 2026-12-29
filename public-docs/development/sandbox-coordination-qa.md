@@ -123,7 +123,7 @@ offline cache, CPU, address-space and file limits before the successful model ru
 ## UI, selected-file apply and restart
 
 The original source Git tree remained clean through both agents' work. The live
-Dashboard then selected only `Application.java` for apply. It left six Debug
+The test client then selected only `Application.java` for apply. It left six Debug
 log/test files unselected. Only that source path changed; none of the generated
 QA files were copied into the original project. The final source SHA-256 is
 `04d6cc0cb7d2605cdef3960ffe24116f3dfd0eca5ea4d361c1de106ccac53c33`.
@@ -131,7 +131,7 @@ QA files were copied into the original project. The final source SHA-256 is
 After API-only replacement with source `2ff12235`, the two tasks retained their
 attempts, runtime, events, tests and artifacts. Task-list projections matched
 durable detail responses. The selected apply flag survived. English and Korean
-Dashboard views, task cards, review, downloads and browser reload were inspected.
+Views in the retired client, task cards, review, downloads and browser reload were inspected.
 The separate restart/apply receipt SHA-256 is
 `2e87532ce3b471a0953a0a23bfbba22d3c21f2c9a38ae76e13995eedc1f84e7a`.
 

@@ -108,4 +108,4 @@ For socket permission errors, inspect the [host diagnostics](troubleshooting.md#
 - [Import pipeline and safety rules](../reference/oci-import.md)
 - [Guest runtime](../reference/guest-runtime.md)
 - [Images](images.md) and [Kernels](kernels.md)
-- [Dashboard SSH](dashboard.md#console-and-ssh)
+- [Console and SSH](operations.md#console-and-ssh)

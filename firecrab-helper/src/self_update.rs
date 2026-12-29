@@ -122,8 +122,10 @@ fn hash_reader<R: Read>(reader: &mut R) -> std::io::Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+const NOTICES: [&str; 2] = ["THIRD_PARTY_NOTICES.txt", "release-license-inventory.json"];
+
 /// Every path this update replaces, in swap order: `$LIBDIR` first, then the
-/// CLI, then the dashboard. The order matters only for the rollback loop,
+/// CLI and notices. The order matters only for the rollback loop,
 /// which walks it backwards.
 fn swap_plan(layout: &InstallLayout, staging: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut plan = Vec::new();
@@ -150,7 +152,16 @@ fn swap_plan(layout: &InstallLayout, staging: &Path) -> Vec<(PathBuf, PathBuf)> 
         plan.push((helper.clone(), layout.libdir.join(name)));
     }
     plan.push((staging.join("firecrab"), layout.bindir.join("firecrab")));
-    plan.push((staging.join("dashboard"), layout.sharedir.join("dashboard")));
+    if staging.join("firecrab-ui").is_file() {
+        for name in ["firecrab-ui", "firecrab-ui.sh"] {
+            plan.push((staging.join(name), layout.libdir.join(name)));
+        }
+    }
+    for name in NOTICES {
+        if staging.join(name).is_file() {
+            plan.push((staging.join(name), layout.sharedir.join(name)));
+        }
+    }
     plan.push((staging.join("ingress"), layout.libdir.join("ingress")));
     plan
 }
@@ -309,6 +320,12 @@ async fn apply_bundle_against(
                 let _ = remove_any(&backup);
             }
             let _ = fs::remove_dir_all(&staging);
+            // An older helper leaves these unused files behind on the first update.
+            if let Err(error) = remove_any(&layout.sharedir.join("dashboard"))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "could not remove obsolete web assets");
+            }
             cleanup_download_dir(tarball_path);
             Ok(())
         }
@@ -366,6 +383,20 @@ fn extract_and_check(file: &mut File, staging: &Path) -> std::io::Result<()> {
                 format!("release bundle is missing {name}"),
             ));
         }
+    }
+    for name in ["firecrab-ui", "firecrab-ui.sh"] {
+        let path = staging.join(name);
+        if path.exists() && !path.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("release bundle member {name} must be a regular file"),
+            ));
+        }
+    }
+    // A bundle may supply just the UI binary. Use the launcher built with this helper.
+    let launcher = staging.join("firecrab-ui.sh");
+    if staging.join("firecrab-ui").is_file() && !launcher.try_exists()? {
+        fs::write(launcher, include_bytes!("../../packaging/firecrab-ui.sh"))?;
     }
     if !helper_source(staging).is_file() {
         return Err(std::io::Error::new(
@@ -468,6 +499,18 @@ fn swap_all(
         done.push((target, backup.clone()));
         backups.push(backup);
     }
+    // Never replace a package or a local command. This is the last fallible step.
+    if staging.join("firecrab-ui").is_file()
+        && staging.join("firecrab-ui.sh").is_file()
+        && !Path::new("/usr/bin/firecrab-ui").exists()
+        && let Err(error) = std::os::unix::fs::symlink(
+            "../lib/firecrab/firecrab-ui.sh",
+            layout.bindir.join("firecrab-ui"),
+        )
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err((error, rollback(&done)));
+    }
     Ok(backups)
 }
 
@@ -509,8 +552,13 @@ fn materialize_beside(
     let copied = if staged_meta.is_dir() {
         copy_tree(staged, &replacement)
     } else if staged_meta.is_file() {
+        let mode = if NOTICES.contains(&name.as_str()) {
+            0o644
+        } else {
+            0o755
+        };
         copy_regular_file(staged, &replacement)
-            .and_then(|()| fs::set_permissions(&replacement, fs::Permissions::from_mode(0o755)))
+            .and_then(|()| fs::set_permissions(&replacement, fs::Permissions::from_mode(mode)))
     } else {
         // Unreachable in practice: `reject_irregular_entries` already refused
         // anything else. Kept so this function is safe on its own terms.
@@ -539,9 +587,7 @@ fn copy_regular_file(source: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Recursively copies a staged directory (today only `dashboard/`) into `dest`,
-/// preserving each entry's mode so the dashboard keeps the permissions the
-/// release bundle shipped.
+/// Copy a directory of license files with its original permissions.
 ///
 /// Only regular files and directories are copied. [`reject_irregular_entries`]
 /// already guaranteed the staged tree holds nothing else; refusing again here
@@ -854,9 +900,56 @@ mod tests {
             Member::File("ingress/sources.json", b"{}"),
             Member::File("extract-vmlinux", b"new-extract"),
             Member::File("extract-arm64-image", b"new-extract-arm"),
-            Member::File("dashboard/index.html", b"new-index"),
+            Member::File("firecrab-ui", b"new-ui"),
+            Member::File("firecrab-ui.sh", b"launcher"),
+            Member::File("THIRD_PARTY_NOTICES.txt", b"notices"),
+            Member::File("release-license-inventory.json", b"{}"),
+            Member::File("dashboard/index.html", b"old installer compatibility"),
             Member::File("systemd/firecrab-api.service", b"[Unit]\n"),
         ]
+    }
+
+    #[tokio::test]
+    async fn a_bundle_with_just_the_ui_binary_gets_the_host_launcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = seed_layout(dir.path());
+        let mut members = release_members();
+        members.retain(|m| !matches!(m, Member::File("firecrab-ui.sh", _)));
+        let (path, sha) = write_bundle(dir.path(), &members);
+        apply_bundle_against(&layout, &layout, &path, &sha)
+            .await
+            .unwrap();
+        assert!(layout.libdir.join("firecrab-ui.sh").is_file());
+    }
+
+    #[tokio::test]
+    async fn an_older_bundle_keeps_the_installed_ui_and_a_new_one_preserves_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = seed_layout(dir.path());
+        fs::write(layout.bindir.join("firecrab-ui"), b"packaged").unwrap();
+        fs::write(layout.libdir.join("firecrab-ui"), b"installed").unwrap();
+        let mut members = release_members();
+        members.retain(|m| !matches!(m, Member::File("firecrab-ui" | "firecrab-ui.sh", _)));
+        let (path, sha) = write_bundle(dir.path(), &members);
+        apply_bundle_against(&layout, &layout, &path, &sha)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read(layout.libdir.join("firecrab-ui")).unwrap(),
+            b"installed"
+        );
+        let (path, sha) = write_bundle(dir.path(), &release_members());
+        apply_bundle_against(&layout, &layout, &path, &sha)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read(layout.bindir.join("firecrab-ui")).unwrap(),
+            b"packaged"
+        );
+        assert_eq!(
+            fs::read(layout.libdir.join("firecrab-ui")).unwrap(),
+            b"new-ui"
+        );
     }
 
     #[tokio::test]
@@ -1123,10 +1216,25 @@ mod tests {
             b"nginx license"
         );
         assert_eq!(
-            fs::read(layout.sharedir.join("dashboard/index.html")).unwrap(),
-            b"new-index"
+            fs::read(layout.libdir.join("firecrab-ui")).unwrap(),
+            b"new-ui"
         );
 
+        for file in ["THIRD_PARTY_NOTICES.txt", "release-license-inventory.json"] {
+            let metadata = fs::metadata(layout.sharedir.join(file)).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o644);
+        }
+        for file in ["firecrab-ui", "firecrab-ui.sh"] {
+            let metadata = fs::metadata(layout.libdir.join(file)).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o755);
+        }
+        assert!(!layout.sharedir.join("dashboard").exists());
+        if !Path::new("/usr/bin/firecrab-ui").exists() {
+            assert_eq!(
+                fs::read(layout.bindir.join("firecrab-ui")).unwrap(),
+                b"launcher"
+            );
+        }
         let mode = fs::metadata(layout.libdir.join("firecrab-api"))
             .unwrap()
             .permissions()
@@ -1165,7 +1273,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let layout = seed_layout(dir.path());
         let staging = layout.libdir.join(".update-fixture");
-        fs::create_dir_all(staging.join("dashboard")).expect("create staging");
+        fs::create_dir_all(&staging).expect("create staging");
         for name in [
             "firecrab-api",
             "firecrab-helper",
@@ -1176,7 +1284,8 @@ mod tests {
         ] {
             fs::write(staging.join(name), b"new").expect("stage file");
         }
-        fs::write(staging.join("dashboard/index.html"), b"new").expect("stage asset");
+        fs::write(staging.join("firecrab-ui"), b"new").unwrap();
+        fs::write(staging.join("firecrab-ui.sh"), b"new").unwrap();
         fs::create_dir_all(staging.join("ingress")).unwrap();
         fs::write(staging.join("ingress/LICENSE.nginx"), b"license").unwrap();
 
@@ -1257,8 +1366,8 @@ mod tests {
             b"new-cli"
         );
         assert_eq!(
-            fs::read(layout.sharedir.join("dashboard/index.html")).unwrap(),
-            b"new-index"
+            fs::read(layout.libdir.join("firecrab-ui")).unwrap(),
+            b"new-ui"
         );
         assert_eq!(
             fs::read(layout.libdir.join("firecrab-api")).unwrap(),

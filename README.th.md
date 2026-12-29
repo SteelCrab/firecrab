@@ -114,9 +114,9 @@ firecrab shell -- uname -a
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-จากนั้นเปิดแดชบอร์ดที่ `http://127.0.0.1:5523/` เพื่อสร้าง microVM เครือข่าย และอิมเมจ รวมถึง[นำอิมเมจคอนเทนเนอร์ขึ้นใช้งานเป็นบริการ](public-docs/guides/microservices.md) เมื่อต้องการติดตั้งรุ่นใหม่ ให้เรียกใช้ `sudo firecrab update --apply`
+เปิดแอป Firecrab หรือเรียกใช้ `firecrab-ui --web` ดูวิธีนำอิมเมจคอนเทนเนอร์ขึ้นใช้งานใน[คู่มือ MicroService](public-docs/guides/microservices.md) หากต้องการอัปเดต ให้เรียกใช้ `sudo firecrab update --apply`
 
-ดูเพิ่มเติมเรื่อง[การติดตั้ง](public-docs/getting-started/installation.md) [แดชบอร์ด](public-docs/guides/dashboard.md) [การดูแลระบบ](public-docs/guides/operations.md) และ [REST API](public-docs/reference/api.md)
+ดูเพิ่มเติมเรื่อง[การติดตั้ง](public-docs/getting-started/installation.md) [แอป Firecrab](public-docs/getting-started/desktop.md) [การดูแลระบบ](public-docs/guides/operations.md) และ [REST API](public-docs/reference/api.md)
 
 ## หลักการทำงาน
 

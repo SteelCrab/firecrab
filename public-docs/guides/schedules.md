@@ -3,31 +3,6 @@
 Schedule a MicroVM to start or stop once, or on a recurring calendar schedule.
 The API executes schedules on its current host. Multi-host VM placement is separate.
 
-## Dashboard
-
-Open **Schedules** and select **New schedule**.
-Choose an existing MicroVM, **Start VM** or **Stop VM**, and an execution time.
-Use **Weekdays**, **Every day**, or **Choose days** for recurring work.
-Use **One time** with the date and time pickers for a single execution.
-The preview shows the selected VM, operation, timing, and time zone before saving.
-
-Names are generated automatically. **More options** lets you set a custom name,
-change a recurring schedule's IANA time zone, or save it disabled.
-The default zone is the browser's local zone. One-time date and time inputs use that displayed zone
-and are converted to an explicit UTC instant. Nonexistent daylight-saving times are rejected.
-For imported or advanced expressions, select **Custom cron**. Existing custom expressions are preserved.
-
-The list shows readable timing, the linked VM, and the next execution.
-Use the switch to pause or resume future runs. Select a schedule to see execution results,
-edit its settings, or delete it. Deleting a schedule also deletes its history and keeps the VM.
-Consumed one-time schedules cannot be enabled again until their execution time is edited.
-
-The VM detail panel also contains a **Schedules** section.
-**Add schedule** preselects that VM. **Manage** opens its filtered schedule list.
-Selecting an existing VM schedule opens that schedule's details directly.
-VM links from a schedule open the matching VM detail panel.
-These links preserve the selection through reload and browser history navigation.
-
 ## CLI
 
 Replace `VM_UUID` with an existing MicroVM identifier from `firecrab vm list`.

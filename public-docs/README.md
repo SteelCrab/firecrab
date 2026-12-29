@@ -11,7 +11,7 @@ Linux runs the services directly; macOS and Windows use managed Debian.
 For local sandboxes, [install Firecrab Desktop](getting-started/desktop.md) and open your first terminal.
 
 1. [Install Firecrab](getting-started/installation.md) for your platform.
-2. Open the [dashboard](guides/dashboard.md) at `http://127.0.0.1:5523/`.
+2. Open the [Firecrab app](getting-started/desktop.md) or run `firecrab-ui --web`.
 3. Create a network, install an image, then create and start a VM.
 
 On a Mac with microManager installed, `firecrab shell` does step 3 for you and opens a [Linux shell](guides/shell.md).
@@ -28,7 +28,7 @@ On a Mac with microManager installed, `firecrab shell` does step 3 for you and o
 | --- | --- |
 | Use SSH from your computer or connect a sandbox to GitHub | [SSH keys](guides/ssh-keys.md) |
 | Open a Linux shell in a sandbox on a Mac | [Linux shell on macOS](guides/shell.md) |
-| Create VMs, use the console, and connect with SSH | [Dashboard](guides/dashboard.md) |
+| Use the console and connect with SSH | [Operations](guides/operations.md#console-and-ssh) |
 | Configure and manage an app | [MicroService](guides/microservices.md) |
 | Register hosts and place VMs through one controller | [Multi-host placement](guides/multihost.md) |
 | Update or roll back a running app through Nginx | [Deploy](guides/deploy.md) |
@@ -46,6 +46,7 @@ On a Mac with microManager installed, `firecrab shell` does step 3 for you and o
 | Restrict VM connections and inherit replica policies | [Security groups](guides/security-groups.md) |
 | Choose a disk location and back up VM data | [Storage](guides/storage.md) |
 | Keep application data when replacing a VM | [Persistent volumes](guides/volumes.md) |
+| Check host and sandbox CPU, memory and disk use | [Resource usage](guides/usage.md) |
 | Set management VM CPU, RAM, disk, and networking | [microManager resources](guides/micromanager-resources.md) |
 | Edit microManager settings and automatic idle shutdown | [Settings and Sleepy](guides/micromanager-settings.md) |
 | Install and register VM templates | [Images](guides/images.md) |
@@ -54,9 +55,9 @@ On a Mac with microManager installed, `firecrab shell` does step 3 for you and o
 | Configure services, upgrade, or uninstall | [Operations](guides/operations.md) |
 | Route domains and paths across apps | [Pipe ingress and tunnel](guides/pipe.md) |
 | Connect AWS and GitHub accounts to Pipe services | [Auth](guides/pipe-auth.md) |
-| Select models, converse, and run isolated project tasks in a MicroVM | [AI Sandbox](guides/ai-sandbox.md) |
+| Verify models and run isolated project tasks in a MicroVM | [AI Sandbox](guides/ai-sandbox.md) |
 | Manage AI account connections and use shared CLI/MCP integration APIs | [Pipe AI](guides/pipe-ai.md) |
-| Open VS Code for projects linked in AI Sandbox | [CODE VS Code links](guides/ai-sandbox.md#code-vs-code-links) |
+| Access project files over SSH | [Projects and guest access](guides/ai-sandbox.md#projects-and-guest-access) |
 | Connect and browse an existing database | [Pipe databases](guides/pipe-databases.md) |
 | Connect an existing Amazon S3 bucket and manage files | [PipeStorage](guides/pipe-storage.md) |
 | Pull images from Docker Hub, GHCR or Amazon ECR | [Pipe Registry](guides/pipe-registry.md) |

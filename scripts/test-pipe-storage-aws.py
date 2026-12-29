@@ -329,23 +329,6 @@ def run(args):
         assert request("GET", object_path(readonly_id, key), binary=True) == data
         request("PUT", object_path(readonly_id, "qa/denied.bin"), b"denied", expected=403)
         request("DELETE", object_path(readonly_id, key), expected=403)
-        if args.browser:
-            environment = {**os.environ, "FIRECRAB_STORAGE_QA_URL": args.api,
-                           "FIRECRAB_STORAGE_QA_SHA256": hashlib.sha256(data).hexdigest()}
-            subprocess.run(["node", "firecrab-e2e/node_modules/@playwright/test/cli.js", "test", "--config", "firecrab-e2e/playwright.storage-live.config.ts"], env=environment, check=True, timeout=180)
-            checks.append("real S3 dashboard listing/download and denied mutations on desktop/mobile")
-        if getattr(args, "local_aws_auth", False):
-            result = subprocess.run(["aws", "configure", "export-credentials", "--format", "process"], capture_output=True, text=True, check=True)
-            credentials = json.loads(result.stdout)
-            environment = {**os.environ, "FIRECRAB_STORAGE_QA_URL": args.api,
-                "FIRECRAB_STORAGE_QA_BUCKET": name, "FIRECRAB_STORAGE_QA_REGION": region,
-                "FIRECRAB_STORAGE_QA_ACCOUNT": account,
-                "FIRECRAB_STORAGE_QA_ACCOUNT_CREDENTIALS": json.dumps(credentials)}
-            try:
-                subprocess.run(["node", "firecrab-e2e/node_modules/@playwright/test/cli.js", "test", "--config", "firecrab-e2e/playwright.storage-live.config.ts", "pipe-storage-account-live.spec.ts"], env=environment, check=True, timeout=180)
-            finally:
-                del credentials, environment, result
-            checks.append("local AWS account authenticated through Auth; shared-reference S3 dashboard roundtrip/screenshots")
         checks.append("real read-only IAM session permits download and denies writes/deletes")
         invalid = {"name": "invalid replacement", "bucket": name, "region": region, "prefix": "qa/", "credentialRef": "connection",
                    "credentials": {"accessKeyId": full["AccessKeyId"], "secretAccessKey": "invalid-signing-secret", "sessionToken": full["SessionToken"]}}
@@ -368,12 +351,6 @@ def run(args):
     finally:
         api_cleanup_errors = []
         try:
-            if getattr(args, "local_aws_auth", False):
-                try:
-                    connections.extend(row["id"] for row in request("GET", "/api/pipe/storage")
-                        if row["name"] == "Local AWS account QA" and row["id"] not in connections)
-                except Exception:
-                    api_cleanup_errors.append("local-account-connection-discovery")
             if getattr(args, "microvm_image", None):
                 for service in services:
                     try:
@@ -388,11 +365,6 @@ def run(args):
                     request("DELETE", path, expected=204)
                 except Exception:
                     api_cleanup_errors.append(path)
-            if getattr(args, "local_aws_auth", False):
-                try:
-                    request("DELETE", "/api/pipe/auth/aws")
-                except Exception:
-                    api_cleanup_errors.append("pipe-auth-aws")
         finally:
             try:
                 cleanup(ledger)
@@ -411,12 +383,10 @@ def main():
     parser.add_argument("--api", default="http://127.0.0.1:15539")
     parser.add_argument("--isolated-api", action="store_true")
     parser.add_argument("--region")
-    parser.add_argument("--browser", action="store_true")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--service-image", help="AUTH-owned image reference for configuration checks; defaults to --microvm-image")
     parser.add_argument("--microvm-image", help="Published QA image in a Pipe Auth-connected GHCR namespace or ECR registry")
     parser.add_argument("--microvm-url", default="http://127.0.0.1:15540")
-    parser.add_argument("--local-aws-auth", action="store_true", help="Authenticate the local AWS profile through the real dashboard (no traces)")
     parser.add_argument("--output", type=Path, default=Path("target/qa/s3-live.json"))
     parser.add_argument("--cleanup", type=Path)
     args = parser.parse_args()

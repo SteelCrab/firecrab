@@ -196,7 +196,7 @@ impl Store {
         )?;
         Ok(())
     }
-    /// Store a redacted worker health reason for dashboard polling.
+    /// Store a redacted worker health reason for client polling.
     pub fn set_database_trigger_health(
         &self,
         id: Uuid,

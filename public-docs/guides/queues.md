@@ -1,15 +1,14 @@
 # Queue: internal RabbitMQ
 
 Queue connects applications through a RabbitMQ engine running inside Firecrab.
-It is a separate dashboard resource, not a Pipe connector.
+The engine and its queues have their own lifecycle.
 One stateful MicroVM hosts multiple application queues.
 Applications connect directly with an AMQP 0-9-1 client library.
 The Firecrab API manages configuration and does not relay application messages.
 
 ## Install the engine
 
-Open **Queue** and choose an existing MicroNetwork.
-Choose CPU, memory and disk capacity, then select **Install RabbitMQ**.
+Run `firecrab queue engine create --network NETWORK_UUID` with an existing MicroNetwork.
 Defaults are four CPUs, 4096 MiB RAM and an 8 GiB disk.
 Small development environments can choose less memory; size production workloads from measurements.
 The first installation imports the official RabbitMQ 4.3.7 management image pinned by its multi-platform SHA-256 digest.
@@ -20,29 +19,29 @@ The first OCI installation also needs a guest kernel. Native kernel builds requi
 The runtime installer and managed macOS/Windows guest provisioners install these dependencies.
 Kernel dependency checks run before downloading source archives.
 If an older host reports `Missing kernel build tool`, update its runtime dependencies in the Linux API host,
-then use **Start / recover** to retry the same engine identity and disk.
+then retry the same engine with `firecrab queue engine start`.
 
 The engine keeps the same VM identifier, node name and writable disk across stop/start.
 The broker's data stays inside that VM's persistent disk generation.
 Firecrab prepares the private Erlang authentication file before boot with the broker user's ownership.
 Its value is derived from the existing engine secret, so recovery can repair an empty authentication file while preserving message data.
-**Stop** pauses messaging without deleting queues, users or messages.
-**Start / recover** starts the existing VM and verifies RabbitMQ's management API.
+`firecrab queue engine stop` pauses messaging without deleting queues, users or messages.
+`firecrab queue engine start` starts the existing VM and verifies RabbitMQ's management API.
 An interrupted initial installation can be retried with the same operation.
 A missing previously created VM is an error; Firecrab never silently replaces it with an empty broker.
 
-The VM appears in MicroVM with purpose `queue`.
+The VM has the purpose `queue`.
 Ordinary VM mutation routes return `409 queue_owned`.
-Use Queue controls to preserve its lifecycle and data.
+Use `firecrab queue engine` commands to preserve its lifecycle and data.
 The console and SSH remain available to the host administrator.
 Engine deletion, automatic upgrades and multi-node clustering are not included.
 
 ## Create a queue
 
-Select **Create Queue** and enter a name such as `notifications`.
+Run `firecrab queue create --name notifications`.
 Names contain 1–40 lowercase ASCII letters, digits or hyphens.
 Firecrab provisions a private RabbitMQ virtual host, a main queue, a failure queue and separate sender/receiver credentials.
-Queue creation runs asynchronously; wait for **Ready** before connecting apps.
+Queue creation runs asynchronously. Check `firecrab queue list` before connecting apps.
 A failed declaration can be retried without changing its identifiers or passwords.
 
 Both queues are durable single-node quorum queues.
@@ -70,8 +69,7 @@ Firecrab does not offer a destructive purge operation.
 
 ## Bind a MicroService
 
-In the MicroService form, open **Resources → Queue connections**.
-Choose an alias such as `NOTIFICATIONS`, select the queue and choose **Send** or **Receive**.
+Add the queue UUID and access mode to the service’s `queues` map under an alias such as `NOTIFICATIONS`.
 A service supports up to eight bindings.
 Aliases use 1–24 uppercase letters, digits or underscores and start with a letter.
 The service uses the engine's MicroNetwork automatically unless explicitly configured.

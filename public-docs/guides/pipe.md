@@ -28,7 +28,7 @@ public ingress and real Cloudflare Tunnel setup for the private listener.
 ## Requirements
 
 - Linux with systemd 247 or later. On macOS/Windows, a running managed Linux guest.
-- Matching Firecrab API, helper, and CLI builds for dashboard controls.
+- Matching Firecrab API, helper and CLI builds.
 - The bundled `firecrab-ingress` engine, built from pinned Nginx and PCRE2 sources
   and installed in `$FIRECRAB_LIBDIR` (default `/usr/local/lib/firecrab`).
   No OS Nginx package or compiler is required. `apply --nginx` remains an explicit
@@ -115,49 +115,12 @@ managed guest over SSH or WSL. Executable overrides refer to guest paths.
 `pipe status` shows a table with the Nginx and Cloudflare Tunnel runtime states,
 PIDs, and executable availability. An installed connector can be available while
 its tunnel is not configured. Status works without the API and does not read
-the protected manifest. View saved routes in the Pipe dashboard.
+the protected manifest. Read saved routes with `GET /api/pipe`.
 
-## Dashboard
+## Manage routes and tunnels
 
-Select **Pipe** in the existing dashboard menu. The page lists service cards.
-Each card shows a short summary and the service's current state:
-
-| Card | Use |
-| --- | --- |
-| **[Auth](pipe-auth.md)** | Shared AWS/GitHub credentials and console-issued Firecrab account integration tokens |
-| **Route** | Nginx service state and domain/path routes to VM apps |
-| **Pipe Registry** | Container registry logins and image pulls |
-| **Database** | Saved database connections and read-only table browsing |
-| **Cloudflare Quick Tunnel** | Temporary public URLs |
-| **Cloudflare Named Tunnel** | Stable public addresses on an owned Cloudflare domain |
-
-Select a card to open that service. Its controls are available only on the
-card's page, such as `#/pipe/route`. Select **← Pipe** to return to the cards.
-Leaving a card with unsaved changes asks for confirmation. Leaving discards them.
-
-Open the **Route** card. Open **⋯** in the Nginx row and select **Edit** to expand **Nginx settings**
-directly below that row. Its listen address, **Save**, and **Cancel** are grouped
-inside the editor. Select **Save** to apply or **Cancel** to discard the address
-change. Either action closes the editor. Cancelling preserves pending route edits.
-The listen address stays hidden when the editor is closed.
-
-1. Select **Add route** to show the domain, path prefix, and VM app choices.
-2. Enter the domain and path, then select one or more registered TCP app ports.
-3. Select **Save** once to validate and apply the route. The editor closes on success.
-
-Use the **⋯** menu of the Nginx row on the **Route** card, or of the
-Cloudflare Tunnel row on the **Cloudflare Named Tunnel** card, for **Start**,
-**Stop**, and **Restart**. These
-controls use the saved configuration. They do not save unfinished address, route,
-or tunnel changes. The page reports that the request was accepted, then polls the
-unit state. A start or restart may take a few seconds.
-
-Stopping Nginx stops request routing. Stopping Cloudflare Tunnel stops public
-access while keeping Nginx available for local requests. Starting or restarting
-the tunnel can also start Nginx because its unit depends on the ingress service.
-Stopping Nginx does not stop a running tunnel connector, but public requests need
-Nginx to succeed. Stop the tunnel first when pausing both services.
-
+Use `GET /api/pipe` to inspect the current configuration and service states.
+Apply a manifest with `PUT /api/pipe`. Use `POST /api/pipe/service` for lifecycle changes.
 Start and restart are unavailable until the service has saved configuration and
 its executable is installed. Start is unavailable while already active. Stop is
 unavailable while inactive. Lifecycle actions are unavailable during a transition.
@@ -166,22 +129,13 @@ The service controls retain saved routes and tunnel credentials.
 Removing the last explicit route removes that domain/path forwarding. App-target
 Quick Tunnels retain their separate app pools. A domain referenced by a
 route-target tunnel must retain at least one route.
-Select **Edit** on an existing row to open its editor, or **Cancel** to discard
-the editor's inputs. Removed routes stay in the local draft until **Save**.
-Polling preserves local edits. API connection failure clears stale service badges.
-
-Use the **Cloudflare Quick Tunnel** card to create and manage temporary
-connectors. Saved legacy Quick Tunnels remain available there. Appending a saved
-path uses that route group; if it has `/api` but no `/`, the base address can
-return 404.
-The **Cloudflare Named Tunnel** card connects an owned Cloudflare domain using
-a scoped API token and a saved Nginx route. It creates DNS and retains a stable
-public address. Its connector runs alongside the existing Quick Tunnels.
-Existing named tunnel manifests remain compatible with the CLI.
+Use `POST /api/pipe/quick-tunnels` for temporary connectors. A route group with only `/api` can return 404 at its root.
+For a stable public address, configure a named tunnel with a scoped token and a saved route.
+Named tunnels can run alongside Quick Tunnels.
 
 The API uses the authenticated helper socket for apply, inspect, service control, and disable.
-It does not accept executable paths or arbitrary commands from dashboard requests.
-The helper invokes the matching root-owned CLI. This keeps the CLI and dashboard
+API requests cannot supply executable paths or arbitrary commands.
+The helper invokes the matching root-owned CLI. This keeps API and CLI operations
 on the same validation, persistence, reload, and rollback path.
 
 | Endpoint | Action |
@@ -194,13 +148,13 @@ on the same validation, persistence, reload, and rollback path.
 | `POST /api/pipe/service` | Request `{service: "ingress" or "tunnel", action: "start", "stop" or "restart"}` for one unit |
 | `POST /api/pipe/disable` | Stop traffic units and retain saved config |
 
-Manifests and dashboard requests are limited to 48 KiB for the helper's bounded protocol frames.
+The helper accepts manifests and requests of up to 48 KiB.
 
 ## Database connections
 
-Connect a local MySQL/PostgreSQL URI, Supabase or Amazon RDS database from the
-**Database** card. See [Database connections](pipe-databases.md) for URI,
-TLS, table browsing, preview limits and API endpoints.
+Use `POST /api/pipe/databases` to connect a local MySQL or PostgreSQL database,
+Supabase or Amazon RDS. See [Database connections](pipe-databases.md) for
+URI formats, TLS, table browsing and preview limits.
 
 ## Routing and reload
 
@@ -242,7 +196,7 @@ private. A directory bind gives Nginx read-only access to its route config while
 retaining the installed config directory permissions. Apply and disable share a host lock.
 
 For an existing locally managed named tunnel, the CLI still accepts account
-credentials and DNS routes prepared outside the dashboard:
+credentials and DNS routes prepared separately.
 
 ```sh
 cloudflared tunnel login
@@ -268,11 +222,6 @@ executables are not removed.
 - `test-pipe-api.py`: real unprivileged API → helper → CLI → Nginx, traffic and stable
   ingress PID across actual API stop/restart, persisted routes, individual ingress
   stop/start/restart, and API disable.
-- `firecrab-e2e/tests/pipe.spec.ts`: desktop/mobile dashboard editing, local saves,
-  independent service menus, disabled states, rejected requests, draft preservation,
-  Quick Tunnel CRUD, independent URL lifecycle, app/route targets, domain removal
-  guards, and stale-state handling with API fixtures.
-
 The privileged scripts refuse existing Firecrab traffic units and require a
 disposable host. Actual public Quick Tunnel connectivity still needs acceptance with external
 HTTPS requests. These local tests do not claim that external connection.
@@ -283,5 +232,5 @@ and [locally managed Cloudflare tunnels](https://developers.cloudflare.com/cloud
 
 ## Pipe Registry
 
-The **Pipe Registry** card pulls OCI images from Docker Hub, GHCR and Amazon ECR.
+Use `POST /api/pipe/registry-transfers` to pull OCI images from Docker Hub, GHCR or Amazon ECR.
 See [Pipe Registry](pipe-registry.md) for logins, transfers, and its API.

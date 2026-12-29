@@ -1,24 +1,22 @@
 # Secrets and PipeSecrets
 
-Open **Secrets** in the web console, or navigate to `#/secrets`.
 PipeSecrets is Firecrab's internal secret store.
-Use the **Secrets** tab to create, edit, reveal, or delete a secret.
-Add, reveal, edit, and delete use plus, eye, pencil, and trash icons with action labels.
+Use `POST /api/secrets` to create a secret. Use `PUT` or `DELETE` on `/api/secrets/{id}` to edit or remove it.
 Names support up to 512 ASCII characters: letters, numbers, and `_ . / + = @ -`.
 A secret value may be empty and may contain multiple lines.
 Values are limited to 16384 UTF-8 bytes, with no NUL bytes.
 The store supports up to 1000 secrets and 20 external connections.
 Secret lists and save responses contain metadata, never values.
-The eye icon shows a value temporarily and hides it after 30 seconds or when the window loses focus.
+Use `POST /api/secrets/{id}/reveal` only when you need the value. Keep it out of logs.
 Edits require the current version, so a stale editor cannot overwrite a newer value.
 A service reference prevents deletion of its secret.
 
 ## Linked Firecrab account
 
 Store account secrets at `https://console.firecrab.dev/#secrets`.
-Connect that account under **Auth** with an integration token that has secrets-read permission.
-In the local **Secrets** screen, select **Preview** in the account card.
-Review the changes, then select **Import** to copy selected names into PipeSecrets.
+Connect the account in [Auth](pipe-auth.md) with secrets-read permission.
+Use `POST /api/secrets/account/preview` and review the changes.
+Apply the selected names with `POST /api/secrets/plans/{id}/apply`.
 Existing values require explicit selection before replacement.
 The API uses the saved Auth credential; the browser does not receive the credential or preview values.
 Imports record **Firecrab Console** as the source.
@@ -28,7 +26,7 @@ A disconnected, replaced, expired, or revoked token blocks the import.
 
 ## External connections
 
-Open **Connections** and select **Connection** to register a store.
+Register a store with `POST /api/secrets/connections`.
 Settings and credentials are saved on the Firecrab API host.
 
 | Provider | Settings | Credentials |
@@ -56,20 +54,15 @@ Use the optional token's clear checkbox to remove a saved token.
 
 ## Import and upload
 
-1. Select **Import** on an external connection.
-2. Review the added, changed, and unchanged names.
-3. Select the changes to apply, then choose **Import**.
-
-New values are selected initially.
-Existing values require explicit selection before replacement.
+Preview the import with `POST /api/secrets/connections/{id}/preview` and `{"direction":"import"}`.
+Review added, changed and unchanged names. Apply only the names you approve with `POST /api/secrets/plans/{id}/apply`.
 Previews contain no secret values and expire after ten minutes.
 Import creates local copies in PipeSecrets, with their source and import time.
 Later external changes appear only after another import.
 Applying an import preserves an existing secret's ID and description.
 Deleting a connection preserves imported secrets and their source history.
 
-For uploads, select local values under **Secrets**, choose a connection, then select **Preview**.
-Review the changes and select **Upload**.
+For uploads, use the same preview and apply requests with the [export body](#api).
 The API checks local versions, connection versions, and the remote values again before uploading.
 Provider writes are separate requests, so an upload is not a transaction across providers or names.
 The response reports completed and failed names separately.
@@ -111,13 +104,12 @@ Secrets requests have a 60-second deadline.
 Preview bodies use `{"direction":"import"}` or `{"direction":"export","secretIds":["UUID"]}`.
 Apply bodies use `{"names":["DB_PASSWORD"]}`.
 Secret and connection updates require their latest `version`.
-Manage stored values and transfers through the web console.
 Reference local Secret UUIDs from [MicroService](microservices.md#inject-secrets).
 This feature does not add Secrets CLI commands. MicroService value rotation is automatic.
 
 ## MicroService injection
 
-Create a value in **Secrets**, then copy its UUID into the service's secret references:
+Create a value with `POST /api/secrets` and reference its UUID in the service configuration.
 
 ```json
 {

@@ -685,7 +685,7 @@ fn run_with(
         return Ok(0);
     } else if command.is_some() || restore {
         return Err(failed(
-            "this worktree has no Docker runtime; run service dev --port PORT first",
+            "this worktree has no Docker runtime; run service dev first",
         ));
     }
     if command == Some(DevCommand::Stop) {
@@ -746,7 +746,6 @@ fn run_with(
     Ok(0)
 }
 
-/// The dashboard is managed separately by the caller using the same private home.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn run(
     instance: &Instance,

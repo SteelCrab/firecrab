@@ -565,7 +565,7 @@ and manual verification. Actual public access requires a real Cloudflare domain.
 These routes share the existing host REST policy and a 60-second request deadline.
 Connections contain only metadata and separately inference-verified model IDs, which may be empty after account connection.
 Credentials are stored only on the API host.
-Pipe AI UI manages accounts only. Model verification, selection, and response routes are shared integration APIs for AI Sandbox.
+Model verification, selection, and response routes are shared integration APIs for AI Sandbox.
 
 | Method | Path | Contract |
 | --- | --- | --- |

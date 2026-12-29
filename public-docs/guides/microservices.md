@@ -95,70 +95,33 @@ Example `web.json` using an image published to the connected GitHub account
 }
 ```
 
-## CLI and dashboard
+## CLI
 
 The commands work on Linux, macOS, and Windows.
 They use the normal `--api`, `--host`, and `FIRECRAB_API` endpoint selection.
 
 ```sh
-firecrab microservice create --file web.json firecrab microservice list firecrab microservice list --json firecrab microservice get SERVICE_UUID
+firecrab microservice create --file web.json
+firecrab microservice list
+firecrab microservice list --json
+firecrab microservice get SERVICE_UUID
 firecrab microservice deploy SERVICE_UUID
 # Optional direct access through one host port per replica:
-firecrab microservice deploy SERVICE_UUID --host-port 30100 firecrab microservice status SERVICE_UUID firecrab microservice stop SERVICE_UUID
-firecrab microservice update SERVICE_UUID --file web.json firecrab microservice delete SERVICE_UUID
+firecrab microservice deploy SERVICE_UUID --host-port 30100
+firecrab microservice status SERVICE_UUID
+firecrab microservice stop SERVICE_UUID
+firecrab microservice update SERVICE_UUID --file web.json
+firecrab microservice delete SERVICE_UUID
 ```
 
 Create, get, and update print JSON.
 Delete prints a JSON receipt.
-In the dashboard, open **MicroService** to create, inspect, edit, or delete configurations.
-The form supports environment variables and [PipeSecrets](secrets.md) references.
-Select **New MicroService** to follow four setup steps:
 
-1. **App** — enter a name, choose an account connected in **Pipe Auth**, then
-   select one of its app repositories and image versions. Connect GitHub or AWS
-   in Auth first if no accounts are available. Manual image addresses and public
-   examples are not offered in this picker.
-2. **Connection** — set the app's internal port and a path that returns HTTP 2xx.
-3. **Resources** — choose memory, CPU, and replica count. Advanced settings
-   contain timeouts, environment variables, PipeSecrets references, and S3 connections.
-4. **Review** — check the summary, return to any section to change it, then save.
-
-Going back keeps the values entered in the form.
-Switching accounts clears the selected app. The wizard checks the connected account again before leaving App and before saving. If the account is disconnected
-or replaced during setup, select an app from a connected account again.
-The API enforces the same ownership rule for dashboard, CLI, and REST requests.
-Saving opens deployment management but does not start any MicroVMs.
-Keep the automatic services network or choose an existing one. Set the first
-host port for a service without a domain, then select **Deploy and run**.
-For an existing configuration, select **Run** to open the same panel.
-The panel shows image preparation, app startup, health checks, and an **Open app**
-link once the app responds successfully. Failed deployments show a log and next
-steps. Services with a domain connect through PipeIngress. PipeSecrets values
-are injected into every replica. Value changes automatically rotate running
-domain services through Deploy.
-The panel checks Pipe Auth when opened, every three seconds, when returning to
-this browser tab, and immediately before deployment. Deploy stays disabled during
-the initial and pre-deployment checks, when the image's account is disconnected
-or replaced, or when the Auth API cannot be reached. **Reconnect AUTH** opens
-Pipe Auth to reconnect the account. It keeps the selected service, network, and
-host port in this browser's history entry, including when the Auth page reloads.
-A successful connection for the image's account returns to the same deployment
-panel automatically. Select **Deploy and run** to continue; reconnection does not
-start deployment. A different account or AWS region keeps you in Auth with
-instructions. Browser Back also restores the choices if you cancel reconnection.
-The panel loads the current service configuration on return and reports if the
-service was deleted. Before enabling deployment, it verifies the selected network
-and every consecutive host TCP port needed by the replicas. Deleted networks
-remain visible with a field error; choose another network or **Use automatic
-services network**. Occupied ports show a field error and the conflicting port.
-Edit the first host port to choose a new range. Changes trigger a fresh check,
-and late replies for older choices are ignored. Failed checks keep deployment
-disabled and offer **Retry deployment check**. The choices remain editable.
-**Check again** verifies the new connection without leaving the panel. An Auth
-request failure offers **Retry AUTH check**. Reconnecting the matching account
-allows deployment again. For AWS, the account and region must both match.
-**Stop service** removes the owned MicroVMs, even when Auth is disconnected.
-
+Set the image, internal port, HTTP health path, resources and replica count in the configuration.
+Use [Pipe Auth](pipe-auth.md) to connect the account that owns the image before saving or deploying.
+A saved configuration starts no VMs. Deploy separately and check status.
+If the account changes, restore access and check ownership before retrying.
+Stopping a deployment removes its replica VMs even after account disconnection.
 ## Internal service addresses
 
 Every deployed service has `http://<name>.internal` access from its MicroNetwork.
@@ -167,25 +130,19 @@ rules, restart recovery and host upgrade requirements.
 
 ## Connect a domain
 
-1. Set **Domain** when creating or editing a MicroService. A hostname such as
-   `orders.example.com` is enough; the dashboard also accepts a pasted HTTPS URL
-   without a path or query.
-2. Select **Run**, then **Deploy and run**. No host port or network selection is
-   required. Network selection remains available under **Advanced settings**.
-3. Firecrab checks that ingress is installed and the hostname is free. After every
-   replica passes its HTTP health check, it publishes one load-balanced root route.
-   The dashboard then offers **Open domain**.
+Set the domain to a hostname such as `orders.example.com` in the service configuration.
+Run `firecrab microservice deploy SERVICE_UUID`. A host port is optional.
+Firecrab checks the ingress engine and hostname before it publishes the root route.
+All replicas must first pass their HTTP health checks.
 
-For public HTTPS, use the existing **Pipe → Named Tunnel** setup with this domain.
-If a named tunnel is already configured, point the domain's proxied Cloudflare
-CNAME to `<tunnel-id>.cfargotunnel.com`; the deployment panel shows that target.
+For public HTTPS, configure a [named tunnel](pipe.md) for the domain.
+For an existing tunnel, point the proxied Cloudflare CNAME at `<tunnel-id>.cfargotunnel.com`.
 DNS and public TLS remain external. A prepared local route does not prove that
 public DNS, TLS, or the connector is working. Deployment updates only private service DNS.
 
 The domain owns all paths for that hostname. Existing manual routes or another
 service on the hostname cause a field error before image import. Service routes
-appear in Pipe as **Managed by MicroService**. Manual Pipe saves preserve them,
-including saves from a stale dashboard draft.
+belong to the service. Manual Pipe saves preserve them.
 
 Domain deployment needs no public replica ports:
 
@@ -218,9 +175,8 @@ It returns HTTP 200 with JSON `null` when placement is valid, or HTTP 400 with
 `fields.microNetworkId` and/or `fields.hostPort` errors. It reads the current
 service configuration and checks saved MicroVM TCP forwards and host listeners.
 It does not save a deployment, create a network, or start MicroVMs. The check
-briefly tests each TCP port; it does not reserve ports. The UI checks again
-immediately before submitting. The deploy API repeats validation before queuing,
-and the worker checks ports again before preparing the image.
+briefly tests each TCP port without reserving it. The deploy API repeats
+validation before queuing. The worker checks ports again before preparing the image.
 
 When `securityGroupId` is set, select its IPv4-only network explicitly or reuse an existing matching `services` network.
 The deployment captures the group selection and assigns it to every replica before startup.
@@ -253,7 +209,7 @@ Deploy exits nonzero when deployment or health fails.
 
 ## Inject Secrets
 
-Create values in **Secrets**. Reference their UUIDs in **Resources → Advanced settings**.
+Create values with `POST /api/secrets` and put their UUIDs in the service configuration.
 Each encrypted deployment snapshot supports automatic rotation of running domain services.
 See [Secret injection](secrets.md#microservice-injection) for limits, storage and restart behavior.
 
@@ -263,11 +219,9 @@ See [Secret injection](secrets.md#microservice-injection) for limits, storage an
 cargo test -p firecrab-api micro_services
 cargo test -p firecrab-api service_runtime
 cargo test -p firecrab-cli micro_services
-FIRECRAB_E2E_SKIP_GUEST_BOOT=1 npm --prefix firecrab-e2e run test:services
 ```
 
-API, CLI and browser tests cover configuration, AUTH ownership and revocation,
-validation, deployment health, Stop, Korean labels and mobile layout.
+API and CLI tests cover configuration, account ownership, revocation, validation and deployment health.
 
 Run the real HTTP app test on a Linux host with KVM and the API/helper running:
 Install the normal OCI tools and `dnsmasq-utils` (`dhcp_release`) so stopped VM leases can be reused.

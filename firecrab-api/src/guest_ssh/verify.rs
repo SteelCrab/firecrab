@@ -1,9 +1,7 @@
 //! Live check of the key a running guest presents on port 22.
 //!
-//! The dashboard used to print `ssh-keyscan … | ssh-keygen -lf -` and ask the
-//! operator to paste the result back. The Firecrab host can run that scan
-//! itself, so the comparison happens where the expected key already lives —
-//! under `{vms}/{id}/ssh/` — and the operator only reads the verdict.
+//! The host scans the guest and compares the result with its expected key
+//! under `{vms}/{id}/ssh/`. Only the verdict leaves the host.
 //!
 //! The fingerprint is computed here rather than by piping into `ssh-keygen`:
 //! an OpenSSH `SHA256:…` fingerprint is base64 of the SHA-256 of the raw key
@@ -21,8 +19,7 @@ use sha2::{Digest, Sha256};
 const SSH_KEYSCAN: &str = "ssh-keyscan";
 /// Seconds `ssh-keyscan` may spend on the connection.
 ///
-/// A stopped guest must not hold the dashboard's request open: the tab runs
-/// this check on open, so the unreachable verdict has to arrive quickly.
+/// Return an unreachable verdict quickly when the guest is stopped.
 const KEYSCAN_TIMEOUT_SECS: &str = "5";
 /// Key type Firecrab generates, and therefore the only one worth scanning.
 const KEY_TYPE: &str = "ed25519";
@@ -75,7 +72,7 @@ pub fn keyscan(address: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Turns one scan outcome into the payload the dashboard renders.
+/// Turns one scan outcome into the payload the client renders.
 ///
 /// Kept apart from [`keyscan`] so every verdict is reachable in tests without
 /// a listening guest.

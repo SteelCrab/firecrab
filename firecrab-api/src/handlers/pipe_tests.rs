@@ -149,7 +149,6 @@ async fn pipe_inspect_response(
             allowed_origins: vec![],
             max_concurrent_requests: 8,
             request_timeout: std::time::Duration::from_secs(3),
-            static_root: None,
         },
     )
     .layer(Extension(crate::ai_sandbox::access::LocalOperator));

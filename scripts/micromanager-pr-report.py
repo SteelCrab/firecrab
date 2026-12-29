@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Reports the microManager CI jobs on pull requests that touch them.
 
-Runs in CI after the GitHub-hosted macOS and Windows microManager jobs. When a
-pull request changes either platform's files, it keeps one comment on the pull
-request, updated on every push, with:
+Run after the GitHub-hosted CLI jobs. When a pull request changes either
+platform's files, this script can update a single comment with the following.
 
 - each platform job's result, steps, and the tail of every step's log
 - the commands that reproduce the job on a local machine
@@ -53,7 +52,7 @@ class Platform:
 
 MACOS = Platform(
     name="macOS",
-    job="microManager (GitHub-hosted macOS build)",
+    job="CLI (macos-15)",
     fence="sh",
     paths=(
         "firecrab-cli/src/micromanager/macos.rs",
@@ -68,14 +67,11 @@ MACOS = Platform(
         "public-docs/development/macos-repair.md",
     ),
     local=(
+        "cargo build -p firecrab-cli --locked",
+        "cargo test -p firecrab-cli --locked --no-fail-fast",
         "swift test --package-path micromanager-macos"
         " --scratch-path target/swift-micromanager-tests",
         "scripts/build-micromanager-macos.sh target/debug/firecrab-micromanager-macos",
-        "cargo build -p firecrab-cli --locked",
-        "cargo clippy -p firecrab-cli --all-targets -- -D warnings",
-        "cargo test -p firecrab-cli --locked",
-        "python3 scripts/test-micromanager-dev.py",
-        "target/debug/firecrab-micromanager-macos doctor --json",
     ),
     e2e_note=(
         "GitHub-hosted macOS runners have no nested virtualization. "
@@ -91,7 +87,7 @@ MACOS = Platform(
 
 WINDOWS = Platform(
     name="Windows",
-    job="microManager (GitHub-hosted Windows build)",
+    job="CLI (windows-latest)",
     fence="powershell",
     paths=(
         "firecrab-cli/src/micromanager/windows.rs",
@@ -102,13 +98,8 @@ WINDOWS = Platform(
         "public-docs/getting-started/windows.md",
     ),
     local=(
-        "cargo clippy -p firecrab-cli --all-targets -- -D warnings",
-        "cargo test -p firecrab-cli --locked",
         "cargo build -p firecrab-cli --locked",
-        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-ci-qa-windows.ps1",
-        "npm ci --prefix firecrab-e2e",
-        "npm run test:runner --prefix firecrab-e2e",
-        r".\target\debug\firecrab.exe service doctor --json",
+        "cargo test -p firecrab-cli --locked --no-fail-fast",
     ),
     e2e_note=(
         "GitHub-hosted Windows runners do not expose nested virtualization to WSL2. "
@@ -135,7 +126,7 @@ def is_shared(path: str) -> bool:
         "scripts/ci-qa-ssh.sh",
         "scripts/ci-qa-shell.py",
         "scripts/ci-m2-guest-boot.sh",
-    ) or path.startswith("firecrab-e2e/"):
+    ):
         return True
     if path == "firecrab-cli/src/micromanager.rs":
         return True

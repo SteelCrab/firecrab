@@ -138,4 +138,4 @@ Partial success is recorded rather than hidden.
 Git sources use [source synchronization](stack-git-source.md) as their sole apply writer.
 Their services reject independent edit, deploy, rollback, retry, stop and delete requests, including while polling is paused.
 Explicitly release the source or exact service binding before direct recovery operations.
-A stack dashboard and full Git-to-runtime verification remain follow-up work for [#437](https://github.com/SteelCrab/firecrab/issues/437).
+Full Git-to-runtime verification is tracked in [#437](https://github.com/SteelCrab/firecrab/issues/437).

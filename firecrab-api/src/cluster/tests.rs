@@ -627,8 +627,7 @@ async fn state(root: &std::path::Path) -> AppState {
 }
 
 fn router(state: AppState) -> axum::Router {
-    let mut config = crate::server::HttpConfig::load().unwrap();
-    config.static_root = None;
+    let config = crate::server::HttpConfig::load().unwrap();
     crate::server::build_router(state, &config)
 }
 
@@ -1007,7 +1006,6 @@ async fn a_manual_reconcile_outlives_the_normal_request_deadline() {
         .cluster_admit("slow-worker", world.spec(), now_ms())
         .unwrap();
     let mut config = crate::server::HttpConfig::load().unwrap();
-    config.static_root = None;
     config.request_timeout = Duration::from_millis(100);
     let app = crate::server::build_router(world.controller.clone(), &config);
     let worker = world.hosts[0].state.clone();

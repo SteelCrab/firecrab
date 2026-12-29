@@ -962,7 +962,7 @@ export LANG="${{LANG:-C.UTF-8}}"
 export LC_ALL="$LANG" LC_CTYPE="$LANG"
 $BB stty iutf8 2>/dev/null
 
-# Metrics first, so the dashboard has samples even when the network fails.
+# Metrics first, so the client has samples even when the network fails.
 if [ "{fallback}" = true ]; then
   $BB setsid $BB sh {agent} >/dev/null 2>&1 &
 fi

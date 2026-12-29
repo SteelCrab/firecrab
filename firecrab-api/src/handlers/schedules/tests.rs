@@ -20,7 +20,6 @@ async fn app(root: &std::path::Path) -> (Router, AppState, Uuid) {
         allowed_origins: vec![],
         max_concurrent_requests: 128,
         request_timeout: std::time::Duration::from_secs(5),
-        static_root: None,
     };
     (build_router(state.clone(), &config), state, id)
 }

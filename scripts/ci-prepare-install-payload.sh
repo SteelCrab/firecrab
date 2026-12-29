@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the --bin-dir / --dashboard-dir payload used by CI installer jobs.
+# Build the --bin-dir payload used by CI installer jobs.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -17,11 +17,14 @@ cd "$root"
 )
 ./scripts/build-ingress.sh target/release
 ./scripts/build-guest-console.sh target/release
-npm ci --prefix firecrab-frontend
-npm run build --prefix firecrab-frontend
+rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+./scripts/build-host-ui.sh
 
 # Prepare the same target-complete attribution payload installed from releases.
 cargo fetch --locked
+cargo fetch --locked --manifest-path firecrab-desktop/Cargo.toml
+cargo fetch --locked --manifest-path firecrab-desktop/fc-screen/Cargo.toml
+cargo fetch --locked --manifest-path firecrab-desktop/fc-window/Cargo.toml
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 metadata_args=()
@@ -33,11 +36,20 @@ for target in \
     path="$tmp/cargo-metadata-${target}.json"
     cargo metadata --format-version=1 --locked --filter-platform "$target" > "$path"
     metadata_args+=(--cargo-metadata "$path")
+    path="$tmp/ui-metadata-$target.json"
+    cargo metadata --format-version=1 --locked --no-default-features \
+        --manifest-path firecrab-desktop/Cargo.toml --filter-platform "$target" > "$path"
+    metadata_args+=(--cargo-metadata "$path")
+    [[ $target == *-linux-musl ]] || continue
+    for guest in fc-screen fc-window; do
+        path="$tmp/$guest-metadata-$target.json"
+        cargo metadata --format-version=1 --locked \
+            --manifest-path "firecrab-desktop/$guest/Cargo.toml" --filter-platform "$target" > "$path"
+        metadata_args+=(--cargo-metadata "$path")
+    done
 done
 python3 scripts/release_compliance.py \
     "${metadata_args[@]}" \
-    --frontend-lock firecrab-frontend/package-lock.json \
-    --frontend-root firecrab-frontend \
     --notices-out dist/compliance/THIRD_PARTY_NOTICES.txt \
     --inventory-out dist/compliance/release-license-inventory.json \
     --deny-incompatible

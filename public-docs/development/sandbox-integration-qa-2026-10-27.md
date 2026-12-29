@@ -23,7 +23,7 @@ as execution of a different binary.
   execution. Prepared BusyBox process checks: **15 passed**.
 - These process fixtures use disposable Linux containers. They are not MicroVM
   evidence and did not produce local coverage profiles.
-- Frontend: 43 native tests and release WASM build passed. Actual Pipe AI reload
+- Former UI: 43 native tests and release WASM build passed. Actual Pipe AI reload
   verifies the restored account layout and ChatGPT icon.
 
 The full API fixture requires a writable checkout, sufficient disk capacity and
@@ -72,12 +72,12 @@ CPU 2, RAM 4 GiB, one Cargo job, debug information disabled and incremental
 compilation disabled. This is local integration validation, not a new CI verdict
 or execution of this source on the QA manager.
 
-| API Tunnel | Helper Pipe | CLI Pipe | CLI Sandbox | MCP | Frontend library | Total |
+| API Tunnel | Helper Pipe | CLI Pipe | CLI Sandbox | MCP | Former UI library | Total |
 | --- | --- | --- | --- | --- | --- | --- |
 | 39 | 7 | 31 | 14 | 18 | 49 | **158** |
 
-API/helper/CLI test Clippy and standard frontend library Clippy pass with
-warnings denied. Unrelated frontend test-lint debt is not changed.
+API/helper/CLI test Clippy and standard former UI library Clippy pass with
+warnings denied. Unrelated former UI test-lint debt is not changed.
 
 The ordinary API suite records **1,539 passed, 2 failed and 18 ignored**.
 `read_uplink_resolves_a_real_default_route_interface` requires an IPv4 default

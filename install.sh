@@ -2,7 +2,7 @@
 # firecrab host installer (public-docs/getting-started/installation.md).
 #
 # Downloads a host bundle from a GitHub Release (or installs local binaries
-# via --bin-dir), then lays out systemd units so the dashboard is served on
+# via --bin-dir), then lays out systemd units so the API listens on
 # http://127.0.0.1:5523/.
 #
 # Bundles are Linux x86_64/aarch64 × gnu (glibc) / musl. glibc hosts get the
@@ -44,13 +44,11 @@ FIRECRAB_RELEASE_TAG="@FIRECRAB_RELEASE_TAG@"
 
 MODE=install
 INSTALL_DEPS=1
-WITH_FRONTEND=1
 WITH_PIPE=0
 PURGE=0
 # Set by ensure_account when it grants the /dev/kvm ACL, so --uninstall can take it back.
 KVM_ACL_ADDED=0
 BIN_DIR=
-DASHBOARD_DIR=
 RELEASE_VERSION=
 LIBC=
 PAYLOAD_TMP=
@@ -58,7 +56,6 @@ PAYLOAD_ROOT=
 PAYLOAD_BIN=
 PAYLOAD_UNITS=
 PAYLOAD_EXTRACT=
-PAYLOAD_DASHBOARD=
 PAYLOAD_LICENSE=
 PAYLOAD_THIRD_PARTY=
 PAYLOAD_INVENTORY=
@@ -89,15 +86,13 @@ Usage: ./install.sh [OPTIONS]
   --doctor            run host diagnostics (UFW, socket, KVM, nft, …); no root required
   --deps-only         install the dependencies, then stop (no host changes)
   --no-deps           never install packages, only report gaps
-  --no-frontend       do not install the dashboard
   --with-pipe         also install the verified cloudflared connector (ingress is bundled)
   --version VER       GitHub Release tag (default: latest, or the baked-in tag)
   --libc gnu|musl     host libc (default: detect; gnu = glibc)
   --bin-dir DIR       install these local binaries instead of the release
-  --dashboard-dir DIR install this built dashboard (with --bin-dir)
   --print-install-url print the curl install command and exit
   --print-release-url print the host-bundle URL and exit
-  --uninstall         stop and remove units, binaries and dashboard
+  --uninstall         stop and remove units and binaries
   --purge             with --uninstall, also delete /var/lib/firecrab (VM data!)
   -h, --help          this text
 
@@ -156,7 +151,7 @@ while [ $# -gt 0 ]; do
             ;;
         --deps-only) MODE=deps ;;
         --no-deps) INSTALL_DEPS=0 ;;
-        --no-frontend) WITH_FRONTEND=0 ;;
+        --no-frontend) warn "--no-frontend is ignored" ;;
         --with-pipe) WITH_PIPE=1 ;;
         --version)
             [ $# -ge 2 ] || die "--version needs a tag (for example v0.1.0)"
@@ -178,7 +173,7 @@ while [ $# -gt 0 ]; do
             ;;
         --dashboard-dir)
             [ $# -ge 2 ] || die "--dashboard-dir needs a directory"
-            DASHBOARD_DIR=$2
+            warn "--dashboard-dir is ignored"
             shift
             ;;
         --print-install-url) MODE=print-install-url ;;
@@ -282,7 +277,7 @@ pkg_name() {
         pacman:mysql-client) echo "mariadb-clients" ;;
         zypper:postgresql-client) echo "postgresql" ;;
         zypper:mysql-client) echo "mariadb-client" ;;
-        # Dashboard M2Image install decompresses `{alias}.tar.zst` packages.
+        # M2Image installation decompresses `{alias}.tar.zst` packages.
         *:zstd)       echo "zstd" ;;
         # semanage lives in a python tooling package on the SELinux distros.
         dnf:selinux-tools)     echo "policycoreutils-python-utils" ;;
@@ -440,7 +435,7 @@ ensure_runtime_deps() {
     return $failed
 }
 
-# The dashboard builds kernels from verified upstream sources on this host.
+# The service builds kernels from verified upstream sources on this host.
 ensure_kernel_build_deps() {
     local failed=0 packages
     ensure make kernel-compiler || failed=1
@@ -518,9 +513,13 @@ download_host_bundle() {
         step "downloading $tarball"
         if ! curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$PAYLOAD_TMP/$tarball"; then
             die "failed to download $url
-Tag a GitHub Release, or install local binaries:
-  cargo build --release -p firecrab-api -p firecrab-helper -p firecrab-cli
-  ./install.sh --bin-dir target/release --dashboard-dir firecrab-frontend/dist"
+To build from a Linux checkout with musl-tools, run
+  rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+  cargo build --release --locked -p firecrab-api -p firecrab-helper -p firecrab-cli
+  ./scripts/build-host-ui.sh
+  ./scripts/build-ingress.sh target/release
+  ./scripts/build-guest-console.sh target/release
+  ./install.sh --bin-dir target/release"
         fi
         if ! curl --proto '=https' --tlsv1.2 -fsSL "$sums_url" -o "$PAYLOAD_TMP/SHA256SUMS"; then
             die "failed to download $sums_url"
@@ -539,6 +538,12 @@ Tag a GitHub Release, or install local binaries:
         firecrab_assert_binary_arch "$member" "$arch" \
             || die "$tarball: $name is not a $arch binary"
     done
+    # Older releases have no terminal UI.
+    if [ -e "$PAYLOAD_ROOT/firecrab-ui" ]; then
+        [ -x "$PAYLOAD_ROOT/firecrab-ui" ] && [ -f "$PAYLOAD_ROOT/firecrab-ui.sh" ] \
+            && firecrab_assert_binary_arch "$PAYLOAD_ROOT/firecrab-ui" "$arch" \
+            || die "$tarball: invalid firecrab-ui payload"
+    fi
     for name in LICENSE THIRD_PARTY_NOTICES.txt release-license-inventory.json \
             licenses/GPL-2.0-only.txt ingress/LICENSE.nginx ingress/LICENSE.pcre2 \
             ingress/LICENSE.musl ingress/sources.json; do
@@ -565,13 +570,6 @@ resolve_payload() {
             PAYLOAD_THIRD_PARTY=
             PAYLOAD_INVENTORY=
         fi
-        if [ -n "$DASHBOARD_DIR" ]; then
-            PAYLOAD_DASHBOARD=$DASHBOARD_DIR
-        elif [ -f "$REPO_ROOT/firecrab-frontend/dist/index.html" ]; then
-            PAYLOAD_DASHBOARD=$REPO_ROOT/firecrab-frontend/dist
-        else
-            PAYLOAD_DASHBOARD=
-        fi
         return 0
     fi
 
@@ -579,7 +577,6 @@ resolve_payload() {
     PAYLOAD_BIN=$PAYLOAD_ROOT
     PAYLOAD_UNITS=$PAYLOAD_ROOT/systemd
     PAYLOAD_EXTRACT=$PAYLOAD_ROOT
-    PAYLOAD_DASHBOARD=$PAYLOAD_ROOT/dashboard
     PAYLOAD_LICENSE=$PAYLOAD_ROOT/LICENSE
     PAYLOAD_THIRD_PARTY=$PAYLOAD_ROOT/THIRD_PARTY_NOTICES.txt
     PAYLOAD_INVENTORY=$PAYLOAD_ROOT/release-license-inventory.json
@@ -720,7 +717,32 @@ install_compliance() {
     log "license and attribution material installed to $SHAREDIR"
 }
 
-# Puts the payload binaries, and the dashboard, where the units expect them.
+# Keep the service copy private. The link identifies the only command we own.
+install_ui() {
+    local package=$1 command="$PREFIX/bin/firecrab-ui" launcher="$PAYLOAD_BIN/firecrab-ui.sh"
+    [ -x "$PAYLOAD_BIN/firecrab-ui" ] || return 0
+    [ -f "$launcher" ] || launcher="$REPO_ROOT/packaging/firecrab-ui.sh"
+    [ -f "$launcher" ] || die "missing firecrab-ui.sh"
+    if [ ! "$PAYLOAD_BIN/firecrab-ui" -ef "$LIBDIR/firecrab-ui" ]; then
+        $SUDO install -m 0755 "$PAYLOAD_BIN/firecrab-ui" "$LIBDIR/firecrab-ui"
+    fi
+    if [ ! "$launcher" -ef "$LIBDIR/firecrab-ui.sh" ]; then
+        $SUDO install -m 0755 "$launcher" "$LIBDIR/firecrab-ui.sh"
+    fi
+    if [ ! -x "$package" ] && [ ! -e "$command" ] && [ ! -L "$command" ]; then
+        $SUDO ln -s ../lib/firecrab/firecrab-ui.sh "$command"
+    fi
+}
+
+uninstall_ui() {
+    local command="$PREFIX/bin/firecrab-ui"
+    if [ "$(readlink "$command" 2>/dev/null || true)" = ../lib/firecrab/firecrab-ui.sh ]; then
+        $SUDO rm -f "$command"
+    fi
+    $SUDO rm -f "$LIBDIR/firecrab-ui" "$LIBDIR/firecrab-ui.sh"
+}
+
+# Put the payload binaries where the units expect them.
 install_binaries() {
     local name src ingress_notices guest_notices
     # Validate the new required component before replacing any installed binary.
@@ -784,18 +806,8 @@ install_binaries() {
     fi
     log "binaries installed to $LIBDIR (cli → $PREFIX/bin/firecrab)"
 
-    [ "$WITH_FRONTEND" -eq 1 ] || return 0
-    if [ -n "$PAYLOAD_DASHBOARD" ] && [ -f "$PAYLOAD_DASHBOARD/index.html" ]; then
-        $SUDO rm -rf "$SHAREDIR/dashboard"
-        $SUDO install -d -o root -g root -m 0755 "$SHAREDIR/dashboard"
-        $SUDO cp -r "$PAYLOAD_DASHBOARD/." "$SHAREDIR/dashboard/"
-        $SUDO chown -R root:root "$SHAREDIR/dashboard"
-        log "dashboard installed to $SHAREDIR/dashboard"
-    elif [ -f "$SHAREDIR/dashboard/index.html" ]; then
-        log "keeping existing $SHAREDIR/dashboard"
-    else
-        die "dashboard not found — pass --dashboard-dir, or omit --no-frontend only when using a release bundle"
-    fi
+    install_ui /usr/bin/firecrab-ui
+    $SUDO rm -rf "$SHAREDIR/dashboard"
 }
 
 # On an enforcing SELinux host the services must not keep systemd's own
@@ -840,14 +852,14 @@ install_config() {
         return 0
     fi
     $SUDO tee "$CONFDIR/api.env" > /dev/null <<'ENVFILE'
-# firecrab API settings. The unit already sets the image root, the dashboard
-# assets and the working directory; uncomment only what you want to change.
+# firecrab API settings. The unit already sets the image root and
+# the working directory. uncomment only what you want to change.
 #
 # FIRECRAB_BIND_ADDR=127.0.0.1:5523
 # A non-loopback address requires authentication AND TLS to be enabled.
 # FIRECRAB_ALLOWED_ORIGINS=
-# Empty by default. For a proxy or a separate dashboard, list its full origin.
-# Separate multiple origins with commas. Example: https://dashboard.example.org
+# Empty by default. For a proxy, list its full origin.
+# Separate multiple origins with commas. Example: https://proxy.example.org
 # FIRECRAB_FIRECRACKER_BIN=firecracker
 #
 # Optional image package mirror. Installing its packages requires tar and zstd.
@@ -952,10 +964,10 @@ wait_for_api() {
     local bind=${FIRECRAB_BIND_ADDR:-127.0.0.1:5523}
     local _attempt
     for _attempt in $(seq 1 60); do
-        curl -fs -o /dev/null "http://$bind/" 2>/dev/null && return 0
+        curl -fs -o /dev/null "http://$bind/api/host" 2>/dev/null && return 0
         sleep 1
     done
-    warn "firecrab-api did not answer http://$bind/ within 60s — journalctl -u firecrab-api -n 30"
+    warn "firecrab-api did not answer http://$bind/api/host within 60s — journalctl -u firecrab-api -n 30"
     return 1
 }
 
@@ -1073,14 +1085,17 @@ do_install() {
             CONFDIR="$CONFDIR" UNITDIR="$UNITDIR" "$PREFIX/bin/firecrab" pipe install
     fi
     # Guest images are not part of the host install — import one afterwards
-    # with POST /api/oci/import or the dashboard Images page.
+    # with POST /api/oci/import or the app.
     start_units || die "installed, but a unit did not come up"
     report_ufw
 
     local bind=${FIRECRAB_BIND_ADDR:-127.0.0.1:5523}
-    log "done — dashboard at http://$bind/"
+    log "done — API at http://$bind/"
+    if [ -x "$PREFIX/bin/firecrab-ui" ] || [ -x /usr/bin/firecrab-ui ]; then
+        step "run firecrab-ui in a terminal or firecrab-ui --web in a browser"
+    fi
     if ! images_present; then
-        step "guest images: install from the dashboard Images page"
+        step "guest images: use firecrab image import"
     fi
 }
 
@@ -1188,6 +1203,7 @@ do_uninstall() {
     $SUDO rm -f "$LIBDIR/firecrab-api" "$LIBDIR/firecrab-helper" "$LIBDIR/firecrab-net-helper" \
         "$LIBDIR/extract-vmlinux" "$LIBDIR/extract-arm64-image"
     $SUDO rm -f "$PREFIX/bin/firecrab" "$LIBDIR/firecrab-ingress" "$LIBDIR/firecrab-guest-console"
+    uninstall_ui
     $SUDO rm -rf "$LIBDIR/guest-console"
     $SUDO rm -rf "$LIBDIR/ingress"
     $SUDO rm -rf "$SHAREDIR/dashboard"
@@ -1202,7 +1218,7 @@ do_uninstall() {
     if have semanage; then
         $SUDO semanage fcontext -d "${LIBDIR}(/.*)?" 2>/dev/null || true
     fi
-    log "binaries and dashboard removed"
+    log "binaries removed"
 
     # Before the purge below: the record lives in $CONFDIR.
     restore_host_baseline

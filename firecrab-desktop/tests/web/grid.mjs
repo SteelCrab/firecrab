@@ -1,10 +1,10 @@
-// Run with node --test tests/web/grid.mjs after the dashboard's npm ci.
+// From firecrab-desktop, install playwright-core locally and run node --test tests/web/grid.mjs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-const require = createRequire(new URL('../../../firecrab-frontend/package.json', import.meta.url))
+const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core')
 const css = fileURLToPath(new URL('../../assets/web/app.css', import.meta.url))
 

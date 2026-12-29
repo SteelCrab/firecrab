@@ -13,7 +13,7 @@ retain all timing samples and both memory measurement blocks per engine.
 
 ```mermaid
 flowchart LR
-    Entry["Dashboard / CLI / stdio MCP"] --> API["Firecrab REST API"]
+    Entry["CLI / stdio MCP"] --> API["Firecrab REST API"]
     API --> Sandbox["AI Sandbox"]
     subgraph VM["Managed Firecrab MicroVM"]
         Client["nerdctl"] --> Manager["containerd"]

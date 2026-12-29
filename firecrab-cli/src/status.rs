@@ -90,9 +90,38 @@ fn format_human(report: &StatusReport) -> String {
     out
 }
 
+fn ui_hint(path: &std::ffi::OsStr, exe: Option<&std::path::Path>) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::split_paths(path).any(|dir| {
+        dir.join("firecrab-ui")
+            .metadata()
+            .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+    }) {
+        return String::new();
+    }
+    let prefix = exe
+        .and_then(std::path::Path::parent)
+        .filter(|dir| dir.ends_with("bin"))
+        .and_then(std::path::Path::parent)
+        // The app's package and cargo also put the command into a bin folder.
+        .filter(|prefix| prefix.join("lib/firecrab/firecrab-api").is_file())
+        .and_then(std::path::Path::to_str)
+        .filter(|prefix| *prefix != "/usr/local")
+        .map(|prefix| format!("PREFIX='{}' ", prefix.replace('\'', r"'\''")))
+        .unwrap_or_default();
+    format!("To install firecrab-ui, run: {prefix}firecrab service install\n")
+}
+
 /// Plain-text rendering for a terminal (the default output mode).
 pub fn print_human(report: &StatusReport) {
-    print!("{}", format_human(report));
+    print!(
+        "{}{}",
+        format_human(report),
+        ui_hint(
+            &std::env::var_os("PATH").unwrap_or_default(),
+            std::env::current_exe().ok().as_deref()
+        )
+    );
 }
 
 /// `--json` output mode, for scripting.
@@ -106,6 +135,49 @@ mod tests {
     use crate::shell::FakeCommandRunner;
 
     use super::*;
+
+    #[test]
+    fn the_install_hint_is_only_for_a_missing_ui() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().as_os_str();
+        assert!(ui_hint(path, None).contains("firecrab service install"));
+        let ui = root.path().join("firecrab-ui");
+        std::fs::write(&ui, b"").unwrap();
+        assert!(ui_hint(path, None).contains("firecrab service install"));
+        std::fs::set_permissions(&ui, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(ui_hint(path, None).is_empty());
+    }
+
+    #[test]
+    fn the_ui_repair_reuses_the_installed_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let hint = |prefix: &std::path::Path| {
+            ui_hint(empty.path().as_os_str(), Some(&prefix.join("bin/firecrab")))
+        };
+        let install = |name: &str| {
+            let prefix = root.path().join(name);
+            std::fs::create_dir_all(prefix.join("lib/firecrab")).unwrap();
+            std::fs::write(prefix.join("lib/firecrab/firecrab-api"), b"").unwrap();
+            prefix
+        };
+        let prefix = install("fc");
+        assert!(hint(&prefix).contains(&format!(
+            "run: PREFIX='{}' firecrab service install",
+            prefix.display()
+        )));
+        assert!(hint(&install("don't")).contains(r"/don'\''t' firecrab service install"));
+        // A command without a service beside it: the app's package or ~/.cargo.
+        for prefix in ["/usr/local", "/usr", "/home/fire/.cargo"] {
+            let hint = ui_hint(
+                empty.path().as_os_str(),
+                Some(&std::path::Path::new(prefix).join("bin/firecrab")),
+            );
+            assert!(hint.contains("run: firecrab service install"));
+        }
+        assert!(!hint(&root.path().join("empty")).contains("PREFIX"));
+    }
 
     #[test]
     fn collect_reads_systemd_state_via_runner() {

@@ -55,34 +55,11 @@ In the terminal interface, press `Space` or `.` on a sidebar row. Press
 Choose **Rename** to edit the name in the row. Press `Enter` to save or
 `Esc` to cancel. To change the sandbox size, choose **Change CPU, memory,
 disk**. Review pending changes before restarting.
+Open **All sandboxes** to [check CPU, memory and disk use](../guides/usage.md).
 
 Choose **Chat** below **Find a command** to open the selected sandbox’s
 chat. Choose it again to close the chat. You can also press `Cmd+J` on
 macOS, `Ctrl+J` on other systems or `c` in the terminal interface.
-
-### Check CPU, memory and disk use
-
-Choose **All sandboxes** at the top of the sidebar. In the terminal interface,
-press `A`. The three cards show the machine that runs the sandboxes.
-On macOS and Windows this is the management machine. The memory bar
-separates programs from cache. **High** means a bar is at least 90% full.
-
-Choose a column heading to put the highest values first. Choose it again
-to restore the sidebar order. The rows keep their order as values change.
-In the terminal interface, use `1`, `2` and `3` for CPU, memory and disk.
-Select a sandbox to open **Overview**. The sizes stay visible beside the
-current readings until you choose **Edit**.
-
-The CPU line covers the last three minutes. Point at it or focus it and use
-the arrow keys for the sample time and value. In the terminal interface,
-press `F9`, then use the left and right arrows. Press `F9` again to close.
-The app checks every three seconds while the page is visible.
-Gaps mark missing samples. A blank value means the reading is unavailable.
-
-A running sandbox reports its root filesystem. For a stopped sandbox or
-an older guest, the disk figure shows the space the disk file occupies on
-the host. See [the command reference](../reference/cli.md#check-resource-use)
-for a snapshot you can use in a script.
 
 ### Choose a sandbox size
 
@@ -195,12 +172,8 @@ open an app or a terminal. Apps that require root still open as root.
 Open **Containers** in a sandbox or under **Manage**. Choose **What is
 Podbag?** for a four-step guide. It is available before and after you
 install Podbag. In the terminal interface, press `F6` to show or hide it.
-The Podbag panel shows the installed version.
-Choose **Install** or **Update** if that button appears. The panel menu
-opens storage and engine settings. In the terminal interface, select the
-Podbag row in the sandbox, then press `.` or `Space`. Choose **Storage** to
-manage images or **Settings** to check the engine, review an update or
-change whether Podbag starts with the sandbox.
+Check the Podbag version. Choose **Install** or **Update** if that button appears.
+Open the Podbag menu (`Enter` on its terminal row) for **Storage**, **Settings** or **Update**.
 
 Select **+** beside **Containers**. Enter an image name and review the
 name, ports and storage. Choose **Change** to edit the settings.
@@ -269,10 +242,9 @@ Quitting Firecrab Desktop stops all running chats.
 ## Terminal and browser
 
 Choose **Menu** > **Open in a terminal** or **Menu** > **Open in a browser**.
-You can also run the commands below. Use the first command for the terminal
-or the second for the browser.
+The first command starts the terminal interface. The second opens the browser.
 
-On macOS, run these commands in Terminal.
+On macOS, use Terminal.
 
 ```sh
 /Applications/Firecrab.app/Contents/MacOS/firecrab-ui
@@ -286,12 +258,10 @@ On Windows, run these commands in PowerShell.
 & "$env:ProgramFiles\Firecrab Desktop\firecrab-ui.exe" --web
 ```
 
-On Linux, run `firecrab-ui` or `firecrab-ui --web`.
+On Linux, run `firecrab-ui` or `firecrab-ui --web`. See [SSH access](installation.md#on-a-server-without-a-screen).
 
-In the terminal, press `Tab` to move between the sidebar and the page.
-Use the arrow keys and `Enter` to choose an item. For the browser, keep the
-terminal open. Use `--web --no-open` to print the address without opening it.
-Press `Ctrl+C` in the terminal to stop the browser service.
+Use `Tab`, the arrow keys and `Enter` in the terminal. Keep it open in browser mode.
+Use `--web --no-open` to print the address. Press `Ctrl+C` to stop the server.
 
 ## Languages
 
@@ -300,35 +270,7 @@ For a single launch, use a language tag such as `firecrab-ui --lang en`.
 
 ## Updates
 
-Choose **Update** in the sidebar or the tray menu. In the terminal interface,
-press `u` when the new version appears at the bottom. The window and browser
-show a card. **Later** hides the card for three days or until a newer release
-arrives. The dot beside **Update** stays visible.
-
-Firecrab checks for a stable release 20 seconds after startup and every six
-hours. The window, browser and terminal share a result for an hour. Turn off
-**Check for new versions automatically** to check only when you choose
-**Check again**. A check never installs anything.
-
-The page shows the oldest installed version and the download size for this
-computer. Choose **Update now** to update the service, command and desktop
-app. Running sandboxes stay on. Closing the app ends its open terminals,
-commands and AI tasks. Choose **Update when done** to wait. You can cancel
-while waiting, downloading or checking files. You can leave the page at any
-time. If an update fails, **Try again** reuses files that passed the checks.
-
-The app reopens after installation. On a Mac, if the new app does not report
-a successful start within 30 seconds, Firecrab restores the previous app.
-Windows may ask for permission. On Linux, confirm the request or use the
-terminal that opens. If you see **Open the download**, install the desktop
-package by hand. A command installed in a custom location needs a separate
-update. See [CLI updates](../reference/cli.md#updates).
-
-Use the version row to read changes since 0.5.0. Dots mark newer versions.
-Select an animation to pause or resume it. With reduced motion, the final
-picture stays on screen. **Go there** opens the feature without starting
-work. After a manual installation, choose **Look** on the one-time card
-to see the changes.
+Choose **Update** or press `u` in the terminal. See [App updates](../guides/app-updates.md) for timing, installation and recovery.
 
 ## Close or remove the app
 

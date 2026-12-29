@@ -1,6 +1,6 @@
-# Sandbox control from Dashboard, CLI and MCP
+# Sandbox control from CLI and MCP
 
-All three entry points use the same `/api/ai-sandbox` REST lifecycle. Provider
+Both use the same `/api/ai-sandbox` REST lifecycle. Provider
 tokens stay in Pipe's private server storage. Source paths refer to the API
 host. Register an account in Pipe before choosing a model or project.
 
@@ -37,7 +37,7 @@ use task cancellation/reconciliation to confirm termination.
 
 ## Environments
 
-The Dashboard environment form selects discovered immutable image pins and
+The environment specification selects immutable image pins and
 declares roles, CPU/memory/disk limits, services, readiness dependencies,
 execution modes, allowed TCP connections and retention. Agent, network and
 application readiness are separate. Undeclared connections and Internet egress

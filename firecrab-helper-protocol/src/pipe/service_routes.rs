@@ -290,7 +290,7 @@ impl Config {
         Ok(())
     }
 
-    /// Preserve authoritative service routes when a dashboard or CLI applies a stale draft.
+    /// Preserve authoritative service routes when a client or CLI applies a stale draft.
     /// Submitted ownership cannot create, retarget or remove a service's route.
     pub fn preserve_service_routes(&mut self, saved: &Config) -> super::Result<()> {
         if self.routes.iter().any(|route| {

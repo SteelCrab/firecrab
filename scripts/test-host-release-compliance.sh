@@ -24,33 +24,30 @@ PY
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bins="$work/bins"
-dashboard="$work/dashboard"
 compliance="$work/compliance"
 unpacked="$work/unpacked"
-mkdir -p "$bins" "$dashboard" "$compliance" "$unpacked"
+mkdir -p "$bins" "$compliance" "$unpacked"
 
 write_elf64 "$bins/firecrab-api" 62
 write_elf64 "$bins/firecrab-helper" 62
 write_elf64 "$bins/firecrab" 62
+write_elf64 "$bins/firecrab-ui" 62
 write_elf64 "$bins/firecrab-ingress" 62
 mkdir -p "$bins/ingress"
 for name in LICENSE.nginx LICENSE.pcre2 LICENSE.musl sources.json; do
     printf 'fixture\n' >"$bins/ingress/$name"
 done
-printf '<html></html>\n' >"$dashboard/index.html"
-mkdir -p "$dashboard/assets"
-printf 'document.title = "Firecrab";\n' >"$dashboard/assets/dashboard.js"
 printf 'third-party notices\n' >"$compliance/THIRD_PARTY_NOTICES.txt"
 printf '{"schemaVersion":1,"runtime":[],"buildTestOnly":[]}\n' \
     >"$compliance/release-license-inventory.json"
 
 bundle="$work/firecrab-host-x86_64-gnu.tar.gz"
 "$ROOT/scripts/package-host-release.sh" \
-    x86_64 "$bins" "$dashboard" "$bundle" "$compliance" >/dev/null
+    x86_64 "$bins" "$bundle" "$compliance" >/dev/null
 
 members=$(tar -tzf "$bundle")
 for need in \
-    dashboard/index.html dashboard/assets/dashboard.js \
+    firecrab-ui firecrab-ui.sh \
     LICENSE \
     THIRD_PARTY_NOTICES.txt \
     release-license-inventory.json \
@@ -72,7 +69,15 @@ grep -q 'Wants=firecrab-net-helper.service' "$unpacked/systemd/firecrab-api.serv
 # install.sh skips this unit where it is missing, so nothing else would tell.
 cmp "$ROOT/packaging/systemd/firecrab-vms-stop.service" "$unpacked/systemd/firecrab-vms-stop.service"
 
-cmp "$dashboard/assets/dashboard.js" "$unpacked/dashboard/assets/dashboard.js"
+# The embedded 0.5.3 installer requires this file even on an empty host.
+test "$(find "$unpacked/dashboard" -type f)" = "$unpacked/dashboard/index.html"
+test "$(wc -l <"$unpacked/dashboard/index.html")" -eq 1
+tr '\n' ' ' <firecrab-api/src/server/service.html >"$work/page"
+printf '\n' >>"$work/page"
+cmp "$work/page" "$unpacked/dashboard/index.html"
+
+cmp "$bins/firecrab-ui" "$unpacked/firecrab-ui"
+test -x "$unpacked/firecrab-ui"
 cmp "$ROOT/LICENSE" "$unpacked/LICENSE"
 cmp "$ROOT/licenses/GPL-2.0-only.txt" "$unpacked/licenses/GPL-2.0-only.txt"
 cmp "$compliance/THIRD_PARTY_NOTICES.txt" "$unpacked/THIRD_PARTY_NOTICES.txt"
@@ -80,9 +85,17 @@ cmp "$compliance/release-license-inventory.json" "$unpacked/release-license-inve
 cmp "$bins/firecrab-ingress" "$unpacked/firecrab-ingress"
 cmp "$bins/ingress/LICENSE.nginx" "$unpacked/ingress/LICENSE.nginx"
 
+write_elf64 "$bins/firecrab-ui" 183
+if "$ROOT/scripts/package-host-release.sh" x86_64 "$bins" "$work/wrong.tar.gz" "$compliance" 2>"$work/error"; then
+    echo 'packager accepted a foreign firecrab-ui' >&2
+    exit 1
+fi
+grep -q firecrab-ui "$work/error"
+write_elf64 "$bins/firecrab-ui" 62
+
 rm "$compliance/THIRD_PARTY_NOTICES.txt"
 if "$ROOT/scripts/package-host-release.sh" \
-    x86_64 "$bins" "$dashboard" "$work/missing.tar.gz" "$compliance" \
+    x86_64 "$bins" "$work/missing.tar.gz" "$compliance" \
     >/dev/null 2>"$work/error"; then
     echo 'packager accepted a missing THIRD_PARTY_NOTICES.txt' >&2
     exit 1

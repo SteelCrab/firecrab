@@ -114,9 +114,9 @@ firecrab shell -- uname -a
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-安裝後，前往 `http://127.0.0.1:5523/` 開啟儀表板。你可以在這裡建立 microVM、網路和映像檔，也可以[將容器映像檔部署為服務](public-docs/guides/microservices.md)。執行 `sudo firecrab update --apply` 即可安裝新版本。
+開啟 Firecrab 應用程式或執行 `firecrab-ui --web`。如要部署容器映像檔，請參閱 [MicroService 指南](public-docs/guides/microservices.md)。執行 `sudo firecrab update --apply` 即可更新。
 
-另請參閱[安裝](public-docs/getting-started/installation.md)、[儀表板](public-docs/guides/dashboard.md)、[維運](public-docs/guides/operations.md)和 [REST API](public-docs/reference/api.md)。
+另請參閱[安裝](public-docs/getting-started/installation.md)、[Firecrab 應用程式](public-docs/getting-started/desktop.md)、[維運](public-docs/guides/operations.md)和 [REST API](public-docs/reference/api.md)。
 
 ## 運作方式
 

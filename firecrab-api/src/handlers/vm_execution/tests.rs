@@ -160,7 +160,6 @@ impl Fixture {
                 allowed_origins: vec![],
                 max_concurrent_requests: 128,
                 request_timeout: std::time::Duration::from_secs(10),
-                static_root: None,
             },
         )
     }

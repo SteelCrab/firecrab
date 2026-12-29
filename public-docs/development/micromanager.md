@@ -1,7 +1,6 @@
 # microManager development
 
 Build the CLI on the host and the Linux API/helper inside managed Debian.
-Install Node.js and npm on the host for the development dashboard.
 Run commands from the checkout root with the pinned Rust toolchain.
 The managed Debian examples below describe the primary checkout on macOS and Windows.
 Linked worktrees select [independent development instances](worktree-dev.md): a separate VM on macOS and a private Docker runtime on Windows.
@@ -51,9 +50,7 @@ Sources and compiler caches persist under `/var/lib/firecrab/dev`.
 Local configuration, `.env` files, nested checkouts, and build output are excluded.
 
 After a successful build, deployment switches the two systemd executable overrides and checks guest and host API readiness.
-It starts the source dashboard in the background at `http://localhost:8080` by default.
-Use `service dev --port 8098` to select another dashboard port.
-The command returns only after the dashboard and its API proxy answer successfully.
+Use the printed API URL with `firecrab --api URL vm list`.
 A build failure leaves services running; an ordinary deployment failure restores previous executables.
 Ctrl+C or a lost development-command connection cancels that command's guest build
 and compiler descendants. Cleanup releases its deployment lock before another build
@@ -72,16 +69,14 @@ Guest service restarts interrupt API/helper requests, so stop workloads before c
 | Command or option | Effect |
 | --- | --- |
 | `service dev --source PATH` | Select another checkout |
-| `service dev --port PORT` | Select the dashboard port (1–65535; default 8080) |
 | `service dev --release` | Optimize the source build |
 | `service dev --yes` | Skip pending-download confirmation |
-| `service dev start` / `stop` / `restart` | Control guest API/helper and the development dashboard without rebuilding |
-| `service dev clean` | Restore installed release services and remove guest development files and host dashboard state |
+| `service dev start` / `stop` / `restart` | Control guest API and helper without rebuilding |
+| `service dev clean` | Restore installed release services and remove development files, including legacy UI state |
 | `service dev --restore` | Remove development overrides and restart installed release binaries |
 | `service shell` | Open a root shell in managed Debian |
 
 `dev start`, `dev restart`, and `dev clean` require a running management VM.
-`dev stop` also stops the development dashboard when the management VM is already stopped.
 `start`, `stop`, and `restart` preserve deployed binaries and overrides.
 `dev clean` and `--restore` stop workload MicroVM units before restoring installed services.
 They wait for the old Firecracker processes to release their TAP devices and disks.
@@ -93,36 +88,10 @@ Development subcommands cannot be combined with build/restore options.
 `service start`, `stop`, and `restart` keep their primary management VM scope, including when run from a linked worktree.
 `service repair` also keeps its primary scope. Use `service dev` controls for the selected development environment.
 `service restart` stops the VM, starts it again, and waits for the local API.
-These commands leave the host development dashboard running; use `service dev stop` to stop it.
 Stopping or restarting the management VM also stops its guest services and workload MicroVMs.
-`--restore` needs no checkout and cannot be combined with `--source`, `--port`, `--release`, or `--yes`.
+`--restore` needs no checkout and cannot be combined with `--source`, `--release` or `--yes`.
 Overrides persist across `service stop` and `start` until restored.
 `service start` resumes selected binaries; it does not build edited sources.
-
-## Frontend
-
-`service dev` installs locked frontend dependencies with `npm ci` when needed.
-It compiles the selected checkout's React dashboard and launches its Vite server on `http://localhost:8080` by default.
-For example, `firecrab service dev --port 8098` serves it at `http://localhost:8098`.
-Each build uses `--port` or its default of 8080.
-The option changes only the dashboard address; private instances have separately allocated backend ports.
-The server continues after the command exits. Repeated commands reuse a healthy server.
-Within one environment, selecting another source replaces only the dashboard owned by that environment.
-Selecting another linked worktree uses that worktree's separate dashboard state.
-Changing the port stops the previous owned dashboard before starting its replacement.
-An unrelated server on the selected port causes an error; Firecrab does not stop it or select another port.
-Choose another `--port` value or stop the conflicting server before using `service dev`.
-
-Run `dev start` and `dev restart` from the same worktree to reuse its selected checkout and port.
-The primary environment retains its existing remembered-checkout behavior.
-`service dev stop`, `service dev clean`, and `service dev --restore` stop the development dashboard.
-The dashboard stays running across management VM stops and restarts; its API proxy recovers when the VM is ready again.
-Dashboard logs are stored at `runtime/dev-dashboard.log` in the managed home.
-The primary installed release dashboard remains available through its API, normally on port 5523.
-Vite proxies `/api` and `/ws` to the selected environment's API port.
-Primary managed services normally use 5523; independent instances persist their assigned backend ports.
-The API proxy preserves the dashboard's Host and Origin headers so same-origin requests work on the selected port.
-Use `localhost` or `127.0.0.1` on the selected port for the browser origin.
 
 ## macOS disk I/O
 

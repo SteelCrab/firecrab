@@ -91,8 +91,7 @@ escalation, fixed resource limits, and only owned workspace/control mounts.
 The Docker socket and host/provider credentials are not mounted. Its network is
 the MicroVM's network, where the host security group enforces the role policy.
 
-Select `Agent Sandbox · containerd + crun` in the Dashboard, or set the role's
-execution mode through the existing REST, CLI, or stdio MCP environment API:
+Set the role’s execution mode through the REST, CLI or stdio MCP environment API.
 
 ```json
 {"kind":"agent_sandbox","runtime":"crun","image":"registry.example.com/team/image@sha256:DIGEST"}

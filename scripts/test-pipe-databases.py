@@ -132,8 +132,8 @@ class Fixture:
 
 
 class Api:
-    def __init__(self, binary, root, frontend=None):
-        self.binary, self.root, self.frontend = binary, root, frontend
+    def __init__(self, binary, root):
+        self.binary, self.root = binary, root
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             self.port = listener.getsockname()[1]
@@ -145,8 +145,6 @@ class Api:
         environment.update(FIRECRAB_BIND_ADDR=f"127.0.0.1:{self.port}", FIRECRAB_ALLOWED_ORIGINS=f"{ORIGIN},http://127.0.0.1:{self.port}",
                            FIRECRAB_IMAGE_ROOT=str(self.root / "images"), FIRECRAB_BOOTSTRAP_WARMUP="0",
                            FIRECRAB_NET_HELPER_SOCK=str(self.root / "absent-helper.sock"), HOME=str(self.root))
-        if self.frontend:
-            environment["FIRECRAB_STATIC_ROOT"] = str(self.frontend)
         self.process = subprocess.Popen([str(self.binary)], cwd=self.root, env=environment, stdout=self.log, stderr=self.log)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -184,7 +182,7 @@ class Api:
             connection.close()
 
 
-def exercise(api, fixture, record, browser=False):
+def exercise(api, fixture, record):
     base = "/api/pipe/databases"
     before = fixture.fingerprint()
     api.request("POST", base + "/test", fixture.input())
@@ -242,15 +240,6 @@ def exercise(api, fixture, record, browser=False):
     api.request("POST", connection + "/preview", preview_request)
     record("restart-persistence-permissions", "PASS")
 
-    if browser:
-        environment = dict(os.environ, FIRECRAB_PIPE_LIVE_URL=f"http://127.0.0.1:{api.port}",
-                           FIRECRAB_PIPE_LIVE_ENGINE=fixture.engine,
-                           FIRECRAB_PIPE_LIVE_DATABASE=json.dumps({"uri": fixture.uri, "schema": fixture.schema, "table": fixture.names["rows"]}))
-        result = subprocess.run(["npm", "run", "test:pipe:live", "--prefix", str(ROOT / "firecrab-e2e")],
-                                env=environment, timeout=180)
-        assert result.returncode == 0, "real browser workflow failed"
-        record("browser-to-api-to-database", "PASS")
-
     api.request("DELETE", connection)
     api.request("DELETE", connection, expected=404)
     api.request("GET", connection + "/tables", expected=404)
@@ -266,14 +255,10 @@ def main():
     parser.add_argument("--mysql", default="mysql")
     parser.add_argument("--output", type=Path, default=Path("logs/pipe-databases-qa.json"))
     parser.add_argument("--require-tls", action="store_true", help="fail if either fixture CA is missing")
-    parser.add_argument("--frontend-dist", type=Path, help="built dashboard directory for real browser checks")
-    parser.add_argument("--browser", action="store_true", help="run real desktop/mobile Playwright checks")
     args = parser.parse_args()
     os.umask(0o077)
     if platform.system() != "Linux" or not args.api.resolve().is_file():
         parser.error("requires Linux and an existing firecrab-api binary")
-    if args.browser and (not args.frontend_dist or not (args.frontend_dist / "index.html").is_file()):
-        parser.error("--browser requires --frontend-dist with a built dashboard")
     try:
         fixtures = [Fixture("postgres", args.psql), Fixture("mysql", args.mysql)]
         if args.require_tls and any(not fixture.ca for fixture in fixtures):
@@ -288,11 +273,11 @@ def main():
             results.append({"engine": fixture.engine, "case": name, "status": status, "detail": detail})
             print(f"{status} {fixture.engine} {name}", flush=True)
         with tempfile.TemporaryDirectory(prefix="fc-pipe-database-api-") as directory:
-            api = Api(args.api.resolve(), Path(directory), args.frontend_dist.resolve() if args.frontend_dist else None)
+            api = Api(args.api.resolve(), Path(directory))
             try:
                 fixture.setup()
                 api.start()
-                exercise(api, fixture, record, args.browser)
+                exercise(api, fixture, record)
             except (AssertionError, OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError) as error:
                 failed = True
                 record("execution", "FAILED", str(error))

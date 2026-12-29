@@ -23,7 +23,7 @@ impl BootstrapTracker {
     /// while no other session is still active, with that check and the
     /// insertion under a single lock acquisition. An `any_active()` call
     /// followed by a separate insert is a TOCTOU window wide enough for two
-    /// concurrent `POST /api/images/{alias}/bootstrap` requests (a dashboard
+    /// concurrent `POST /api/images/{alias}/bootstrap` requests (a client
     /// double-click is enough) to both pass the gate and boot their own
     /// builder VM. Returns `None` when a session is already running, so the
     /// caller can refuse with `409` instead.
@@ -48,7 +48,7 @@ impl BootstrapTracker {
 
     /// The session that is still running, if there is one.
     ///
-    /// Exists so a dashboard that has lost its in-memory handle on a
+    /// Exists so a client that has lost its in-memory handle on a
     /// bootstrap can find it again: the session id is minted server-side by
     /// [`try_begin`](Self::try_begin) and handed to whoever issued the
     /// `POST`, so a browser reload or a walk to another page used to leave a
@@ -355,7 +355,7 @@ mod tests {
         assert!(!tracker.any_active());
     }
 
-    /// What lets a reloaded dashboard find the build it already started:
+    /// What lets a reloaded client find the build it already started:
     /// the id lives only in the browser's memory, so without this the
     /// session becomes unaddressable the moment that page goes away.
     #[test]
@@ -383,7 +383,7 @@ mod tests {
         assert!(tracker.get(id).is_some());
     }
 
-    /// The single-session gate the dashboard's double-click can otherwise
+    /// The single-session gate the client's double-click can otherwise
     /// slip through: `any_active()` + a separate insert leaves a window
     /// where both callers see "nothing active". `try_begin` closes it by
     /// doing both under one lock, so the second caller is refused even when

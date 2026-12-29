@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_check_leaves_a_failed_record_for_the_dashboard() {
+    fn a_failed_check_records_its_failure() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("progress.json");
         let failed = CheckOutcome {

@@ -78,7 +78,7 @@ Standalone VM disks are retained by default. `allowStop` alone does not enable d
 
 ## Private repositories
 
-Add `"credentialRef": "github"` to select the existing GitHub connection in **Pipe → Auth**.
+Add `"credentialRef": "github"` to select the existing [GitHub connection](pipe-auth.md).
 Its classic personal access token must have access to the selected private repository.
 The existing Auth connection also requires `read:packages` for GHCR; private repository access needs the appropriate repository scope and organization authorization.
 The Git source never accepts a token in its own JSON file or URL.
@@ -118,7 +118,7 @@ They never become an empty declaration or trigger resource deletion.
 
 ## Read observations
 
-The dashboard **Stack** view shows source status, desired, attempted and applied commits, errors and recovery guidance. It does not submit recovery or change Git revisions; inspect the operation and use the documented commands when needed.
+Use `firecrab stack source status demo` to inspect synchronization and `firecrab stack source history demo` to review earlier attempts.
 
 | Field | Meaning |
 | --- | --- |
@@ -158,7 +158,7 @@ Deleting an empty stack with its exact UUID also removes its source and check hi
 
 ## Manual edits and recovery
 
-A dashboard or API configuration edit is detected at the same commit.
+The next check detects a configuration edit even at the same commit.
 Detect-only mode leaves it in place. Automatic mode restores declared supported fields.
 Changing or reverting the Git ref causes a fresh exact-commit comparison. It does not roll back guest disks or application data.
 After a source error, correct the source or Auth connection and run an explicit check.
@@ -221,7 +221,7 @@ Pins identify boot inputs; they do not snapshot guest disk contents or external 
 A configured Git source owns synchronization, including in detect-only or paused mode.
 Independent YAML apply returns `409 stack_source_managed`; use `stack source sync` instead.
 Direct service edit, deploy, rollback, retry, stop and delete requests return the same conflict.
-This prevents a dashboard, tag watcher or another API client from competing for its image identity.
+This prevents other API clients and tag watchers from competing for its image identity.
 Internal service deployment is allowed only for the accepted stack operation's running UUID step.
 To recover or manage a service directly, wait for active operations, then explicitly unbind that exact service or remove the Git source.
 Pause alone does not release ownership. There is no independent registry tag watcher enabled for Git services.

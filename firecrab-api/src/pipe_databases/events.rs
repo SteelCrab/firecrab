@@ -94,7 +94,7 @@ pub struct TriggerStatus {
     pub delivered: i64,
     /// Failed payloads retained after an explicit operator acknowledgement.
     pub skipped: i64,
-    /// Redacted worker error suitable for the dashboard.
+    /// Redacted worker error suitable for the client.
     pub last_error: Option<String>,
 }
 

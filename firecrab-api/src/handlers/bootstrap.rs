@@ -30,7 +30,7 @@ use super::builder_vm::{
 use super::vms::{create_vm, parse_id, start_vm_request};
 
 /// How often every background poll in this module samples the shared VM map.
-/// Matches the cadence the dashboard itself polls a bootstrap session at, so
+/// Matches the cadence the client itself polls a bootstrap session at, so
 /// a status change is never more than one tick away from being visible.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -100,7 +100,7 @@ const CONSOLE_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const CONSOLE_PROBE_ATTEMPTS: usize = 40;
 
 /// How often the session log gets a "still running" line while the script
-/// executes. Frequent enough that the dashboard never looks frozen for long,
+/// executes. Frequent enough that the client never looks frozen for long,
 /// rare enough not to bury the real output the script emits at the end.
 const BOOTSTRAP_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -193,7 +193,7 @@ pub async fn start_bootstrap(
     // rejection costs nothing — the *authoritative* single-session gate is
     // `try_begin` below, which does this check and the insertion under one
     // lock. This check alone is a TOCTOU window: two POSTs (a double-click
-    // in the dashboard is enough) can both pass it before either registers
+    // in the client is enough) can both pass it before either registers
     // its session.
     if state.bootstraps.any_active() {
         return Err(AppError::conflict(
@@ -429,7 +429,7 @@ pub(crate) async fn watch_bootstrap_boot(state: &AppState, bootstrap_id: Uuid, v
 ///
 /// Every failure arm tears the builder VM down before returning: a
 /// `VmPurpose::Builder` VM is invisible to `list_vms`, so one left running
-/// here could never be found or reclaimed from the dashboard.
+/// here could never be found or reclaimed from the client.
 pub(crate) async fn run_bootstrap_script(state: &AppState, bootstrap_id: Uuid, vm_id: Uuid) {
     let Some(session) = state.bootstraps.get(bootstrap_id) else {
         return;
@@ -595,7 +595,7 @@ fn spawn_progress_heartbeat(state: &AppState, bootstrap_id: Uuid) -> tokio::task
 /// Stops (only when it isn't already delete-eligible) and then deletes a
 /// builder VM. Every bootstrap failure path funnels through here: a
 /// `VmPurpose::Builder` VM is hidden from `list_vms`, so one left behind by
-/// an unhandled error is unreachable from the dashboard — its Firecracker
+/// an unhandled error is unreachable from the client — its Firecracker
 /// process, TAP device, IP lease and multi-GB disk would all leak with no
 /// in-product way to reclaim them. Same stop-then-delete sequence
 /// `cancel_bootstrap` uses, and best-effort for the same reason: the failure already being reported is
@@ -631,7 +631,7 @@ async fn teardown_builder_vm(state: &AppState, vm_id: Uuid, request_id: RequestI
 /// host, packs everything into `{alias}.tar.zst` at the exact layout
 /// `templates.rs::default_specs()` expects, and writes it to
 /// `image_install::staged_package_path` — where `GET /api/images` reports it
-/// as `packageStaged`, so the dashboard can offer a local install
+/// as `packageStaged`, so the client can offer a local install
 /// (`POST /api/images/{alias}/install`) with no remote package URL involved
 /// — then deletes the builder VM.
 ///
@@ -862,7 +862,7 @@ fn build_package_blocking(
 /// `null` when none is.
 ///
 /// The id-addressed sibling below can only be used by whoever holds the id
-/// the `POST` returned, which the dashboard keeps in component state; a
+/// the `POST` returned, which the client keeps in component state; a
 /// reload or a walk to another page drops it, and the build then runs to
 /// completion invisibly. This is how that page finds its way back to a
 /// session it already started. `null` rather than `404` because "nothing is
@@ -1162,7 +1162,7 @@ mod tests {
         );
         // `package_bootstrap` must open a `Finalizing` step (via `set_step`)
         // once the package is staged and before the builder VM is deleted,
-        // so the dashboard's 4-box stepper shows a teardown phase rather
+        // so the client's 4-box stepper shows a teardown phase rather
         // than leaving `Packaging` looking like the terminal step. Assert
         // on the timeline directly, not just on the overall session status,
         // since `finish_ok`'s `close_open_step` would silently close
@@ -1649,7 +1649,7 @@ mod tests {
 
     /// A boot that never reaches `Running` used to `finish_err_from` and
     /// return with no VM cleanup at all, stranding a `VmPurpose::Builder` VM
-    /// that `list_vms` hides from the dashboard entirely.
+    /// that `list_vms` hides from the client entirely.
     #[tokio::test]
     async fn watch_bootstrap_boot_deletes_the_builder_vm_when_it_fails_to_boot() {
         let directory = tempdir().unwrap();
@@ -1726,7 +1726,7 @@ mod tests {
 
     /// The session log is otherwise written exactly twice (VM booted, script
     /// finished), so a multi-minute script run looks frozen in the
-    /// dashboard. The heartbeat is what distinguishes "still working" from
+    /// client. The heartbeat is what distinguishes "still working" from
     /// "hung" — driven here in virtual time rather than waiting a real
     /// minute per tick.
     #[tokio::test(start_paused = true)]

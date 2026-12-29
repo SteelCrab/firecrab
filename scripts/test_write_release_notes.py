@@ -147,6 +147,8 @@ class WriteReleaseNotesTests(unittest.TestCase):
             repo="SteelCrab/firecrab",
         )
         self.assertTrue(body.startswith("## Install"), body[:40])
+        self.assertIn("./scripts/build-host-ui.sh", body)
+        self.assertIn("rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl", body)
         self.assertNotIn("# firecrab v0.1.1", body)
         self.assertNotIn("# firecrab 0.1.1", body)
 

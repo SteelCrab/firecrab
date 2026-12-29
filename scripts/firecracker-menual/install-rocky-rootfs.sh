@@ -56,7 +56,7 @@ container_url="${rocky_repository_base}/${rocky_release}/images/${rocky_arch}/${
 # containing the Firecracker storage/network drivers.
 # dnf (+ rpm via deps) must live *inside* the guest: host `dnf --installroot`
 # only stages packages and never installs the package manager itself. Without
-# it the dashboard package actions (`dnf -y install …`) fail with "command not
+# it the guest package actions (`dnf -y install …`) fail with "command not
 # found" on every Rocky VM.
 rootfs_packages='kernel dracut systemd systemd-udev NetworkManager iproute iputils bind-utils curl ca-certificates procps-ng openssh-server kmod util-linux dhcp-client e2fsprogs dnf'
 

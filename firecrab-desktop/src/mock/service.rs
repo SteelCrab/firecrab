@@ -54,7 +54,7 @@ pub(super) fn answer(line: &Line, json: bool) -> String {
         "service stop" => "[PASS] microManager: manually stopped (automatic wake blocked)",
         "service restart" => "[PASS] launchd: stopped\n[PASS] guest boot report and local API: ready",
         "service dev start" | "service dev restart" => "[PASS] API: http://127.0.0.1:5523/",
-        "service dev stop" => "[PASS] development dashboard: stopped",
+        "service dev stop" => "[PASS] development services stopped",
         "service dev clean" => "[PASS] installed release API: http://127.0.0.1:5523/",
         _ => "",
     }.into()

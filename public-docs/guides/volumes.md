@@ -20,11 +20,7 @@ Files already present at the target path are hidden while the volume is mounted.
 Set application ownership and permissions inside the guest as required.
 There is no automatic copy of image files into an empty volume.
 
-The dashboard has a **MicroBlockStorage** page for creation and deletion.
-Use the **Volumes** tab in an inactive VM's details to manage attachments.
-Select **Attach volume**, choose an available volume, and enter its path inside the VM.
-To release a disk, select **Detach** and confirm **Detach volume**. Its data is kept.
-The VM creation form can also select existing volumes.
+Use `POST /api/microblockstorage` to create a volume. Attach it to an inactive VM with `POST /api/microblockstorage/{id}/attach`. The [detach request](#api) keeps its data.
 
 ## Move data between VMs
 

@@ -9,7 +9,7 @@ use super::{Config, Result, ServiceAction, UnitStatus, valid_route_hostname, val
 
 /// Maximum number of anonymous connectors, including the legacy singleton.
 pub const MAX_QUICK_TUNNELS: usize = 16;
-/// Stable dashboard identity for the pre-list anonymous connector.
+/// Stable client identity for the pre-list anonymous connector.
 pub const LEGACY_QUICK_TUNNEL_ID: Uuid = Uuid::from_u128(1);
 
 /// Private Nginx virtual host reached only by this connector's Host override.
@@ -116,7 +116,7 @@ pub struct QuickTunnelSnapshot {
     pub error: Option<String>,
 }
 
-/// Dashboard save input; unrelated Pipe configuration is never submitted here.
+/// Client save input; unrelated Pipe configuration is never submitted here.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QuickTunnelSaveRequest {

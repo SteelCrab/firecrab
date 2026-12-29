@@ -19,16 +19,16 @@ if ($Scenario) {
         }
         if ($nativeArgs -notcontains "bash") { throw "unexpected WSL call: $nativeArgs" }
         $script = Get-Content -Raw -LiteralPath $nativeArgs[-1]
-        if ($script -match "npm test --prefix") {
+        if ($script -match "scripts/ci-qa-api.sh") {
             $progress = Get-Content -Raw -LiteralPath (Join-Path $TestRoot "results with ' spaces\summary.json") | ConvertFrom-Json
             if ($progress.status -ne 'RUNNING' -or $null -ne $progress.exitCode) { throw "in-progress QA was reported as complete" }
-            if (@($progress.results | Where-Object { $_.phase -eq 'browser' -and $_.status -eq 'RUNNING' }).Count -ne 1) { throw "browser progress was not retained" }
+            if (@($progress.results | Where-Object { $_.phase -eq 'api' -and $_.status -eq 'RUNNING' }).Count -ne 1) { throw "api progress was not retained" }
         }
         Add-Content -LiteralPath (Join-Path $TestRoot "wsl-scripts.log") -Value $script
         if ($script -match "scripts/ci-qa-api.sh" -and $Scenario -eq "all-failed") { $global:LASTEXITCODE = 17 }
         if ($script -match "scripts/ci-qa-guest.sh" -and $Scenario -eq "all-failed") { $global:LASTEXITCODE = 23 }
         if ($script -match "scripts/ci-qa-lifetime.sh" -and $Scenario -eq "lifetime-failed") { $global:LASTEXITCODE = 29 }
-        if ($script -match "npm test --prefix" -and $Scenario -eq "browser-failed") { $global:LASTEXITCODE = 42 }
+        if ($script -match "scripts/ci-qa-api.sh" -and $Scenario -eq "api-exit") { $global:LASTEXITCODE = 42 }
         Write-Output "fake WSL exit=$global:LASTEXITCODE"
     }
     function global:Invoke-WebRequest {
@@ -40,7 +40,7 @@ if ($Scenario) {
     $env:FIRECRAB_QA_TEST_SCENARIO = $Scenario
     $env:FIRECRAB_QA_TEST_ROOT = $TestRoot
     $options = @{
-        Phase = if ($Scenario -in @("all-failed", "all-passed", "all-shell-failed")) { "all" } elseif ($Scenario -like "shell-*") { "shell" } elseif ($Scenario -eq "lifetime-failed") { "lifetime" } else { "browser" }
+        Phase = if ($Scenario -in @("all-failed", "all-passed", "all-shell-failed")) { "all" } elseif ($Scenario -like "shell-*") { "shell" } elseif ($Scenario -eq "lifetime-failed") { "lifetime" } else { "api" }
         Cli = Join-Path $TestRoot "cli.ps1"
         ResultsDir = Join-Path $TestRoot "results with ' spaces"
     }
@@ -59,7 +59,7 @@ New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
     $shell = (Get-Process -Id $PID).Path
     $passed = 0
-    foreach ($case in @("all-failed", "all-passed", "all-shell-failed", "shell-passed", "shell-failed", "shell-state-failed", "shell-arguments-failed", "shell-output-failed", "shell-exit-failed", "lifetime-failed", "browser-failed", "gate-failed", "doctor-crashed", "api-failed", "path-failed", "release-invalid")) {
+    foreach ($case in @("all-failed", "all-passed", "all-shell-failed", "shell-passed", "shell-failed", "shell-state-failed", "shell-arguments-failed", "shell-output-failed", "shell-exit-failed", "lifetime-failed", "api-exit", "gate-failed", "doctor-crashed", "api-failed", "path-failed", "release-invalid")) {
         $caseRoot = Join-Path $temporary $case
         New-Item -ItemType Directory -Path $caseRoot | Out-Null
         $fakeCli = @'
@@ -107,8 +107,8 @@ if ($arguments -contains 'doctor') {
         Assert ($summary.status -ne 'RUNNING') "$case summary was never finalized"
         if ($case -eq "all-failed") {
             Assert ($code -eq 1) "all did not fail after failed phases: $output"
-            $phases = @($summary.results | Where-Object { $_.phase -in @("api", "nginx", "guest", "browser") })
-            Assert (($phases.phase -join ',') -eq 'api,nginx,guest,browser') "all failed to run every QA phase: $output"
+            $phases = @($summary.results | Where-Object { $_.phase -in @("api", "nginx", "guest", "lifetime") })
+            Assert (($phases.phase -join ',') -eq 'api,nginx,guest,lifetime') "all failed to run every QA phase: $output"
             Assert ($phases[0].exitCode -eq 17 -and $phases[2].exitCode -eq 23) "all lost individual failure codes"
             Assert ($phases[1].status -eq 'PASS' -and $phases[3].status -eq 'PASS') "later passing phases were lost"
             Assert (@($summary.results | Where-Object { $_.phase -eq 'shell' -and $_.status -eq 'PASS' }).Count -eq 1) "all lost the G6 shell phase"
@@ -117,29 +117,23 @@ if ($arguments -contains 'doctor') {
         } elseif ($case -eq "all-passed") {
             Assert ($code -eq 0) "all successful phases did not produce exit 0: $output"
             Assert (@($summary.results | Where-Object { $_.status -ne 'PASS' }).Count -eq 0) "successful run has an incorrect phase verdict"
-            Assert (@($summary.results | Where-Object { $_.phase -in @('shell', 'api', 'nginx', 'guest', 'lifetime', 'browser') }).Count -eq 6) "successful run did not cover all phases"
+            Assert (@($summary.results | Where-Object { $_.phase -in @('shell', 'api', 'nginx', 'guest', 'lifetime') }).Count -eq 5) "successful run did not cover all phases"
         } elseif ($case -eq 'all-shell-failed' -or $case -like 'shell-*') {
             $expectedStatus = if ($case -eq 'shell-passed') { 'PASS' } else { 'FAILED' }
             $expectedCode = if ($case -eq 'shell-passed') { 0 } else { 1 }
             Assert ($code -eq $expectedCode) "$case lost the shell result: $output"
             Assert (@($summary.results | Where-Object { $_.phase -eq 'shell' -and $_.status -eq $expectedStatus }).Count -eq 1) "$case did not retain the shell verdict"
             if ($case -eq 'all-shell-failed') {
-                Assert (@($summary.results | Where-Object { $_.phase -in @('api', 'nginx', 'guest', 'lifetime', 'browser') -and $_.status -eq 'PASS' }).Count -eq 5) "shell failure suppressed later phases: $output"
+                Assert (@($summary.results | Where-Object { $_.phase -in @('api', 'nginx', 'guest', 'lifetime') -and $_.status -eq 'PASS' }).Count -eq 4) "shell failure suppressed later phases: $output"
             }
         } elseif ($case -eq 'lifetime-failed') {
             Assert ($code -eq 29) "single lifetime phase lost exit 29: $output"
             Assert (@($summary.results | Where-Object { $_.phase -eq 'lifetime' -and $_.status -eq 'FAILED' -and $_.exitCode -eq 29 }).Count -eq 1) "lifetime failure was not retained"
-        } elseif ($case -eq "browser-failed") {
-            Assert ($code -eq 42) "single browser phase lost exit 42: $output"
-            Assert (@($summary.results | Where-Object { $_.phase -eq 'artifacts' }).Count -eq 1) "failed browser did not collect artifacts"
-            $scripts = Get-Content -Raw -LiteralPath (Join-Path $caseRoot 'wsl-scripts.log')
-            Assert ($scripts -match 'FIRECRAB_E2E_REQUIRE_GUEST_BOOT=1') "browser did not require guest boot"
-            Assert ($scripts -match 'FIRECRAB_E2E_REQUIRE_RUNNING_API=1') "browser did not require the managed API"
-            Assert ($scripts -match 'unset FIRECRAB_E2E_SKIP_GUEST_BOOT') "browser inherited an import-only mode"
-            Assert ($scripts -match ([regex]::Escape("results with '\'' spaces"))) "artifact path apostrophe was not shell-quoted"
+        } elseif ($case -eq "api-exit") {
+            Assert ($code -eq 42) "single API phase lost exit 42: $output"
         } else {
             Assert ($code -ne 0) "$case unexpectedly passed: $output"
-            Assert (@($summary.results | Where-Object { $_.phase -eq 'browser' -and $_.status -eq 'WARNING' }).Count -eq 1) "$case did not record the unrun browser phase"
+            Assert (@($summary.results | Where-Object { $_.phase -eq 'api' -and $_.status -eq 'WARNING' }).Count -eq 1) "$case did not record the unrun api phase"
             if ($case -eq 'api-failed') {
                 Assert (@($summary.results | Where-Object { $_.phase -eq 'gate' -and $_.status -eq 'FAILED' }).Count -eq 1) "unreachable API passed the gate"
             }

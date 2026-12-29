@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use firecrab_api_types::VmUsageSample;
 use uuid::Uuid;
 
-/// How many samples to keep per VM (dashboard polls ~3s → ~3 minutes).
+/// How many samples to keep per VM (client polls ~3s → ~3 minutes).
 pub(crate) const HISTORY_CAP: usize = 60;
 
 /// Prefix of every agent report line (must stay stable for parsers).

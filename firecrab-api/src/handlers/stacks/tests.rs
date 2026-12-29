@@ -19,7 +19,6 @@ async fn app(root: &std::path::Path) -> (Router, Store) {
         allowed_origins: Vec::new(),
         max_concurrent_requests: 128,
         request_timeout: std::time::Duration::from_secs(10),
-        static_root: None,
     };
     (build_router(state, &config), store)
 }

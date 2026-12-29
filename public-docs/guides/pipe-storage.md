@@ -1,15 +1,12 @@
 # PipeStorage: Amazon S3
 
-PipeStorage connects an existing AWS S3 general-purpose bucket. Open
-**Pipe → PipeStorage** to add a connection, verify it, and browse files.
+Use `POST /api/pipe/storage` to connect an existing AWS S3 general-purpose bucket.
 S3 keeps the data. Firecrab stores connection metadata and private credentials
 in its existing owner-only SQLite database. Credentials are not application-encrypted.
 
 ## Connect a bucket
 
-Choose **Connect bucket**, then enter the bucket, AWS region, and optional folder.
-The bucket name is also the display name unless you set a name under
-**More options**. A nonempty folder is normalized to end in `/`.
+Supply the bucket, AWS region and optional folder. The default display name is the bucket name. Nonempty folder names end in `/`.
 Object keys include that prefix.
 For example, a connection limited to `team/` accepts `team/report.csv`
 and rejects `other/report.csv` and `team-other/report.csv`.
@@ -33,15 +30,9 @@ keeps the previous connection unchanged. The verification response reports
 `list: allowed`; read, write, and delete remain `unknown` until those operations
 are attempted. A successful listing cannot prove every IAM capability.
 
-Select a connection to open its files. Use folders and the breadcrumb trail to
-navigate, or **Enter folder path** to open a folder directly. **Load more** keeps
-the current files visible while adding the next page. File sizes and modification
-times are formatted for the selected language.
-
-Choose **Upload file**, select a file, then review its name and destination before
-uploading. Failed uploads keep the selected file and settings for a retry.
-Click a file name to download it. Its **⋯** menu also contains download and delete.
-The connection's **⋯** menu contains edit, connection check, and disconnect.
+List objects with `GET /api/pipe/storage/{id}/objects`. Pass `prefix` and `cursor` for nested folders and later pages.
+Use `GET`, `PUT` or `DELETE` on `/api/pipe/storage/{id}/object?key=...` to download, upload or delete one object.
+Check the destination and overwrite policy before uploading.
 Connections used by a MicroService explain why edit and disconnect are disabled.
 
 ## AWS permissions
@@ -90,7 +81,7 @@ metadata operations have an eight-second upstream deadline. No multipart upload,
 automatic retry, filesystem mount, backup, or restore job is included.
 
 Uploads reject existing keys by default using S3's conditional write.
-Explicitly enable **Allow overwrite** or CLI `--overwrite` to replace an object.
+Use `--overwrite` to replace an object from the CLI.
 The CLI also protects an existing local download destination by default.
 An interrupted CLI download never replaces its destination with partial data.
 If an upload loses its response, inspect the key before retrying: S3 may have
@@ -103,7 +94,7 @@ It does not revoke the AWS key itself.
 
 ## Bind a MicroService
 
-Select **S3 connection** in the service form, or add its ID to the service JSON:
+Add the S3 connection ID to the service JSON.
 
 ```json
 {

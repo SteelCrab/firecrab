@@ -1,17 +1,8 @@
 # AI Sandbox validation
 
 The [AI Sandbox guide](../guides/ai-sandbox.md) describes the current MicroVM CLI workspace.
-The dashboard no longer has separate project creation, project settings, or a model-task mode. Old `?view=models` links open the same CLI workspace and do not request project or provider-model APIs.
-Current dashboard coverage checks CLI task submission, Web VS Code connections, automation, and the retired project entry points. The provider/project API records below are historical backend validation, not instructions for the current dashboard. Existing VM files and stored records are not deleted when removing that UI.
+The records below describe historical backend validation.
 Do not report a mocked provider or a shell running in Docker as a real MicroVM/model inference result.
-
-## Task board checks
-
-- Submit separate Codex and Claude Code tasks in the same VM. Verify each card identifies its CLI and follows the runtime state.
-- Move a fixture task from blocked to working and then done. Verify the board moves its card without any POST request.
-- Verify that first-run setup stays in Waiting and uncertain delivery stays in Needs attention. Account login sessions must not appear as coding tasks.
-- Open a card, switch between Board and Terminals, and reload. The existing session must remain usable without replaying a task or reconnecting its PTY just to switch views.
-- Check English and Korean at desktop and phone widths. Phone columns stack vertically and task names remain readable.
 
 ## Deterministic checks
 
@@ -21,9 +12,6 @@ cargo clippy -p firecrab-api -p firecrab-cli -p firecrab-api-types --all-targets
 cargo test -p firecrab-api --bin firecrab-api ai_sandbox
 cargo test -p firecrab-api --bin firecrab-api pipe_ai
 cargo test -p firecrab-cli --bin firecrab
-npm run build --prefix firecrab-frontend
-npm run typecheck:sandbox --prefix firecrab-e2e
-npm run test:sandbox --prefix firecrab-e2e
 python3 scripts/check-doc-links.py
 ```
 
@@ -82,8 +70,6 @@ host and explicit ownership controls.
 - The final Linux run installed Debian BusyBox 1.35 at `/etc/firecrab/busybox`. Its file/process applets passed with native util-linux privilege/lock helpers and a capability-selected GNU tar. BusyBox builds without `--exclude` are not used for export. BusyBox-only UID switching is not supported.
 - Existing Pipe AI regression: **15 passed**, including completed SSE-item reconstruction and late-failure rejection.
 - Linux API/CLI/types and macOS CLI/types Clippy passed with warnings denied. macOS CLI: **488 passed, 2 ignored**. Earlier Linux MCP/HTTP-client checks: 5/18 passed; the final macOS CLI run also included their REST fixtures.
-- Browser Sandbox: **9 passed**; English/Korean, 1280/390px, persistent conversation, code board, review, conflict, selected apply, cancel/retry/reconcile, fetch errors, keyboard focus, and uncertain project-save identity. A dedicated test port avoided other running dashboards.
-- Existing command-palette/dashboard-frame tests: 21 passed after moving Sandbox into the final AI navigation group. Final frontend build, targeted lint, Sandbox TypeScript check, formatting and documentation checks passed. The existing bundle-size advisory remains.
 - **Live ChatGPT REST check passed** with `gpt-6.1-sol`: account model discovery, native readiness tool round trip, two persisted conversation turns and marker recall. Its temporary project was deleted. OAuth refresh rotation stayed in the original private database. No MicroVM ran in this provider check.
 - **Real Alpine MicroVM transport check passed** using the production guest executor: pinned operator SSH, unprivileged/no-new-privileges execution, clean environment, separate stdout/stderr, exit 7/255, export, unchanged source before explicit apply, selected source apply, cancellation and owned cleanup. This check used no model or provider credential.
 - The real guest used official Alpine 3.24.1 and required util-linux/tar prerequisites prepared only in that disposable VM. Its ID was `57b6319a-1517-42d3-ba1d-3a0679483185`, runtime `c92a6101-8ad6-4edf-bff7-e9531416c684`, attempt `e5d653eb-ba14-459f-b8e2-92e224d4cd6c`.
@@ -94,30 +80,6 @@ Host disk exhaustion interrupted earlier runs. With explicit user approval, shar
 An earlier root-container CLI run lacked Node.js; a restricted macOS run could not bind fixture servers. The normal macOS run above passed. No tests were weakened to hide those environment failures.
 
 Anthropic live inference remains untested because no API key was supplied. It is covered by deterministic native Messages/tool-result fixtures. A single live-model-to-real-MicroVM end-to-end scenario, controller-crash/guest-reboot recovery on a real VM, and incremental browser token streaming are not claimed by these results.
-Screenshots under `assets/dashboard/ai-sandbox/` use labelled fixture account/model data; they are UI evidence only.
-
-## Rust/WASM integration, 2026-10-25
-
-PR #490 ports the UI from main at `ec06ac64` and replaces its React slice with Rust-owned state, rendering and delegated events.
-It integrates subsequent main changes through `75c7cbd0`, including Git sources, mTLS, development dashboard port/proxy and wasm-bindgen cache fixes, RabbitMQ queues, console reconnect handling, Deploy/rollback, linked-account Secret import and MicroBlockStorage.
-The same conversation, project dialog, task board, diff/activity review, selected apply, icons and final AI sidebar group are preserved.
-The browser binding remains thin; the Sandbox application logic is in `firecrab-frontend/src/sandbox.rs` and its modules.
-The old React components, navigation files and browser API helper are removed.
-
-- Frontend Rust unit tests: **31 passed** after MicroBlockStorage integration, including authoritative REST summary compatibility, stale-poll protection, verified default/override gating and escaped review output.
-- WASM Clippy with warnings denied and production build: passed. Sandbox browser types, formatting, changelog and documentation links: passed.
-- Production frontend browser/compression contracts: **48 passed** after MicroBlockStorage integration.
-- The existing 9 Sandbox browser scenarios pass on WASM. A tenth scenario verifies draft text, focus and caret preservation when an active task changes state; **10 passed** in total.
-- Sandbox is included in the shared `test:dashboard` CI suite. The browser fixture now follows the VM response schema and asserts `data-engine=wasm`.
-- Updated screenshots use the WASM UI and retain the fixture-data labels. Original live-provider/MicroVM evidence above is separate from this frontend port.
-- REST project guards cover invalid/system/private source paths, credential rejection, ineligible or duplicate VM bindings, active-work mutation/deletion, and owned-only deletion that preserves source files and borrowed VMs. The Linux Sandbox suite now passes **24 tests**, including the isolated root guest contract.
-
-Run `npm run build --prefix firecrab-frontend` and `npm test --prefix firecrab-frontend` for the current React checks.
-Latest-main integration passes **69 Sandbox/Pipe AI/navigation/Deploy browser scenarios**, plus **4 Queue scenarios**. The current head's CI and the unchanged 80% patch-coverage gate are checked before completion.
-The subsequent linked-account Secret merge also passes **20 Sandbox/Secret browser scenarios**.
-The MicroBlockStorage merge passes **62 Sandbox/Volume/navigation/VM-detail/schedule browser scenarios**.
-
-Native CI also runs the ignored root-only guest contract through `scripts/test-ai-sandbox-guest.sh` in a disposable, network-isolated container. Only its test executable and coverage directory are mounted. Dedicated users and task files stay in the container, and its LLVM profile is included in the native coverage report. CLI/MCP regression tests check wire identities, configured model selection, recovery, explicit review paths, bounded stdin and credential rejection.
 
 ## Caller and resource authorization, 2026-10-25
 
@@ -149,7 +111,7 @@ The suite rejects fabricated, incomplete or misattributed guest results and prot
 The implementation fixes two development blockers found during setup:
 
 - Source archives now include the host-kernel build script used at API compile time. The archive/extraction regression passes.
-- ChatGPT login accepts forwarded ports only from the trusted loopback listener. Both embedded and source Vite proxies retain the selected API for callbacks. **16 Pipe AI API tests** and **4 real Vite tests** pass.
+- ChatGPT login accepts forwarded ports only from the trusted loopback listener. All 16 Pipe AI API tests passed.
 
 Live preparation uses main `accb9bbe` plus these branch changes. Later main integration is covered by the follow-up PR's CI.
 A dedicated macOS management VM runs the Linux API/helper with schema 7 and usable nested KVM.
@@ -209,12 +171,3 @@ An earlier completed task (`77a088c7-969e-4cc5-9bb3-5cab01145484`, nonce `321e0b
 Host storage exhaustion occurs during report export after the passing run. The complete JSON is preserved before stopping and purging only the disposable management VM and its owned workload/network/image data.
 Physical host free space returns to **18 GiB**. The runbook now requires host-level headroom for sparse disks and staging, separately from guest free space.
 Timeout/cancellation, controller-crash/guest-reboot reconciliation and the Canvas handoff remain separate unchecked acceptance steps.
-
-
-## GitHub AUTH and one repository per VM
-
-1. Select a running regular MicroVM without selecting a coding CLI. **Prepare GitHub AUTH** must install only GitHub tools. No coding agent starts.
-2. Select **Connect with GitHub AUTH**. The device code and GitHub authorization link must appear. Reload the dashboard and repeat the API request: the same pending request must remain, without HTTP 409. Restart only the native resource server to verify guest-side recovery.
-3. Authorize **GitHub CLI** in the browser. This step belongs to the user. The dashboard must update automatically and list accessible repositories, including private repositories. Expired/denied requests must allow another attempt. A different controller must not create an auth request.
-4. Bind one repository. Start two coding tasks and open Web VS Code. They must use `/workspace/firecrab/project`. A new task must not clone again, reset edits or switch branches. A different repository requires another VM. Existing task folders remain valid.
-5. Reload the dashboard and reconnect the native service. The VM account and repository binding must remain. Run automation only after all agents in that shared folder stop working. Do not authorize a real account or call a paid model during unattended QA.

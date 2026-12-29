@@ -44,13 +44,15 @@ thiserror = { workspace = true }
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.29.0"
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.7", features = ["cors", "fs"] }
+tower-http = { version = "0.7", features = ["cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { workspace = true, features = ["v4"] }
 zstd = "0.13"
 
 [dev-dependencies]
+# Image installation tests serve a local package mirror.
+tower-http = { version = "0.7", features = ["fs"] }
 rcgen = { version = "0.14.10", features = ["x509-parser"] }
 time = "0.3"
 http-body-util = "0.1.3"

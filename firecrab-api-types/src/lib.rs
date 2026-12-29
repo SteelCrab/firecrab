@@ -467,7 +467,7 @@ fn deserialize_security_group_update<'de, D: serde::Deserializer<'de>>(
 }
 
 /// A named phase of `start_vm`'s pipeline, exposed only while `state ==
-/// Starting` so the dashboard can show *why* a VM hasn't reached `running`
+/// Starting` so the client can show *why* a VM hasn't reached `running`
 /// yet instead of a bare spinner (`public-docs/reference/api.md`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -498,7 +498,7 @@ pub enum StartupStepOutcome {
 
 /// One pass through a [`StartupStep`], with the wall-clock times it spanned.
 ///
-/// The dashboard polls every few seconds, which is coarser than the fastest
+/// The client polls every few seconds, which is coarser than the fastest
 /// steps take — timing them client-side would round a 2-second disk copy up
 /// to the poll interval or miss it entirely. So the server records when each
 /// step opened and closed, and the client only formats it
@@ -755,11 +755,11 @@ pub enum SshHostKeyCheckStatus {
 /// `GET /api/vms/{id}/ssh-host-key/check` — what the guest answers with now.
 ///
 /// Runs on the Firecrab host, so it replaces the operator pasting
-/// `ssh-keyscan | ssh-keygen -lf` output back into the dashboard.
+/// `ssh-keyscan | ssh-keygen -lf` output back into the client.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SshHostKeyCheckResponse {
-    /// Outcome the dashboard renders.
+    /// Outcome the client renders.
     pub status: SshHostKeyCheckStatus,
     /// Address scanned. `null` when the VM has no address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -775,7 +775,7 @@ pub struct SshHostKeyCheckResponse {
     pub detail: Option<String>,
 }
 
-/// One guest-agent usage sample for dashboard graphs.
+/// One guest-agent usage sample for client graphs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VmUsageSample {
@@ -1063,7 +1063,7 @@ pub struct NetworkInfoResponse {
 }
 
 /// Response for `GET /api/micro-networks/{id}`: one network broken out into
-/// the services it is actually made of, so the dashboard can show what a
+/// the services it is actually made of, so the client can show what a
 /// MicroNetwork gives a VM rather than just its name and CIDR
 /// (`public-docs/guides/networking.md`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1141,7 +1141,7 @@ pub struct MicroNetworkNat {
 
 /// The isolation posture applied to a MicroNetwork's traffic. These are
 /// properties of the rendered ruleset, not per-network toggles — they are
-/// reported so the dashboard can state what is enforced instead of implying
+/// reported so the client can state what is enforced instead of implying
 /// a network is unprotected just because nothing is shown.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -1177,7 +1177,7 @@ pub struct MicroNetworkVm {
 }
 
 /// Response for `GET /api/host`: point-in-time host resource usage, for a
-/// dashboard status panel.
+/// client status panel.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatusResponse {
@@ -1205,12 +1205,12 @@ pub struct HostStatusResponse {
     pub disk_available_gib: u64,
     /// Seconds since the host booted (`/proc/uptime`'s first field).
     pub uptime_seconds: u64,
-    /// The machine behind the dashboard. Absent from APIs that predate it.
+    /// The machine behind the client. Absent from APIs that predate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<HostPlatformResponse>,
 }
 
-/// Which operating system the machine behind the dashboard runs. On macOS
+/// Which operating system the host machine runs. On macOS
 /// and Windows, Firecrab itself runs inside microManager's Linux VM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1303,7 +1303,7 @@ pub struct HostPlatformResponse {
     /// Matches this API to the native resource controller; absent on older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controller_id: Option<String>,
-    /// The operating system of the machine behind the dashboard.
+    /// The operating system of the host machine.
     pub os: HostOs,
     /// Its product name; on Linux, the distribution's `PRETTY_NAME`.
     pub name: String,
@@ -1508,7 +1508,7 @@ pub struct UpdateStartResponse {
 /// form can offer, with digests and a disk floor. Host paths are never
 /// exposed (`public-docs/guides/images.md`).
 ///
-/// Uninstalled built-in templates still appear so the dashboard can offer
+/// Uninstalled built-in templates still appear so the client can offer
 /// **official package links** (`package_url`) and kick off
 /// `POST /api/images/{alias}/install`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1553,7 +1553,7 @@ pub struct ImageResponse {
     /// `POST /api/images/{alias}/install` can extract it with no download at
     /// all. Deliberately independent of `package_url`: a web bootstrap
     /// (`handlers::bootstrap`) stages one on a host that has no
-    /// `FIRECRAB_IMAGE_BASE_URL` configured, and the dashboard has to be
+    /// `FIRECRAB_IMAGE_BASE_URL` configured, and the client has to be
     /// able to offer that install without a remote URL to point at.
     #[serde(default)]
     pub package_staged: bool,
@@ -1841,7 +1841,7 @@ pub enum BootstrapStatus {
     Failed,
 }
 
-/// A named phase of one bootstrap session, exposed so the dashboard can
+/// A named phase of one bootstrap session, exposed so the client can
 /// show *where* a multi-minute run is instead of a single opaque status.
 /// Deliberately coarser than the code's own phase boundaries — four boxes
 /// that mean something to an operator, mirroring [`StartupStep`]'s four —
@@ -1881,7 +1881,7 @@ pub enum BootstrapStepOutcome {
 
 /// One pass through a [`BootstrapStep`], with the wall-clock times it
 /// spanned. Server-timed for the same reason [`StartupStepRun`] is: the
-/// dashboard's poll interval is far coarser than the fastest steps take.
+/// client's poll interval is far coarser than the fastest steps take.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapStepRun {
@@ -1909,7 +1909,7 @@ pub struct BootstrapResponse {
     /// harder to reason about without knowing what it booted. Unlike
     /// `/api/images`, nothing here invites the reader to install it.
     pub source_alias: String,
-    /// Builder VM id, so the dashboard can reuse the existing console
+    /// Builder VM id, so the client can reuse the existing console
     /// WebSocket (`/ws/vms/{id}/console`) to show live output.
     pub vm_id: Uuid,
     pub status: BootstrapStatus,
@@ -1917,7 +1917,7 @@ pub struct BootstrapResponse {
     #[serde(default)]
     pub current_step: Option<BootstrapStep>,
     /// Every step this session has entered, in order. `#[serde(default)]`
-    /// so a dashboard talking to an older server still deserializes.
+    /// so a client talking to an older server still deserializes.
     #[serde(default)]
     pub step_timeline: Vec<BootstrapStepRun>,
     pub log: String,
@@ -2420,7 +2420,7 @@ mod tests {
     }
 
     #[test]
-    fn reconciliation_outcomes_match_dashboard_bindings() {
+    fn reconciliation_outcomes_keep_their_wire_names() {
         for (outcome, wire) in [
             (VmReconciliationOutcome::Reconnected, "reconnected"),
             (VmReconciliationOutcome::Gone, "gone"),
@@ -2444,8 +2444,7 @@ mod tests {
         }
     }
 
-    /// The dashboard switches on these exact strings
-    /// (`firecrab-e2e/types/bindings/SshHostKeyCheckStatus.ts`).
+    /// Clients rely on these exact wire values.
     #[test]
     fn ssh_host_key_check_status_serializes_camel_case() {
         for (status, json) in [
@@ -2927,7 +2926,7 @@ mod tests {
     #[test]
     fn create_micro_network_request_defaults_to_ipv4_only() {
         // No v6 fields: IPv4-only, matching a client that never heard of
-        // dual-stack and a dashboard that left the IPv6 select off.
+        // dual-stack and a client that left the IPv6 select off.
         let json = r#"{"name":"prod","subnetCidr":"172.31.0.0/24"}"#;
         let request: CreateMicroNetworkRequest = serde_json::from_str(json).unwrap();
         assert_eq!(request.ipv6_cidr, None);
@@ -3014,7 +3013,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_step_run_serializes_camel_case_for_the_dashboard() {
+    fn bootstrap_step_run_serializes_as_camel_case() {
         let run = BootstrapStepRun {
             step: BootstrapStep::InstallingSystem,
             started_at_ms: 1_700_000_000_000,

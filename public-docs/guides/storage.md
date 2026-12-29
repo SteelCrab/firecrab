@@ -7,6 +7,8 @@ Paths belong to the API host: native Linux or managed Debian on macOS/Windows.
 
 ## Register and select
 
+The app has no screen for storage locations. Use `GET /api/micro-storages` to list them and `POST /api/micro-storages` to register a directory.
+
 Inspect available roots and mounted filesystems:
 
 ```sh

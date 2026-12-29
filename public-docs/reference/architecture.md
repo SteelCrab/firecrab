@@ -9,7 +9,7 @@ The API owns resource state; a privileged helper performs host operations.
 
 | Component | Responsibility |
 | --- | --- |
-| Dashboard and CLI | REST requests and console WebSocket connections |
+| Firecrab app and CLI | REST requests and console WebSocket connections |
 | `firecrab-api` | Validation, SQLite, image jobs, VM lifecycle, and console broker |
 | `firecrab-helper` | Bridges, TAPs, DHCP/DNS, firewall, NAT, VM units, and Linux update application |
 | VM shim (`firecrab-api vm-shim`) | One VM's Firecracker process, console, stop requests, and exit record |
@@ -124,13 +124,12 @@ Managed kernels use a separate registry and verified cache.
 
 `service dev` builds Linux API/helper binaries inside managed Debian and deploys systemd overrides.
 Build failures preserve running services; failed deployments restore previous executables.
-The host runs Vite separately and proxies to the managed API.
+Use the printed API address with `firecrab --api URL`.
 See [source development](../development/micromanager.md) and its [diagram](../../assets/architecture/micromanager-source-dev.en.svg).
 
-Resource CLI commands use the same API as the dashboard.
-Linux updates stage a verified release bundle and ask the helper to replace binaries and the dashboard.
+Linux updates stage a verified release bundle and ask the helper to replace binaries.
 The helper rechecks the bundle; unit changes require an installer rerun.
-The dashboard shows release notes from `GET /api/update`, starts the run with POST, and follows `GET /api/update/progress`.
+Clients can read release notes with `GET /api/update`, start the update with `POST /api/update` and follow `GET /api/update/progress`.
 See the [update contract](api.md#update) for progress phases.
 Running VM shims retain their previous binary until restart and are reconciled by the new API.
 See [Operations](../guides/operations.md#upgrade) and the [CLI/update diagram](../../assets/architecture/cli-updates.en.svg).

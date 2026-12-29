@@ -342,7 +342,7 @@ async fn a_request_from_another_site_does_not_wake_the_management_vm() {
     assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
     assert_eq!(fake.wakes.load(Ordering::SeqCst), 0);
 
-    // A link from another site still opens the dashboard; it does not wake the VM.
+    // A link from another site still opens the service page; it does not wake the VM.
     let reply = raw(
         addr,
         "GET / HTTP/1.1",
@@ -352,7 +352,7 @@ async fn a_request_from_another_site_does_not_wake_the_management_vm() {
     assert!(!reply.starts_with("HTTP/1.1 403"), "{reply}");
     assert_eq!(fake.wakes.load(Ordering::SeqCst), 0);
 
-    // The CLI, the dashboard, its WebSocket and a proxy in front still wake it.
+    // The CLI, a browser, its WebSocket and a proxy in front still wake it.
     for (line, headers) in [
         (
             "POST /api/vms/example/start HTTP/1.1",
@@ -368,7 +368,7 @@ async fn a_request_from_another_site_does_not_wake_the_management_vm() {
         ),
         (
             "POST /api/vms/example/start HTTP/1.1",
-            "Host: dashboard.example.org\r\nOrigin: https://dashboard.example.org\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\n",
+            "Host: service.example.org\r\nOrigin: https://service.example.org\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\n",
         ),
     ] {
         controller.idle(Duration::ZERO).await;

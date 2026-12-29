@@ -6,7 +6,7 @@ This page maps those cases to scripts and records the reporting rules.
 ## Prepare and report
 
 1. Use a dedicated test subnet and `qa-` resource names.
-2. Require `/api/host` and the dashboard to answer before resource checks.
+2. Require `GET /api/host` to answer before resource checks.
 3. Create each resource, exercise it, delete it, and verify cleanup.
 4. Record `PASS`, `FAILED`, or `WARNING` for each applicable case.
 
@@ -33,27 +33,21 @@ The Firecrab API host is native Linux or managed Debian on macOS/Windows.
 | `scripts/ci-qa-shell.py VM_ID [IPV4] [--account NAME]` | SH1–SH7, the guest scripts of `firecrab shell`; called by guest boot and orderly stops |
 | `scripts/ci-qa-lifetime.sh` | R1–R7, including R4b–R4e, plus X7 |
 | `scripts/ci-qa-shutdown.sh` | R8–R11 for each `OCI_REFERENCE=INIT`; R10 and R11 on the first image only |
-| `scripts/ci-qa-macos-e2e.sh` | Native Mac gate, shell, repair, browser, API, nginx, guest, lifetime, and sandbox |
-| `scripts/ci-qa-windows-e2e.ps1` | Native Windows gate/shell, WSL API/nginx/guest/lifetime/browser, plus Windows HTTP |
+| `scripts/ci-qa-macos-e2e.sh` | Native Mac gate, shell, repair, API, nginx, guest, lifetime and sandbox |
+| `scripts/ci-qa-windows-e2e.ps1` | Native Windows gate and shell, WSL API, nginx, guest and lifetime |
 | `scripts/ci-qa-macos-e2e.sh sandbox` | End-to-end `firecrab shell` with a real sandbox on a Mac |
 | `scripts/ci-qa-macos-e2e.sh repair` | G7/G7a runtime recovery and preservation; [detailed checks](macos-repair.md) |
-| `firecrab-e2e` | B1–B19; full or explicit import/form mode |
-| `firecrab-e2e` `test:dashboard` | Mocked dashboard/API/console checks |
-| `firecrab-e2e` `test:pipe` | Pipe and registry browser checks; English/Korean host-bundle recovery guidance |
 | `scripts/test-pipe-cli.py` | Real systemd CLI routing, default private-engine discovery, explicit overrides, missing-engine status without traffic loss, rollback, and cleanup |
 | `scripts/test-pipe-api.py` | Unprivileged API through the systemd helper; route preservation and ingress lifecycle |
 | `scripts/test-pipe-runtime.py` | Real ingress routing, health, reload, independent Quick Tunnel targets, and rejected-config rollback |
 | `scripts/test-ingress-install.sh` | Isolated initial install/reinstall; executable mode, all attributions, and saved routes, with fake service controls |
-| `scripts/ci-qa-pipe-databases.sh --browser` | PDB1–PDB12; real API, PostgreSQL/MySQL, TLS and desktop/mobile browser checks |
+| `scripts/ci-qa-pipe-databases.sh` | Real API, PostgreSQL, MySQL and TLS |
 | `scripts/test-pipe-databases-qa.py` | Database QA remote-host guard and cleanup after failures |
-| `firecrab-e2e` `test:secrets` | SEC1–SEC8; isolated Secrets UI checks with a mocked API |
-| `firecrab-e2e` `test:secrets:live` | SEC9–SEC14; Chromium, actual API processes, encrypted vaults, and local providers |
-| `scripts/ci-qa-secrets.py` | Secrets unit tests, lint/types/builds, SEC1–SEC14; JSON/Markdown report, SEC16 manual warning |
-| `scripts/test-ci-qa-secrets.py` | Failure aggregation, missing-case reporting, manual warnings, and stale-build prevention |
+| `scripts/ci-qa-secrets.py` | Build the API and run the Secrets Rust tests |
+| `scripts/test-ci-qa-secrets.py` | Check exit codes and stage reporting |
 | `scripts/ci-qa-deploy.py --queue-controls` | Real Nginx/MicroVM queued cancellation, rollback priority, retained traffic, API restart, and cleanup |
 
-See [PIPE database E2E and QA](pipe-databases-qa.md) for the case matrix,
-fixture-only browser commands, live database prerequisites and cloud acceptance limits.
+See [PIPE database QA](pipe-databases-qa.md) for live database prerequisites and cloud acceptance limits.
 
 Guest references are `alpine:3.21`, `ubuntu:24.04`, and `fedora:42`.
 Expanded shared checks run on the first reference.
@@ -85,19 +79,15 @@ an external registry or public DNS/TLS.
 
 ## PipeSecrets QA
 
-Install the frontend/E2E dependencies and Chromium using the [browser setup](../../firecrab-e2e/README.md#setup).
 Run `python3 scripts/ci-qa-secrets.py` on Linux or managed Debian.
 This pass does not require a VM, KVM, a network helper, or a running installed API.
 It uses temporary stores and local providers. It never targets the installed host database.
-See the [Secrets suite](../../firecrab-e2e/README.md#pipesecrets) for individual commands and artifact paths.
 See [provider account QA](pipe-secrets-provider-qa.md) for recorded AWS and Firecrab results.
 
-Record SEC1–SEC14 from the generated report. The report retains each command and exit code.
-Missing or skipped automated cases are `WARNING` and produce a nonzero aggregate exit.
-SEC16 remains `WARNING` until the following AWS account checks are performed separately.
+Record each stage’s command, exit code and result. Check live AWS accounts separately.
 
 1. Use a dedicated AWS QA region and name prefix such as `qa-<run>/`.
-2. Use short-lived credentials scoped to those resources. Enter them in the web console.
+2. Use short-lived credentials scoped to those resources. Send them only in the [connection request](../guides/secrets.md#api).
 3. Create synthetic source values. Preview and import them. Reveal a copy and check that its source is correct.
 4. Change a local copy. Preview the upload, select the replacement, and verify the external value.
 5. Change the remote value after preview. Confirm that upload refuses that stale preview.
@@ -117,8 +107,7 @@ No CI job boots a MicroVM. See [CI](ci.md).
 
 macOS nginx checks HTTP inside Debian and through the Mac relay, with SSH proxied through Debian.
 Windows nginx additionally checks native Windows localhost HTTP.
-Windows browser IPv4/IPv6 SSH runs inside WSL and does not establish native Windows IPv6 access.
-`FIRECRAB_QA_WAIT_FACTOR` extends nginx/SSH waits, not package-install or Playwright deadlines.
+`FIRECRAB_QA_WAIT_FACTOR` extends nginx and SSH waits.
 In `scripts/ci-qa-shutdown.sh` it extends the waits for the guest, including the first-boot packages, but not the image import or the stop itself.
 
 ## Failure evidence
@@ -133,7 +122,6 @@ Past source runs and their remaining limits are in [Validation history](validati
 ## Related
 
 - [Complete checklist](testing.md)
-- [Browser E2E](../../firecrab-e2e/README.md)
 - [Troubleshooting](../guides/troubleshooting.md)
 
 ## MicroVM pause/resume memory continuity

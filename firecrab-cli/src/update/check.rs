@@ -27,7 +27,7 @@ pub struct LatestRelease {
     pub html_url: Option<String>,
 }
 
-/// The most characters of release notes the dashboard is sent.
+/// The most characters of release notes the client is sent.
 pub const NOTES_LIMIT: usize = 16_000;
 
 /// What the release says changed: the `## Changelog` section that
@@ -101,11 +101,6 @@ pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
 /// `0.1.10` correctly beats `0.1.9` (string comparison would not).
 pub fn is_newer(latest: (u64, u64, u64), current: (u64, u64, u64)) -> bool {
     latest > current
-}
-
-/// Reads `tag_name` from a releases endpoint.
-pub fn fetch_latest_tag(url: &str) -> Result<String, UpdateError> {
-    fetch_latest_release(url).map(|release| release.tag_name)
 }
 
 /// Reads the newest release from a releases endpoint.
@@ -297,7 +292,7 @@ mod tests {
     fn check_reports_unreachable_for_a_dead_port() {
         // Port 1 is reserved and never listening, so this fails immediately
         // rather than waiting out the client timeout.
-        let error = fetch_latest_tag("http://127.0.0.1:1/releases/latest").unwrap_err();
+        let error = fetch_latest_release("http://127.0.0.1:1/releases/latest").unwrap_err();
         assert!(
             matches!(&error, UpdateError::Check(detail) if detail.starts_with("unreachable:")),
             "{error}"

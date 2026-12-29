@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Debug, Subcommand)]
-/// Manage project-owned environments through the same typed REST lifecycle as Dashboard.
+/// Manage project-owned environments through the typed REST API.
 pub enum EnvironmentCommand {
     /// Discover immutable template pins, including boot-arguments SHA-256.
     Images {

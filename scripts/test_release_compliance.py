@@ -119,24 +119,17 @@ class ReleaseComplianceTests(unittest.TestCase):
             records, _ = rc.cargo_records([metadata], runtime, build)
         self.assertEqual([(r["name"], r["license"]) for r in records], [("podbag-ui", "Apache-2.0")])
 
-    def test_npm_sets_use_lockfile_dev_flag(self):
-        lock = {
-            "packages": {
-                "": {"name": "app"},
-                "node_modules/react": {
-                    "version": "19.0.0",
-                    "license": "MIT",
-                },
-                "node_modules/vite": {
-                    "version": "8.0.0",
-                    "license": "MIT",
-                    "dev": True,
-                },
-            }
-        }
-        runtime, build = rc.npm_sets(lock)
-        self.assertEqual([item["name"] for item in runtime], ["react"])
-        self.assertEqual([item["name"] for item in build], ["vite"])
+    def test_headless_ui_adds_its_runtime_dependencies_to_the_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = self.cargo_fixture(Path(tmp))
+            ui = json.loads(json.dumps(host).replace('"runtime"', '"ui-runtime"'))
+            for item in ui["packages"]:
+                if item["id"] in ui["workspace_members"]:
+                    item["name"] = "firecrab-desktop"
+            runtime, build = rc.merge_cargo_sets([host, ui])
+            self.assertIn("ui-runtime", runtime)
+            self.assertIn("runtime", runtime)
+            self.assertNotIn("ui-runtime", build)
 
     def test_only_the_unmodified_option_ext_crate_gets_the_mpl_exception(self):
         crate = dict(ecosystem="cargo", name="option-ext", version="0.2.0",
@@ -144,7 +137,7 @@ class ReleaseComplianceTests(unittest.TestCase):
         self.assertFalse(rc.license_allowed("MPL-2.0"))
         self.assertEqual(rc.validate_runtime([crate]), [])
         for change in [
-            dict(name="other"), dict(license="GPL-3.0-only"), dict(ecosystem="npm"),
+            dict(name="other"), dict(license="GPL-3.0-only"), dict(ecosystem="other"),
             dict(source="git+https://example.org/fork"), dict(version="0.3.0"),
         ]:
             self.assertEqual(len(rc.validate_runtime([{**crate, **change}])), 1)
@@ -187,8 +180,8 @@ class ReleaseComplianceTests(unittest.TestCase):
     def test_render_notices_distinguishes_runtime_and_build_only(self):
         runtime = [
             {
-                "ecosystem": "npm",
-                "name": "react",
+                "ecosystem": "cargo",
+                "name": "ratatui",
                 "version": "19",
                 "license": "MIT",
                 "source": None,
@@ -197,8 +190,8 @@ class ReleaseComplianceTests(unittest.TestCase):
         ]
         build = [
             {
-                "ecosystem": "npm",
-                "name": "vite",
+                "ecosystem": "cargo",
+                "name": "syn",
                 "version": "8",
                 "license": "MIT",
                 "source": None,
@@ -208,9 +201,9 @@ class ReleaseComplianceTests(unittest.TestCase):
         text = rc.render_notices(runtime, build)
         self.assertIn("Runtime dependencies: 1", text)
         self.assertIn("Build/test-only dependencies: 1", text)
-        self.assertIn("npm :: react 19", text)
+        self.assertIn("cargo :: ratatui 19", text)
         self.assertIn("Build/test-only inventory", text)
-        self.assertIn("npm :: vite 8 :: MIT", text)
+        self.assertIn("cargo :: syn 8 :: MIT", text)
 
     def test_main_writes_inventory_and_fails_on_incompatible_runtime_license(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -220,24 +213,13 @@ class ReleaseComplianceTests(unittest.TestCase):
                 if item["id"] == "runtime":
                     item["license"] = "GPL-2.0-only"
             cargo = root / "cargo.json"
-            lock = root / "package-lock.json"
-            frontend = root / "frontend"
-            frontend.mkdir()
             cargo.write_text(json.dumps(metadata), encoding="utf-8")
-            lock.write_text(
-                json.dumps({"packages": {"": {"name": "app"}}}),
-                encoding="utf-8",
-            )
             notices = root / "out" / "THIRD_PARTY_NOTICES.txt"
             inventory = root / "out" / "release-license-inventory.json"
             code = rc.main(
                 [
                     "--cargo-metadata",
                     str(cargo),
-                    "--frontend-lock",
-                    str(lock),
-                    "--frontend-root",
-                    str(frontend),
                     "--notices-out",
                     str(notices),
                     "--inventory-out",
@@ -249,6 +231,23 @@ class ReleaseComplianceTests(unittest.TestCase):
             self.assertTrue(notices.is_file())
             data = json.loads(inventory.read_text(encoding="utf-8"))
             self.assertEqual(len(data["runtime"]), 1)
+
+    def test_host_notices_include_the_terminal_art_and_rust_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = self.cargo_fixture(root)
+            metadata["packages"][0]["name"] = "firecrab-desktop"
+            cargo = root / "ui.json"
+            cargo.write_text(json.dumps(metadata), encoding="utf-8")
+            notices = root / "notices"
+            self.assertEqual(rc.main([
+                "--cargo-metadata", str(cargo),
+                "--notices-out", str(notices),
+                "--inventory-out", str(root / "inventory.json"),
+            ]), 0)
+            text = notices.read_text(encoding="utf-8")
+            self.assertIn("Artwork and lettering", text)
+            self.assertIn("Rust standard library", text)
 
     def test_multi_target_union_keeps_target_only_runtime_packages(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -311,6 +310,23 @@ class ReleaseComplianceTests(unittest.TestCase):
             {"x86-runtime", "arm-runtime"},
         )
         self.assertEqual(build_records, [])
+
+    def test_every_embedded_guest_program_reaches_the_shipped_notices(self):
+        repo = Path(rc.__file__).resolve().parents[1]
+        guests = sorted(
+            manifest.parent.name
+            for manifest in repo.glob("firecrab-desktop/fc-*/Cargo.toml")
+            if (manifest.parent / "src/main.rs").is_file()
+        )
+        self.assertEqual(guests, ["fc-screen", "fc-window"])
+        for name in (".github/workflows/release.yml", "scripts/ci-prepare-install-payload.sh"):
+            text = (repo / name).read_text(encoding="utf-8")
+            with self.subTest(name=name):
+                self.assertIn(f"for guest in {' '.join(guests)}; do", text)
+                for guest in guests:
+                    self.assertIn(
+                        f"cargo fetch --locked --manifest-path firecrab-desktop/{guest}/Cargo.toml", text
+                    )
 
 
 if __name__ == "__main__":

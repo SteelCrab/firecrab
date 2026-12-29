@@ -7,20 +7,19 @@ or manage VMs. A deployed image still receives this service's existing Secret bi
 
 ## Prepare the service
 
-1. Deploy the service through the operator API or Dashboard. Configure its domain
+1. Deploy the service through the operator API or CLI. Configure its domain
    and a matching registry account in [Auth](pipe-auth.md).
 2. Update the host bundle and apply the current Pipe configuration. The service's
    existing [tunnel](pipe.md) must already provide verified public HTTPS.
-3. Open **CI tokens** in the service's Deploy panel. Enter a name and lifetime,
-   then use the **Token** icon. Copy the value into the CI secret store.
+3. Issue a service token with the command below. Store the value in the CI secret store.
 
-The token appears once. Closing, refreshing, or leaving the panel removes it.
+The service returns the token only once.
 Its hash persists on the host. Metadata includes the exact service UUID,
 repository, creation time and expiry. The default lifetime is 30 days; the API
 accepts 60 seconds to 90 days. Each service permits twenty credentials.
-Use **Revocation** to revoke one immediately, including an expired credential.
+Use the revoke command to invalidate a credential immediately.
 
-Operator CLI equivalents:
+Run the following commands as an operator.
 
 ```sh
 firecrab microservice tokens SERVICE_UUID create --name github --expires-in 2592000
@@ -106,7 +105,7 @@ CI sends `Authorization: Bearer TOKEN`. POST accepts only:
 ```
 
 Nginx maps the reserved path to that service's UUID on the dedicated
-`127.0.0.1:5525` listener. This listener has no operator or Dashboard routes.
+`127.0.0.1:5525` listener. The listener exposes no operator routes.
 The installed systemd unit enables it with `FIRECRAB_CI_DEPLOY=1`; source runs
 can explicitly set the same variable. Keep this listener on loopback.
 A local runner may use `http://127.0.0.1:5525/api/ci/services/UUID/deployments`.

@@ -40,6 +40,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 - Choose **What is Podbag?** in Containers for a four-step guide before or after installation.
 - Open Podbag storage and settings from the engine row in the terminal interface.
 - Follow image downloads with `firecrab image import REF --wait`. Add `--json` for one snapshot per change. Use `image import --list` to find running and recently failed imports.
+- The Linux host bundle includes `firecrab-ui` for the terminal and `firecrab-ui --web` for the browser. After updating from 0.5.3, follow the `firecrab service install` command in `firecrab status` if the UI is missing.
 
 ### Changed
 
@@ -52,9 +53,16 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 - For a sandbox that supports kernel updates, `firecrab vm start NAME` waits up to 600 seconds for it to run. It reports a rollback and exits 1 if startup fails or times out. Use `--json` to return as soon as the service accepts the start.
 - The default `firecrab vm run --timeout` increased from 120 to 600 seconds.
 
+### Deprecated
+
+- The installer and `firecrab service install` ignore `--dashboard-dir` and `--no-frontend` with a warning for one release.
+
 ### Removed
 
+- Retired the dashboard at port 5523. Open the Firecrab app or choose **Menu** > **Open in a browser**. The service API stays available.
+- The app has no screens yet to edit an existing sandbox’s environment, manage security groups or register storage locations. Use the API for these tasks.
 - Removed warm sandbox pools. Their sandboxes stay as ordinary sandboxes, so delete any you no longer need.
+- Removed `--dashboard-only`, `--connect-source` and `--port` from `firecrab service dev`.
 
 ### Fixed
 
@@ -63,6 +71,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 - All three interfaces check memory, ports and the data path before adding a container. A failed process refresh clears the previous list.
 - Browser terminals stay with their sandbox. A failed close restores the tab if the terminal is still open.
 - Late browser replies from terminals, chat and sign-in respect the current selection.
+- The service keeps an image that the Queue engine still uses.
 
 ### Improved
 
@@ -391,7 +400,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
   names that end in `.localhost`.
   Put the full origin of your own proxy, for example
   `https://dashboard.example.org`, into `FIRECRAB_ALLOWED_ORIGINS`. See
-  [Dashboard](public-docs/guides/dashboard.md).
+  [Operations](public-docs/guides/operations.md).
 - On macOS and Windows the resource controller accepts changes, agent tasks and
   agent terminals only from the dashboard on the API port and from the
   dashboard that `firecrab service dev` starts. A Vite server that you start
@@ -1339,7 +1348,7 @@ provisioning, compliance artifacts, and release validation.
   preview, clipboard copy commands, and host fingerprint verification ([#186]).
 - VM table row actions are reorganized into a kebab dropdown menu with direct
   SSH connect ([#186]).
-- [`public-docs/guides/dashboard.md`](public-docs/guides/dashboard.md),
+- [`public-docs/guides/operations.md`](public-docs/guides/operations.md),
   [`public-docs/reference/api.md`](public-docs/reference/api.md), and
   [`public-docs/guides/oci.md`](public-docs/guides/oci.md) document the SSH connect panel,
   endpoints, and guest sshd service ([#186]).

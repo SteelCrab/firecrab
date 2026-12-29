@@ -114,9 +114,9 @@ firecrab shell -- uname -a
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-설치한 뒤 `http://127.0.0.1:5523/`에서 대시보드를 엽니다. 대시보드에서 microVM, 네트워크, 이미지를 만들고 [컨테이너 이미지를 서비스로 배포](public-docs/guides/microservices.md)합니다. 새 버전은 `sudo firecrab update --apply`로 설치합니다.
+Firecrab 앱을 열거나 `firecrab-ui --web`을 실행합니다. 컨테이너 이미지 배포 방법은 [MicroService 안내](public-docs/guides/microservices.md)를 참조합니다. 새 버전은 `sudo firecrab update --apply`로 설치합니다.
 
-더 보기: [설치](public-docs/getting-started/installation.md), [대시보드](public-docs/guides/dashboard.md), [운영](public-docs/guides/operations.md), [REST API](public-docs/reference/api.md).
+더 보기: [설치](public-docs/getting-started/installation.md), [Firecrab 앱](public-docs/getting-started/desktop.md), [운영](public-docs/guides/operations.md), [REST API](public-docs/reference/api.md).
 
 ## 동작 방식
 

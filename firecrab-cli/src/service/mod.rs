@@ -15,9 +15,7 @@ pub mod env;
 pub mod firecracker;
 pub mod host_state;
 mod installer;
-pub mod layout;
 pub mod output;
-pub mod payload;
 pub mod pkg;
 pub mod privileged;
 pub mod selinux;
@@ -35,9 +33,6 @@ pub enum Command {
         /// Checkout root (defaults to the current directory).
         #[arg(long, conflicts_with = "restore")]
         source: Option<PathBuf>,
-        /// Development dashboard port.
-        #[arg(long, default_value_t = 8080, conflicts_with = "restore", value_parser = clap::value_parser!(u16).range(1..))]
-        port: u16,
         #[arg(long, conflicts_with = "restore")]
         release: bool,
         #[arg(long)]
@@ -47,7 +42,7 @@ pub enum Command {
     },
     /// Install the host services (install.sh equivalent).
     Install(InstallOpts),
-    /// Stop and remove units, binaries and the dashboard.
+    /// Stop and remove units and binaries.
     Uninstall {
         /// Also delete $DATADIR and $CONFDIR (VM disks and the database!).
         #[arg(long)]
@@ -85,14 +80,12 @@ pub struct InstallOpts {
     /// Install binaries from this directory instead of a release (needs a checkout).
     #[arg(long, value_name = "DIR")]
     pub bin_dir: Option<PathBuf>,
-    /// Dashboard build to install alongside --bin-dir.
-    #[arg(long, value_name = "DIR", requires = "bin_dir")]
+    #[arg(long, value_name = "DIR", hide = true)]
     pub dashboard_dir: Option<PathBuf>,
     /// Do not install packages or firecracker; report what is missing.
     #[arg(long)]
     pub no_deps: bool,
-    /// Skip the dashboard.
-    #[arg(long)]
+    #[arg(long, hide = true)]
     pub no_frontend: bool,
     /// Report every step without changing the host.
     #[arg(long)]
@@ -157,7 +150,6 @@ pub fn run(runner: &dyn CommandRunner, command: Command) -> Result<(), Error> {
     if let Command::Dev {
         command,
         source,
-        port,
         release,
         restore,
         yes,
@@ -167,7 +159,6 @@ pub fn run(runner: &dyn CommandRunner, command: Command) -> Result<(), Error> {
         let code = crate::micromanager::dev::instance::linux_dev(
             command,
             source.as_deref(),
-            port,
             release,
             restore,
             yes,

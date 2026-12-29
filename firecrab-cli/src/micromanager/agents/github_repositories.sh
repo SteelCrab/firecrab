@@ -3,7 +3,7 @@ export GH_PROMPT_DISABLED=1
 # Newest first, 100 per page, at most 10 pages (1,000 repositories). `tojson`
 # prints each repository as one raw line whatever gh's output formatting.
 # No page starts after 15 seconds and every page ends by 25 seconds, so the
-# list arrives before the dashboard stops waiting for it.
+# list arrives before the client stops waiting for it.
 started=$(date +%s)
 page=1
 while :; do

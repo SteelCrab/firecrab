@@ -212,7 +212,6 @@ mod tests {
             allowed_origins: Vec::new(),
             max_concurrent_requests: 8,
             request_timeout: Duration::from_millis(100),
-            static_root: None,
         };
         let request = Request::post(path).body(Body::empty()).unwrap();
         let response = build_router(state.clone(), &config)

@@ -285,12 +285,11 @@ mkdir -p "$fake/ingress"
 for name in LICENSE.nginx LICENSE.pcre2 LICENSE.musl sources.json; do
     printf 'fixture\n' >"$fake/ingress/$name"
 done
-mkdir -p "$fake/dist"
-printf '<html></html>\n' >"$fake/dist/index.html"
-"$ROOT/scripts/package-host-release.sh" x86_64 "$fake" "$fake/dist" "$fake/firecrab-host-x86_64.tar.gz" >/dev/null
+write_elf64 "$fake/firecrab-ui" 62
+"$ROOT/scripts/package-host-release.sh" x86_64 "$fake" "$fake/firecrab-host-x86_64.tar.gz" >/dev/null
 members=$(tar -tzf "$fake/firecrab-host-x86_64.tar.gz")
 for need in firecrab-api firecrab-helper extract-vmlinux extract-arm64-image \
-            firecrab firecrab-ingress ingress/LICENSE.nginx dashboard/index.html systemd/firecrab-api.service \
+            firecrab firecrab-ingress ingress/LICENSE.nginx firecrab-ui firecrab-ui.sh systemd/firecrab-api.service \
             systemd/firecrab-helper.service systemd/firecrab-vms-stop.service; do
     if printf '%s\n' "$members" | grep -qx -- "$need"; then
         pass "host tarball contains $need"
@@ -302,9 +301,10 @@ wrong=$(mktemp -d)
 write_elf64 "$wrong/firecrab-api" 183
 write_elf64 "$wrong/firecrab-helper" 183
 write_elf64 "$wrong/firecrab" 183
-mkdir -p "$wrong/dist"
-printf '<html></html>\n' >"$wrong/dist/index.html"
-if "$ROOT/scripts/package-host-release.sh" x86_64 "$wrong" "$wrong/dist" "$wrong/out.tar.gz" >/dev/null 2>&1; then
+cp -R "$fake/ingress" "$wrong/ingress"
+write_elf64 "$wrong/firecrab-ingress" 62
+write_elf64 "$wrong/firecrab-ui" 62
+if "$ROOT/scripts/package-host-release.sh" x86_64 "$wrong" "$wrong/out.tar.gz" >/dev/null 2>&1; then
     fail "host tarball rejects aarch64 bins packed as x86_64"
 else
     pass "host tarball rejects aarch64 bins packed as x86_64"

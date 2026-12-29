@@ -125,9 +125,7 @@ fn default_shim_launcher(_network: &NetworkClient) -> ShimLauncher {
 /// How many `run_start` calls may copy/grow a rootfs disk at once. Each
 /// copy is a multi-GB sequential read+write; letting every concurrently
 /// starting VM race for disk bandwidth at once makes all of them slower
-/// (seek thrashing) instead of finishing any of them sooner, which reads to
-/// dashboard users as VMs "stuck" in the disk-prep step
-/// (`public-docs/guides/dashboard.md`).
+/// (seek thrashing) and can make disk preparation appear stuck.
 const DISK_PREP_CONCURRENCY: usize = 2;
 
 /// How long no VM starts after a host shutdown asked for every VM to stop.
@@ -227,7 +225,7 @@ pub struct AppState {
     pub(crate) host_usage: Arc<AsyncMutex<Option<crate::host_usage::Sampler>>>,
     pub(crate) process_metrics: Arc<Mutex<ProcessMetricsTracker>>,
     /// Last successful `GET /api/update` result and when it was taken; GitHub's
-    /// unauthenticated rate limit is 60/hour per IP, so the dashboard's poll
+    /// unauthenticated rate limit is 60/hour per IP, so the client's poll
     /// must not reach GitHub on every tick.
     pub(crate) update_check: Arc<AsyncMutex<Option<(std::time::Instant, UpdateCheckResponse)>>>,
     pub(crate) workspace_setups: Arc<crate::workspace_setup::Runtime>,

@@ -114,9 +114,9 @@ Polecenie i usługa działają bez aplikacji. Nie są to wersje zapoznawcze. Ser
 curl -fsSL https://firecrab.dev/install.sh | bash
 ```
 
-Następnie otwórz panel pod adresem `http://127.0.0.1:5523/`. Możesz w nim tworzyć microVM, sieci i obrazy oraz [wdrażać obrazy kontenerów jako usługi](public-docs/guides/microservices.md). Aby zainstalować nową wersję, wykonaj polecenie `sudo firecrab update --apply`.
+Otwórz aplikację Firecrab lub uruchom `firecrab-ui --web`. Wdrażanie obrazów kontenerów opisuje [przewodnik po MicroService](public-docs/guides/microservices.md). Aby zaktualizować Firecrab, uruchom `sudo firecrab update --apply`.
 
-Więcej o [instalacji](public-docs/getting-started/installation.md), [panelu](public-docs/guides/dashboard.md), [obsłudze serwera](public-docs/guides/operations.md) i [interfejsie REST API](public-docs/reference/api.md).
+Więcej o [instalacji](public-docs/getting-started/installation.md), [aplikacji Firecrab](public-docs/getting-started/desktop.md), [obsłudze serwera](public-docs/guides/operations.md) i [interfejsie REST API](public-docs/reference/api.md).
 
 ## Jak to działa
 

@@ -1,10 +1,8 @@
 # Pipe AI
 
 Pipe AI manages AI provider account connections and server-side credentials.
-The Dashboard is limited to connecting accounts, showing connection status, replacing credentials, and disconnecting.
 It supports OpenAI through ChatGPT sign-in or an API key, and Anthropic through an official API key.
-Model selection, conversation, and task UI belong to **AI Sandbox** and are not implemented on the Pipe AI page.
-Dashboard, CLI, and a local stdio MCP adapter reuse the same saved account connections.
+The CLI and local stdio MCP adapter reuse the same connections.
 This is the connection and entry-point slice of [issue #414](https://github.com/SteelCrab/firecrab/issues/414).
 Project conversations, native tool calls, and guest execution are available in [AI Sandbox](ai-sandbox.md).
 
@@ -29,9 +27,9 @@ Account, workspace, region, plan, and provider limits still apply.
 
 ### Anthropic API key connections
 
-Select **API key → Anthropic (Claude)**, enter a workspace-scoped key from [Claude Console](https://platform.claude.com/settings/keys), then choose **Verify and save**.
+Use a workspace-scoped key from [Claude Console](https://platform.claude.com/settings/keys).
 The server checks the [official Models API](https://platform.claude.com/docs/en/api/models/list) before saving. Authentication headers follow the [official API contract](https://platform.claude.com/docs/en/api/overview).
-Provider changes clear the draft key. Failed replacement keeps the previous connection.
+Failed replacement keeps the previous connection.
 Pipe AI provides account connection, key replacement, and disconnect for Anthropic. AI Sandbox provides its separate model and execution adapter.
 Saved metadata has no verified models and advertises `streaming: false`, `toolCalls: false`.
 Supplying an Anthropic `model` during connection returns `400 ai_invalid_input`.
@@ -45,7 +43,7 @@ Claude Code installation, CLI login, terminal access, subscription tokens, and M
 The existing REST, CLI, and MCP model operations are integration primitives for AI Sandbox.
 These model operations currently support OpenAI connections.
 They do not expose model selection, conversation, or task controls in Pipe AI.
-Use [AI Sandbox](ai-sandbox.md) for the Dashboard model picker, persistent conversation, task board, and guest commands. The older `/api/pipe/ai` model routes below remain OpenAI text-only compatibility APIs.
+Use [AI Sandbox](ai-sandbox.md) for projects and tasks. Older `/api/pipe/ai` model routes remain OpenAI text-only compatibility APIs.
 
 | Capability | Supported behavior |
 | --- | --- |
@@ -68,42 +66,6 @@ It omits unsupported fields such as `max_output_tokens`.
 API-key requests limit output to 1024 tokens.
 Both paths have a 45-second provider deadline, a 1 MiB response limit, and no automatic inference retries.
 An incomplete, interrupted, or failed response is not a successful probe.
-
-## Dashboard
-
-Open **Pipe → Pipe AI**, or `/#/pipe/ai`.
-Select **Connect ChatGPT**.
-The connection name starts as **ChatGPT** and can be changed.
-Choose **Continue with ChatGPT** to authorize in the browser.
-The page waits for sign-in before saving the connection.
-If a popup is blocked, use **Open ChatGPT sign-in**.
-Alternatively, select **Use API key**, select OpenAI or Anthropic, enter the key, and choose **Verify and save**.
-The connection form also lets you switch between **ChatGPT** and **API key**.
-**Sign-in help** explains the local callback requirements.
-After connecting, the account list shows the connection name, authentication method, and connection status.
-Use **Add connection** to connect another account.
-
-The ChatGPT callback uses `http://127.0.0.1:API_PORT/auth/callback`.
-Use the API through its local `127.0.0.1` or `localhost` address.
-The browser must reach the same API at that loopback port.
-For a remote host, forward the same port through SSH before login.
-A reverse proxy with a different public port needs a matching loopback forward.
-Arbitrary remote callback URLs are not accepted.
-The login attempt expires after ten minutes and does not survive an API restart.
-
-Use **Sign in again** or **Replace API key** to update a connection.
-Replacing credentials keeps the old connection until authentication succeeds.
-A successful account-only replacement resets model proofs and removes dependent defaults.
-**Disconnect** removes credentials and dependent defaults, then blocks new calls.
-There is no automatic fallback to another connection, model, or billing method.
-
-ChatGPT access tokens refresh near expiry with the saved issued client ID.
-The server replaces access and refresh tokens together.
-AI operations are serialized on the host; a competing operation returns `409 ai_busy`.
-On ChatGPT disconnect, the server attempts remote revocation as well as local removal.
-If `remoteRevocationConfirmed` is false, disconnect Firecrab in ChatGPT settings.
-The non-secret account/client mapping and stable host ID remain for later sign-in.
-Use a new connection UUID when registering a different ChatGPT account or workspace.
 
 ## CLI
 
@@ -142,7 +104,7 @@ Disconnect JSON reports whether remote ChatGPT revocation was confirmed.
 
 ### AI Sandbox integration commands
 
-These commands exercise the shared model API; they are not Pipe AI UI features.
+These commands use the shared model API.
 Before use, verify a configured model with the saved account credentials.
 Project UUIDs identify model settings; these endpoints do not create a Project or scheduled Task.
 An explicit request selection does not replace the project default.
@@ -159,7 +121,6 @@ firecrab ai disconnect "$AI_CONNECTION_ID"
 ```
 
 For compatibility, `ai login --model MODEL_ID` and an optional connection JSON `model` perform an inference probe during connection.
-Pipe AI Dashboard does not send this option.
 
 ## Local MCP
 
@@ -188,7 +149,7 @@ Guest environment values are removed from MCP output.
 | `ai_default_get`, `ai_default_set`, `ai_respond` | Use project defaults or a request-specific selection |
 
 Credentials and login tokens are not MCP tool inputs.
-Connect accounts through Dashboard or CLI first.
+Connect accounts through the CLI first.
 The MCP client is a trusted administrator of its selected REST host, just like the CLI.
 It inherits that host's validation, resource policy, and origin protections.
 This slice does not introduce tenant/project authorization or a public remote MCP server.
@@ -231,11 +192,10 @@ and [Responses authentication](https://developers.openai.com/api/reference/overv
 
 Deterministic tests cover signed identity validation, PKCE/state, declined consent, token rotation, model probes, failed credential replacement, defaults, overrides, disconnect, persistence, and redaction.
 MCP tests cover JSON-RPC framing, input limits, cleanup ownership, and inspection after uncertain creation.
-Browser tests cover English/Korean desktop/mobile account management and assert that model/project/conversation/task controls and requests are absent.
 The [MCP SDK validation script](../../scripts/validate-pipe-ai-mcp.mjs) launches a real SDK client against the CLI and a disposable REST fixture.
 It validates schemas, VM lifecycle requests, duplicate-create prevention, secret omission, and cleanup ownership.
 These tests use local provider fixtures; they do not establish live provider access.
-Anthropic fixtures verify official request headers, credential-only verification, failed key replacement, redirect rejection, malformed catalog responses, private persistence, secret-free listing, disconnect, and blocked model use. Browser tests cover the API key lifecycle in English/Korean at desktop/mobile sizes. No real Anthropic API key was supplied, so live Anthropic verification remains unexecuted.
+Anthropic fixtures verify official request headers, credential-only verification, failed key replacement, redirect rejection, malformed catalog responses, private persistence, secret-free listing, disconnect, and blocked model use. No real Anthropic API key was supplied, so live Anthropic verification remains unexecuted.
 Live ChatGPT account connection was verified on 2026-10-23 with the user's consent.
 The real browser flow completed account selection, login, agent registration, and plan-access consent.
 The local API exchanged the authorization code, validated the signed identity, and saved access/refresh tokens in its owner-only SQLite database (`0600`).
@@ -247,7 +207,6 @@ Real inference and a real MCP-client MicroVM create/readiness/egress/cleanup tra
 ```sh
 cargo test -p firecrab-api --bin firecrab-api pipe_ai --locked  # Linux
 cargo test -p firecrab-cli mcp --locked
-npm run test:pipe --prefix firecrab-e2e -- tests/pipe-ai.spec.ts
 ```
 
 To run the SDK proof, install `@modelcontextprotocol/sdk@1` in a temporary directory.

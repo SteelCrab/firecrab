@@ -2,10 +2,27 @@
 
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{Error, InstallOpts, payload};
+use super::{Error, InstallOpts};
+
+/// Walk upward from `start` to find the firecrab checkout root
+/// using the same checks as install.sh `is_checkout`.
+pub fn find_checkout(start: &Path) -> Option<PathBuf> {
+    let mut dir = Some(start);
+    while let Some(current) = dir {
+        if current.join("Cargo.toml").is_file()
+            && current
+                .join("packaging/systemd/firecrab-api.service")
+                .is_file()
+        {
+            return Some(current.to_path_buf());
+        }
+        dir = current.parent();
+    }
+    None
+}
 
 fn bundled_script() -> String {
     let source = include_str!("../../../install.sh").replace("\r\n", "\n");
@@ -24,19 +41,10 @@ fn arguments(opts: &InstallOpts) -> Vec<OsString> {
             args.extend([flag.into(), value.into()]);
         }
     }
-    for (flag, value) in [
-        ("--bin-dir", &opts.bin_dir),
-        ("--dashboard-dir", &opts.dashboard_dir),
-    ] {
-        if let Some(value) = value {
-            args.extend([flag.into(), value.as_os_str().to_owned()]);
-        }
+    if let Some(bin) = &opts.bin_dir {
+        args.extend(["--bin-dir".into(), bin.as_os_str().to_owned()]);
     }
-    for (flag, enabled) in [
-        ("--no-deps", opts.no_deps),
-        ("--no-frontend", opts.no_frontend),
-        ("--check", opts.check),
-    ] {
+    for (flag, enabled) in [("--no-deps", opts.no_deps), ("--check", opts.check)] {
         if enabled {
             args.push(flag.into());
         }
@@ -61,6 +69,12 @@ fn execute(script: &Path, args: &[OsString]) -> Result<(), Error> {
 }
 
 pub(super) fn run(opts: InstallOpts, reinstall: bool, purge: bool) -> Result<(), Error> {
+    if opts.dashboard_dir.is_some() {
+        eprintln!("--dashboard-dir is ignored");
+    }
+    if opts.no_frontend {
+        eprintln!("--no-frontend is ignored");
+    }
     let mut temp = tempfile::NamedTempFile::new()
         .map_err(|error| Error::step("install", error.to_string()))?;
     temp.write_all(bundled_script().as_bytes())
@@ -70,7 +84,7 @@ pub(super) fn run(opts: InstallOpts, reinstall: bool, purge: bool) -> Result<(),
             let absolute = std::fs::canonicalize(bin)
                 .map_err(|error| Error::step("payload", format!("{}: {error}", bin.display())))?;
             Some(
-                payload::find_checkout(&absolute)
+                find_checkout(&absolute)
                     .ok_or_else(|| Error::step("payload", "--bin-dir needs a Firecrab checkout"))?,
             )
         }
@@ -91,6 +105,24 @@ pub(super) fn run(opts: InstallOpts, reinstall: bool, purge: bool) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_checkout_walks_up_to_the_workspace_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("Cargo.toml"), b"[workspace]\n").unwrap();
+        std::fs::create_dir_all(root.join("packaging/systemd")).unwrap();
+        std::fs::write(
+            root.join("packaging/systemd/firecrab-api.service"),
+            b"[Unit]\n",
+        )
+        .unwrap();
+        let nested = root.join("a/b");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(find_checkout(&nested).as_deref(), Some(root));
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert_eq!(find_checkout(elsewhere.path()), None);
+    }
 
     fn checkout(body: &str) -> tempfile::TempDir {
         let root = tempfile::Builder::new()
@@ -138,12 +170,11 @@ printf '\n' >> "$0.calls"
         let _guard = crate::update::ENV_LOCK.lock().unwrap();
         let root = checkout("exit 0");
         let bin = root.path().join("target/release");
-        let dashboard = root.path().join("dashboard $(exit 99)");
         let opts = InstallOpts {
             version: Some("v0.3.1; exit 99".into()),
             libc: Some("musl".into()),
             bin_dir: Some(bin.clone()),
-            dashboard_dir: Some(dashboard.clone()),
+            dashboard_dir: Some(root.path().join("unused $(exit 99)")),
             no_deps: true,
             no_frontend: true,
             check: true,
@@ -159,10 +190,7 @@ printf '\n' >> "$0.calls"
                 "musl".to_owned(),
                 "--bin-dir".to_owned(),
                 bin.display().to_string(),
-                "--dashboard-dir".to_owned(),
-                dashboard.display().to_string(),
                 "--no-deps".to_owned(),
-                "--no-frontend".to_owned(),
                 "--check".to_owned(),
             ]]
         );

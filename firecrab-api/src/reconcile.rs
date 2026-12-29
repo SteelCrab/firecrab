@@ -667,7 +667,7 @@ mod tests {
         }
     }
 
-    /// Both Dashboard reads expose the same startup snapshot.
+    /// Both Client reads expose the same startup snapshot.
     async fn api_result(host: &Host, id: Uuid) -> VmReconciliation {
         use crate::handlers::vms::{get_vm, list_vms};
         use crate::server::RequestId;

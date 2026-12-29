@@ -723,7 +723,7 @@ fn catalog() -> Vec<Value> {
         ),
         (
             "ai_connections_list",
-            "List secret-free connections and inference-verified models. Connect credentials via Dashboard or CLI.",
+            "List secret-free connections and inference-verified models. Connect credentials via the CLI.",
             empty,
             true,
             false,
