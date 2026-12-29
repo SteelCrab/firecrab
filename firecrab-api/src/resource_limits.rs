@@ -93,10 +93,8 @@ mod tests {
 
     #[test]
     fn every_guest_the_api_accepts_stays_inside_what_the_helper_accepts() {
-        // The API accepts 128 MiB to 32 GiB in powers of two and 1 to 32 vCPUs
-        // (`handlers::vms`).
-        let mut ram = 128;
-        while ram <= 32_768 {
+        use firecrab_api_types::{MAX_RAM_MIB, RAM_STEP_MIB};
+        for ram in (RAM_STEP_MIB..=MAX_RAM_MIB).step_by(RAM_STEP_MIB as usize) {
             for vcpus in 1..=32 {
                 let limits = ResourceLimits::for_vm(ram, vcpus);
                 assert!(
@@ -122,7 +120,6 @@ mod tests {
                     "{vcpus} vCPUs: {limits:?}"
                 );
             }
-            ram *= 2;
         }
     }
 }

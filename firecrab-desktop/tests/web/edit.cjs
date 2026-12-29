@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 
-function mount(file, component) {
+function mount(file, component, overrides = {}) {
   const calls = []
   const document = {}
   function element(tag, style, ...children) {
@@ -13,7 +13,7 @@ function mount(file, component) {
       focus() { document.activeElement = this }, select() {}, setAttribute() {},
       append(...nodes) { this.children.push(...nodes) },
       replaceChildren(...nodes) { this.children = nodes },
-      add() {},
+      add() {}, addEventListener() {}, matches: () => tag === 'input' || tag === 'select',
       insertBefore(node, before) {
         node.remove()
         node.parent = this
@@ -34,7 +34,7 @@ function mount(file, component) {
   const context = {
     document, element, button, clearTimeout, setTimeout, state: { vms: [] },
     attr(node, key, val) { node[key] = val },
-    text(node, label) { node.text = label },
+    text(node, label) { node.text = node.textContent = label },
     enabled(node, value) { node.disabled = !value },
     visible(node, value) { node.hidden = !value },
     svg: element, mark() {}, input: value => Object.assign(element('input'), { value }),
@@ -47,17 +47,21 @@ function mount(file, component) {
     window: { open() { calls.push(['open']) } },
     act(action, fields, control) { calls.push([action, control, fields]) },
     task() { calls.push(['task']) },
+    ...overrides,
   }
   const app = fs.readFileSync('assets/web/app.js', 'utf8')
   vm.runInNewContext(app.slice(app.indexOf('function rows('), app.indexOf('// ----- Connection')), context)
   const src = fs.readFileSync('assets/web/' + file + '.js', 'utf8')
     .replace(/^import .*$/gm, '').replace(/export /g, '')
-  const section = vm.runInNewContext(src + '\n' + component + '()', context)
+  const controls = ['edit','sandbox','plan'].includes(file) ? ['amount','numbers', 'meter'].map(name =>
+    fs.readFileSync('assets/web/' + name + '.js', 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '')
+  ).join('\n') : ''
+  const section = vm.runInNewContext(controls + '\n' + src + '\n' + '(' + component + ')()', context)
   return { section, calls, document }
 }
 
 const edit = {
-  ready: true, pending: true, now: [2, 4096, 16], wish: [], options: [[], [], []],
+  ready: true, pending: true, now: [2, 4096, 16], wish: [], rules: [{min:1,max:8},{min:128,max:8192,memory:true},{min:16,max:64,disk:true}],
   draft: { id: '1', name: 'web', cpu: 2, ram: 4096, diskGb: 16,
     opened: { name: 'web', cpu: 2, ram: 4096, diskGb: 16 } },
 }
@@ -138,7 +142,7 @@ test('a stack keeps name and disk as plain values and focuses the current CPU', 
     assert.equal(input.hidden, true)
   }
   for (const i of [2, 3]) assert.equal(cells[i].children[1].hidden, false)
-  assert.equal(document.activeElement, cells[2].children[1].children[0])
+  assert.equal(document.activeElement, cells[2].children[1].children[0].children[1])
 })
 
 test('a network removed during editing returns focus to Add', () => {
@@ -214,4 +218,88 @@ test('switching port editors saves the second rule and keeps its draft across re
   assert.equal(host(0).value, '')
   edit(1)
   assert.equal(host(0).value, 8000)
+})
+
+test('late limits keep keyboard focus and typed text, and invalidate an excessive value', () => {
+  const { section, document } = mount('edit', 'card')
+  section.update = section.show
+  section.show(sandbox)
+  section.openEdit()
+  const cpu = document.activeElement
+  cpu.value = '007'
+  cpu.oninput()
+  const save = section.children[2].children.find(n => n?.text === 'edit.save')
+  assert.equal(save.disabled, false)
+  section.show({ ...sandbox, edit: { ...edit, rules: [{min:1, max:4}, ...edit.rules.slice(1)] } })
+  assert.equal(document.activeElement, cpu)
+  assert.equal(cpu.value, '007')
+  assert.equal(cpu['aria-invalid'], true)
+  assert.equal(save.disabled, true)
+})
+
+test('a refusal from an older service returns to the memory field once', () => {
+  const { section, document } = mount('edit', 'card')
+  section.update = section.show
+  section.show(sandbox)
+  const reply = { ...sandbox, edit: { ...edit, memoryError: 'RAM must be a power of two' } }
+  section.show(reply)
+  assert.equal(section.editing, true)
+  assert.equal(document.activeElement.value, '4')
+  assert.equal(document.activeElement['aria-invalid'], true)
+  section.children[2].children.find(n => n?.text === 'word.cancel').click()
+  section.show(reply)
+  assert.equal(section.editing, false)
+})
+
+test('an empty optional command number has its usual hint and stays valid', () => {
+  const { section: amount } = mount('plan', '() => numeric(field, () => {})', {
+    field: { name: '--cpu', label: 'CPU', rule: { min: 1, max: 32, optional: true } },
+  })
+  amount.set('')
+  assert.equal(amount.control['aria-invalid'], false)
+  assert.equal(amount.node.children[2].text, 'sizes.max')
+  amount.control.value = '33'
+  amount.control.oninput()
+  assert.equal(amount.control['aria-invalid'], true)
+  assert.equal(amount.node.children[2].text, 'sizes.range')
+})
+
+test('a disk above the limit shows one explanation for the current and invalid values', () => {
+  const { section: disk } = mount('edit', "() => amountField('Disk', () => {})")
+  const rule = { min: 16, max: 8, original: 16, disk: true }
+  disk.update(rule)
+  disk.set(16)
+  disk.update(rule)
+  assert.equal(disk.row.children[2].text, 'edit.limit')
+  assert.equal(disk.field['aria-invalid'], false)
+  disk.field.value = '17'
+  disk.update(rule)
+  assert.equal(disk.field['aria-invalid'], true)
+  assert.equal(disk.row.children[2].text, 'edit.limit')
+})
+
+test('new sandbox options immediately swap the size summary and field errors', () => {
+  let contents
+  const ok = {}
+  mount('sandbox', '() => createSandbox(false, { cpu: 2, memory: 4, disk: 16 })', {
+    state: { name: 'demo', vms: [], sandboxRules: [{ min: 1, max: 1 }, ...edit.rules.slice(1)],
+      choices: { networks: [], images: [{ key: 'ubuntu' }] } },
+    personal() {}, imageSearch() {}, sign() {}, icon() {},
+    dialog(byKey, id, title, rows, label, create, update) {
+      contents = rows
+      update(ok)
+      return () => update(ok)
+    },
+  })
+  const [, , , , , , size, toggle, options] = contents
+  const summary = size.children[2]
+  assert.equal(summary.hidden, false)
+  toggle.click()
+  assert.equal(options.hidden, false)
+  assert.equal(summary.hidden, true)
+  assert.equal(ok.disabled, true)
+  toggle.click()
+  assert.equal(options.hidden, true)
+  assert.equal(summary.hidden, false)
+  assert.equal(ok.disabled, true)
 })

@@ -90,7 +90,7 @@ fn a_keyboard_menu_on_either_layout_can_put_the_cursor_in_cpu() {
         for key in [NamedKey::End, NamedKey::ArrowUp, NamedKey::Enter] {
             w.press_key(KeyPress::named(key));
         }
-        assert_eq!(w.focused(), Some(Id::of(("edit-group", 0_usize))));
+        assert_eq!(w.focused(), Some(Id::of("edit-cpu")));
     }
 }
 

@@ -193,6 +193,15 @@ impl VmState {
     }
 }
 
+pub const RAM_STEP_MIB: u32 = 128;
+pub const MAX_RAM_MIB: u32 = 32_768;
+pub const RAM_REQUIREMENT: &str = "must be a multiple of 128 between 128 and 32768 MiB";
+
+/// Shared by sandbox creation, updates and every service that provisions a VM.
+pub fn is_valid_ram_mib(ram: u32) -> bool {
+    (RAM_STEP_MIB..=MAX_RAM_MIB).contains(&ram) && ram.is_multiple_of(RAM_STEP_MIB)
+}
+
 /// Body for `POST /api/vms`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -204,7 +213,7 @@ pub struct CreateVmRequest {
     pub name: String,
     /// Template registry alias (e.g. `ubuntu-26.04`), not a specific version.
     pub template: String,
-    /// RAM in MiB; must be a power of two in the accepted range.
+    /// RAM in MiB, checked by [`is_valid_ram_mib`].
     pub ram: u32,
     /// vCPU count.
     pub cpu: u8,

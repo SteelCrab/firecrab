@@ -173,7 +173,7 @@ VM_NAME was started by an older Firecrab. Restart it now? Programs running in it
 | Option | Default | Allowed values |
 | --- | --- | --- |
 | `--cpu N` | 2 | 1–32 |
-| `--ram MIB` | 4096, or less on a small management VM | 1024, 2048, 4096, 8192, 16384 or 32768 |
+| `--ram MIB` | 4096, or less on a small management VM | 128–32768 in steps of 128 MiB |
 | `--disk-gb GIB` | 16 | 8–500 |
 
 ```sh

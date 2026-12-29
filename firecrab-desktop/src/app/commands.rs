@@ -3,6 +3,7 @@
 mod fields;
 mod groups;
 mod output;
+mod resources;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -45,6 +46,7 @@ pub(super) struct Page {
     list: ScrollState,
     listed: Option<String>,
     editor: fields::Editor,
+    resources: Option<resources::Editor>,
     output: output::Output,
     started: HashMap<String, Form>,
     auto: bool,
@@ -74,6 +76,7 @@ impl Page {
         );
         Self {
             player: None,
+            resources: None,
             film: None,
             paused: HashMap::new(),
             unfolded: false,
@@ -247,6 +250,7 @@ impl Desktop {
     }
 
     fn load_form(&mut self, form: Form) {
+        self.commands.resources = None;
         self.commands.editor.touched = form
             .fields()
             .iter()
@@ -263,6 +267,7 @@ impl Desktop {
         let path = &form.command.path;
         if let Some(old) = &self.session.commands.form
             && old.command.path == *path
+            && !crate::service::is_resource(path)
             && form.fields().iter().all(|field| field.value.is_empty())
         {
             self.commands.editor.scroll_to_top();
@@ -556,6 +561,13 @@ impl Desktop {
                     .as_ref()
                     .is_some_and(|form| form.command.path == path);
             let changed = self.session.commands.run(&path).is_some_and(Run::changed);
+            if here && crate::service::is_resource(&path) {
+                if !failed {
+                    self.commands.resources = None;
+                }
+                self.commands.started.remove(&path);
+                continue;
+            }
             if changed {
                 self.commands.started.remove(&path);
                 if here {

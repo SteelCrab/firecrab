@@ -34,8 +34,10 @@ pub mod plans;
 #[path = "../tests/program/mod.rs"]
 mod program;
 pub mod scene;
+pub mod service;
 pub mod session;
 pub mod settings;
+pub mod sizes;
 pub mod terminal;
 pub mod terminals;
 pub mod tips;

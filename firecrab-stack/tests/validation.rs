@@ -29,6 +29,18 @@ fn example_reuses_service_defaults_and_resolves_network_references() {
 }
 
 #[test]
+fn vms_and_services_accept_memory_in_steps_of_128_mib() {
+    for ram in [128, 768, 3072, 32768] {
+        assert!(parse(&EXAMPLE.replace("ram: 256", &format!("ram: {ram}"))).is_ok());
+    }
+    for ram in [0, 127, 769, 32896] {
+        let errors = paths(&EXAMPLE.replace("ram: 256", &format!("ram: {ram}")));
+        assert!(errors.iter().any(|p| p == "microVMs.worker.ram"));
+        assert!(errors.iter().any(|p| p == "microServices.web.config.ram"));
+    }
+}
+
+#[test]
 fn rejects_schema_mistakes_instead_of_silently_dropping_them() {
     for invalid in [
         EXAMPLE.replace("v1alpha1", "v2"),

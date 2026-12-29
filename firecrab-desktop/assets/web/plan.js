@@ -1,5 +1,7 @@
 import { attr, button, element, failure, icon, input, mark, request, state, text, visible, words } from './app.js'
 
+import { amountField } from './numbers.js'
+
 let serial = 0
 
 function choiceName(item) {
@@ -306,20 +308,41 @@ function ordinary(field, ask, change) {
   }
 }
 
+function numeric({ label, name, rule }, change) {
+  let sent
+  const amount = amountField(label, () => {
+    const n = amount.update(rule)
+    sent = amount.field.value === '' ? '' : String(n ?? 0)
+    change(name, sent)
+  })
+  amount.update(rule)
+  return {
+    node: amount.row,
+    control: amount.field,
+    set(value) {
+      if (value !== sent) amount.set(value ? Number(value) : null)
+      sent = value
+      amount.update(rule)
+    },
+    lock(on) { amount.update(rule, null, on) },
+  }
+}
+
 function makeField(field, ask, change) {
   const row = element('div', 'field')
   const label = element('label', '', !field.error && ask?.unit ? ask.label : field.label)
   const issue = element('span', 'problem')
   const chip = ask && (ask.control === 'cards' || ask.control === 'chips' ||
     (ask.control === 'list' && field.kind !== 'suggest' && ask.items.length <= 6))
-  const editor = ask?.control === 'when' ? schedule(field, change)
+  const editor = field.rule ? numeric(field, change)
+    : ask?.control === 'when' ? schedule(field, change)
     : chip && !field.error && ask.items.length ? chips(ask, field, change) : ordinary(field, ask, change)
   const id = 'plan-field-' + ++serial
   issue.id = id + '-issue'
   if (editor.control) {
     editor.control.id = id
     label.htmlFor = id
-    attr(editor.control, 'aria-describedby', issue.id)
+    if (!field.rule) attr(editor.control, 'aria-describedby', issue.id)
   } else {
     attr(editor.node, 'role', 'group')
     attr(editor.node, 'aria-label', field.label)
@@ -344,10 +367,11 @@ function makeField(field, ask, change) {
       editor.set(next.value, when)
       const error = !next.loading && next.problem
       text(issue, error || '')
-      attr(editor.control ?? editor.node, 'aria-invalid', Boolean(error))
+      if (!field.rule) attr(editor.control ?? editor.node, 'aria-invalid', Boolean(error))
     },
     focus() { row.querySelector('input:not([hidden]),button,select,textarea')?.focus() },
     lock(on) {
+      if (editor.lock) return editor.lock(on)
       for (const item of row.querySelectorAll('input,button,select,textarea')) item.disabled = on || field.loading
     },
   }

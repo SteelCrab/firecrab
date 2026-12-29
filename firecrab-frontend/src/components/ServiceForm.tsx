@@ -1,3 +1,4 @@
+import { ramLimits } from "../model";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type {
   MicroNetworkResponse,
@@ -558,22 +559,12 @@ export default function ServiceForm({
             <input
               id="service-ram"
               type="number"
-              min={128}
-              max={65536}
-              step={1}
-              list="service-memory-presets"
+              {...ramLimits}
               value={spec.ram}
               onChange={(event) => change("ram", event.target.valueAsNumber)}
               required
               disabled={saving}
             />
-            <datalist id="service-memory-presets">
-              {[128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768].map(
-                (size) => (
-                  <option value={size} key={size} />
-                ),
-              )}
-            </datalist>
             {fieldError("ram")}
           </div>
           <div className="field">

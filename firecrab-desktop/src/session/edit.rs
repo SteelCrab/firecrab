@@ -6,6 +6,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use super::{Msg, News, Session, Vm, VmState};
+use crate::host::{Choices, Host};
 use crate::plans::Resources;
 use crate::words::Words;
 
@@ -14,12 +15,6 @@ pub enum Field {
     Cpu,
     Ram,
     Disk,
-}
-
-#[derive(Clone, Copy, Serialize)]
-pub struct OptionValue {
-    pub value: u32,
-    pub reason: Option<&'static str>,
 }
 
 impl Field {
@@ -39,38 +34,6 @@ impl Field {
             Self::Ram => words.memory(value),
             Self::Disk => words.gb(value),
         }
-    }
-
-    pub fn short(self, n: u32) -> String {
-        match self {
-            Self::Ram if n.is_multiple_of(1024) => (n / 1024).to_string(),
-            Self::Ram => format!("{}", n as f64 / 1024.),
-            _ => n.to_string(),
-        }
-    }
-
-    pub fn options(self, vm: &Vm, limits: Option<&Resources>) -> [OptionValue; 4] {
-        let (mut values, max) = match self {
-            Self::Cpu => ([1u32, 2, 4, 8], limits.map(|r| r.cpu)),
-            Self::Ram => ([2048, 4096, 8192, 16384], limits.map(|r| r.memory_mib)),
-            Self::Disk => ([16, 32, 64, 128], limits.map(|r| r.disk_gib)),
-        };
-        let now = self.get(vm);
-        if let Some(nearest) = values.iter_mut().min_by_key(|v| v.abs_diff(now)) {
-            *nearest = now;
-        }
-        values.map(|value| OptionValue {
-            value,
-            reason: if value == now {
-                None
-            } else if self == Self::Disk && value < now {
-                Some("edit.shrink")
-            } else if max.is_some_and(|max| value > max) {
-                Some("edit.limit")
-            } else {
-                None
-            },
-        })
     }
 }
 
@@ -219,9 +182,11 @@ pub(super) struct Edits {
     pub(super) warnings: HashMap<String, VecDeque<String>>,
     limits: Option<Resources>,
     reading: bool,
+    rejected: Option<String>,
 }
 
 pub enum Reply {
+    New(usize, Result<Choices, String>, Option<Resources>),
     Limits(Option<Resources>),
     Saved {
         id: String,
@@ -232,22 +197,66 @@ pub enum Reply {
     },
 }
 
+fn mentions_memory(text: &str) -> bool {
+    let line = text.to_ascii_lowercase();
+    line.split(|c: char| !c.is_ascii_alphabetic())
+        .any(|word| matches!(word, "memory" | "ram" | "mib"))
+        || line.contains("power of two")
+}
+
+fn limits(host: &dyn Host) -> Option<Resources> {
+    let mut json = host.resources()?;
+    serde_json::from_value(if json["current"].is_object() {
+        json["current"].take()
+    } else {
+        json["settings"].take()
+    })
+    .ok()
+}
+
 impl Session {
     pub fn load_limits(&mut self) -> Vec<News> {
         if self.edits.reading {
             return Vec::new();
         }
         self.edits.reading = true;
-        self.job(|host| {
-            let limits = host
-                .resources()
-                .and_then(|mut json| serde_json::from_value(json["current"].take()).ok());
-            Msg::Edit(Reply::Limits(limits))
+        self.job(|host| Msg::Edit(Reply::Limits(limits(host))))
+    }
+
+    // A new form needs both answers before it can offer a valid size.
+    pub(crate) fn new_sandbox_choices(&mut self) -> Vec<News> {
+        self.choices_request += 1;
+        let request = self.choices_request;
+        self.job(move |host| {
+            let choices = super::try_job(|| host.choices()).flatten();
+            Msg::Edit(Reply::New(request, choices, limits(host)))
         })
     }
 
-    pub fn options(&self, vm: &Vm, field: Field) -> [OptionValue; 4] {
-        field.options(vm, self.edits.limits.as_ref())
+    pub fn sandbox_rules(&self, minimum: u32) -> crate::sizes::Rules {
+        crate::sizes::sandbox(self.edits.limits.as_ref(), minimum)
+    }
+
+    pub fn edit_rules(&self, vm: &Vm) -> crate::sizes::Rules {
+        let mut rules = self.sandbox_rules(vm.disk_gb);
+        let draft = self.draft(vm);
+        for (rule, field) in rules.iter_mut().zip(Field::ALL) {
+            *rule = rule.with_original(draft.get(field));
+        }
+        rules
+    }
+
+    pub fn memory_error(&self, id: &str) -> Option<&str> {
+        self.edits.pending.get(id)?.ram?;
+        self.edit_error(id).filter(|s| mentions_memory(s))
+    }
+
+    pub(crate) fn take_memory_rejection(&mut self, id: &str) -> bool {
+        if self.edits.rejected.as_deref() != Some(id) {
+            return false;
+        }
+        self.edits.rejected = None;
+        self.memory_error(id).is_some()
     }
 
     pub fn draft(&self, vm: &Vm) -> Draft {
@@ -272,21 +281,29 @@ impl Session {
         self.edits.pending.contains_key(id)
     }
 
+    pub(crate) fn edit_name_problem(&self, draft: &Draft, name: &str) -> Option<&'static str> {
+        if name == draft.opened.name {
+            return None;
+        }
+        let taken = self.vm(&draft.id)?.name != name && self.is_taken(name);
+        self.words.name_problem(name, taken)
+    }
+
     pub fn edit_problem(&self, draft: &Draft) -> Option<&'static str> {
         let vm = self.vm(&draft.id)?;
-        if draft.name != draft.opened.name {
-            let taken = vm.name != draft.name && self.is_taken(&draft.name);
-            if let Some(problem) = self.words.name_problem(&draft.name, taken) {
-                return Some(problem);
-            }
+        if let Some(problem) = self.edit_name_problem(draft, &draft.name) {
+            return Some(problem);
         }
-        for field in Field::ALL.into_iter().filter(|&field| draft.changed(field)) {
-            let options = self.options(vm, field);
-            let Some(value) = options.iter().find(|o| o.value == draft.get(field)) else {
-                return Some(self.words.t("edit.limit"));
-            };
-            if let Some(reason) = value.reason {
-                return Some(self.words.t(reason));
+        for (field, rule) in Field::ALL.into_iter().zip(self.edit_rules(vm)) {
+            if draft.changed(field) && !rule.accepts(draft.get(field)) {
+                return Some(
+                    self.words
+                        .t(if field == Field::Disk && draft.disk_gb < vm.disk_gb {
+                            "edit.shrink"
+                        } else {
+                            "edit.limit"
+                        }),
+                );
             }
         }
         None
@@ -534,6 +551,13 @@ impl Session {
 
     pub(super) fn edited(&mut self, reply: Reply) -> Vec<News> {
         match reply {
+            Reply::New(request, choices, limits) => {
+                if self.choices_request != request {
+                    return Vec::new();
+                }
+                self.edits.limits = limits;
+                vec![News::Choices(choices)]
+            }
             Reply::Limits(limits) => {
                 self.edits.limits = limits;
                 self.edits.reading = false;
@@ -575,9 +599,15 @@ impl Session {
                         }
                     }
                     Err(e) => {
-                        self.edits
-                            .errors
-                            .insert(id, e.lines().next().unwrap_or_default().to_owned());
+                        let line = e
+                            .lines()
+                            .find(|line| mentions_memory(line))
+                            .or_else(|| e.lines().next())
+                            .unwrap_or_default();
+                        self.edits.errors.insert(id.clone(), line.to_owned());
+                        if self.memory_error(&id).is_some() {
+                            self.edits.rejected = Some(id);
+                        }
                     }
                 }
                 self.refresh()

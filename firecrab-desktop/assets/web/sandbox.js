@@ -1,6 +1,7 @@
 import { meter, showMeter } from './meter.js'
+import { sizeFields } from './numbers.js'
 import { personal } from './icons.js'
-import { act, attr, button, dialog, element, enabled, iconButton, input, mark, state, text, visible, words } from './app.js'
+import { act, attr, button, dialog, element, enabled, icon, iconButton, input, mark, state, text, visible, words } from './app.js'
 import { imageSearch } from './plan.js'
 import { sign } from './sidebar.js'
 
@@ -45,8 +46,18 @@ export function createSandbox(byKey, preset, created, alias) {
   const networkIcon = () => personal(chosen, 'net:' + network.value, 'line:globe', 18, true)
   network.addEventListener('change', networkIcon)
   const cards = element('div', 'linux-cards')
-  const sizes = element('div', 'sandbox-sizes')
-  const facts = element('span')
+  const numbers = sizeFields(() => refresh())
+  numbers.reset(state.sandboxRules, [preset.cpu, preset.memory * 1024, preset.disk])
+  const options = element('div', 'size-options', ...numbers.fields.map((f,i) =>
+    element('div', 'number-row', element('span', '', [words.CPU, words.MEMORY, words.DISK][i]), f.row)))
+  options.hidden = true
+  const expand = button(words.text['sizes.options'], () => {
+    options.hidden = !options.hidden
+    attr(expand, 'aria-expanded', !options.hidden)
+    refresh()
+  }, 'size-toggle')
+  expand.append(icon('right'))
+  attr(expand, 'aria-expanded', false)
   const query = input('')
   attr(query, 'aria-label', words.LINUX)
   query.placeholder = words.FIND_MORE
@@ -60,7 +71,7 @@ export function createSandbox(byKey, preset, created, alias) {
   })
   const search = element('div', 'linux-search', back, imageSearch(query, pick))
   search.hidden = true
-  let key, before, size = preset, seen, unavailable = false
+  let key, before, seen, unavailable = false
   const more = button(sign('search'), () => {
     before = key
     key = null
@@ -89,12 +100,6 @@ export function createSandbox(byKey, preset, created, alias) {
     else query.focus()
   }
 
-  for (const option of words.sizes) {
-    const node = button(option.name, () => { size = option; refresh() })
-    node.title = option.text
-    sizes.append(node)
-  }
-  sizes.append(facts)
   function update(ok) {
     if (!state.vms) return false
     const value = name.value.trim()
@@ -134,20 +139,22 @@ export function createSandbox(byKey, preset, created, alias) {
       attr(card, 'aria-pressed', card.dataset.key === key)
       card.bar.update(choices?.images?.find(row => row.key === card.dataset.key)?.meter)
     }
-    words.sizes.forEach((option, i) => attr(sizes.children[i], 'aria-pressed', option === size))
-    text(facts, size.facts)
     const picked = choices?.images?.find(row => row.key === key)
     const line = picked?.meter
     showMeter(hint, line ? [line.text, line.percent].join(' ') : picked?.hint ?? '', line)
     visible(hint, picked?.hint || line)
-    text(small, picked && size.disk < picked.min ? picked.problem : '')
+    const rules = [...state.sandboxRules]
+    rules[2] = { ...rules[2], min: Math.max(1, picked?.min || 0) }
+    const values = numbers.update(rules)
+    const validSize = values.every(n => n != null)
+    text(small, validSize || !options.hidden ? '' : picked && values[2] == null ? picked.problem : words.text['sizes.invalid'])
     visible(small, small.textContent)
-    enabled(ok, problem.hidden && small.hidden && choices?.images && (picked || key?.startsWith('catalog:')) && !state.creating)
+    enabled(ok, validSize && problem.hidden && small.hidden && choices?.images && (picked || key?.startsWith('catalog:')) && !state.creating)
   }
 
   function create(node, _, control) {
-    const { cpu, memory, disk } = size
-    const fields = { name: name.value.trim(), cpu, memory, disk, image: key }
+    const [cpu, ramMib, disk] = numbers.fields.map(field => field.value())
+    const fields = { name: name.value.trim(), cpu, ramMib, disk, image: key }
     if (network.selectedIndex > 0) fields.network = network.value
     act('create', fields, control).then(creation => {
       if (!creation) return
@@ -156,7 +163,7 @@ export function createSandbox(byKey, preset, created, alias) {
     })
   }
   const contents = [loading, error, cards, search, hint, field(words.NAME, name, problem),
-    field(words.text['sandbox.size'], sizes, small), networkRow]
+    field(words.text['sandbox.size'], numbers.group, small), expand, options, networkRow]
   const refresh = dialog(byKey, 'new', words.NEW, contents, words.text['sandbox.create_start'], create, update)
   name.addEventListener('input', refresh)
   name.focus()

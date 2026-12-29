@@ -575,8 +575,10 @@ fn find_more_lets_the_user_choose_kali_even_with_shell() {
 }
 
 #[test]
-fn a_size_preset_sets_cpu_memory_and_disk_together() {
-    let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
+fn a_size_preset_sets_cpu_and_memory_without_changing_disk() {
+    let mut sample = Mock::sample();
+    sample.resources = None;
+    let (mock, mut app) = open(sample, Store::sample(), false);
     key(&mut app, Char('n'));
     let page = screen(&mut app);
     let (y, row) = page
@@ -587,13 +589,10 @@ fn a_size_preset_sets_cpu_memory_and_disk_together() {
     assert!(row.contains("[Small]") && row.contains("[Large]"));
     let x = row.split_once("[Large]").unwrap().0.width();
     click(&mut app, x as u16, y as u16);
-    let page = screen(&mut app);
+    keys(&mut app, &[Enter]);
     assert!(
-        page.contains("‹ 4 ›") && page.contains("‹ 8 GB ›") && page.contains("‹ 32 GB ›"),
-        "{page}"
+        matches!(mock.asked().as_slice(), [Action::Create(new)] if new.cpu==4 && new.ram_mib==8192 && new.disk_gb==16)
     );
-    keys(&mut app, &[Left, Left, Enter]);
-    assert!(matches!(mock.asked().as_slice(), [Action::Create(new)] if new.disk_gb == 8));
 }
 
 #[test]

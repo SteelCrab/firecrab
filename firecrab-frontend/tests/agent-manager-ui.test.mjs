@@ -1086,9 +1086,12 @@ test("new workspace settings preselect 4 vCPU, 8 GiB memory and a 16 GiB disk", 
     exact: true,
   });
   await expect(form.getByRole("combobox", { name: "vCPU" })).toHaveValue("4");
-  await expect(form.getByRole("combobox", { name: "Memory" })).toHaveValue(
-    "8192",
-  );
+  const memory = form.getByRole("spinbutton", { name: "Memory (MiB)" });
+  await expect(memory).toHaveValue("8192");
+  await memory.fill("3072");
+  assert.equal(await memory.evaluate((el) => el.checkValidity()), true);
+  await memory.fill("3073");
+  assert.equal(await memory.evaluate((el) => el.checkValidity()), false);
   await expect(form.getByRole("spinbutton", { name: "Disk" })).toHaveValue(
     "16",
   );

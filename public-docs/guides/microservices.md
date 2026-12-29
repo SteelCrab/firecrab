@@ -21,7 +21,7 @@ PipeSecrets values are injected into every replica without appearing in VM or de
 | `port` | Required app port; 1–65535 |
 | `healthPath` | Absolute HTTP path without query or fragment; default `/health` |
 | `domain` | Optional lowercase DNS hostname; no scheme, port, path, or wildcard; default `null` |
-| `ram` | Required RAM per replica in MiB; power of two from 128 to 32768 |
+| `ram` | Required RAM per replica, 128–32768 MiB in steps of 128 MiB |
 | `cpu` | Required vCPU count per replica; 1–32 |
 | `replicas` | 1–100; default 1 |
 | `securityGroupId` | Optional security group UUID; default `null`; every new replica inherits it |

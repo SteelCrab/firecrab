@@ -648,7 +648,7 @@ function setup() {
 
 export async function editResources(id) {
   await side.choose(id, 'overview')
-  if (side.overview && current?.id === id) screen.resources()
+  if (side.overview && current?.id === id) screen.openEdit()
 }
 
 function makeScreen() {

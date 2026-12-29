@@ -172,7 +172,7 @@ export async function saveVmSection(
       return updateVmResources(vm.id, {
         ...resources,
         cpu: parseInt(draft.cpu, 10) || 0,
-        ram: parseInt(draft.ram, 10) || 0,
+        ram: Number(draft.ram) || 0,
         diskGb: parseInt(draft.diskGb, 10) || 0,
       });
     case "egress":

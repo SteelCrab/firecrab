@@ -62,8 +62,7 @@ pub fn validate(spec: &SandboxEnvironmentSpec) -> Result<Vec<usize>, String> {
     for role in &spec.roles {
         if !valid_name(&role.name)
             || !(1..=32).contains(&role.cpu)
-            || !(128..=65536).contains(&role.memory_mib)
-            || !role.memory_mib.is_power_of_two()
+            || !firecrab_api_types::is_valid_ram_mib(role.memory_mib)
             || !(1..=4096).contains(&role.disk_gb)
         {
             return Err("Invalid role name or CPU, memory or disk limit".into());

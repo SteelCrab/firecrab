@@ -68,6 +68,7 @@ impl<'a> Button<'a> {
             "Enter" => Enter,
             "Esc" => Esc,
             "Tab" => Tab,
+            "F8" => F(8),
             "Space" => Char(' '),
             "↑↓" => Down,
             "←→" => Right,

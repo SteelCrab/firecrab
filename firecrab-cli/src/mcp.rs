@@ -645,7 +645,7 @@ fn catalog() -> Vec<Value> {
             "vm_create",
             "Create an owned VM on an explicit network. egressPolicy defaults to isolated. Set internet explicitly only when authorized. Reuse operationId to reconcile uncertainty.",
             schema(
-                json!({"operationId":uuid,"name":string,"template":string,"microNetworkId":uuid,"cpu":{"type":"integer","minimum":1},"ram":{"type":"integer","minimum":1},"diskGb":{"type":"integer","minimum":1},"egressPolicy":{"enum":["isolated","internet"],"default":"isolated"}}),
+                json!({"operationId":uuid,"name":string,"template":string,"microNetworkId":uuid,"cpu":{"type":"integer","minimum":1},"ram":{"type":"integer","minimum":firecrab_api_types::RAM_STEP_MIB,"maximum":firecrab_api_types::MAX_RAM_MIB,"multipleOf":firecrab_api_types::RAM_STEP_MIB},"diskGb":{"type":"integer","minimum":1},"egressPolicy":{"enum":["isolated","internet"],"default":"isolated"}}),
                 &[
                     "operationId",
                     "name",

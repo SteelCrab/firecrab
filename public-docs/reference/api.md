@@ -74,7 +74,7 @@ Success returns `201` and the VM UUID.
 | `name` | 1–64 safe name characters |
 | `template` | Installed image alias |
 | `cpu` | 1–32 vCPUs |
-| `ram` | Power of two, 128–32768 MiB |
+| `ram` | 128–32768 MiB in steps of 128 MiB |
 | `diskGb` | Image minimum through 500 GiB; grow only |
 | `microNetworkId` | Existing network UUID; required on create, optional on PUT; PUT omission preserves it and null is rejected |
 | `securityGroupId` | Optional group UUID from the same IPv4-only network; PUT omission preserves it, null detaches it |
@@ -272,7 +272,7 @@ It downloads the image and the kernel, and selects or creates a network with int
 | `id` | New UUID; the same request again returns that preparation, and retries a failed one |
 | `name` | VM name that starts with a letter or number; empty selects `workspace-` plus the first 8 characters of `id` |
 | `cpu` | 1–32; default 2 |
-| `ram` | 1024, 2048, 4096, 8192, 16384 or 32768 MiB; default 4096 |
+| `ram` | 128–32768 MiB in steps of 128 MiB. The default is 4096 MiB. |
 | `diskGb` | 8–500; default 32 |
 | `microNetworkId`, `storageRoot` | Optional |
 

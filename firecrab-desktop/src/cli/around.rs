@@ -5,12 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::{Cli, READ_LIMIT, run};
 use crate::commands::At;
-use crate::plans::{Around, Import, Resources};
-
-#[derive(Deserialize)]
-struct Allocation {
-    current: Resources,
-}
+use crate::plans::{Around, Import};
 
 // Let serde skip unrelated fields, including the VM environment.
 #[derive(Deserialize)]
@@ -74,10 +69,13 @@ impl Cli {
         let mut inputs = Around::default();
         match path {
             "image import-status" => inputs.imports = self.imports(at),
-            "service resorce" => {
-                inputs.resources = self
-                    .query::<Allocation>(path, at, None, READ_LIMIT)
-                    .map(|a| a.current)
+            "service resorce" | "service resource" => {
+                inputs.service = Some(
+                    self.query::<serde_json::Value>(path, at, None, READ_LIMIT)
+                        .as_ref()
+                        .and_then(crate::service::Allocation::read)
+                        .ok_or(()),
+                );
             }
             "network delete" => {
                 if let Some(vms) = self.query::<Vec<Attached>>("vm list", at, None, READ_LIMIT) {

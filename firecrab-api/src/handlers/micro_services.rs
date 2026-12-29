@@ -298,10 +298,10 @@ pub(crate) fn validate(spec: &MicroServiceSpec, request_id: Uuid) -> Result<(), 
                 .to_owned(),
         );
     }
-    if !(128..=32768).contains(&spec.ram) || !spec.ram.is_power_of_two() {
+    if !firecrab_api_types::is_valid_ram_mib(spec.ram) {
         fields.insert(
             "ram".to_owned(),
-            "must be a power of two between 128 and 32768 MiB".to_owned(),
+            firecrab_api_types::RAM_REQUIREMENT.to_owned(),
         );
     }
     if !(1..=32).contains(&spec.cpu) {

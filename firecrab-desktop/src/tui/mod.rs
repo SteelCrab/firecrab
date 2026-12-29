@@ -13,6 +13,7 @@ mod guide;
 mod input;
 mod logos;
 mod networks;
+mod numbers;
 mod pictures;
 mod ports;
 mod sandbox_images;
@@ -129,6 +130,7 @@ pub struct Tui {
     message: Option<Message>,
     opening: Option<Opening>,
     hits: Vec<(Rect, Hit)>,
+    held_number: Option<(Instant, usize, ratatui::crossterm::event::KeyCode)>,
     small: bool,
     motion: crate::settings::Motion,
 }
@@ -174,6 +176,7 @@ impl Tui {
             message: None,
             opening: None,
             hits: Vec::new(),
+            held_number: None,
             small: false,
         };
         app.refresh();
@@ -444,7 +447,8 @@ impl Tui {
     }
 
     fn expire(&mut self, now: Instant) -> bool {
-        if self.session.start_tick(now)
+        if self.repeat_number(now)
+            || self.session.start_tick(now)
             || self.chat_tick(now)
             || self.film_tick(now)
             || self.guest_tick(now)
@@ -515,7 +519,7 @@ impl Tui {
         let mut form = Form::new(&self.session, size);
         form.alias = alias;
         self.show(Dialog::New(Box::new(form)));
-        let news = self.session.load_choices();
+        let news = self.session.new_sandbox_choices();
         self.hear(news);
     }
 }

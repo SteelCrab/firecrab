@@ -14,6 +14,44 @@ pub struct Answer {
 }
 
 impl Session {
+    pub(crate) fn retry_resources(&mut self) {
+        self.load_around();
+    }
+
+    pub(crate) fn watch_resources(&mut self, now: std::time::Instant) {
+        let Some(form) = self.commands.form.as_ref() else {
+            return;
+        };
+        let path = &form.command.path;
+        if !crate::service::is_resource(path)
+            || self.commands.reading_service
+            || !(self
+                .commands
+                .run(path)
+                .is_some_and(super::commands::Run::running)
+                || matches!(&self.around.service,Some(Ok(a)) if a.applying))
+            || self.commands.last_service.is_some_and(|at| {
+                now.saturating_duration_since(at) < std::time::Duration::from_millis(800)
+            })
+        {
+            return;
+        }
+        self.commands.reading_service = true;
+        self.commands.last_service = Some(now);
+        let id = self.around_id;
+        let path = path.clone();
+        let at = form.at();
+        self.job(move |host| {
+            let extra = try_job(|| host.details(&path, &at)).unwrap_or_default();
+            Msg::Around(Box::new(Answer {
+                id,
+                path,
+                at,
+                extra,
+            }))
+        });
+    }
+
     pub fn around(&self) -> &Around {
         &self.around
     }
@@ -34,6 +72,7 @@ impl Session {
     }
 
     pub(super) fn load_around(&mut self) {
+        self.commands.reading_service = false;
         self.around_id += 1;
         let id = self.around_id;
         let Some(form) = &self.commands.form else {
@@ -81,7 +120,7 @@ impl Session {
             "schedule update" | "schedule get" | "schedule delete" | "schedule runs"
             | "schedule enable" | "schedule disable" => available("schedule list"),
             "network delete" => available("vm list"),
-            "service resorce" => available(&path),
+            "service resorce" | "service resource" => available(&path),
             _ => false,
         };
         if let Some(list) = list
@@ -136,8 +175,19 @@ impl Session {
         self.around.imports.extend(extra.imports);
         self.around.schedules.extend(extra.schedules);
         self.around.used_networks.extend(extra.used_networks);
-        if extra.resources.is_some() {
-            self.around.resources = extra.resources;
+        if crate::service::is_resource(&answer.path) {
+            self.commands.reading_service = false;
+            let restarting = matches!(&self.around.service, Some(Ok(a)) if a.applying);
+            let next = extra.service.unwrap_or(Err(()));
+            // A restart may briefly make the resource command unavailable.
+            if restarting && next.is_err() {
+                return;
+            }
+            let finished = restarting && matches!(&next, Ok(a) if !a.applying);
+            self.around.service = Some(next);
+            if finished {
+                let _ = self.load_limits();
+            }
         }
         if !extra.time_zone.is_empty() {
             self.around.time_zone = extra.time_zone;
@@ -178,12 +228,53 @@ mod tests {
         open(&mut session, "image import-status");
         assert!(!session.around().imports.is_empty());
         open(&mut session, "service resorce");
-        assert_eq!(session.around().resources.as_ref().unwrap().cpu, 8);
+        assert_eq!(
+            session
+                .around()
+                .service
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .values[0],
+            8
+        );
         open(&mut session, "vm create");
-        assert!(session.around().resources.is_none());
+        assert!(session.around().service.is_none());
         assert!(session.around().tables.contains_key("image list"));
         session.load_table("network list", At::default());
         assert_eq!(session.around().tables["network list"].items.len(), 2);
+    }
+
+    #[test]
+    fn a_restart_keeps_its_progress_during_an_outage_and_reads_the_limits_again() {
+        let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, Words::EN);
+        session.load_catalog();
+        open(&mut session, "service resorce");
+        let finish = session.around().service.clone().unwrap();
+        session
+            .around
+            .service
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .applying = true;
+        let id = session.around_id;
+        let answer = |result| Answer {
+            id,
+            path: "service resorce".into(),
+            at: At::default(),
+            extra: Around {
+                service: Some(result),
+                ..Around::default()
+            },
+        };
+        session.remember_around(answer(Err(())));
+        assert!(matches!(&session.around().service, Some(Ok(a)) if a.applying));
+        assert_eq!(session.sandbox_rules(1)[0].max, 32);
+        session.remember_around(answer(finish));
+        assert_eq!(session.sandbox_rules(1)[0].max, 8);
     }
 
     #[test]

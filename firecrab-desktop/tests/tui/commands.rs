@@ -53,6 +53,46 @@ fn volumes(app: &mut Tui) {
 }
 
 #[test]
+fn the_resource_editor_saves_only_the_stepped_cpu() {
+    let (host, mut app) = open(Mock::sample(), Store::sample(), false);
+    find(&mut app, "service resource");
+    let page = screen(&mut app);
+    assert!(page.contains("7.8"), "{page}");
+    keys(&mut app, &[Tab, Down]);
+    let page = screen(&mut app);
+    assert!(page.contains("Save only"), "{page}");
+    key(&mut app, Enter);
+    assert_eq!(
+        &host.lines.lock().unwrap().last().unwrap().args[2..],
+        ["--cpu", "7"]
+    );
+}
+
+#[test]
+fn a_size_clicked_in_the_guide_belongs_to_the_guide() {
+    let (_, mut app) = open(sample(|s| s.vms.clear()), Store::sample(), false);
+    find(&mut app, "service resource");
+    screen(&mut app);
+    keys(&mut app, &[Char('m'), Char('g')]);
+    key(&mut app, Enter);
+    let page = screen(&mut app);
+    let large = Words::EN.t("guide.large");
+    let (y, line) = page
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(large))
+        .unwrap_or_else(|| panic!("{page}"));
+    let x = line.split_once(large).unwrap().0.width();
+    click(&mut app, x as u16, y as u16);
+    let page = screen(&mut app);
+    assert!(
+        page.lines()
+            .any(|line| line.contains('›') && line.contains(large)),
+        "{page}"
+    );
+}
+
+#[test]
 fn enter_opens_the_page_found_by_its_alias() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), true);
     key(&mut app, Char(':'));
@@ -1070,4 +1110,97 @@ fn returning_from_the_boot_log_reopens_the_sandbox() {
     );
     keys(&mut app, &[Esc, Esc]);
     assert!(screen(&mut app).contains("View boot log"));
+}
+
+#[test]
+fn a_template_change_updates_the_disk_before_the_next_step() {
+    let mock = Mock::sample();
+    mock.tables
+        .lock()
+        .unwrap()
+        .get_mut("image list")
+        .unwrap()
+        .items
+        .iter_mut()
+        .find(|row| row.choice.value == "debian-13")
+        .unwrap()
+        .cells[3] = "20".into();
+    let (_, mut app) = open(mock, Store::sample(), false);
+    find(&mut app, "vm create");
+    keys(&mut app, &[Tab, Tab, Right]);
+    let before = text(&draw(&mut app, 80, 46));
+    assert!(
+        before
+            .lines()
+            .any(|line| line.contains("16") && line.contains("Up to 500")),
+        "{before}"
+    );
+    keys(&mut app, &[BackTab, BackTab, Right]);
+    let page = text(&draw(&mut app, 80, 46));
+    let (y, row) = page
+        .lines()
+        .enumerate()
+        .find(|(_, row)| row.contains("Up to 500"))
+        .unwrap();
+    assert!(row.contains("20"), "{page}");
+    let x = row.split_once('+').unwrap().0.width();
+    click(&mut app, x as u16, y as u16);
+    let page = text(&draw(&mut app, 80, 46));
+    assert!(
+        page.lines()
+            .any(|line| line.contains("21") && line.contains("Up to 500")),
+        "{page}"
+    );
+}
+
+#[test]
+fn empty_optional_numbers_show_limits_in_the_terminal() {
+    let (_, mut app) = open(Mock::sample(), Store::sample(), false);
+    find(&mut app, "vm update");
+    keys(&mut app, &[Tab, Tab, Right]);
+    let page = text(&draw(&mut app, 108, 44));
+    assert!(
+        page.contains("Up to 32") && page.contains("Up to 500"),
+        "{page}"
+    );
+}
+
+#[test]
+fn the_pending_service_note_is_muted_even_with_running_sandboxes() {
+    let mut mock = Mock::sample();
+    mock.resources.as_mut().unwrap()["pending"] = serde_json::json!(true);
+    let (_, mut app) = open(mock, Store::sample(), false);
+    find(&mut app, "service resource");
+    let buf = draw(&mut app, 90, 28);
+    let (row, x) = text(&buf)
+        .lines()
+        .enumerate()
+        .find_map(|(row, l)| Some((row, l.split_once(Words::EN.t("sizes.pending"))?.0.width())))
+        .unwrap();
+    let at = (x as u16, row as u16);
+    assert!(buf[at].modifier.contains(Modifier::DIM));
+    keys(&mut app, &[Tab, Down]);
+    let buf = draw(&mut app, 90, 28);
+    assert!(text(&buf).contains(&Words::EN.count("sizes.stops", 2)));
+    assert!(!buf[at].modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn the_service_preview_shows_exact_commands_for_both_shortcuts() {
+    let (_, mut app) = open(Mock::sample(), Store::sample(), false);
+    find(&mut app, "service resource");
+    let _ = screen(&mut app);
+    keys(&mut app, &[Tab, Down, F(7)]);
+    let page = screen(&mut app);
+    assert!(
+        page.lines().any(
+            |line| line.contains("Enter") && line.ends_with("firecrab service resorce --cpu 7")
+        ),
+        "{page}"
+    );
+    assert!(
+        page.lines().any(|line| line.contains("F8")
+            && line.ends_with("firecrab service resorce --cpu 7 --apply")),
+        "{page}"
+    );
 }

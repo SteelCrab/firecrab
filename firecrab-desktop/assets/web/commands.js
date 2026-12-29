@@ -1,3 +1,4 @@
+import { resourcePage } from './resources.js'
 import { sign } from './sidebar.js'
 import { changeButton } from './icons.js'
 import { announce, remedies, copyButton, mark, attr, button, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
@@ -511,6 +512,7 @@ function table(data, commands, open) {
 function commandForm(detail, cmd, preset, current, translate, changed, openGroup) {
   const { path } = cmd
   const heading = detail.firstChild
+  if (path === 'service resorce' || path === 'service resource') return resourcePage(detail, path, current)
   const where = element('p', 'elsewhere')
   const error = element('p', 'problem')
   const values = { ...preset }

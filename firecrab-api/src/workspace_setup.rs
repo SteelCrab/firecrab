@@ -293,11 +293,8 @@ fn validate(request: &CreateWorkspaceRequest) -> BTreeMap<String, String> {
     if !(1..=32).contains(&request.cpu) {
         fields.insert("cpu".into(), "must be between 1 and 32".into());
     }
-    if !(1024..=32768).contains(&request.ram) || !request.ram.is_power_of_two() {
-        fields.insert(
-            "ram".into(),
-            "choose 1024, 2048, 4096, 8192, 16384 or 32768 MiB".into(),
-        );
+    if !firecrab_api_types::is_valid_ram_mib(request.ram) {
+        fields.insert("ram".into(), firecrab_api_types::RAM_REQUIREMENT.into());
     }
     if !(8..=500).contains(&request.disk_gb) {
         fields.insert("diskGb".into(), "must be between 8 and 500 GiB".into());

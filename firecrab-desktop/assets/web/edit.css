@@ -8,15 +8,18 @@
 .card-facts dd { font: 13px var(--mono); }
 .card-facts dd bdi { padding-inline-start: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-facts dd .pending { color: #e6ab55; }
-.card-facts input, .edit-options { width: min(272px, 100%); height: 32px; border-radius: 7px; }
-.card-facts input { color: var(--screen-ink); background: #1a1916; border: 1px solid #4a473e; padding: 0 10px; font: inherit; }
-.card-facts input[aria-invalid=true] { border-color: #f2938c; outline-color: #f2938c; }
-.edit-options { display: grid; grid-template-columns: repeat(4,1fr); direction: ltr; background: #34322c; padding: 2px; }
-.edit-options button { text-align: center; border-radius: 5px; font: inherit; color: var(--screen-ink2); }
-.edit-options button[aria-checked=true] { background: var(--screen-ink); color: #201f1b; font-weight: 600; }
-.edit-options button:disabled { opacity: .3; }
-.size-unit { flex: none; white-space: nowrap; margin-inline-start: 10px; color: var(--screen-muted); }
-.edit-options[hidden] + .size-unit, .sandbox-card:not(.editing) .size-unit { display: none; }
+.card-facts dd > input { width: min(260px, 100%); height: 32px; border-radius: 7px; }
+.card-facts dd > input[aria-invalid=true] { border-color: var(--red); outline-color: var(--red); }
+.sandbox-card.editing { color: var(--ink); background: var(--page); border-radius: 0; }
+.sandbox-card.editing .card-top { padding: 0; }
+.sandbox-card.editing :is(.card-top > :first-child, .card-facts dt svg) { display: none; }
+.sandbox-card.editing .card-facts { row-gap: 0; grid-template-columns: minmax(74px, 17%) minmax(0, 1fr); }
+.sandbox-card.editing .card-facts :is(dt,dd) { height: auto; min-height: 50px; padding-block: 6px; border-top: 1px solid var(--line); font: inherit; }
+.sandbox-card.editing .card-facts dt { color: var(--muted); }
+.sandbox-card.editing .prompt { color: var(--muted); background: var(--page); border-color: var(--line); padding-inline: 0; }
+.sandbox-card.editing .prompt p:not(.failed) { color: var(--muted); }
+.sandbox-card.editing .prompt .button { background: var(--hover); color: var(--ink); }
+.sandbox-card.editing .prompt .strong { background: var(--ink); color: var(--page); }
 .sandbox-card .prompt { min-height: 54px; padding-block: 11px; }
 .sandbox-card .prompt .button { padding-inline: 10px; min-width: 72px; height: 30px; }
 .sandbox-card .prompt p.pending::before { content: '●'; font-size: 10px; color: #e6ab55; margin-inline-end: 8px; }
@@ -26,7 +29,6 @@
   .card-top { padding: 18px; padding-inline-end: 36px; gap: 12px; }
   .card-top .change-icon.big, .card-top .change-icon.big .personal { width: 44px; height: 44px; }
   .card-top .change-icon.big { margin: 0; align-self: center; }
-  .size-unit { display: none; }
   .sandbox-card .prompt { padding: 2px 12px 3px; align-items: end; flex-wrap: nowrap; gap: 6px; }
   .sandbox-card .prompt :is(p, .shell) { flex: 1 1 0; }
   .sandbox-card .prompt .button { flex: 0 1 auto; min-width: 0; padding-inline: 8px; }

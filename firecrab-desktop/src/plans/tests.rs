@@ -88,8 +88,8 @@ fn late_lists_change_untouched_defaults_but_keep_an_edit_even_if_it_is_empty() {
     let mut create = fresh("volume create", &known);
     assert_eq!(create.value("<NAME>"), "data");
     assert_eq!(create.value("--size"), "20");
-    assert_eq!(asked(&create)[0].of, ["10", "20", "50", "100"]);
-    assert!(asked(&create)[0].other());
+    assert_eq!(asked(&create)[0].control, Control::Text);
+    assert!(!asked(&create)[0].other());
     create.set("--size", "37");
     known = sample();
     fill(&mut create, &BTreeSet::from(["--size".into()]), &known);
@@ -332,7 +332,7 @@ fn running_imports_come_first_and_then_the_last_one_is_shown() {
 
 #[test]
 fn host_names_service_settings_and_log_limits_are_ready_to_run() {
-    let mut known = sample();
+    let known = sample();
     let mut add = form("host add");
     for (url, name) in [
         ("https://demo.example.com:5523", "demo"),
@@ -344,16 +344,9 @@ fn host_names_service_settings_and_log_limits_are_ready_to_run() {
         assert_eq!(add.value("<NAME>"), name);
         assert!(add.check());
     }
-    known.resources = Some(Resources {
-        cpu: 6,
-        memory_mib: 8192,
-        disk_gib: 100,
-    });
     let f = fresh("service resorce", &known);
-    assert_eq!(f.value("--cpu"), "6");
-    assert_eq!(f.value("--ram"), "8192");
-    assert_eq!(f.value("--disk"), "100");
-    assert_eq!(asked(&f)[2].of, ["128", "256", "512"]);
+    assert!(asked(&f).is_empty());
+    assert!(f.value("--ram").is_empty());
     let f = fresh("service debug", &known);
     assert!(asked(&f).is_empty());
     assert_eq!(f.value("--logs"), "true");

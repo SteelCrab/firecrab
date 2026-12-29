@@ -234,7 +234,7 @@ Options:
       --host <NAME>
           Use a named host from ~/.firecrab/config.toml
       --ram <MIB>
-          Memory, a power of two from 128 to 32768 MiB
+          Memory, from 128 to 32768 MiB in steps of 128
       --disk-gb <GIB>
           Disk capacity in GiB. A disk can only grow
       --address <IPV4>

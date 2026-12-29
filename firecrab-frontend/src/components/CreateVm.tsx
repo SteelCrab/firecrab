@@ -1,3 +1,4 @@
+import { ramLimits } from "../model";
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -336,7 +337,7 @@ export default function CreateVm({
       name: name.trim(),
       template,
       cpu: parseInt(cpu, 10) || 0,
-      ram: parseInt(ram, 10) || 0,
+      ram: Number(ram),
       diskGb: parseInt(diskGb, 10) || 0,
       egressPolicy,
       microNetworkId: microNetworkId,
@@ -509,39 +510,16 @@ export default function CreateVm({
             {fieldError("diskGb")}
           </div>
           <div className="field field-span-2">
-            <fieldset
-              className="memory-picker"
-              role="radiogroup"
-              aria-label={t("Memory", "메모리")}
+            <label htmlFor="vm-ram">{t("Memory (MiB)", "메모리 (MiB)")}</label>
+            <input
+              id="vm-ram"
+              type="number"
+              {...ramLimits}
+              required
+              value={ram}
+              onChange={(event) => setRam(event.target.value)}
               aria-describedby={freeMemory ? "hint-ram" : undefined}
-            >
-              <legend>{t("Memory", "메모리")}</legend>
-              <div className="memory-options">
-                {[128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768].map(
-                  (value) => (
-                    <label
-                      key={value}
-                      className={
-                        Number(ram) === value
-                          ? "memory-chip selected"
-                          : "memory-chip"
-                      }
-                    >
-                      <input
-                        type="radio"
-                        name="memory"
-                        value={value}
-                        checked={Number(ram) === value}
-                        onChange={() => setRam(String(value))}
-                      />
-                      <span>
-                        {value < 1024 ? `${value} MiB` : `${value / 1024} GiB`}
-                      </span>
-                    </label>
-                  ),
-                )}
-              </div>
-            </fieldset>
+            />
             <span id="hint-ram" className="poll-note" hidden={!freeMemory}>
               {freeMemory}
             </span>

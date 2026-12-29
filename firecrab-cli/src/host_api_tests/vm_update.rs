@@ -42,14 +42,14 @@ fn a_mixed_update_checks_first_keeps_egress_and_waits_for_the_new_boot() {
         let mut changed = old.clone();
         changed["state"] = json!("stopped");
         changed["name"] = json!("next");
-        changed["ram"] = json!(2048);
+        changed["ram"] = json!(3072);
         changed["ipv4"] = json!("172.31.0.99");
         let (code, requests) = update(
             &[
                 "--name",
                 "next",
                 "--ram",
-                "2048",
+                "3072",
                 "--address",
                 "172.31.0.99",
                 "--restart",
@@ -85,7 +85,7 @@ fn a_mixed_update_checks_first_keeps_egress_and_waits_for_the_new_boot() {
         let body: Value = serde_json::from_slice(&requests[4].body).unwrap();
         assert_eq!(
             body,
-            json!({"cpu":1,"ram":2048,"diskGb":2,"name":"next","ipv4":"172.31.0.99","egressPolicy":"isolated"})
+            json!({"cpu":1,"ram":3072,"diskGb":2,"name":"next","ipv4":"172.31.0.99","egressPolicy":"isolated"})
         );
     }
 }
@@ -108,7 +108,7 @@ fn bad_changes_and_a_missing_restart_flag_never_stop_the_vm() {
         &["--address", "172.31.0.255", "--restart"],
         &["--address", "10.0.0.2", "--restart"],
         &["--cpu", "0", "--restart"],
-        &["--ram", "768", "--restart"],
+        &["--ram", "769", "--restart"],
         &["--disk-gb", "501", "--restart"],
         &["--cpu", "4", "--restart", "-p", "55122:80"],
         &["--name", "bad name", "--restart"],

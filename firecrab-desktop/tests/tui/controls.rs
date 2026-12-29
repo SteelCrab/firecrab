@@ -78,6 +78,50 @@ fn the_right_button_renames_another_sandbox_without_selecting_it() {
 }
 
 #[test]
+fn holding_space_on_a_row_only_opens_its_menu() {
+    let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
+    keys(&mut app, &[Tab, Char(' '), Char(' '), Char(' ')]);
+    let page = text(&draw(&mut app, 130, 35));
+    assert!(page.contains(Words::EN.t("controls.resources")), "{page}");
+    assert!(mock.asked().is_empty());
+}
+
+#[test]
+fn the_menu_entry_for_the_size_keeps_an_edit_that_is_open() {
+    let (_, mut app) = open(Mock::sample(), Store::sample(), false);
+    screen(&mut app);
+    keys(&mut app, &[Char('e'), Down, Down, Down, Tab]);
+    let edited = text(&draw(&mut app, 130, 35));
+    let row = edited
+        .lines()
+        .position(|line| line.contains("● dev"))
+        .unwrap();
+    let cpu = |page: &str| {
+        let line = page.lines().find(|line| line.contains("−")).unwrap();
+        line.split_once('−')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .map(str::to_owned)
+    };
+    assert_eq!(cpu(&edited).as_deref(), Some("3"), "{edited}");
+    app.event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: 5,
+        row: row as u16,
+        modifiers: KeyModifiers::NONE,
+    }));
+    let menu = text(&draw(&mut app, 130, 35));
+    assert!(menu.contains(Words::EN.t("controls.resources")), "{menu}");
+    keys(&mut app, &[Home, Down, Down, Down, Down, Down, Enter]);
+    let page = text(&draw(&mut app, 130, 35));
+    assert_eq!(cpu(&page).as_deref(), Some("3"), "{page}");
+    key(&mut app, Down);
+    assert_eq!(cpu(&text(&draw(&mut app, 130, 35))).as_deref(), Some("2"));
+}
+
+#[test]
 fn the_guide_in_manage_is_optional_and_the_engine_uses_its_product_name() {
     let (_, mut app) = open(Mock::sample(), Store::sample(), false);
     let show = |app: &mut Tui| text(&draw(app, 135, 46));

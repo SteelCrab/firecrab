@@ -236,12 +236,11 @@ impl Session {
     }
 
     pub(crate) fn stop_label(&self) -> &'static str {
-        if self
-            .stop_check
-            .requests
-            .front()
-            .is_some_and(|r| r.after.restart())
-        {
+        if self.stop_check.requests.front().is_some_and(|r| {
+            r.after.restart()
+                || r.service()
+                    .is_some_and(|line| crate::service::is_resource(&line.path))
+        }) {
             self.words.t("containers.restart")
         } else {
             self.words.of(crate::words::label::TURN_OFF)
@@ -266,6 +265,25 @@ impl Session {
         } else {
             None
         };
+        if !request.targets.is_empty()
+            && request
+                .service()
+                .is_some_and(|line| crate::service::is_resource(&line.path))
+        {
+            let title = self.words.t("containers.restart").to_owned();
+            let note = self
+                .words
+                .count("sizes.stops", request.targets.len() as u64);
+            let (_, text) = question.get_or_insert_with(|| (title, String::new()));
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&note);
+            if warning && request.writers.is_empty() {
+                text.push(' ');
+                text.push_str(self.words.of(crate::words::label::STOP_WARNING));
+            }
+        }
         if restart && let Some(vm) = request.targets.first() {
             let extra = self.restart_question(&vm.id);
             let save = warning && matches!(request.after, After::Restart(_)) && question.is_none();
@@ -700,6 +718,42 @@ fn applying_service_resources_checks_every_live_sandbox_but_saving_does_not() {
     form.flag("--apply", true);
     assert!(form.line().stops_here());
     assert!(form.line().save_files);
+    let mut session = Session::new(
+        std::sync::Arc::new(mock.clone()),
+        super::Jobs::Inline,
+        crate::words::Words::EN,
+    );
+    let _ = session.refresh();
+    let _ = session.run(form.line());
+    let (id, _, note) = session.stop_prompt().unwrap();
+    assert!(note.contains("running sandbox"), "{note}");
+    assert!(mock.lines.lock().unwrap().is_empty());
+    let _ = session.answer_stop(id, false);
+    assert!(session.stop_prompt().is_none());
+    assert!(mock.lines.lock().unwrap().is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn a_service_restart_skips_the_question_if_every_sandbox_stops_during_the_probe() {
+    use crate::{commands::Form, host::Host, mock::Mock, session::Jobs, words::Words};
+    let mock = Mock::sample();
+    let mut form = Form::new(mock.catalog().unwrap().command("service resorce").unwrap());
+    form.flag("--apply", true);
+    let mut session = Session::new(std::sync::Arc::new(mock.clone()), Jobs::Inline, Words::EN);
+    let _ = session.refresh();
+    let targets = session.stop_targets(&form.line());
+    assert!(!targets.is_empty());
+    let id = session
+        .enqueue_stop(targets, After::Command(form.line()))
+        .unwrap();
+    for vm in &mut mock.state.lock().unwrap().as_mut().unwrap().vms {
+        vm.state = VmState::Stopped;
+    }
+    let _ = session.refresh();
+    let _ = session.checked_stop(id, Vec::new());
+    assert!(session.stop_prompt().is_none());
+    assert_eq!(mock.lines().len(), 1);
 }
 
 #[cfg(test)]

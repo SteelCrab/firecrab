@@ -43,6 +43,8 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 - Sandboxes try a newer installed kernel when they start, and newer releases download in the background. A kernel that does not start is replaced by the previous one. Use `firecrab kernel auto off` to opt out.
 - Turn a sandbox on or off with the switch next to its name.
 - Open the selected sandbox’s chat from the sidebar or with Cmd+J on macOS and Ctrl+J elsewhere.
+- Choose a sandbox or service size in Firecrab Desktop, or enter CPU, memory and disk values directly. Save service changes for later or restart to apply them.
+- Sandbox memory now accepts 128–32768 MiB in steps of 128 MiB. For example, 3 GB is 3072 MiB.
 - New SSH keys stay off until you turn them on. Existing keys keep their sandbox access after the update. The first SSH connection or key change saves a list that 0.5.3 cannot read.
 - For a sandbox that supports kernel updates, `firecrab vm start NAME` waits up to 600 seconds for it to run. It reports a rollback and exits 1 if startup fails or times out. Use `--json` to return as soon as the service accepts the start.
 - The default `firecrab vm run --timeout` increased from 120 to 600 seconds.

@@ -361,7 +361,7 @@ impl State {
             "making": making.map(|name| s.making_text(name)),
             "makingWords": making.map(|_| s.making_text("")),
             "loading": self.loading,
-            "choices": choices,
+            "choices": choices, "sandboxRules":s.sandbox_rules(1),
             "messages": self.messages,
             "guide": self.hints.guide().is_some(),
             "tips": self.hints.tips_at_start(),
@@ -477,7 +477,7 @@ impl State {
             "portsScope":crate::session::ports::scope(w), "udp":cfg!(target_os="linux"),
             "edit": {
                 "draft":s.draft(vm), "pending":s.pending_edit(&vm.id), "stack":s.stack_reason(vm),
-                "options":crate::session::edit::Field::ALL.map(|field|s.options(vm,field)),
+                "rules":s.edit_rules(vm), "memoryError":s.memory_error(&vm.id),
                 "now":[vm.cpu,vm.ram,vm.disk_gb],
                 "wish":crate::session::edit::Field::ALL.map(|field|field.text(s.draft(vm).get(field),w)),
                 "ready":!working && !vm.state.moving() && !s.opening(&vm.id),

@@ -740,8 +740,8 @@ fn a_new_sandbox_uses_only_a_free_name_and_a_size_from_the_lists() {
         ("name", json!("dev")),
         ("name", json!("--option")),
         ("name", json!("a".repeat(64))),
-        ("cpu", json!(3)),
-        ("memory", json!(6)),
+        ("cpu", json!(33)),
+        ("memory", json!(33)),
         ("disk", json!(4096)),
         ("image", json!("ubuntu")),
         ("network", json!("unknown")),
@@ -817,7 +817,7 @@ fn only_offered_images_networks_and_downloads_can_be_used() {
     mock.choices.lock().unwrap().images[0].min_disk_gb = 32;
     let page = Page::new(mock);
     page.ready();
-    let form = json!({"action":"create","name":"box","cpu":4,"memory":8,"disk":32,
+    let form = json!({"action":"create","name":"box","cpu":4,"ramMib":3072,"disk":32,
                       "image":"image:ubuntu-26.04","network":"n1"});
     assert_eq!(page.post(form.clone()).status, 400);
     assert_eq!(page.ready()["state"]["vms"][1]["can"]["terminal"], true);
@@ -839,6 +839,8 @@ fn only_offered_images_networks_and_downloads_can_be_used() {
         ("image", json!("download:unknown")),
         ("network", json!("missing")),
         ("disk", json!(16)),
+        ("ramMib", json!(3073)),
+        ("ramMib", json!(8192)),
         ("image", Value::Null),
         ("network", Value::Null),
     ] {
@@ -854,7 +856,7 @@ fn only_offered_images_networks_and_downloads_can_be_used() {
         [Action::Create(NewSandbox {
             name: "box".into(),
             cpu: 4,
-            ram_mib: 8192,
+            ram_mib: 3072,
             disk_gb: 32,
             image: Some(SandboxImage::Installed("ubuntu-26.04".into())),
             network: None,

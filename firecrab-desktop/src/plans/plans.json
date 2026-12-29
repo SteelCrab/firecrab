@@ -45,7 +45,7 @@
   "image delete": {"ask": [{"field":"<ALIAS>","as":"list"}]},
   "volume list": {},
   "volume create": {
-    "ask": [{"field":"--size","as":"chips","of":["10","20","50","100"]}],
+    "ask": [{"field":"--size","as":"text"}],
     "fill": {"<NAME>":"free:data","--size":"20"}
   },
   "volume inspect": {"ask": [{"field":"<TARGET>","as":"list"}]},
@@ -74,14 +74,7 @@
   "host use": {"ask": [{"field":"<NAME>","as":"list"}]},
   "host show": {"ask": [{"field":"[NAME]","as":"list"}]},
   "host remove": {"ask": [{"field":"<NAME>","as":"list"}]},
-  "service resorce": {
-    "ask": [
-      {"field":"--cpu","as":"chips","of":["1","2","4","8","12","16"]},
-      {"field":"--ram","as":"chips","of":["1024","2048","4096","8192","16384","32768"]},
-      {"field":"--disk","as":"chips","of":["16","32","64","128","256","512"]}
-    ],
-    "fill": {"--cpu":"allocation","--ram":"allocation","--disk":"allocation"}
-  },
+  "service resorce": {},
   "service install": {},
   "service reinstall": {},
   "service repair": {},

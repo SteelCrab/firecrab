@@ -153,7 +153,7 @@ impl Screen<'_> {
         }
     }
 
-    fn line_toggle(&mut self, y: usize, w: Words, open: bool, selected: bool) -> usize {
+    pub(super) fn line_toggle(&mut self, y: usize, w: Words, open: bool, selected: bool) -> usize {
         let label = w.t(if open {
             "command.hide_line"
         } else {
@@ -208,6 +208,9 @@ impl Screen<'_> {
 
 impl Tui {
     pub(in crate::tui) fn command_page(&mut self, s: &mut Screen<'_>) {
+        if self.resource_open() {
+            self.session.watch_resources(self.now);
+        }
         let w = self.words;
         if self.cmd.view == View::Find {
             let empty = self.cmd.search.text.is_empty();
@@ -294,6 +297,10 @@ impl Tui {
                         if player.focus && s.h < y + 5 {
                             return;
                         }
+                    }
+                    if crate::service::is_resource(&command.path) {
+                        self.resource_rows(s, y);
+                        return;
                     }
                     if let Some(key) = crate::plans::none(form) {
                         let message = w
@@ -676,7 +683,18 @@ impl Fields {
                 let asked = crate::plans::asked(form)
                     .into_iter()
                     .find(|a| a.field.name == field.name);
-                if let Some(a) = &asked
+                if let Some(rule) = field.size_rule(&form.command.path) {
+                    let number = self.number(field, rule, w);
+                    s.fit(
+                        4,
+                        y,
+                        x - 5,
+                        crate::plans::summary_label(field, w),
+                        if on { BOLD } else { DIM },
+                    );
+                    s.number_targets(x, y, at);
+                    number.show(s, (x, y), rule, w, on, None);
+                } else if let Some(a) = &asked
                     && !field.loading
                     && problem.is_none()
                     && draw_control(s, form, a, (x, y), at, w, on)

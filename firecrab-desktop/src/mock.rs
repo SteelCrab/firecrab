@@ -164,7 +164,8 @@ impl Mock {
             resources: Some(serde_json::json!({
                 "current":{"cpu":8,"memoryMib":8000,"diskGib":64},
                 "settings":{"cpu":8,"memoryMib":8000,"diskGib":64},
-                "os":"macos","pending":false
+                "os":"macos","pending":false,
+                "host":{"cpu":10,"memoryMib":24576,"diskAvailableGib":33,"networkModes":["nat"]}
             })),
             resource_reads: Arc::default(),
             release: Ok(
@@ -331,15 +332,16 @@ impl Host for Mock {
     }
 
     fn details(&self, path: &str, at: &At) -> crate::plans::Around {
-        use crate::plans::{Around, Import, Resources, Schedule, Timing};
+        use crate::plans::{Around, Import, Schedule, Timing};
         let mut known = Around::default();
         match path {
-            "service resorce" => {
-                known.resources = Some(Resources {
-                    cpu: 8,
-                    memory_mib: 16384,
-                    disk_gib: 64,
-                })
+            "service resorce" | "service resource" => {
+                known.service = Some(
+                    self.resources()
+                        .as_ref()
+                        .and_then(crate::service::Allocation::read)
+                        .ok_or(()),
+                );
             }
             "network delete" => {
                 known.used_networks.insert("n1".into());

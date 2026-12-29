@@ -1,3 +1,4 @@
+import { ramLimits } from "../model";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Check,
@@ -376,18 +377,15 @@ export default function AgentWorkspaceCreate({
                 </select>
               </label>
               <label>
-                {t("Memory", "메모리")}
-                <select
-                  value={draft.ram}
+                {t("Memory (MiB)", "메모리 (MiB)")}
+                <input
+                  type="number"
+                  {...ramLimits}
+                  required
+                  value={draft.ram || ""}
                   disabled={frozen}
                   onChange={(e) => setDraft({ ...draft, ram: +e.target.value })}
-                >
-                  {[1024, 2048, 4096, 8192, 16384, 32768].map((value) => (
-                    <option key={value} value={value}>
-                      {value / 1024} GiB
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
               <label>
                 {t("Disk", "디스크")}

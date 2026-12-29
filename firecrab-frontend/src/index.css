@@ -345,7 +345,6 @@ form.create-grid {
   font-size: 0.9rem;
   color: var(--text);
   padding: 0 0.65rem;
-  cursor: default;
 }
 .ram-stepper-buttons {
   display: flex;
@@ -2734,44 +2733,6 @@ table.image-table tbody tr.is-selected td {
 .form-section-fields .unit {
   color: var(--text-3);
   font-size: 14px;
-}
-.memory-picker {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-.memory-picker legend {
-  margin: 0 0 10px;
-}
-.memory-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.memory-chip {
-  display: inline-flex;
-  align-items: center;
-  position: relative;
-  min-height: 44px;
-  padding: 0 13px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  cursor: pointer;
-}
-.memory-chip input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-}
-.memory-chip.selected {
-  border-color: var(--text);
-  background: var(--bg-active);
-}
-.memory-chip:focus-within {
-  outline: 2px solid var(--text);
-  outline-offset: 3px;
 }
 .internet-picker {
   padding: 0;

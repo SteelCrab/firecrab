@@ -1308,7 +1308,7 @@ pub(crate) fn validate_update(
     if !is_valid_ram_mib(req.ram) {
         fields.insert(
             "ram".to_owned(),
-            "must be a power of two between 128 and 32768 MiB".to_owned(),
+            firecrab_api_types::RAM_REQUIREMENT.to_owned(),
         );
     }
     if req.disk_gb < current_disk_gb {
@@ -2995,15 +2995,7 @@ fn host_process_usage(
 /// the start pipeline, so an absurd size would just hang a start).
 const MAX_DISK_GB: u16 = 500;
 
-const MIN_RAM_MIB: u32 = 128;
-const MAX_RAM_MIB: u32 = 32_768;
-
-/// RAM is restricted to powers of two (128, 256, 512, ... 32768 MiB),
-/// matching how cloud instance sizes are usually picked rather than an
-/// arbitrary MiB value.
-pub(crate) fn is_valid_ram_mib(ram: u32) -> bool {
-    (MIN_RAM_MIB..=MAX_RAM_MIB).contains(&ram) && ram.is_power_of_two()
-}
+pub(crate) use firecrab_api_types::is_valid_ram_mib;
 
 pub(crate) fn validate_create(req: &CreateVmRequest, state: &AppState) -> BTreeMap<String, String> {
     let template = state.templates.resolve_alias(&req.template);
@@ -3085,7 +3077,7 @@ pub(crate) fn validate_create_for(
     if !is_valid_ram_mib(req.ram) {
         fields.insert(
             "ram".to_owned(),
-            "must be a power of two between 128 and 32768 MiB".to_owned(),
+            firecrab_api_types::RAM_REQUIREMENT.to_owned(),
         );
     }
     if let Some(template) = &template {
@@ -7299,8 +7291,8 @@ while True:
     }
 
     #[test]
-    fn ram_must_be_a_power_of_two_within_range() {
-        for valid in [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768] {
+    fn ram_must_be_a_multiple_of_128_mib_within_range() {
+        for valid in [128, 256, 512, 768, 1024, 1536, 3072, 8192, 32768] {
             assert!(is_valid_ram_mib(valid), "{valid} should be valid");
         }
         for invalid in [0, 64, 100, 127, 512 + 1, 3000, 32768 + 1, 65536] {

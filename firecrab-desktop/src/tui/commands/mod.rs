@@ -7,6 +7,7 @@ mod group;
 mod output;
 mod panel;
 mod popup;
+mod resources;
 mod updater;
 
 use std::time::{Duration, Instant};
@@ -49,6 +50,7 @@ pub(super) struct Page {
     found: usize,
     before_search: Option<Form>,
     fields: Fields,
+    resources: Option<resources::Editor>,
     film: Option<film::Player>,
     touched: std::collections::BTreeSet<String>,
     auto: bool,
@@ -287,6 +289,12 @@ impl Tui {
     pub(super) fn hear_commands(&mut self) {
         for News::Ended { path, text, failed } in self.session.commands.news() {
             self.cmd.running.retain(|form| form.command.path != path);
+            if self.resource_open() && crate::service::is_resource(&path) {
+                if !failed {
+                    self.cmd.resources = None;
+                }
+                continue;
+            }
             let visible = self.cmd.active
                 && self.cmd.view == View::Output
                 && self
@@ -318,6 +326,15 @@ impl Tui {
         }
         if self.dialog.is_some() || !self.cmd.active {
             return false;
+        }
+        if self.resource_open() {
+            return matches!(&self.session.around().service, Some(Ok(a)) if self.can_edit_resources(a))
+                && !self.film_focus()
+                && self
+                    .cmd
+                    .resources
+                    .as_ref()
+                    .is_some_and(|e| (1..=3).contains(&e.row));
         }
         self.cmd.view == View::Find
             || (self.cmd.view == View::Form && !self.film_focus() && self.editing_value())
@@ -363,6 +380,12 @@ impl Tui {
         if self.film_focus() && !matches!(key, Tab | BackTab) {
             self.cmd.film.as_mut()?.key(key);
             return Some(Effect::Redraw);
+        }
+        if self.resource_open() {
+            if let Some(player) = &mut self.cmd.film {
+                player.focus = false;
+            }
+            return self.resource_key(key);
         }
         if key == Char('?') {
             self.show(Dialog::Help);
@@ -596,7 +619,9 @@ impl Tui {
             && store.get().films
             && !store.get().seen_films.contains(&form.command.path);
         let mut player = film::Player::new(form, self.words, open, self.reduced);
-        if store.get().folded(&form.command.path) {
+        self.cmd.resources = None;
+        if crate::service::is_resource(&form.command.path) || store.get().folded(&form.command.path)
+        {
             player.open = false;
             player.pause();
         } else if store.get().open_films.contains(&form.command.path) {

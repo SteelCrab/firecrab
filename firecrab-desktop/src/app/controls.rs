@@ -403,8 +403,7 @@ impl Desktop {
                 self.choose(vm.id.clone());
                 self.chats.rooms.entry(vm.id.clone()).or_default().work = false;
                 self.nav.show(&vm.id, Section::Overview);
-                self.open_edit(ui, &vm);
-                ui.focus_visibly(Id::of(("edit-group", 0_usize)));
+                self.open_edit(ui, &vm, true);
             }
             Control::Icon => {
                 let (anchor, pos) =
