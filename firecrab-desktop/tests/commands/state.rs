@@ -153,32 +153,6 @@ fn only_known_shutdown_and_network_problems_give_notices() {
 }
 
 #[test]
-fn an_old_lease_list_cannot_replace_the_one_for_the_chosen_pool() {
-    let mock = Arc::new(Mock::sample());
-    let (tx, rx) = channel();
-    let mut session = Session::new(
-        mock,
-        Jobs::Threads {
-            send: Arc::new(move |m| tx.send(m).unwrap()),
-            refresh: channel().0,
-        },
-        EN,
-    );
-    session.open_form(form("pool release"));
-    let old: Vec<_> = (0..3)
-        .map(|_| rx.recv_timeout(Duration::from_secs(10)).unwrap())
-        .collect();
-    session.set_field("<POOL>", "p1");
-    let _ = session.apply(rx.recv_timeout(Duration::from_secs(10)).unwrap());
-    for msg in old {
-        let _ = session.apply(msg);
-    }
-    let form = session.commands.form.as_ref().unwrap();
-    assert_eq!(form.field("<LEASE>").unwrap().choices.len(), 1);
-    assert!(!form.field("<POOL>").unwrap().loading);
-}
-
-#[test]
 fn the_ninth_command_waits_for_room_and_quit_stops_every_worker() {
     let mock = Arc::new(Mock::sample());
     mock.hold.store(true, Ordering::Release);
@@ -202,7 +176,7 @@ fn the_ninth_command_waits_for_room_and_quit_stops_every_worker() {
         "volume list",
         "network list",
         "schedule list",
-        "pool list",
+        "vm show",
         "host list",
         "vm start",
     ] {
@@ -517,14 +491,10 @@ fn a_row_starts_a_form_with_the_id_even_when_names_repeat() {
 }
 
 #[test]
-fn choices_follow_the_pool_and_the_target_computer() {
+fn choices_follow_the_target_computer() {
     let mock = Mock::sample();
-    let mut f = form("pool release");
     let choices = |f: &Form, kind| mock.choices_of(kind, &f.at(), f).unwrap();
-    assert!(choices(&f, Value::Lease).is_empty());
-    f.set("<POOL>", "p1");
-    assert_eq!(choices(&f, Value::Lease)[0].value, "l1");
-    let f = form("pool create");
+    let f = form("vm create");
     assert_eq!(choices(&f, Value::Image).len(), 3);
     assert_eq!(
         choices(&f, Value::Network)[0].shown(),
@@ -622,46 +592,30 @@ fn the_sample_changes_the_rows_just_as_it_reports() {
 }
 
 #[test]
-fn creating_a_pool_and_a_schedule_changes_their_lists() {
-    let mock = Arc::new(Mock::sample());
-    let mut session = Session::new(mock.clone(), Jobs::Inline, EN);
+fn creating_a_schedule_changes_the_list() {
+    let mut session = Session::new(Arc::new(Mock::sample()), Jobs::Inline, EN);
     session.load_catalog();
-    for (path, fields, table) in [
-        (
-            "pool create",
-            vec![
-                ("--name", "more"),
-                ("--template", "ubuntu-26.04"),
-                ("--network", "n1"),
-                ("--min-ready", "1"),
-                ("--max-size", "3"),
-            ],
-            "pool list",
-        ),
-        (
-            "schedule create",
-            vec![
-                ("--name", "night"),
-                ("--vm", "1"),
-                ("--action", "stop"),
-                ("--at", "2026-12-28T00:00:00Z"),
-            ],
-            "schedule list",
-        ),
+    session.open_form(form("schedule create"));
+    for (name, value) in [
+        ("--name", "night"),
+        ("--vm", "1"),
+        ("--action", "stop"),
+        ("--at", "2026-12-28T00:00:00Z"),
     ] {
-        session.open_form(form(path));
-        for (name, value) in fields {
-            session.set_field(name, value);
-        }
-        let f = session.commands.form.as_mut().unwrap();
-        assert!(f.check());
-        let line = f.line();
-        session.run(line);
-        assert_eq!(
-            session.commands.tables[table].as_ref().unwrap().items.len(),
-            2
-        );
+        session.set_field(name, value);
     }
+    let f = session.commands.form.as_mut().unwrap();
+    assert!(f.check());
+    let line = f.line();
+    session.run(line);
+    assert_eq!(
+        session.commands.tables["schedule list"]
+            .as_ref()
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -679,16 +633,11 @@ fn sample_downloads_show_progress_and_preserve_the_command_layout() {
     assert!(parts[0].contains("Pulling"));
     assert!(parts[1].contains("Unpacking"));
     assert_eq!(parts[2].lines().last(), Some("    Installed"));
-    for (path, field, value, separator) in [
-        ("pool acquire", "<POOL>", "p1", "\n  state:"),
-        ("host show", "[NAME]", "office", "\thttps://"),
-    ] {
-        let mut f = form(path);
-        f.set(field, value);
-        mock.run(&f.line(), &Stop::default(), &mut |part| {
-            assert!(part.text.contains(separator))
-        });
-    }
+    let mut f = form("host show");
+    f.set("[NAME]", "office");
+    mock.run(&f.line(), &Stop::default(), &mut |part| {
+        assert!(part.text.contains("\thttps://"))
+    });
 }
 
 #[test]

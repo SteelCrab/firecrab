@@ -11,7 +11,7 @@ test("schedules hide the VM filter when no ordinary VMs are available", async ()
   );
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
-  fixture.state.vms = [vm(0, { purpose: "queue" }), vm(1, { purpose: "pool" })];
+  fixture.state.vms = [vm(0, { purpose: "queue" })];
   fixture.state.schedules = [
     {
       id: "s1",

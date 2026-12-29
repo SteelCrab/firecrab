@@ -80,10 +80,9 @@ impl Form {
         for field in &mut self.command.fields {
             if field.name == name {
                 field.value = value.clone();
-            } else if (matches!(name, "--host" | "--api")
+            } else if matches!(name, "--host" | "--api")
                 && field.kind.list().is_some()
-                && field.kind != Value::Host)
-                || (name == "<POOL>" && field.kind == Value::Lease)
+                && field.kind != Value::Host
             {
                 field.value.clear();
                 field.choices.clear();
@@ -175,7 +174,6 @@ impl Form {
             "image delete" => "guest.delete_image",
             "network delete" => "guest.delete_network",
             "schedule delete" => "command.delete_schedule",
-            "pool delete" => "command.delete_pool",
             _ => return words.of(label::RUN_QUESTION).into(),
         };
         let Some(choice) = self
@@ -275,8 +273,7 @@ impl Form {
         let terminal = match self.command.path.as_str() {
             // These JSON responses carry the sandbox's environment, including secrets.
             "vm list" | "vm show" | "vm update" | "vm create" | "vm run" | "vm start"
-            | "vm stop" | "vm pause" | "vm resume" | "pool acquire" | "pool leases"
-            | "pool release" => args.iter().any(|a| a == "--json"),
+            | "vm stop" | "vm pause" | "vm resume" => args.iter().any(|a| a == "--json"),
             "service settings" => !args
                 .iter()
                 .any(|a| a == "--json" || a == "--set" || a.starts_with("--set=")),

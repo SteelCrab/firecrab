@@ -83,11 +83,7 @@ export default function VmDetailPanel({
       <div className="detail-head">
         <h2 className="detail-title">
           {vm.name}
-          {vm.purpose === "queue"
-            ? " · Queue"
-            : vm.purpose === "pool"
-              ? " · Pool"
-              : ""}
+          {vm.purpose === "queue" ? " · Queue" : ""}
         </h2>
         <div className="detail-meta">
           <StatusBadge state={vm.state} />
@@ -207,12 +203,9 @@ function PanelActions({ vm, busy, onAction, onSsh }: PanelActionsProps) {
   ].includes(vm.state);
   return (
     <>
-      {!isInstanceVm(vm) && (
-        <a
-          className="btn"
-          href={vm.purpose === "queue" ? "#/queues" : "#/pools"}
-        >
-          {vm.purpose === "queue" ? "Queue" : "Pool"}
+      {vm.purpose === "queue" && (
+        <a className="btn" href="#/queues">
+          Queue
         </a>
       )}
       {actions.map((action) => {

@@ -166,7 +166,7 @@ fn a_row_keeps_its_target_even_if_only_another_sandbox_is_now_eligible() {
 }
 
 #[test]
-fn a_sandbox_and_a_pool_get_the_installed_images_and_the_selected_images_minimum_disk() {
+fn a_sandbox_gets_the_installed_images_and_the_selected_images_minimum_disk() {
     let mut known = sample();
     known.vms.push(vm("4", "dev-2", "debian", VmState::Stopped));
     known
@@ -181,21 +181,14 @@ fn a_sandbox_and_a_pool_get_the_installed_images_and_the_selected_images_minimum
         .find(|row| row.choice.value == "debian-13")
         .unwrap()
         .cells[3] = "40".into();
-    for path in ["vm create", "vm run", "pool create"] {
+    for path in ["vm create", "vm run"] {
         let mut f = fresh(path, &known);
         assert_eq!(
             choices(&f, "--template"),
             ["ubuntu-26.04", "debian-13", "fedora-42"]
         );
         assert_eq!(asked(&f)[0].control, Control::Cards);
-        assert_eq!(
-            f.value("--name"),
-            if path == "pool create" {
-                "pool"
-            } else {
-                "dev-3"
-            }
-        );
+        assert_eq!(f.value("--name"), "dev-3");
         assert_eq!(f.value("--network"), "n1");
         assert_eq!(f.value("--cpu"), "2");
         assert_eq!(f.value("--ram"), "4096");
@@ -273,40 +266,6 @@ fn only_conflicted_folders_need_a_side_and_the_choice_applies_to_all_their_files
     f.set("--keep", "sandbox");
     assert!(f.check());
     assert!(f.line().args.iter().any(|a| a == "--all"));
-}
-
-#[test]
-fn releasing_a_lease_finds_its_own_pool_and_keeps_the_cross_pool_list() {
-    let mut known = sample();
-    let mut pool = fresh("pool update", &known);
-    assert_eq!(pool.value("--min-ready"), "2");
-    assert_eq!(pool.value("--max-size"), "5");
-    assert!(pool.check());
-    known
-        .tables
-        .get_mut("pool list")
-        .unwrap()
-        .push("pool list", vec!["p2".into(), "test".into()]);
-    known
-        .leases
-        .insert("p1".into(), known.tables["pool leases"].clone());
-    known.leases.insert(
-        "p2".into(),
-        Table::read(
-            "pool leases",
-            "ID\tSTATE\tVM\nl2\tactive\tqa\nl3\texpired\told",
-            "",
-        )
-        .unwrap(),
-    );
-    let mut f = fresh("pool release", &known);
-    assert_eq!(choices(&f, "<LEASE>"), ["l1", "l2"]);
-    f.set("<LEASE>", "l2");
-    fill(&mut f, &BTreeSet::from(["<LEASE>".into()]), &known);
-    assert_eq!(f.value("<POOL>"), "p2");
-    assert_eq!(f.value("<LEASE>"), "l2");
-    assert_eq!(choices(&f, "<LEASE>"), ["l1", "l2"]);
-    assert!(f.check());
 }
 
 #[test]
@@ -428,14 +387,6 @@ fn a_failed_or_pending_sandbox_read_is_not_an_empty_list() {
 }
 
 #[test]
-fn a_single_pool_can_use_the_existing_single_lease_table() {
-    let mut release = fresh("pool release", &sample());
-    assert_eq!(release.value("<LEASE>"), "l1");
-    assert_eq!(release.value("<POOL>"), "p1");
-    assert!(release.check());
-}
-
-#[test]
 fn a_recurring_schedule_needs_a_zone_but_a_one_time_schedule_does_not() {
     let mut known = sample();
     known.time_zone.clear();
@@ -469,7 +420,7 @@ fn a_new_download_replaces_the_last_completed_one_if_nobody_chose_an_alias() {
 }
 
 #[test]
-fn creating_a_sandbox_or_pool_selects_an_installed_image_before_sizing_the_disk() {
+fn creating_a_sandbox_selects_an_installed_image_before_sizing_the_disk() {
     let mut known = sample();
     let images = &mut known.tables.get_mut("image list").unwrap().items;
     images
@@ -477,7 +428,7 @@ fn creating_a_sandbox_or_pool_selects_an_installed_image_before_sizing_the_disk(
         .find(|row| row.choice.value == "ubuntu-26.04")
         .unwrap()
         .cells[3] = "32".into();
-    for path in ["pool create", "vm create", "vm run"] {
+    for path in ["vm create", "vm run"] {
         let mut f = fresh(path, &known);
         assert_eq!(f.value("--template"), "ubuntu-26.04");
         assert_eq!(f.value("--disk-gb"), "32");

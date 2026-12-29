@@ -21,10 +21,9 @@ mod block_storage;
 mod cluster;
 mod cluster_services;
 mod database_services;
-mod pools;
 mod queues;
+mod retire_pools;
 pub(crate) use cluster::ClusterError;
-pub(crate) use pools::{Acquired, LeaseRow, MemberRow, PoolRow, PoolStoreError};
 mod ai_sandbox;
 pub(crate) mod auto_deploy;
 pub(crate) mod ci_deploy;
@@ -782,6 +781,7 @@ impl Store {
         migrate_storage_root_column(&conn)?;
         migrate_disk_generation_columns(&conn)?;
         migrate_purpose_column(&conn)?;
+        retire_pools::migrate(&mut conn)?;
         migrate_env_column(&conn)?;
         security_groups::migrate(&conn)?;
         conn.execute(ipam::CREATE_LEASES_TABLE_SQL, [])?;
@@ -843,7 +843,6 @@ impl Store {
         conn.execute(CREATE_VM_SHELLS_TABLE_SQL, [])?;
         conn.execute(CREATE_PORT_FORWARDS_TABLE_SQL, [])?;
         conn.execute(CREATE_PORT_FORWARDS_UNIQUE_HOST_PORT_SQL, [])?;
-        pools::create_tables(&conn)?;
         conn.execute_batch(cluster::SCHEMA)?;
         conn.execute_batch(cluster_services::SCHEMA)?;
         // After micro_networks exists: promote pre-MicroNetwork VMs/leases
@@ -2031,7 +2030,6 @@ fn decode_purpose(id: &str, purpose: &str) -> Result<crate::model::VmPurpose, Pe
     match purpose {
         "instance" => Ok(crate::model::VmPurpose::Instance),
         "builder" => Ok(crate::model::VmPurpose::Builder),
-        "pool" => Ok(crate::model::VmPurpose::Pool),
         "queue" => Ok(crate::model::VmPurpose::Queue),
         other => Err(PersistenceError::CorruptRecord {
             id: id.to_owned(),
@@ -2671,18 +2669,6 @@ mod tests {
 
         let loaded = store.load_all().unwrap();
         assert_eq!(loaded[&vm.id].purpose, crate::model::VmPurpose::Builder);
-    }
-
-    #[test]
-    fn pool_purpose_round_trips_through_insert_and_load() {
-        let dir = tempdir().unwrap();
-        let store = Store::open(&dir.path().join("test.db")).unwrap();
-        let mut vm = record(Uuid::new_v4(), "pool-ci-1");
-        vm.purpose = crate::model::VmPurpose::Pool;
-        store.insert(&vm).unwrap();
-
-        let loaded = store.load_all().unwrap();
-        assert_eq!(loaded[&vm.id].purpose, crate::model::VmPurpose::Pool);
     }
 
     #[test]

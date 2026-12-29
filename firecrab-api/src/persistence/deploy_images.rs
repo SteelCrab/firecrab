@@ -65,12 +65,11 @@ impl Store {
     }
 
     /// Called while the template registry excludes new readers/registrations.
-    /// An already admitted VM/pool creation keeps a template Arc until its row exists.
+    /// An already admitted VM creation keeps a template Arc until its row exists.
     pub(crate) fn deploy_image_is_referenced(&self, alias: &str) -> Result<bool, PersistenceError> {
         let conn = self.lock();
         let used: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM vms WHERE template = ?1)
-            OR EXISTS(SELECT 1 FROM vm_pools WHERE template = ?1)",
+            "SELECT EXISTS(SELECT 1 FROM vms WHERE template = ?1)",
             [alias],
             |row| row.get(0),
         )?;

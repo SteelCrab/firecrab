@@ -277,7 +277,7 @@ Memory is still allocated; pause does not reclaim RAM.
 
 The initial feature supports standalone VM instances. MicroService-owned replicas
 and internal image builders reject pause/resume so their controllers do not
-replace a deliberately paused workload. Pools are not part of this delivery.
+replace a deliberately paused workload.
 
 Pause/resume requires the Firecracker native execution-state API. Validate the
 installed Firecracker version on each supported architecture; the managed runtime

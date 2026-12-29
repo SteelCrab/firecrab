@@ -147,18 +147,6 @@ impl Around {
                 }
                 .to_string()
             }
-            "READY/MIN" | "MEMBERS/MAX" => {
-                let (t, row) = self.item("pool list", form.value("<POOL>"))?;
-                t.get(row, rule).split_once('/')?.1.into()
-            }
-            "owner" => {
-                let lease = form.value("<LEASE>");
-                let (id, _) = self
-                    .leases
-                    .iter()
-                    .find(|(_, t)| t.items.iter().any(|i| i.choice.value == lease))?;
-                id.clone()
-            }
             _ if field == "--cron" && once => String::new(),
             value => value.to_owned(),
         })

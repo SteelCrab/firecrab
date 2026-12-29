@@ -308,7 +308,7 @@ pub(crate) async fn create_vm_with_id(
     create_vm_from_template(state, request_id, req, id, template).await
 }
 
-/// Keep stack approval and pool-style creation bound to one resolved version.
+/// Keep stack approval and creation bound to one resolved version.
 pub(crate) async fn create_vm_from_template(
     state: AppState,
     request_id: RequestId,
@@ -346,8 +346,7 @@ pub(crate) async fn create_vm_from_template(
 
 /// Persists a VM validated by [`validate_create`] from an exact template
 /// version: record, shell pins, port forwards, SSH key, and its address.
-/// Everything written is undone if a later step fails. Pools (#291) call
-/// this with their pinned version and a pre-assigned id.
+/// Everything written is undone if a later step fails.
 pub(crate) async fn insert_vm(
     state: &AppState,
     request_id: RequestId,
@@ -1023,7 +1022,7 @@ async fn apply_vm_update(
         if !editable {
             return Err(AppError::conflict(
                 "vm_managed",
-                "Change this VM through its owning service or pool",
+                "Change this VM through its owning service",
                 request_id.0,
             ));
         }
@@ -1603,14 +1602,9 @@ pub(crate) async fn claim_stop(
     Ok((claimed, previous))
 }
 
-/// Whether a guest is worth the time to shut itself down. A pool VM's disk is
-/// deleted next, and a builder's script synced its result before it reported
-/// success.
+/// A builder has already synced its result before reporting success.
 pub(crate) fn keeps_its_files(vm: &VmRecord) -> bool {
-    !matches!(
-        vm.purpose,
-        crate::model::VmPurpose::Builder | crate::model::VmPurpose::Pool
-    )
+    vm.purpose != crate::model::VmPurpose::Builder
 }
 
 /// Ends a VM that [`claim_stop`] claimed. Call it without the VM's lock: the
@@ -2775,15 +2769,13 @@ fn sorted_responses(
     vms: &HashMap<Uuid, VmRecord>,
     leases: &HashMap<Uuid, Lease>,
 ) -> Vec<VmResponse> {
-    // Instances and pool members. Builder VMs stay on the image-job session.
+    // Builder VMs stay on the image-job session.
     let mut records: Vec<&VmRecord> = vms
         .values()
         .filter(|vm| {
             matches!(
                 vm.purpose,
-                crate::model::VmPurpose::Instance
-                    | crate::model::VmPurpose::Pool
-                    | crate::model::VmPurpose::Queue
+                crate::model::VmPurpose::Instance | crate::model::VmPurpose::Queue
             )
         })
         .collect();
@@ -2829,7 +2821,6 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
         purpose: match vm.purpose {
             crate::model::VmPurpose::Instance => VmPurpose::Instance,
             crate::model::VmPurpose::Builder => VmPurpose::Builder,
-            crate::model::VmPurpose::Pool => VmPurpose::Pool,
             crate::model::VmPurpose::Queue => VmPurpose::Queue,
         },
         state: vm.state,
@@ -2927,8 +2918,7 @@ pub(crate) fn validate_create(req: &CreateVmRequest, state: &AppState) -> BTreeM
     validate_create_for(req, template.as_deref(), state)
 }
 
-/// Checks a VM against the exact image it will boot. Pools pass their pinned
-/// version so changing an alias cannot change the disk requirements.
+/// Checks a VM against the exact image it will boot.
 pub(crate) fn validate_create_for(
     req: &CreateVmRequest,
     template: Option<&crate::templates::TemplateVersion>,
@@ -4468,22 +4458,6 @@ while True:
             exit_json.contains("\"stop_requested\":false"),
             "{exit_json}"
         );
-    }
-
-    #[tokio::test]
-    async fn a_pool_vm_is_stopped_without_asking() {
-        let directory = short_tempdir();
-        let (state, id) = running_vm(
-            directory.path(),
-            &serve_until_token(Duration::ZERO),
-            crate::model::VmPurpose::Pool,
-            Duration::from_secs(5),
-        )
-        .await;
-
-        let stopped = stop(&state, id).await.unwrap();
-
-        assert_eq!(stopped.last_stop, Some(VmStopOutcome::Forced));
     }
 
     #[tokio::test]

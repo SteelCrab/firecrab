@@ -15,7 +15,6 @@ const PINNED: &[(&str, Icon)] = &[
 const MANAGE: &[(&str, Icon)] = &[
     ("network", Icon::Net),
     ("volume", Icon::Disk),
-    ("pool", Icon::Pool),
     ("schedule", Icon::Clock),
     ("host", Icon::Host),
     ("service", Icon::Gear),

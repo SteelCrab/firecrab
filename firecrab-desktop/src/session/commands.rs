@@ -287,7 +287,7 @@ impl Session {
         form.hide_json();
         self.commands.opened(&form.command.path);
         self.commands.form = Some(form);
-        self.load_values(None)
+        self.load_values()
     }
 
     pub fn set_field(&mut self, name: &str, value: impl Into<String>) -> Vec<News> {
@@ -310,29 +310,26 @@ impl Session {
                 let api = state.api.get_or_insert_with(|| api_timer(send.clone()));
                 state.pending_api = Some(state.request);
                 if api.send(state.request).is_err() {
-                    return self.load_values(None);
+                    return self.load_values();
                 }
                 Vec::new()
             }
-            "--api" | "--host" => self.load_values(None),
-            "<POOL>" => self.load_values(Some(Value::Lease)),
+            "--api" | "--host" => self.load_values(),
             _ => Vec::new(),
         }
     }
 
-    fn load_values(&mut self, only: Option<Value>) -> Vec<News> {
+    fn load_values(&mut self) -> Vec<News> {
         let Some(form) = self.commands.form.as_mut() else {
             return Vec::new();
         };
-        if only.is_none() {
-            self.commands.choice_ids.clear();
-            self.commands.pending_api = None;
-        }
+        self.commands.choice_ids.clear();
+        self.commands.pending_api = None;
         self.commands.request += 1;
         let id = self.commands.request;
         let mut kinds = Vec::new();
         for field in &mut form.command.fields {
-            if field.kind.list().is_some() && only.is_none_or(|v| v == field.kind) {
+            if field.kind.list().is_some() {
                 field.loading = true;
                 if !kinds.contains(&field.kind) {
                     kinds.push(field.kind);
@@ -340,9 +337,7 @@ impl Session {
             }
         }
         let form = form.clone();
-        if only.is_none() {
-            self.load_around();
-        }
+        self.load_around();
         let mut news = Vec::new();
         for kind in kinds {
             self.commands.choice_ids.insert(kind, id);
@@ -613,7 +608,7 @@ impl Session {
                 state.table_at.insert(path.clone(), at);
                 state.tables.insert(path, result);
             }
-            Reply::Api(id) if state.pending_api == Some(id) => return self.load_values(None),
+            Reply::Api(id) if state.pending_api == Some(id) => return self.load_values(),
             Reply::Choices(id, kind, choices) if state.choice_ids.get(&kind) == Some(&id) => {
                 if let Some(form) = &mut state.form {
                     form.set_choices(
@@ -621,7 +616,7 @@ impl Session {
                         choices
                             .map(|(choices, table)| {
                                 if let (Some(path), Some(table)) = (kind.list(), table)
-                                    && !matches!(path, "pool leases" | "folder list")
+                                    && path != "folder list"
                                     && (path != "vm list" || self.around.vms.is_empty())
                                 {
                                     self.around.tables.insert(path.into(), table);

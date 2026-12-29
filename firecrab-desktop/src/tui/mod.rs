@@ -264,10 +264,14 @@ impl Tui {
         let news = self.session.apply(message);
         self.guest_news();
         if catalog {
-            if let Some(catalog) = self.session.commands.catalog() {
-                self.nav.keep(|page| page.exists(catalog));
+            if let Some(catalog) = self.session.commands.catalog()
+                && let Some(group) = self.nav.keep(|page| page.exists(catalog))
+            {
+                self.session.commands.form = None;
+                self.manage(group);
+            } else {
+                self.catalog_loaded();
             }
-            self.catalog_loaded();
         }
         self.fill_form();
         self.read_ready();

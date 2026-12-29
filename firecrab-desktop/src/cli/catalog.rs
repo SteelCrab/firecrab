@@ -32,7 +32,7 @@ impl Cli {
         Ok(catalog)
     }
 
-    pub(super) fn list(&self, path: &str, at: &At, pool: Option<&str>) -> Result<Table, String> {
+    pub(super) fn list(&self, path: &str, at: &At) -> Result<Table, String> {
         if !Table::known(path) {
             return Err(path.into());
         }
@@ -41,12 +41,6 @@ impl Cli {
             args.push("--json".into());
         } else if path != "host list" {
             at.append(&mut args);
-        }
-        if let Some(pool) = pool {
-            if pool.starts_with('-') {
-                args.push("--".into());
-            }
-            args.push(pool.into());
         }
         let output = run(self.words(), &self.path()?, &args, Some(READ_LIMIT))?;
         if !output.ok {

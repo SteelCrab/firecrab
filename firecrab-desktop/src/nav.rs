@@ -157,14 +157,20 @@ impl Nav {
         self.page = self.origin.take().unwrap_or_default();
     }
 
-    pub fn keep(&mut self, exists: impl Fn(&Page) -> bool) {
+    pub fn keep(&mut self, exists: impl Fn(&Page) -> bool) -> Option<&'static str> {
         self.before_search
             .take_if(|(p, origin)| !exists(p) || origin.as_ref().is_some_and(|p| !exists(p)));
         if !exists(&self.page) {
+            let first = Page::Manage("image".into());
+            if matches!(self.page, Page::Manage(_) | Page::Command { .. }) && exists(&first) {
+                self.open(first);
+                return Some("image");
+            }
             self.open(Page::Sandbox);
         } else if self.origin.as_ref().is_some_and(|page| !exists(page)) {
             self.origin = None;
         }
+        None
     }
 
     pub fn forget(&mut self, vm: &str) {
@@ -340,9 +346,28 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_page_missing_from_the_catalog_opens_the_first_management_group() {
+        let catalog = crate::commands::Catalog::from_pages(
+            "macos",
+            include_str!("../tests/help/macos-0.4.3.txt"),
+        )
+        .unwrap();
+        for command in [None, Some("pool create")] {
+            let mut saved = Nav::default();
+            saved.manage("pool");
+            if let Some(path) = command {
+                saved.command(path);
+            }
+            saved.keep(|p| p.exists(&catalog));
+            assert_eq!(saved.page(), &Page::Manage("image".into()));
+            assert!(saved.origin().is_none());
+        }
+    }
+
+    #[test]
     fn going_back_after_a_catalog_change_skips_a_removed_page() {
         let mut nav = Nav::default();
-        nav.manage("pool");
+        nav.manage("volume");
         nav.command("host use");
         nav.keep(|p| !matches!(p, Page::Manage(_)));
         nav.back();
@@ -350,7 +375,7 @@ mod tests {
         nav.manage("host");
         nav.command("host use");
         nav.keep(|p| !matches!(p, Page::Command { .. }));
-        assert_eq!(nav.page(), &Page::Sandbox);
+        assert_eq!(nav.page(), &Page::Manage("image".into()));
         assert!(nav.origin().is_none());
     }
 }

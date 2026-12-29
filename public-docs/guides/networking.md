@@ -96,7 +96,7 @@ if the guest already has OpenSSH (`/usr/sbin/sshd`).
 It reaches `running`, accepts SSH, and shows the warning **No internet**.
 The check runs once per start: restore the connection, then stop and start the VM to clear the warning.
 An image without OpenSSH downloads it on its first boot and fails to start without DNS.
-VMs of databases, services, queues, pools, and other Firecrab features, and VMs on networks with private DNS,
+VMs of databases, services, queues, and other Firecrab features, and VMs on networks with private DNS,
 still fail to start without DNS.
 
 The host itself still needs a default route. A Linux or WSL host without one cannot start VMs.

@@ -55,7 +55,7 @@ Existing resources are never adopted by name.
 Preflight rejects network deletion when an external VM, lease, service or security group still references it.
 It also rejects new network CIDRs that overlap resources outside the removal set.
 VMs with attached external volumes must be detached explicitly before destruction; their data volumes are not deleted.
-Builder, pool, queue, cluster-worker and service-owned replica VMs cannot be selected as standalone stack targets.
+Builder, queue, cluster-worker and service-owned replica VMs cannot be selected as standalone stack targets.
 Services clean their own replicas through the existing service controller.
 An active deployment, unfinished Deploy recovery, or pending replica repair blocks destructive work involving that service.
 

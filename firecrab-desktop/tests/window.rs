@@ -1995,23 +1995,23 @@ fn a_change_that_finishes_in_a_sandbox_tab_says_so_once() {
 #[test]
 fn a_field_without_a_korean_explanation_shows_none_in_korean() {
     let (_, mut h) = open(Mock::sample());
-    find_command(&mut h, "pool create");
+    find_command(&mut h, "vm create");
     h.click_id(Id::of("command-options"));
-    assert!(!h.shows("Pool name; member VMs are named after it"));
-    assert!(h.shows("빌려준 것까지 합한 수입니다."));
+    assert!(!h.shows("User-facing MicroVM name"));
+    assert!(h.shows("가상 CPU의 수입니다."));
 }
 
 #[test]
 fn shrinking_the_window_keeps_the_bad_field_in_view() {
     let (_, mut h) = open(Mock::sample());
     h.resize(800., 900.);
-    find_command(&mut h, "pool create");
+    find_command(&mut h, "vm create");
     h.click_id(Id::of("command-options"));
     h.click_id(Id::of(("plan", "--template", "ubuntu-26.04")));
     value(&mut h, "--name", "workers");
-    value(&mut h, "--max-size", "abc");
+    value(&mut h, "--ram", "abc");
     run_command(&mut h);
-    let target = field("--max-size");
+    let target = field("--ram");
     assert_eq!(h.focused(), Some(target));
     h.resize(500., 460.);
     let field = h.hitbox(target).unwrap();
@@ -2516,7 +2516,7 @@ fn an_empty_list_explains_why_the_command_cannot_run() {
 #[test]
 fn reduced_motion_keeps_the_steps_available_without_starting_the_film() {
     let (_, mut h) = open(Mock::sample());
-    find_command(&mut h, "pool create");
+    find_command(&mut h, "vm create");
     h.message(Msg::ReducedMotion(true));
     assert!(h.hitbox(Id::of("film-play")).is_none());
     let next = Id::of(("step", "guide.next"));
@@ -2709,9 +2709,9 @@ fn the_image_command_follows_the_highlight_until_a_suggestion_is_chosen() {
 }
 
 #[test]
-fn the_pool_summary_shows_each_unit_once_and_the_cards_use_distribution_names() {
+fn the_sandbox_summary_shows_each_unit_once_and_the_cards_use_distribution_names() {
     let (_, mut h) = in_language(Mock::sample(), false);
-    find_command(&mut h, "pool create");
+    find_command(&mut h, "vm create");
     assert!(h.shows("Debian 13"));
     let options = h.hitbox(Id::of("command-options")).unwrap();
     show_tip(
@@ -2747,7 +2747,7 @@ fn deleting_a_container_names_it_once_and_marks_what_will_go() {
 fn the_first_available_volume_and_linux_are_already_in_the_command() {
     for (path, value) in [
         ("volume attach", "v2"),
-        ("pool create", "--template ubuntu-26.04"),
+        ("vm create", "--template ubuntu-26.04"),
     ] {
         let (mock, mut h) = open(Mock::sample());
         find_command(&mut h, path);

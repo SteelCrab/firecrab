@@ -71,7 +71,6 @@ fn sign(link: &Link) -> &'static str {
         Link::Group("image") => "I",
         Link::Group("network") => "N",
         Link::Group("volume") => "V",
-        Link::Group("pool") => "P",
         Link::Group("schedule") => "S",
         Link::Group("host") => "H",
         Link::Group("service") => "F",
@@ -232,7 +231,7 @@ impl Tui {
                     links.push(Link::ManageMore);
                 }
                 for key in [
-                    "network", "volume", "pool", "schedule", "host", "service", "check", "update",
+                    "network", "volume", "schedule", "host", "service", "check", "update",
                 ] {
                     if c.group(key).is_some()
                         && (open

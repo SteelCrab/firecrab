@@ -692,97 +692,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pool_restart_reloads_ready_members_and_active_idempotent_leases() {
-        use crate::persistence::{MemberRow, PoolRow};
-        use firecrab_api_types::{EgressPolicy, PoolMemberState};
+    async fn former_members_recover_interrupted_starts_and_stops_and_keep_their_files() {
+        use crate::handlers::vms;
+        use crate::server::RequestId;
+        use axum::{
+            Extension,
+            extract::{Path, State},
+        };
 
-        let host = host().await;
-        let pool_id = Uuid::new_v4();
-        host.state
-            .store
-            .insert_pool(&PoolRow {
-                id: pool_id,
-                name: "restart-pool".to_owned(),
-                template: "ubuntu-rootfs-26.04".to_owned(),
-                template_version: "v1".to_owned(),
-                cpu: 1,
-                ram: 128,
-                disk_gb: 1,
-                egress_policy: EgressPolicy::Internet,
-                micro_network_id: Uuid::from_u128(1),
-                storage_root: "default".to_owned(),
-                min_ready: 1,
-                max_size: 2,
-                lease_ttl_seconds: 600,
-                deleting: false,
-                created_at_ms: 1,
-            })
-            .unwrap();
-        let mut ids = Vec::new();
-        for name in ["pool-ready", "pool-leased"] {
-            let (id, runtime) = seed_active(&host, name, VmState::Running);
-            let mut vm = host.state.vms.lock().unwrap()[&id].clone();
-            vm.purpose = crate::model::VmPurpose::Pool;
-            host.state.store.update(&vm).unwrap();
-            host.state.vms.lock().unwrap().insert(id, vm);
-            host.state
-                .store
-                .insert_pool_member(&MemberRow {
-                    vm_id: id,
-                    pool_id,
-                    state: PoolMemberState::Ready,
-                    created_at_ms: 1,
-                })
-                .unwrap();
-            surviving_shim(&host, id, &runtime).await;
-            ids.push(id);
-        }
-        let lease = host
-            .state
-            .store
-            .acquire_pool_lease(pool_id, Some("restart-job"), crate::pool::now_ms(), |_| {
-                true
-            })
+        let mut host = host_running(&serve_until_token(Duration::ZERO), None).await;
+        let (starting, boot) = seed_active(&host, "starting", VmState::Starting);
+        let (stopping, shutdown) = seed_active(&host, "stopping", VmState::Stopping);
+        let (running, active) = seed_active(&host, "running", VmState::Running);
+        let db = host._directory.path().join("data/firecrab.db");
+        rusqlite::Connection::open(&db)
             .unwrap()
-            .lease;
-        let before = host.state.store.pool_members(pool_id).unwrap();
-        // Open a new SQLite connection and rebuild the API state, while the
-        // independently owned shims and their Firecracker children keep running.
-        let reopened = AppState::with_db_file(
-            (*host.state.templates).clone(),
-            host._directory.path().join("data/firecrab.db"),
+            .execute("UPDATE vms SET purpose = 'pool'", [])
+            .unwrap();
+        let file = VmArtifactPaths::for_vm(&host.state.runtime.vms_dir, running)
+            .dir
+            .join("data");
+        fs::write(&file, b"keep").unwrap();
+        for (id, runtime) in [(starting, &boot), (stopping, &shutdown), (running, &active)] {
+            surviving_shim(&host, id, runtime).await;
+        }
+
+        let reopened = AppState::with_db_file((*host.state.templates).clone(), db)
+            .await
+            .unwrap()
+            .with_test_runtime((*host.state.runtime).clone())
+            .with_test_network(host.state.network.clone());
+        host.state = asking_guests(reopened, Duration::from_secs(4));
+        let report = reconcile(&host.state).await;
+        assert_eq!(report.interrupted, vec![starting]);
+        assert_eq!(db_state(&host, starting), Some(VmState::Error));
+        wait_for(&host, stopping, VmState::Stopped).await;
+        assert!(
+            fs::read_to_string(shutdown.exit_status)
+                .unwrap()
+                .contains("\"stop_requested\":false")
+        );
+        assert_eq!(db_state(&host, running), Some(VmState::Running));
+        let stopped = vms::stop_vm(
+            State(host.state.clone()),
+            Extension(RequestId(Uuid::new_v4())),
+            Path(running.to_string()),
         )
         .await
         .unwrap()
-        .with_test_runtime((*host.state.runtime).clone())
-        .with_test_network(host.state.network.clone());
-        let report = reconcile(&reopened).await;
-        assert_eq!(report.adopted.len(), 2);
-        crate::pool::reconcile(&reopened, crate::pool::now_ms()).await;
-        assert_eq!(reopened.store.pool_members(pool_id).unwrap(), before);
+        .0;
         assert_eq!(
-            reopened.store.pool_lease(lease.id).unwrap(),
-            Some(lease.clone())
+            stopped.last_stop,
+            Some(firecrab_api_types::VmStopOutcome::Orderly)
         );
-        let retry = reopened
-            .store
-            .acquire_pool_lease(pool_id, Some("restart-job"), crate::pool::now_ms(), |_| {
-                true
-            })
-            .unwrap();
-        assert!(retry.replayed);
-        assert_eq!(retry.lease, lease);
-
-        let host = Host {
-            state: reopened,
-            ..host
-        };
-        for id in ids {
-            host.state.processes.lock().unwrap()[&id]
-                .control
-                .terminate();
-            wait_for(&host, id, VmState::Stopped).await;
-        }
+        assert_eq!(fs::read(file).unwrap(), b"keep");
+        assert_eq!(host.state.store.load_all().unwrap().len(), 3);
     }
 
     #[tokio::test]
@@ -943,23 +907,6 @@ threading.Thread(target=_power_off, daemon=True).start()
             exit_json.contains("\"stop_requested\":false"),
             "{exit_json}"
         );
-    }
-
-    #[tokio::test]
-    async fn a_pool_vm_whose_stop_was_cut_short_is_stopped_at_once() {
-        let mut host = host_running(SERVE_LOOP, None).await;
-        host.state = asking_guests(host.state, Duration::from_secs(8));
-        let (id, runtime) = seed_active(&host, "pooled", VmState::Stopping);
-        host.state.vms.lock().unwrap().get_mut(&id).unwrap().purpose =
-            crate::model::VmPurpose::Pool;
-        surviving_shim(&host, id, &runtime).await;
-
-        let started = std::time::Instant::now();
-        reconcile(&host.state).await;
-        wait_for(&host, id, VmState::Stopped).await;
-
-        let elapsed = started.elapsed();
-        assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
     }
 
     #[tokio::test]

@@ -62,7 +62,7 @@ impl Mock {
         if path == "folder list" && json {
             return Ok(self.folders()?.to_string());
         }
-        if path.ends_with(" list") || path == "pool leases" {
+        if path.ends_with(" list") {
             return Ok(list(path, &self.sample_table(path)?, json));
         }
         if path == "image inspect" {
@@ -95,8 +95,6 @@ impl Mock {
             }
             return Ok(if json || root == "schedule" {
                 pretty(json!({"deleted":arg}))
-            } else if root == "pool" {
-                format!("deleting pool {arg}; its members are being removed")
             } else {
                 format!("deleted {root} {arg}")
             });
@@ -106,31 +104,9 @@ impl Mock {
         };
         match root {
             "volume" => return self.volume(table, line, action, arg, json),
-            "pool" if !matches!(action, "acquire" | "release") => {
-                return self.pool(table, line, arg, json);
-            }
             "schedule" => return self.schedule(table, line, arg),
             "host" => return hosts(table, line, arg, json),
             _ => {}
-        }
-        if root == "pool" {
-            let state = if action == "acquire" {
-                "active"
-            } else {
-                "released"
-            };
-            if let Some(leases) = tables.get_mut("pool leases")
-                && let Some(row) = leases.items.first_mut()
-            {
-                row.cells[1] = state.into();
-            }
-            return Ok(if json {
-                pretty(json!({"id":"l1","state":state,"vmId":"worker-1"}))
-            } else {
-                format!(
-                    "lease l1\n  state:   {state}\n  vm:      worker-1\n  ipv4:    172.31.240.12\n  expires: 1798416000000 (unix ms)"
-                )
-            });
         }
         if path == "network create" {
             let id = self.next_id("n");

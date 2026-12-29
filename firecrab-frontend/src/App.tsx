@@ -28,7 +28,6 @@ import Images from "./components/Images";
 import Kernels from "./components/Kernels";
 import Queues from "./components/Queues";
 import Schedules from "./components/Schedules";
-import Pools from "./components/Pools";
 import Secrets from "./components/Secrets";
 import Stacks from "./components/Stacks";
 import Volumes from "./components/Volumes";
@@ -467,11 +466,6 @@ export default function App() {
           {view === "secrets" && (
             <Screen view="secrets" live={false}>
               <Secrets onUnsavedChange={setHasUnsavedChanges} />
-            </Screen>
-          )}
-          {view === "pools" && (
-            <Screen view="pools" live={false}>
-              <Pools />
             </Screen>
           )}
           {view === "images" && <Images />}

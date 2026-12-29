@@ -67,7 +67,7 @@ The CLI accepts a volume name or UUID. API paths use UUIDs.
 - A VM can have at most eight data volumes with distinct, non-overlapping mount paths.
 - Attach and detach require an inactive VM and a released VMM ownership lock.
   Running, paused, and transitioning VMs cannot change attachments.
-- Pool members, builder VMs, and MicroService replicas cannot own volumes in this version.
+- Builder VMs and MicroService replicas cannot own volumes in this version.
 - Mount paths must be absolute data directories without spaces, symlinks, or dot components.
   Boot, system configuration, runtime, and Firecrab state directories are reserved.
 - Guests must use the Firecrab OCI runtime, systemd, or OpenRC.

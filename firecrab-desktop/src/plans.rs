@@ -235,14 +235,7 @@ pub fn fill(form: &mut Form, touched: &BTreeSet<String>, known: &Around) {
         let Some(value) = known.default_value(form, name, rule, touched) else {
             continue;
         };
-        if name == "<POOL>" {
-            // Form::set reloads and clears a single pool's leases. This list spans all pools.
-            if let Some(pool) = form.command.fields.iter_mut().find(|f| f.name == name) {
-                pool.value = value;
-            }
-        } else {
-            form.set(name, value);
-        }
+        form.set(name, value);
     }
     let recurring = !form.value("--cron").is_empty();
     if let Some(zone) = form

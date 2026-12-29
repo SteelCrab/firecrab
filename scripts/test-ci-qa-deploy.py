@@ -239,7 +239,7 @@ class DeployQaTests(unittest.TestCase):
         self.assertEqual(response.read(), value)
 
     def test_existing_resources_are_rejected_before_system_or_file_mutations(self):
-        for resource in ["vms", "micro-services", "pools", "pipe/auth"]:
+        for resource in ["vms", "micro-services", "pipe/auth"]:
             api = Mock()
             api.call.side_effect = lambda method, path: [{"id": "existing"}] if path == "/api/" + resource else []
             with patch.object(qa.subprocess, "check_output") as command:

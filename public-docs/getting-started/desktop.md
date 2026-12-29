@@ -191,9 +191,9 @@ image address such as `fedora:44` and press Enter. Closing the app leaves
 the download running. Open the page again to follow it or retry a failed download.
 
 Open **…** on an image to create a sandbox with it or delete it. A sandbox
-or pool that uses an image keeps it in the list. **Clean up unused images**
-shows what you can remove and how much space you can free. Review the list
-before you choose **Delete**.
+that uses an image keeps it in the list. **Clean up unused images** shows
+what you can remove and how much space you can free. Review the list before
+you choose **Delete**.
 
 ## AI in a sandbox
 

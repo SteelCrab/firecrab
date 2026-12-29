@@ -95,7 +95,6 @@ pub enum ThingKind {
     Volume,
     Network,
     Image,
-    Pool,
     Clock,
     Host,
     Service,

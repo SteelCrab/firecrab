@@ -11,16 +11,9 @@ pub struct File {
     pub bytes: u64,
 }
 
-#[derive(Deserialize)]
-pub struct Pool {
-    pub template: String,
-    pub name: String,
-}
-
 #[derive(Default)]
 pub struct Library {
     pub images: Vec<ImageRow>,
-    pub pools: Vec<Pool>,
 }
 
 #[derive(Clone, Serialize)]
@@ -130,28 +123,14 @@ impl Library {
                 .iter()
                 .filter(|vm| aliases.contains(&vm.template))
                 .collect();
-            let pools: Vec<_> = self
-                .pools
-                .iter()
-                .filter(|pool| aliases.contains(&pool.template))
-                .collect();
-            aliases.sort_by_key(|a| {
-                users.iter().any(|v| &v.template == a) || pools.iter().any(|p| &p.template == a)
-            });
-            let used = if !pools.is_empty() {
-                w.fill("simages.pool", &[("name", &pools[0].name)])
-            } else if !users.is_empty() {
+            aliases.sort_by_key(|a| users.iter().any(|v| &v.template == a));
+            let used = if !users.is_empty() {
                 w.count("simages.count", users.len() as u64)
             } else {
                 w.t("simages.unused").into()
             };
-            let blocked = if !pools.is_empty() {
-                Some(w.fill("simages.kept", &[("name", &pools[0].name)]))
-            } else if !users.is_empty() {
-                Some(w.count("simages.in_use", users.len() as u64))
-            } else {
-                None
-            };
+            let blocked =
+                (!users.is_empty()).then(|| w.count("simages.in_use", users.len() as u64));
             let mut tip = Vec::new();
             let mut files = Vec::new();
             for image in images {
@@ -172,7 +151,6 @@ impl Library {
                 }
             }
             tip.extend(users.iter().map(|v| v.name.clone()));
-            tip.extend(pools.iter().map(|p| p.name.clone()));
             if files.is_empty() {
                 files.push(File {
                     id,

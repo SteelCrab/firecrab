@@ -78,6 +78,7 @@ pub(crate) fn is_loopback(base: &str) -> bool {
 
 /// Thin blocking HTTP client for firecrab-api, used by `status`/other
 /// subcommands that need live host data.
+#[derive(Clone)]
 pub struct ApiClient {
     /// Resolved API origin without a trailing slash.
     base: String,
@@ -304,23 +305,6 @@ impl ApiClient {
             .send()
             .map_err(|e| ApiError::Unreachable(e.to_string()))?;
         Self::ensure_success(response).map(|_| ())
-    }
-
-    /// Sends a body-less `POST` with an `Idempotency-Key` header when `key`
-    /// is set, so a retried request can be recognized by the API.
-    pub fn post_empty_idempotent<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        key: Option<&str>,
-    ) -> Result<T, ApiError> {
-        let mut request = self.client.post(self.url(path));
-        if let Some(key) = key {
-            request = request.header(firecrab_api_types::IDEMPOTENCY_KEY_HEADER, key);
-        }
-        let resp = request
-            .send()
-            .map_err(|e| ApiError::Unreachable(e.to_string()))?;
-        Self::decode_json(resp)
     }
 
     /// A JSON mutation whose retry identity survives an unknown HTTP result.

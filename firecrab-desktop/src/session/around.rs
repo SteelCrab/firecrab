@@ -72,12 +72,10 @@ impl Session {
         let list = match path.as_str() {
             "network create" => Some("network list"),
             "volume create" => Some("volume list"),
-            "pool create" | "pool update" | "pool release" => Some("pool list"),
             "host add" => Some("host list"),
             _ => None,
         };
         let extra = match path.as_str() {
-            "pool release" => available("pool leases") && available("pool list"),
             "image import-status" => available("image list"),
             "schedule create" => true,
             "schedule update" | "schedule get" | "schedule delete" | "schedule runs"
@@ -94,7 +92,6 @@ impl Session {
                 .fields
                 .iter()
                 .any(|f| f.kind.list() == Some(list))
-            && !(path == "pool release" && extra)
         {
             let path = path.clone();
             let at = at.clone();
@@ -113,13 +110,7 @@ impl Session {
         }
         if extra {
             self.job(move |host| {
-                let extra = try_job(|| {
-                    if path == "pool release" {
-                        return leases(host, &at);
-                    }
-                    host.details(&path, &at)
-                })
-                .unwrap_or_default();
+                let extra = try_job(|| host.details(&path, &at)).unwrap_or_default();
                 Msg::Around(Box::new(Answer {
                     id,
                     path,
@@ -142,7 +133,6 @@ impl Session {
         }
         let extra = answer.extra;
         self.around.tables.extend(extra.tables);
-        self.around.leases.extend(extra.leases);
         self.around.imports.extend(extra.imports);
         self.around.schedules.extend(extra.schedules);
         self.around.used_networks.extend(extra.used_networks);
@@ -153,21 +143,6 @@ impl Session {
             self.around.time_zone = extra.time_zone;
         }
     }
-}
-
-fn leases(host: &dyn crate::host::Host, at: &At) -> Around {
-    let mut extra = Around::default();
-    let Ok(pools) = host.table("pool list", at) else {
-        return extra;
-    };
-    for row in &pools.items {
-        let id = &row.choice.value;
-        if let Ok(table) = host.leases(id, at) {
-            extra.leases.insert(id.clone(), table);
-        }
-    }
-    extra.tables.insert("pool list".into(), pools);
-    extra
 }
 
 #[cfg(test)]
@@ -194,10 +169,7 @@ mod tests {
         assert_eq!(session.around().vms.len(), 3);
         assert_eq!(session.around().folders.len(), 2);
         assert_eq!(session.around().words, Some(Words::KO));
-        open(&mut session, "pool release");
-        assert_eq!(session.around().leases["p1"].items.len(), 1);
         open(&mut session, "schedule update");
-        assert!(session.around().leases.is_empty());
         assert_eq!(session.around().schedules[0].id, "s1");
         assert!(!session.around().time_zone.is_empty());
         open(&mut session, "network delete");
@@ -269,13 +241,12 @@ mod tests {
         let mock = Arc::new(Mock::sample());
         let mut session = Session::new(mock.clone(), Jobs::Inline, Words::EN);
         session.load_catalog();
-        mock.tables.lock().unwrap().remove("pool list");
-        open(&mut session, "pool release");
-        assert!(session.around().leases.is_empty());
-        assert!(!session.around().tables.contains_key("pool list"));
-        session.set_field("<LEASE>", "known-id");
+        mock.tables.lock().unwrap().remove("volume list");
+        open(&mut session, "volume inspect");
+        assert!(!session.around().tables.contains_key("volume list"));
+        session.set_field("<TARGET>", "known-id");
         assert_eq!(
-            session.commands.form.as_ref().unwrap().value("<LEASE>"),
+            session.commands.form.as_ref().unwrap().value("<TARGET>"),
             "known-id"
         );
     }

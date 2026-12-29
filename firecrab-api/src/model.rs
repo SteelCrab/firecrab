@@ -30,8 +30,6 @@ pub struct Lease {
 }
 
 /// What a VM record represents. `Builder` VMs stay out of `list_vms`.
-/// `Pool` and `Queue` VMs are listed with user instances. Mutating VM routes
-/// still refuse a pool member; only its pool starts, stops, or deletes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VmPurpose {
@@ -41,9 +39,6 @@ pub enum VmPurpose {
     /// A short-lived VM driving an image job (`handlers::bootstrap`) — never
     /// shown in `list_vms`; its own session endpoint reports on it instead.
     Builder,
-    /// A warm pool member (`crate::pool`). Listed by `list_vms`, and refused by
-    /// every mutating VM route: only its pool starts, stops, or deletes it.
-    Pool,
     /// Stateful RabbitMQ engine; managed only by Queue lifecycle routes.
     Queue,
 }
@@ -53,7 +48,6 @@ impl VmPurpose {
         match self {
             VmPurpose::Instance => "instance",
             VmPurpose::Builder => "builder",
-            VmPurpose::Pool => "pool",
             VmPurpose::Queue => "queue",
         }
     }

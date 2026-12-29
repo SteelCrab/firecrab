@@ -17,8 +17,6 @@ pub struct Around {
     /// A row for options whose help says "text", such as [PATHS] in folder resolve.
     pub row: Option<Item>,
     pub folders: Vec<Folder>,
-    /// One "pool leases" table per pool ID.
-    pub leases: BTreeMap<String, Table>,
     /// Latest status per alias, newest first.
     pub imports: Vec<Import>,
     /// A schedule list in JSON includes the timing. The table omits it.
@@ -133,18 +131,6 @@ impl Around {
             Value::Network if path == "network delete" => {
                 !self.used_networks.contains(&item.choice.value)
             }
-            Value::Pool if matches!(path, "pool update" | "pool delete" | "pool acquire") => {
-                !item.choice.name.ends_with(" (deleting)")
-                    && match path {
-                        "pool delete" => get("LEASED") == "0",
-                        "pool acquire" => get("READY/MIN")
-                            .split('/')
-                            .next()
-                            .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0)),
-                        _ => true,
-                    }
-            }
-            Value::Lease => get("STATE").eq_ignore_ascii_case("active"),
             _ => true,
         }
     }
@@ -163,20 +149,6 @@ impl Around {
                 active.push(plain(&last.alias));
             }
             return Some(active);
-        }
-        if field.kind == Value::Lease && !self.leases.is_empty() {
-            return Some(
-                self.leases
-                    .values()
-                    .flat_map(|table| {
-                        table
-                            .items
-                            .iter()
-                            .filter(|item| self.fits_row(path, table, item))
-                            .map(|i| i.choice.clone())
-                    })
-                    .collect(),
-            );
         }
         if field.kind == Value::Schedule && !self.schedules.is_empty() {
             return Some(
@@ -295,7 +267,7 @@ impl Around {
             }
             let first = matches!(
                 (path, field.name.as_str()),
-                ("vm create" | "vm run" | "pool create", "--template")
+                ("vm create" | "vm run", "--template")
                     | ("volume attach" | "volume inspect", "<TARGET>")
                     | ("image import-status", "<ALIAS>")
             );

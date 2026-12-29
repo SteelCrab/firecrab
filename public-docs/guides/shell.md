@@ -130,7 +130,7 @@ When several sandboxes have the same name, a terminal asks you to pick one.
 In a script, use the ID.
 
 `firecrab shell` does not open a VM that another Firecrab feature runs.
-Examples are pool members, MicroService replicas and AI environments.
+Examples are MicroService replicas and AI environments.
 
 ## Open a VM that you already have
 

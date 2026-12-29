@@ -247,7 +247,6 @@ fn no_read_can_send_the_environment_in_the_raw_sandbox_document() {
     for (path, values) in [
         ("vm list", json!({"--json":"true"})),
         ("vm start", json!({"<VM>":"2", "--json":"true"})),
-        ("pool leases", json!({"<POOL>":"p1", "--json":"true"})),
     ] {
         let body = json!({"path":path,"values":values});
         assert_eq!(page.command("form", body.clone()).json()["terminal"], true);
@@ -534,7 +533,7 @@ fn only_raw_fields_keep_the_unit_in_the_label() {
     for (ko, ram, disk) in [(false, "Memory", "Disk"), (true, "메모리", "디스크")] {
         let page = Page::start(Mock::sample(), Store::sample(), ko);
         page.catalog();
-        let form = page.command("form", json!({"path":"pool create"})).json();
+        let form = page.command("form", json!({"path":"vm create"})).json();
         let rows = form["summary"].as_array().unwrap();
         assert!(rows.contains(&json!([ram, "4 GB"])));
         assert!(rows.contains(&json!([disk, "16 GB"])));
@@ -561,7 +560,7 @@ fn a_missing_volume_or_template_prevents_running_and_marks_the_field() {
     for list in ["image list", "network list", "volume list"] {
         page.command("table", json!({"path":list})).json();
     }
-    for (path, name) in [("volume attach", "<TARGET>"), ("pool create", "--template")] {
+    for (path, name) in [("volume attach", "<TARGET>"), ("vm create", "--template")] {
         let read = |values| {
             page.command("form", json!({"path":path,"values":values}))
                 .json()

@@ -47,7 +47,7 @@ test("guest CI keeps its real guest boot specs", () => {
   const result = run(cli, ["test", "--list", "--config", "playwright.guest.config.ts"]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const guest = result.stdout;
-  for (const spec of ["microregistry-register", "network-ipv6", "oci-dhcp-boot", "oci-image-import", "pipe-registries-live", "pools"])
+  for (const spec of ["microregistry-register", "network-ipv6", "oci-dhcp-boot", "oci-image-import", "pipe-registries-live"])
     assert.ok(guest.includes(`${spec}.spec.ts:`), `${spec} must keep its guest coverage`);
   assert.match(guest, /moves the stopped guest to another network and boots with its new DHCP address/);
 });

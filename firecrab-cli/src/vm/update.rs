@@ -95,7 +95,7 @@ impl Args {
             .filter(|ip| Some(ip) != vm.ipv4.as_ref());
         if (name.is_some() || ipv4.is_some()) && vm.purpose != VmPurpose::Instance {
             return Err(Error::Update(
-                "change this VM through its owning service or pool".into(),
+                "change this VM through its owning service".into(),
             ));
         }
         Ok(UpdateVmResourcesRequest {

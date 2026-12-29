@@ -9,7 +9,6 @@ const signs = {
   Computer: 'M3 4h18v13H3zM12 17v4M8 21h8',
   Service: 'M4 4h16v7H4zM4 13h16v7H4zM7 7h1M7 16h1',
   Network: 'M9 3h6v5H9zM12 8v4M6 16v-4h12v4M3 16h6v5H3zM15 16h6v5h-6z',
-  Pool: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   Clock: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 6v6l4 2',
   Internet: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3Q4 12 12 21Q20 12 12 3',
   Container: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10',

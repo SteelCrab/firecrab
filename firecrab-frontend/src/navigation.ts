@@ -14,7 +14,6 @@ export const VIEWS = [
     labels: { en: "VS Code", ko: "VS Code" },
   },
   { id: "vms", group: "compute", labels: { en: "MicroVM", ko: "MicroVM" } },
-  { id: "pools", group: "compute", labels: { en: "Pools", ko: "풀" } },
   {
     id: "schedules",
     group: "compute",

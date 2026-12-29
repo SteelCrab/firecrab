@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+/// Retry identity for cluster placement and service requests.
+pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
+
 /// A host-local resource is identified by both fields, never by its ID alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

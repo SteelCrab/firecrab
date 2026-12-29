@@ -198,7 +198,7 @@ fn require_inactive_user_vm(state: &AppState, id: Uuid, request: Uuid) -> Result
     {
         return Err(AppError::conflict(
             "volume_owner_unsupported",
-            "pool members, builders, and MicroService replicas cannot own data volumes",
+            "Queue engines, builders, and MicroService replicas cannot own data volumes",
             request,
         ));
     }

@@ -13,8 +13,6 @@ pub(super) fn tables() -> HashMap<String, Table> {
         ("network list", "ID\tNAME\tSUBNET\tGATEWAY\tINTERNET\tUPLINK\nn1\tsandbox\t172.31.240.0/24\t172.31.240.1\tyes\tauto\nn2\tlab\t172.31.0.0/24\t172.31.0.1\tno\tauto"),
         ("image list", "ALIAS\tVERSION\tINSTALLED\tMIN_DISK_GIB\tPACKAGE\nubuntu-26.04\t26.04\tyes\t2\tstaged\ndebian-13\t13\tyes\t2\tstaged\nfedora-42\t42\tyes\t2\tstaged\nalpine-3.24.1\t3.24.1\tno\t1\tavailable\nrocky-9.8\t9.8\tno\t2\tavailable"),
         ("volume list", "ID\tNAME\tSIZE_GIB\tSTATE\tVM\tMOUNT\nv1\tdata\t20\tattached\t1\t/data\nv2\tcache\t8\tavailable\t-\t-\nv3\tbackup\t100\tavailable\t-\t-"),
-        ("pool list", "ID\tNAME\tIMAGE\tREADY/MIN\tLEASED\tMEMBERS/MAX\tLEASE_TTL_S\np1\tworkers\tubuntu-26.04\t2/2\t1\t3/5\t600"),
-        ("pool leases", "ID\tSTATE\tVM\tIPV4\tEXPIRES_AT_MS\nl1\tactive\tworker-1\t172.31.240.12\t1798416000000"),
         ("schedule list", "ID\tNAME\tVM\tACTION\tENABLED\tNEXT_RUN_UTC\tLAST_STATUS\ns1\tmorning\t1\tStart\ttrue\t2026-12-28T00:00:00+00:00\tSucceeded"),
         ("host list", "NAME\tURL\tCURRENT\noffice\thttps://office.example.com:5523\t"),
     ].into_iter().filter_map(|(name, text)| {
@@ -154,12 +152,6 @@ pub(super) fn document(path: &str, table: &Table) -> serde_json::Value {
             }
             "image list" => {
                 json!({"alias":get("ALIAS"),"version":get("VERSION"),"installed":get("INSTALLED")=="yes","packageStaged":get("PACKAGE")=="staged","minDiskGb":number("MIN_DISK_GIB")})
-            }
-            "pool list" => {
-                json!({"id":id,"name":name,"template":get("IMAGE"),"leaseTtlSeconds":number("LEASE_TTL_S")})
-            }
-            "pool leases" => {
-                json!({"id":id,"state":state,"vmId":get("VM"),"expiresAtMs":number("EXPIRES_AT_MS")})
             }
             _ => continue,
         };

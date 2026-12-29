@@ -75,7 +75,7 @@ fn missing_imports_after_a_restart_can_be_retried_and_fast_imports_need_no_secon
 }
 
 #[test]
-fn cleanup_does_not_delete_a_shared_file_twice_or_an_image_kept_by_a_pool() {
+fn cleanup_counts_a_shared_file_once_and_keeps_the_files_of_an_image_in_use() {
     let mut a = image("debian-13", "a", 50);
     let mut b = image("debian-12", "b", 50);
     for row in [&mut a, &mut b] {
@@ -90,14 +90,9 @@ fn cleanup_does_not_delete_a_shared_file_twice_or_an_image_kept_by_a_pool() {
             },
         ];
     }
-    let library = Library {
-        images: vec![a, b],
-        pools: vec![Pool {
-            template: "debian-13".into(),
-            name: "workers".into(),
-        }],
-    };
-    let rows = library.rows(&[], Words::EN);
+    let library = Library { images: vec![a, b] };
+    let vms = [vm("1", "dev", "debian-13", VmState::Stopped)];
+    let rows = library.rows(&vms, Words::EN);
     assert_eq!(bytes(&rows, false), 125);
     assert_eq!(bytes(&rows, true), 50);
 }
@@ -271,7 +266,6 @@ fn a_local_import_stays_visible_until_the_installed_image_arrives() {
         revision,
         Ok(Library {
             images: vec![image("fedora-44", "fedora", 50)],
-            pools: vec![],
         }),
     ));
     assert!(session.imports.downloads.is_empty());

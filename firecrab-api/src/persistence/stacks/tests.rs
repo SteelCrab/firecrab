@@ -180,9 +180,9 @@ fn stacks_missing_and_protected_resources_cannot_be_adopted() {
         Err(PersistenceError::InvalidStackResource)
     ));
     let replica = vm(Uuid::new_v4(), VmPurpose::Instance);
-    let pooled = vm(Uuid::new_v4(), VmPurpose::Pool);
-    store.insert(&pooled).unwrap();
-    owned.resource_id = pooled.id;
+    let engine = vm(Uuid::new_v4(), VmPurpose::Queue);
+    store.insert(&engine).unwrap();
+    owned.resource_id = engine.id;
     assert!(matches!(
         store.bind_stack_resource("demo", &owned),
         Err(PersistenceError::InvalidStackResource)

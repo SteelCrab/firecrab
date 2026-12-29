@@ -95,7 +95,7 @@ Keep source images and VM storage on one filesystem to use them.
 Root disks of VMs that a user or a stack created use Firecracker's `Writeback` cache setting.
 A `sync` or `fsync` in the guest then waits until the host has written the data to its disk.
 Programs that flush after many small writes run slower than without it.
-Root disks of database, service, queue, pool, image build, cluster, and AI environment VMs do not wait.
+Root disks of database, service, queue, image build, cluster, and AI environment VMs do not wait.
 A VM gets the setting at its next start.
 
 ## Backup and retention

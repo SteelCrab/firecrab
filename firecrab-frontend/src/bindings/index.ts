@@ -77,10 +77,3 @@ export * from "./ManagerResourceStatus";
 
 export * from "./SecurityGroupResponse";
 export * from "./Schedule";
-export * from "./CreatePoolRequest";
-export * from "./PoolLeaseResponse";
-export * from "./PoolLeaseState";
-export * from "./PoolMemberResponse";
-export * from "./PoolMemberState";
-export * from "./PoolResponse";
-export * from "./UpdatePoolRequest";

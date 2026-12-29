@@ -87,17 +87,17 @@ mod tests {
     async fn the_list_says_who_owns_each_vm() {
         let root = tempfile::tempdir().unwrap();
         let state = state(root.path()).await;
-        let mut pooled = record("b-pooled", Uuid::new_v4());
-        pooled.purpose = VmPurpose::Pool;
-        seed(&state, &pooled);
+        let mut engine = record("b-engine", Uuid::new_v4());
+        engine.purpose = VmPurpose::Queue;
+        seed(&state, &engine);
         seed(&state, &record("a-mine", Uuid::new_v4()));
 
         let (status, body) = get(&state).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["vms"][0]["name"], "a-mine");
         assert_eq!(body["vms"][0]["owner"], Value::Null);
-        assert_eq!(body["vms"][1]["name"], "b-pooled");
-        assert_eq!(body["vms"][1]["owner"], "pool");
+        assert_eq!(body["vms"][1]["name"], "b-engine");
+        assert_eq!(body["vms"][1]["owner"], "queue");
         assert_eq!(body["vms"][0]["state"], "created");
     }
 
