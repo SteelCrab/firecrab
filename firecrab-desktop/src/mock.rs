@@ -201,7 +201,7 @@ impl Mock {
             listeners: r#"LISTEN 0 1 *:3000 *:* users:(("node",pid=38,fd=3))"#.into(),
             interactive: true,
             release: Ok(
-                serde_json::json!({"current":"0.5.2","latest":"0.5.3","updateAvailable":true,"total":59000000,
+                serde_json::json!({"current":"0.5.3","latest":crate::news::CURRENT,"updateAvailable":true,"total":59000000,
                 "news":crate::news::export(),"appManaged":true,"commandManaged":true}),
             ),
             ..Self::sample()

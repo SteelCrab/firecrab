@@ -47,6 +47,9 @@ impl Texts for &Film {
 // The only destinations release data can request.
 pub fn place(name: &str) -> Option<Key> {
     [
+        "usage",
+        "kernels",
+        "images",
         "chat",
         "work",
         "overview",
@@ -76,8 +79,36 @@ pub fn number(version: &str) -> Option<[u32; 3]> {
 }
 
 type Story = (Key, Key, Key, Key);
-fn history() -> [(&'static str, &'static [Story]); 4] {
+type Release = (Key, &'static [Story], Option<Story>);
+
+fn history() -> [Release; 5] {
     [
+        (
+            "0.6.0",
+            &[
+                ("usage", "news.usage.title", "news.usage.sentence", "usage"),
+                (
+                    "kernels",
+                    "news.kernels.title",
+                    "news.kernels.sentence",
+                    "kernels",
+                ),
+                (
+                    "images",
+                    "news.images.title",
+                    "news.images.sentence",
+                    "images",
+                ),
+                ("menu", "news.menu.title", "news.menu.sentence", "overview"),
+                ("keys", "news.keys.title", "news.keys.sentence", "ssh-keys"),
+            ],
+            Some((
+                "regular",
+                "news.regular.title",
+                "news.regular.sentence",
+                "terminal",
+            )),
+        ),
         (
             "0.5.3",
             &[
@@ -97,6 +128,7 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
                 ),
                 ("ssh", "news.ssh.title", "news.ssh.sentence", "ssh-keys"),
             ],
+            Some(("icon", "feature.icon", "scene.icon.step2", "overview")),
         ),
         (
             "0.5.2",
@@ -114,6 +146,7 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
                     "apps",
                 ),
             ],
+            None,
         ),
         (
             "0.5.1",
@@ -121,6 +154,7 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
                 ("files", "news.files.title", "news.files.sentence", "apps"),
                 ("details", "news.details.title", "news.details.sentence", ""),
             ],
+            None,
         ),
         (
             "0.5.0",
@@ -140,6 +174,7 @@ fn history() -> [(&'static str, &'static [Story]); 4] {
                 ),
                 ("ai", "news.ai.title", "news.ai.sentence", "ai"),
             ],
+            None,
         ),
     ]
 }
@@ -149,7 +184,7 @@ pub fn changelog(version: &str) -> Option<&'static str> {
         .split_once(&format!("\n## [{version}] - "))
         .or_else(|| {
             // The development build has the next edition before it has a release date.
-            if version == "0.5.3" && number(CURRENT) < number(version) {
+            if number(CURRENT) < number(version) {
                 LOG.split_once("\n## [Unreleased]")
             } else {
                 None
@@ -185,14 +220,14 @@ fn story(&(key, title, sentence, destination): &Story) -> Value {
 pub fn export() -> Value {
     let versions = history()
         .into_iter()
-        .map(|(version, entries)| {
+        .map(|(version, entries, other)| {
             let features = entries.iter().map(story).collect::<Vec<_>>();
             let date = changelog(version)
                 .and_then(|s| s.lines().next())
                 .unwrap_or_default();
             let mut edition = json!({"version":version,"date":date,"features":features});
-            if version == "0.5.3" {
-                edition["other"] = story(&("icon", "feature.icon", "scene.icon.step2", "overview"));
+            if let Some(item) = other {
+                edition["other"] = story(&item);
             }
             edition
         })
