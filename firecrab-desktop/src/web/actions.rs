@@ -41,6 +41,9 @@ pub(super) fn download(reference: &str) -> Option<Source<'static>> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Ask {
+    Kernel {
+        task: crate::session::kernels::Action,
+    },
     ImportImage {
         reference: String,
     },
@@ -394,6 +397,10 @@ impl State {
                     return Err(400);
                 }
                 let _ = self.session.confirmed_stop(&vm);
+            }
+            Ask::Kernel { task } => {
+                let news = s.kernel_action(task);
+                self.notices(news);
             }
             Ask::ImportImage { reference } => {
                 if reference.len() > 1024

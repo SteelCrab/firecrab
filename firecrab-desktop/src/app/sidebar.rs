@@ -10,6 +10,7 @@ const PINNED: &[(&str, Icon)] = &[
     ("container", Icon::Bag),
     ("app", Icon::Win),
     ("image", Icon::Box),
+    ("kernel", Icon::Chip),
     ("ssh", Icon::Key),
 ];
 const MANAGE: &[(&str, Icon)] = &[
@@ -306,6 +307,7 @@ impl Desktop {
                         "container" => "sidebar.containers",
                         "app" => "sidebar.apps",
                         "image" => "sidebar.linux_images",
+                        "kernel" => "kernels.title",
                         "ssh" => "ssh.title",
                         _ => {
                             let Some(group) =

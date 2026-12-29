@@ -334,6 +334,7 @@ Arguments:
 
 Options:
       --api <URL>     Override the API base URL
+      --refused-kernel  Read the failed boot that caused the latest kernel rollback
       --tail <LINES>  Print only the last lines of the transcript
       --host <NAME>   Use a named host from ~/.firecrab/config.toml
       --json          Emit the API response as JSON

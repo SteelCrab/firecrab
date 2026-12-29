@@ -342,6 +342,7 @@ mod edit;
 mod host;
 mod icon;
 mod image;
+mod kernel;
 mod network;
 pub(crate) mod news;
 mod podbag;
@@ -359,11 +360,12 @@ mod volume;
 pub const EDIT_FEATURE: (Key, Key, Key, Key) =
     ("edit", "news.edit.title", "news.edit.sentence", "overview");
 
-pub const KEYS: [&str; 24] = [
+pub const KEYS: [&str; 25] = [
     "edit",
     "guide/ssh",
     "use/ssh",
     "image",
+    "kernel",
     "network",
     "volume",
     "schedule",
@@ -391,6 +393,7 @@ impl Scene {
         Some(match key {
             "edit" => edit::scene(12.),
             "image" => image::scene(),
+            "kernel" => kernel::scene(),
             "network" => network::scene(),
             "volume" => volume::scene(),
             "schedule" => schedule::scene(),
@@ -450,8 +453,8 @@ impl Scene {
     pub fn ready(key: &str) -> Option<Self> {
         match key {
             "feature.edit" => Self::new(EDIT_FEATURE.0),
-            "edit" | "podbag" | "container" | "icon" | "app" | "image" | "network" | "volume"
-            | "schedule" | "host" | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
+            "edit" | "podbag" | "container" | "icon" | "app" | "image" | "kernel" | "network"
+            | "volume" | "schedule" | "host" | "update" | "guide/ssh" | "use/ssh" => Self::new(key),
             // Linux runs the service directly. Its sandboxes survive a service stop.
             "service" if cfg!(any(target_os = "macos", windows)) => Self::new(key),
             _ => None,

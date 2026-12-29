@@ -411,8 +411,10 @@ image file. Count each ID once across aliases. The kernel cache is independent.
 The kernel catalog lists upstream stable and local versions for the host architecture.
 Each entry in `GET /api/kernels` includes `newest`, `inUse` and `sandboxes` with `id`, `name` and `next`.
 A true `next` marks a pending selection. Image pins also count toward `inUse`.
-The highest supported version for the host is newest. Offline, the highest verified
-installed version that the last catalog did not mark end-of-life is newest.
+Each row includes `catalogOnline` when the service can report the last registry refresh.
+When true, `newest` identifies the highest supported version for the host.
+When false, `newest` selects the highest verified installed version that the last
+catalog did not mark end-of-life. This is an offline fallback. Clients must not label it as the newest release.
 The catalog refresh interval is five minutes. An unavailable registry can yield an empty list.
 
 | Method | Path | Effect |

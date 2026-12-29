@@ -350,6 +350,7 @@ test('Manage puts the guide under each container group and keeps the engine pane
   const node = (...args) => ({ ...element(...args), toggleAttribute() {}, replaceChildren(...items) { this.children = items } })
   const about = { question: node('button'), film: node('scene-card'), legend: node('div') }
   const render = vm.runInNewContext(script + '\nfunction podbag(id, tab, ctx) { return containers(id, ctx) }\nsandboxGroup', {
+    kernelFoot: () => ({ update() {} }),
     state: { inside: { vms: { dev: data } } }, element: node, button: () => node('button'),
     meter: () => ({ update() {} }), t: key => key, source: tab => tab, podbagMark: () => node('svg'),
     busy() {}, checkingPackages() {}, text() {}, attr() {}, mark() {}, visible() {}, info() {},
@@ -391,4 +392,20 @@ test('launching an app makes room for the account step until the window starts',
   assert.equal(line, 'apps.opening')
   assert.equal(launch.hidden, false)
   assert.equal(launch.disabled, true)
+})
+
+test('only a kernel with container support replaces the new sandbox action', () => {
+  const source = fs.readFileSync('assets/web/guest-actions.js', 'utf8')
+  const code = source.slice(source.indexOf('function unavailable(')).split('\n}')[0] + '\n}\nunavailable'
+  const render = vm.runInNewContext(code, {
+    element, busy() {}, details: () => [], t: key => key, words: { NEW: 'New' },
+    button: text => ({ text }), kernelButton: (text, task) => ({ text, task }),
+  })
+  const missing = { action: 'new', text: 'Try a new sandbox.' }
+  const old = render({ id: '1' }, missing)
+  assert.equal(old.children.at(-1).text, 'New')
+  const current = render({ id: '1', kernel: { containers: true } }, missing)
+  assert.equal(current.children[0].children[0], 'kernels.need')
+  assert.equal(current.children.at(-1).text, 'kernels.update')
+  assert.equal(current.children.at(-1).task().id, '1')
 })

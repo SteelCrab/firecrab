@@ -336,6 +336,7 @@ impl State {
             .and_then(|snap| snap.folder_error.as_deref())
             .map(|raw| crate::cli::explain(raw, w, None));
         let mut view = json!({
+            "kernels":s.kernel_page(),
             "sandboxImages":self.image_view(), "makingMeter":s.making_meter(),
             "ssh": self.ssh_view(),
             "servicePanel": s.panel("service"),
@@ -466,6 +467,7 @@ impl State {
             "defaultIcon":crate::identity::Target::sandbox(vm).default.value(),
             "id": vm.id, "name": vm.name, "shortName":vm.short_name(), "logo": distro.logo.key(),
             "switch":s.power(vm), "menu":s.sandbox_menu(vm),
+            "kernel":s.kernel_card(vm),
             "bootLog":s.boot_log(&vm.id).map(|_|w.t("power.boot_log")),
             "more": w.fill("word.more_for", &[("item", &vm.name)]),
             "opening": (vm.state.can_start() && s.opening(&vm.id)) || vm.state == VmState::Starting || matches!(s.doing(&vm.id), Some(Action::Start(_))),

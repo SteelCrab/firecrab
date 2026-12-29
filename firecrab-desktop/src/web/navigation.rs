@@ -83,6 +83,12 @@ impl State {
                 }
                 self.session.choose(vm);
             }
+            Destination::Manage { key } if key == "kernel" => {
+                nav.manage(key);
+                self.session.open_kernels();
+                self.publish();
+                return Ok(json!({"page":"kernel"}));
+            }
             Destination::Manage { key } if key == "image" => {
                 nav.manage(key);
                 self.session.open_images();

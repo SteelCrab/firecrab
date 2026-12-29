@@ -11,6 +11,7 @@ mod form;
 mod guest;
 mod guide;
 mod input;
+mod kernels;
 mod logos;
 mod networks;
 mod numbers;
@@ -108,6 +109,7 @@ pub struct Tui {
     guest: guest::State,
     scene: Option<scene::Card>,
     ssh: ssh::Page,
+    kernels: kernels::Page,
     images: sandbox_images::Page,
     scope_folders: bool,
     covered: bool,
@@ -154,6 +156,7 @@ impl Tui {
             hints: Hints::new(store),
             guest: guest::State::default(),
             scene: None,
+            kernels: Default::default(),
             ssh: ssh::Page::default(),
             images: sandbox_images::Page::default(),
             scope_folders: false,

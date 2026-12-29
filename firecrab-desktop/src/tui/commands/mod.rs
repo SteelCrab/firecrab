@@ -181,6 +181,10 @@ impl Tui {
 
     pub(super) fn manage(&mut self, key: &str) {
         self.pause_film();
+        if key == "kernel" {
+            self.open_kernels();
+            return;
+        }
         if key == "image" {
             self.open_images();
             return;
@@ -600,7 +604,11 @@ impl Tui {
     }
 
     pub(super) fn open_boot_log(&mut self, id: &str) {
-        if let Some(form) = self.session.boot_log(id) {
+        self.open_console(id, false);
+    }
+
+    pub(in crate::tui) fn open_console(&mut self, id: &str, refused: bool) {
+        if let Some(form) = self.session.console_log(id, refused) {
             self.cmd.active = true;
             self.cmd.open = true;
             self.open_command(form);

@@ -31,10 +31,11 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 ### Added
 
 - Manage sandbox images in the window, browser and terminal. Create a sandbox from an image or review and delete unused images.
-- Update a sandbox kernel with `firecrab kernel update`. After a rollback, inspect the failed boot with `firecrab vm logs NAME --refused-kernel`.
+- Manage kernels in the window, browser and terminal. Update now or at the next start, switch off automatic updates and remove unused kernels.
+- Update a sandbox kernel with `firecrab kernel update`. After a rollback, inspect the failed boot with **Show why** or `firecrab vm logs NAME --refused-kernel`.
 - Import SSH keys, paste a public key, rename keys and choose which sandboxes each key can open.
 - Create Ed25519 or RSA 4096 keys with an optional passphrase. Connect a dedicated key to GitHub from a sandbox or confirm copying an existing private key.
-- Open the same sandbox menu from the sidebar and Overview. Rename a sandbox in its row.
+- Open the same sandbox menu from the sidebar and Overview. Rename a sandbox in its row, or open its log below **Restart**.
 - Choose **What is Podbag?** in Containers for a four-step guide before or after installation.
 - Follow image downloads with `firecrab image import REF --wait`. Add `--json` for one snapshot per change. Use `image import --list` to find running and recently failed imports.
 

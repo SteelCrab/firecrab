@@ -9,7 +9,7 @@ import { showMeter } from './meter.js'
 import { createSandbox } from './sandbox.js'
 import { openTerminal } from './terminal.js'
 
-export { deleteSandbox, remedies, attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
+export { bootLog, deleteSandbox, remedies, attr, button, copyButton, closeMenu, dialog, element, failure, icon, iconButton, input, menuButton,
   act, enabled, mark, move, newSandbox, request, rows, state, stopSandbox, svg, text, visible, words, films, seenFilm, foldFilm }
 
 const key = location.hash.slice(1)
@@ -1003,10 +1003,10 @@ function commandMessages(previous, next) {
   }
 }
 
-function bootLog(id) {
-  if (!state.vms?.some(vm => vm.id === id && vm.bootLog)) return
+function bootLog(id, refused = false) {
+  if (!state.vms?.some(vm => vm.id === id)) return
   side.manage('search')
-  side.commands?.open('vm logs', { '<VM>': id })
+  side.commands?.open('vm logs', { '<VM>': id, ...(refused ? { '--refused-kernel': 'true' } : {}) })
 }
 
 function remedies(issue) {

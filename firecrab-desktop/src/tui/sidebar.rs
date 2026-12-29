@@ -69,6 +69,7 @@ fn sign(link: &Link) -> &'static str {
         Link::Menu => "m",
         Link::Group("ssh") => "K",
         Link::Group("image") => "I",
+        Link::Group("kernel") => "k",
         Link::Group("network") => "N",
         Link::Group("volume") => "V",
         Link::Group("schedule") => "S",
@@ -188,6 +189,7 @@ impl Tui {
             Page::Sandbox => self.session.chosen().map(|vm| Link::Sandbox(vm.id.clone())),
             Page::Containers(_) => Some(Link::Containers),
             Page::Apps(_) => Some(Link::Apps),
+            Page::Manage(key) if key == "kernel" => Some(Link::Group("kernel")),
             Page::Manage(key) if key == "image" => Some(Link::Group("image")),
             Page::Manage(key) if key == "ssh" => Some(Link::Group("ssh")),
             Page::Manage(key) => self
@@ -224,6 +226,7 @@ impl Tui {
                 Link::Containers,
                 Link::Apps,
                 Link::Group("image"),
+                Link::Group("kernel"),
                 Link::Group("ssh"),
             ]);
             if let Some(c) = catalog {
@@ -265,6 +268,7 @@ impl Tui {
             Link::Containers => w.t("sidebar.containers"),
             Link::Apps => w.t("sidebar.apps"),
             Link::Group("ssh") => w.t("ssh.title"),
+            Link::Group("kernel") => w.t("kernels.title"),
             Link::Group("image") => w.t("sidebar.linux_images"),
             Link::Group(key) => self
                 .session

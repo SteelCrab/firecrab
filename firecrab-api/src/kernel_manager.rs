@@ -163,12 +163,13 @@ pub async fn list(
 ) -> Result<Vec<KernelResponse>, crate::oci::ResolveError> {
     let architecture = Architecture::HOST;
     let mut versions = kernel::installed_versions(image_root, architecture).await;
-    let (mut packages, online) = kernel::registry::catalog_status(image_root, downloads.base_url())
-        .await
-        .unwrap_or_else(|_| {
-            tracing::debug!("kernel registry unavailable, listing local kernels");
-            (Vec::new(), false)
-        });
+    let (mut packages, online) =
+        kernel::registry::catalog_for_list(image_root, downloads.base_url())
+            .await
+            .unwrap_or_else(|_| {
+                tracing::debug!("kernel registry unavailable, listing local kernels");
+                (Vec::new(), false)
+            });
     packages.retain(|p| p.architecture == architecture);
     let newest = online
         .then(|| packages.iter().find(|p| p.end_of_life != Some(true)))
@@ -199,6 +200,7 @@ pub async fn list(
             .or_else(|| package.map(|package| package.sha256.encoded().to_owned()))
             .unwrap_or_default();
         result.push(KernelResponse {
+            catalog_online: downloads.base_url().map(|_| online),
             newest: if online {
                 newest.is_some_and(|p| p.version == version)
             } else if !chosen_offline

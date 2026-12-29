@@ -5,14 +5,14 @@ use firecrab_api_types::{
     ImageInstallStatus, KernelInstallResponse, UpdateVmKernelRequest, VmState,
 };
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Update<'a> {
     client: &'a ApiClient,
     json: bool,
     restart: bool,
-    interrupt: Mutex<Interrupt>,
+    interrupt: Arc<Mutex<Interrupt>>,
 }
 
 #[derive(Default)]
@@ -56,8 +56,22 @@ pub(super) fn run(
         client,
         json,
         restart,
-        interrupt: Mutex::default(),
+        interrupt: Arc::default(),
     };
+    // The window on Windows has no console to deliver Ctrl+C to the child.
+    #[cfg(windows)]
+    if json && std::env::var_os("FIRECRAB_KERNEL_CANCEL_STDIN").is_some() {
+        let interrupt = update.interrupt.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line).is_ok() && line.trim() == "cancel" {
+                interrupt
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .request();
+            }
+        });
+    }
     // A second interrupt must reach us even during a blocking HTTP request.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -93,9 +107,9 @@ impl Update<'_> {
         }
     }
 
-    fn fail(&self, name: &str, reason: &str) {
+    fn fail(&self, id: Option<uuid::Uuid>, name: &str, reason: &str) {
         self.emit(
-            json!({"step":"failed","sandbox":name,"reason":reason}),
+            json!({"step":"failed","id":id,"sandbox":name,"reason":reason}),
             &format!("{name} failed - {reason}"),
         );
     }
@@ -123,12 +137,29 @@ impl Update<'_> {
             let mut matches = vms
                 .iter()
                 .filter(|vm| vm.name == name || vm.id.to_string() == name);
-            let problem = match (matches.next(), matches.next()) {
-                (None, _) => "Sandbox not found",
-                (_, Some(_)) => "Several sandboxes have this name. Use the ID",
-                (Some(vm), None) if vm.kernel_updatable != Some(true) => {
-                    "This sandbox has a fixed kernel"
+            let (id, label, problem) = match (matches.next(), matches.next()) {
+                (None, _) => {
+                    let id = name.parse::<uuid::Uuid>().ok();
+                    (
+                        id,
+                        if id.is_some() {
+                            "Sandbox"
+                        } else {
+                            name.as_str()
+                        },
+                        "Sandbox not found",
+                    )
                 }
+                (_, Some(_)) => (
+                    None,
+                    name.as_str(),
+                    "Several sandboxes have this name. Use the ID",
+                ),
+                (Some(vm), None) if vm.kernel_updatable != Some(true) => (
+                    Some(vm.id),
+                    vm.name.as_str(),
+                    "This sandbox has a fixed kernel",
+                ),
                 (Some(vm), None) => {
                     if !selected.iter().any(|item| item.id == vm.id) {
                         selected.push(vm.clone());
@@ -136,7 +167,7 @@ impl Update<'_> {
                     continue;
                 }
             };
-            self.fail(&name, problem);
+            self.fail(id, label, problem);
             failed = true;
         }
         Ok((selected, failed))
@@ -173,7 +204,11 @@ impl Update<'_> {
                 return false;
             }
             if older && !installed {
-                self.fail(&vm.name, "Install this older kernel before choosing it");
+                self.fail(
+                    Some(vm.id),
+                    &vm.name,
+                    "Install this older kernel before choosing it",
+                );
                 failed = true;
                 return false;
             }
@@ -199,7 +234,7 @@ impl Update<'_> {
             match self.change(&vm, &version) {
                 Ok(back) => failed |= back,
                 Err(error) => {
-                    self.fail(&vm.name, &error);
+                    self.fail(Some(vm.id), &vm.name, &error);
                     failed = true;
                 }
             }
@@ -276,7 +311,7 @@ impl Update<'_> {
             .map_err(|e| e.to_string())?;
         if !self.restart || marked.state != VmState::Running {
             self.emit(
-                json!({"step":"done","sandbox":name,"kernel":version,"next":true}),
+                json!({"step":"done","id":vm.id,"sandbox":name,"kernel":version,"next":true}),
                 &format!("{name} will use {version} at the next start"),
             );
             return Ok(false);
@@ -288,7 +323,7 @@ impl Update<'_> {
             }
             interrupt.restarting = Some(name.clone());
         }
-        let result = self.restart_vm(name, &path, version);
+        let result = self.restart_vm(vm, &path, version);
         self.interrupt
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -296,9 +331,10 @@ impl Update<'_> {
         result
     }
 
-    fn restart_vm(&self, name: &str, path: &str, version: &str) -> Result<bool, String> {
+    fn restart_vm(&self, vm: &VmResponse, path: &str, version: &str) -> Result<bool, String> {
+        let name = &vm.name;
         self.emit(
-            json!({"step":"restart","sandbox":name}),
+            json!({"step":"restart","id":vm.id,"sandbox":name}),
             &format!("Restarting {name}"),
         );
         let stopped: VmResponse = self
@@ -313,7 +349,7 @@ impl Update<'_> {
             .post_empty(&format!("{path}/start"))
             .map_err(|e| e.to_string())?;
         self.emit(
-            json!({"step":"check","sandbox":name}),
+            json!({"step":"check","id":vm.id,"sandbox":name}),
             &format!("Checking {name}"),
         );
         let running =
@@ -324,7 +360,7 @@ impl Update<'_> {
             .ok_or("Missing kernel version")?;
         if current == version {
             self.emit(
-                json!({"step":"done","sandbox":name,"kernel":current}),
+                json!({"step":"done","id":vm.id,"sandbox":name,"kernel":current}),
                 &format!("{name} updated to {current}"),
             );
             return Ok(false);
@@ -334,7 +370,7 @@ impl Update<'_> {
                 "The sandbox started with {current} instead of {version}"
             ));
         };
-        self.emit(json!({"step":"back","sandbox":name,"kernel":current,"refused":version,"reason":refused.reason}),
+        self.emit(json!({"step":"back","id":vm.id,"sandbox":name,"kernel":current,"refused":version,"reason":refused.reason,"atMs":refused.at_ms}),
             &format!("{name} went back to {current} ({})", refused.reason));
         Ok(true)
     }

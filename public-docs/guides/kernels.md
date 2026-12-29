@@ -2,11 +2,36 @@
 
 Firecrab downloads prebuilt guest kernels from `https://registry.firecrab.dev/kernel/catalog.json`.
 The catalog supplies versions, architecture, package checksum, publication date, and EOL status.
-The dashboard lists the three newest published versions for the host architecture.
+**Manage → Kernels** lists the three newest published versions for the host architecture.
 Locally installed versions remain visible for rollback.
 Versions are read from the catalog, not hardcoded in the application.
 
-## Update a sandbox
+## In the window, browser or terminal
+
+Find **Kernels** under **Manage**, below **Sandbox images**. You can also search for “kernel”.
+The play button shows how Firecrab loads and restores a kernel.
+Each row lists the sandboxes using that version. An arrow marks a selection for the next start.
+The last row groups sandboxes that use the kernel supplied by their Linux distribution.
+If the service is too old to make changes, you can still read its list.
+
+On a sandbox overview, choose **Update to** beside **Kernel**, below **Disk**.
+For a running sandbox, choose **At next start** or **Update now**.
+A stopped sandbox gets the new version at its next start.
+You can cancel during the download. Once the restart begins, wait for the startup check.
+In the terminal press `+` to start, `p` to defer, `y` to confirm or `Esc` to cancel.
+If a newer kernel provides missing container features, **Update kernel** opens the same controls on the containers page.
+
+Use **Update** on a version row to update its sandboxes.
+**Update all** covers all eligible sandboxes. Check the names before confirming a restart.
+Automatic updates are on by default. The switch below the list changes the setting for the service.
+Use **… → Delete** on an unused version or **Clean up unused kernels** below the list.
+Firecrab keeps kernels that an image or sandbox still needs.
+An offline list has no **Newest** label. Only verified installed kernels can be selected offline.
+
+After a rollback, **Show why** opens the log of the failed start. You can retry the same version manually.
+To see the ordinary console output at any time, choose **… → Show the log** below **Restart** on the sandbox.
+
+## Update a sandbox from the command line
 
 Firecrab supplies the kernel from the host each time a sandbox starts.
 Installing a kernel in the guest does not change the file that Firecrab boots.
@@ -89,13 +114,10 @@ the start immediately. Firecrab does not mark that kernel as rejected.
 
 ## Installation
 
-Select a version in **Kernels** and choose **Download kernel**.
-The detail panel shows package resolution, download, extraction, verification, and installation.
-Download progress uses received bytes and the server's content length.
-Other stages show their current activity without an estimated percentage.
-Completed installations no longer show a progress panel.
+Choosing a kernel update downloads the package if needed. The progress bar shows
+the bytes received and the total size when available.
 
-The API supports concrete catalog versions and the `stable` alias:
+The API supports concrete catalog versions and the `stable` alias.
 
 ```sh
 curl -s http://127.0.0.1:5523/api/kernels
@@ -104,7 +126,6 @@ curl -s http://127.0.0.1:5523/api/kernels/stable/install
 ```
 
 The POST returns `202`. GET returns status, log, timing, and download bytes.
-The dashboard follows an existing job after refresh instead of starting a second installation.
 
 Installation verifies the compressed package SHA256, image architecture, and built-in runtime drivers.
 Vsock drivers are required for VM terminal communication.
@@ -148,8 +169,9 @@ A verified installed version can be reused without network access.
 OCI import resolves a published kernel or reuses a verified installed fallback.
 The operator override `FIRECRAB_OCI_KERNEL_PATH` remains available.
 
-API fields:
+The API includes the following fields.
 
+- `catalogOnline` indicates whether registry metadata was available at the last refresh.
 - `installSource: "registry"` identifies the prebuilt installation path.
 - `publishedAt` is the registry package publication timestamp.
 - `releasedAt`, when present from an older service, is the upstream release date.

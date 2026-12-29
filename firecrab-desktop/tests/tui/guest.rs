@@ -446,3 +446,25 @@ fn a_process_refresh_reports_a_timeout_and_can_be_retried() {
     let again = screen(&mut app);
     assert!(again.contains("UID PID"));
 }
+
+#[test]
+fn a_kernel_update_opens_the_same_question_from_the_container_notice() {
+    use firecrab_desktop::guest::{Place, podbag::Switch};
+    let mock = Mock::sample().with_kernels();
+    let place = Place::from(&mock.snapshot().unwrap().vms[0]);
+    mock.guests()
+        .sample_podbag()
+        .unwrap()
+        .set(&place, Switch::Kernel);
+    let (_, mut app) = open(mock, Store::sample(), false);
+    draw(&mut app, 100, 36);
+    key(&mut app, Char('2'));
+    let page = text(&draw(&mut app, 100, 36));
+    assert!(page.contains("Update kernel"), "{page}");
+    assert!(!page.contains("A new sandbox can."));
+    key(&mut app, Enter);
+    let page = text(&draw(&mut app, 100, 36));
+    assert!(page.contains("At next start"), "{page}");
+    key(&mut app, Esc);
+    assert!(text(&draw(&mut app, 100, 36)).contains("Update kernel"));
+}

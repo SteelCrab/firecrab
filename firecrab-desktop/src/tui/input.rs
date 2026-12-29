@@ -33,6 +33,7 @@ pub(super) enum Hit {
     GuestItem(usize),
     Scene(usize),
     Ssh(usize),
+    Kernel(usize),
     Image(usize),
     Section(Section),
     Key(KeyCode),
@@ -249,6 +250,7 @@ impl Tui {
         }
         match self.dialog {
             None if self.guest_page().is_some() => return self.guest_key(key),
+            None if self.kernel_page() => return self.kernel_key(key),
             None if self.image_page() => return self.image_key(key),
             None if self.ssh_page() => return self.ssh_key(key),
             None if self.cmd.active => return self.command_key(key),
@@ -487,6 +489,7 @@ impl Tui {
             }
             Hit::Guest(at, key) => return self.guest_click(at, key),
             Hit::GuestItem(at) => return self.guest_item(at),
+            Hit::Kernel(index) => return self.select_kernel(index),
             Hit::Image(index) => return self.image_click(index),
             Hit::Ssh(index) => return self.ssh_click(index),
             Hit::Scene(step) => {
@@ -735,6 +738,20 @@ impl Tui {
             if self.bar.focus.is_some() {
                 return self.sidebar_key(key);
             }
+            if self.nav.page() == &Route::Sandbox
+                && self.section() == Section::Overview
+                && !self.cmd.active
+                && !self.work_open()
+                && key == Esc
+                && self.kernel_card_key(key)
+            {
+                return Some(Effect::Redraw);
+            }
+            if self.kernel_page()
+                && let Some(effect) = self.kernel_key(key)
+            {
+                return Some(effect);
+            }
             if self.image_page()
                 && let Some(effect) = self.image_key(key)
             {
@@ -939,6 +956,9 @@ impl Tui {
 
     pub(super) fn sandbox_key(&mut self, key: KeyCode) -> Option<Effect> {
         use KeyCode::*;
+        if self.kernel_card_key(key) {
+            return Some(Effect::Redraw);
+        }
         let vm = self.session.chosen()?;
         if key == Char('s') {
             return self.toggle_power();

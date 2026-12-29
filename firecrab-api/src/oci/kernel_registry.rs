@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 
 pub(crate) const DEFAULT_BASE_URL: &str = "https://registry.firecrab.dev";
 const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
+/// A list answers well before the request deadline of ten seconds.
+const LIST_WAIT: Duration = Duration::from_secs(5);
 const REQUIRED: &[&str] = &[
     "BLOCK",
     "DEVTMPFS",
@@ -138,30 +140,47 @@ pub(crate) fn parse(bytes: &[u8], base: &str) -> Result<Vec<Package>, ResolveErr
 
 /// Cache is bound to the registry URL. A network outage can reuse verified metadata.
 pub(crate) async fn catalog(root: &Path, base: Option<&str>) -> Result<Vec<Package>, ResolveError> {
-    Ok(read_catalog(root, base, true).await?.0)
+    Ok(read_catalog(root, base, true, None).await?.0)
 }
 
-/// List and background requests back off for the full TTL after an outage.
+/// Background requests back off for the full TTL after an outage.
 pub(crate) async fn catalog_status(
     root: &Path,
     base: Option<&str>,
 ) -> Result<(Vec<Package>, bool), ResolveError> {
-    read_catalog(root, base, false).await
+    read_catalog(root, base, false, None).await
+}
+
+/// Lists also back off, and a registry that does not answer in time counts as away.
+pub(crate) async fn catalog_for_list(
+    root: &Path,
+    base: Option<&str>,
+) -> Result<(Vec<Package>, bool), ResolveError> {
+    read_catalog(root, base, false, Some(LIST_WAIT)).await
 }
 
 async fn read_catalog(
     root: &Path,
-    base: Option<&str>,
+    mut base: Option<&str>,
     retry_offline: bool,
+    wait: Option<Duration>,
 ) -> Result<(Vec<Package>, bool), ResolveError> {
+    let until = wait.map(|wait| tokio::time::Instant::now() + wait);
     // Starts only read the disk. They never queue behind a network request.
     let _refresh = if base.is_some() {
-        Some(
-            cache_path_lock(root, Path::new(".oci/kernel/registry-catalog.json"))
-                .await?
-                .lock_owned()
-                .await,
-        )
+        let lock = cache_path_lock(root, Path::new(".oci/kernel/registry-catalog.json"))
+            .await?
+            .lock_owned();
+        match until {
+            Some(until) => {
+                let guard = tokio::time::timeout_at(until, lock).await.ok();
+                if guard.is_none() {
+                    base = None;
+                }
+                guard
+            }
+            None => Some(lock.await),
+        }
     } else {
         None
     };
@@ -204,12 +223,17 @@ async fn read_catalog(
         return Ok((Vec::new(), false));
     };
     let url = format!("{}/kernel/catalog.json", base.trim_end_matches('/'));
-    let result = fetch_bytes(&url, METADATA_MAX_BYTES)
-        .await
-        .and_then(|bytes| {
-            let packages = parse(&bytes, base)?;
-            Ok((packages, bytes))
-        });
+    let fetch = fetch_bytes(&url, METADATA_MAX_BYTES);
+    let result = match until {
+        Some(until) => tokio::time::timeout_at(until, fetch)
+            .await
+            .unwrap_or_else(|_| Err(download_failed(&url, "no answer in time".into()))),
+        None => fetch.await,
+    }
+    .and_then(|bytes| {
+        let packages = parse(&bytes, base)?;
+        Ok((packages, bytes))
+    });
     let (packages, catalog, offline) = match result {
         Ok((packages, bytes)) => (Ok(packages), Some(bytes), false),
         Err(error) => {
@@ -739,6 +763,47 @@ mod tests {
         );
         assert_eq!(catalog(directory.path(), None).await.unwrap().len(), 1);
     }
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_registry_counts_as_away_before_the_request_deadline() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(AtomicUsize::new(0));
+        let calls = requests.clone();
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            loop {
+                open.push(listener.accept().await.unwrap());
+                calls.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let list = tokio::time::timeout(Duration::from_secs(9), async {
+            assert!(catalog_for_list(root, Some(&base)).await.is_err());
+            // The failure is on the disk, so the next list does not wait again.
+            let before = tokio::time::Instant::now();
+            let (packages, online) = catalog_for_list(root, Some(&base)).await.unwrap();
+            assert!(packages.is_empty() && !online);
+            assert!(before.elapsed() < Duration::from_secs(1));
+        });
+        list.await.unwrap();
+        assert!(requests.load(Ordering::SeqCst) <= 1);
+        // A list behind a slow installation reads the disk.
+        let _busy = cache_path_lock(root, Path::new(".oci/kernel/registry-catalog.json"))
+            .await
+            .unwrap()
+            .lock_owned()
+            .await;
+        let behind = catalog_for_list(root, Some(&base));
+        let (_, online) = tokio::time::timeout(Duration::from_secs(9), behind)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!online);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn a_catalog_outage_throttles_lists_but_install_and_import_retry_immediately() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -845,6 +910,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows.iter().find(|r| r.newest).unwrap().version, "7.3.11");
+        for row in rows {
+            assert!(
+                serde_json::to_value(row)
+                    .unwrap()
+                    .get("catalogOnline")
+                    .is_none()
+            );
+        }
+        let base = "http://127.0.0.1:0";
+        let unavailable = ImageInstallTracker::with_base_url(base);
+        let mut offline = data;
+        offline["base"] = base.into();
+        offline["offline"] = true.into();
+        std::fs::write(
+            root.join(".oci/kernel/registry-catalog.json"),
+            serde_json::to_vec(&offline).unwrap(),
+        )
+        .unwrap();
+        let rows = crate::kernel_manager::list(root, &templates, &unavailable)
+            .await
+            .unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row.catalog_online == Some(false)));
         let imported = ensure_host_kernel(root, Architecture::HOST, None, None)
             .await
             .unwrap();

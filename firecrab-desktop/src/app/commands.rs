@@ -132,6 +132,11 @@ impl Desktop {
     }
 
     pub(super) fn open_group(&mut self, key: &'static str) {
+        if key == "kernel" {
+            self.session.open_kernels();
+            self.nav.manage(key);
+            return;
+        }
         if key == "image" {
             self.session.open_images();
             self.nav.manage(key);
@@ -217,7 +222,11 @@ impl Desktop {
     }
 
     pub(super) fn open_boot_log(&mut self, ui: &mut Ui, id: &str) {
-        if let Some(form) = self.session.boot_log(id) {
+        self.open_console(ui, id, false);
+    }
+
+    pub(super) fn open_console(&mut self, ui: &mut Ui, id: &str, refused: bool) {
+        if let Some(form) = self.session.console_log(id, refused) {
             self.open_form(ui, form);
         }
     }

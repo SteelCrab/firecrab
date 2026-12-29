@@ -754,6 +754,12 @@
    "title": "option.vm console:<TARGET>.label"
   },
   {
+   "name": "vm logs:--refused-kernel",
+   "kind": "flag",
+   "required": false,
+   "title": "kernels.failedBoot"
+  },
+  {
    "name": "vm logs:--tail",
    "kind": "number",
    "required": false,

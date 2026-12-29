@@ -130,6 +130,14 @@ impl Tui {
             s.buttons(2, s.h - 2, s.w - 1, &keys);
             return;
         }
+        if matches!(what, What::Podbag(_))
+            && let Some(foot) = self.container_kernel_foot()
+        {
+            y = self.kernel_prompt(s, y, &foot) + 1;
+            if foot.accept.is_some() || foot.meter.is_some() {
+                return;
+            }
+        }
         let add = match what {
             What::Podbag(Group::Images) => "sandbox.download",
             What::Podbag(Group::Projects) => "guest.up",
@@ -312,7 +320,12 @@ impl Tui {
             .rows
             .iter()
             .map(|row| {
-                if row.name != "@engine" || !row.actions.iter().any(|(_, a)| *a == Do::NewSandbox) {
+                if row.name != "@engine"
+                    || !row
+                        .actions
+                        .iter()
+                        .any(|(_, a)| matches!(a, Do::NewSandbox | Do::UpdateKernel))
+                {
                     return Vec::new();
                 }
                 wrap(&row.title, s.w.saturating_sub(6).max(1))

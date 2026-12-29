@@ -198,7 +198,11 @@ fn list(client: &ApiClient, as_json: bool, auto: Option<bool>) -> Result<(), Api
         println!(
             "{:<16} {:<8} {:>12}   {:<8} {}",
             row.version,
-            if row.newest { "newest" } else { "" },
+            if row.newest && row.catalog_online == Some(true) {
+                "newest"
+            } else {
+                ""
+            },
             size,
             if row.in_use { "yes" } else { "no" },
             users

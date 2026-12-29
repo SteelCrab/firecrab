@@ -9,6 +9,7 @@ pub(crate) enum Control {
     Start,
     Stop,
     Restart,
+    Log,
     Rename,
     Icon,
     Resources,
@@ -36,7 +37,8 @@ impl Session {
         use VmState::*;
         Power {
             on: matches!(vm.state, Running | Pausing | Paused | Resuming | Stopping),
-            moving: vm.state.moving()
+            moving: self.kernels.restarting(vm)
+                || vm.state.moving()
                 || matches!(self.doing(&vm.id), Some(Action::Start(_) | Action::Stop(_)))
                 || (vm.state.can_start() && self.opening(&vm.id)),
             enabled: matches!(vm.state, Running | Paused | Created | Stopped)
@@ -77,6 +79,12 @@ impl Session {
                 false,
             );
         }
+        add(
+            Log,
+            "kernels.log",
+            self.console_log(&vm.id, false).is_some(),
+            false,
+        );
         let edit = free && vm.state != VmState::Unknown;
         add(Rename, "controls.rename", edit && !vm.stack_managed(), true);
         add(Icon, "icon.change", true, false);
@@ -190,6 +198,7 @@ mod tests {
                 (Terminal, false),
                 (Stop, false),
                 (Restart, false),
+                (Log, false),
                 (Rename, true),
                 (Icon, false),
                 (Resources, false),
@@ -202,6 +211,7 @@ mod tests {
             [
                 (Start, false),
                 (Terminal, false),
+                (Log, false),
                 (Rename, true),
                 (Icon, false),
                 (Resources, false),

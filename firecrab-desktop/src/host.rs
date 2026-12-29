@@ -44,6 +44,10 @@ pub struct Vm {
     pub startup_error: Option<String>,
     #[serde(default)]
     pub startup_step: Option<String>,
+    pub kernel_version: Option<String>,
+    pub kernel_next: Option<String>,
+    pub kernel_refused: Option<firecrab_api_types::KernelRefusal>,
+    pub kernel_updatable: Option<bool>,
 }
 
 #[test]
@@ -197,14 +201,18 @@ fn image_kernel_accepts_two_or_three_numbers_and_a_release_suffix() {
 
 impl ImageRow {
     pub(crate) fn kernel(&self) -> Option<[u32; 3]> {
-        let version = self.kernel_version.as_deref()?.split(['-', '+']).next()?;
-        let mut parts = version.split('.');
-        let major = parts.next()?.parse().ok()?;
-        let minor = parts.next()?.parse().ok()?;
-        let patch = parts.next().unwrap_or("0").parse().ok()?;
-        let numbers = [major, minor, patch];
-        parts.next().is_none().then_some(numbers)
+        kernel_numbers(self.kernel_version.as_deref()?)
     }
+}
+
+pub(crate) fn kernel_numbers(version: &str) -> Option<[u32; 3]> {
+    let version = version.split(['-', '+']).next()?;
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    let numbers = [major, minor, patch];
+    parts.next().is_none().then_some(numbers)
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -446,6 +454,13 @@ pub trait Host: Send + Sync + 'static {
     fn follows_imports(&self) -> bool {
         true
     }
+    fn kernels(&self) -> Result<crate::session::kernels::List, String>;
+    fn change_kernel(
+        &self,
+        change: &crate::session::kernels::Change,
+        stop: &Stop,
+        send: &mut dyn FnMut(crate::session::kernels::Event),
+    ) -> Result<(), String>;
     fn image_library(&self) -> Result<crate::session::imports::Library, String>;
     fn image_imports(&self) -> Result<Vec<crate::session::imports::Job>, String>;
     fn import_image(
