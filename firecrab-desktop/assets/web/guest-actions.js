@@ -1,5 +1,5 @@
-import { act, announce, attr, button, copy, dialog, element, failure, iconButton, newSandbox, request, state,
-  text, words } from './app.js'
+import { act, announce, attr, button, copy, dialog, element, failure, iconButton, newSandbox, request,
+  samePage, state, text, words } from './app.js'
 import { podbagMark } from './icons.js'
 import { openTerminal } from './terminal.js'
 
@@ -139,6 +139,7 @@ document.addEventListener('keydown', event => {
 }, true)
 
 export async function task(vm, command, done) {
+  const here = ['terminal', 'launch'].includes(command.kind) ? samePage() : null
   let check
   if (['install', 'shelf', 'uninstall', 'upgrade', 'prepareWindows', 'repair'].includes(command.kind)) {
     const prior = cancelCheck()
@@ -162,13 +163,13 @@ export async function task(vm, command, done) {
     }
     check.id = answer?.id
   }
-  if (answer?.terminal) {
+  if (answer?.terminal && here?.()) {
     const target = answer.terminal
     if (target.container) target.outside = () => task(vm, { kind: 'terminalWindow', name: target.container })
     openTerminal(target)
   }
   if (answer?.id != null) {
-    waiting.set(answer.id, { vm, done, ticket: command.ticket, file: command.file })
+    waiting.set(answer.id, { vm, done, here, ticket: command.ticket, file: command.file })
     hear()
   }
   return answer
@@ -201,7 +202,7 @@ export function hear() {
     }
     forget(id)
     if (entry.installed) announce(entry.notice)
-    if (entry.type === 'terminal') openTerminal({ vm: job.vm, id: entry.terminal })
+    if (entry.type === 'terminal' && job.here?.()) openTerminal({ vm: job.vm, id: entry.terminal })
     if (entry.type === 'address') {
       if (entry.browser && /^http:\/\/127\.0\.0\.1:\d+$/.test(entry.address)) {
         window.open(entry.address, '_blank', 'noopener')

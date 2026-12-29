@@ -18,6 +18,7 @@ pub enum Switch {
     Missing,
     Old,
     Unhealthy,
+    NoProcesses,
     Kernel,
     Changed,
 }
@@ -512,6 +513,13 @@ impl Podbag for Mock {
 
     fn processes(&self, vm: &Place, name: &str) -> Result<Vec<String>, Error> {
         self.read(vm, Page::Overview)?.container(name)?;
+        let data = self.0.lock().map_err(|_| Lack::Busy)?;
+        if data
+            .get(&vm.name)
+            .is_some_and(|s| s.switch == Switch::NoProcesses)
+        {
+            return Ok(Vec::new());
+        }
         Ok(vec!["UID PID PPID CMD".into(), "root 1 0 nginx".into()])
     }
 

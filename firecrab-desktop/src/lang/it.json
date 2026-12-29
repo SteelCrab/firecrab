@@ -2264,5 +2264,6 @@
   "update.location": "Non è possibile sostituire l’app in questa posizione.",
   "update.hand": "Aggiorna a mano questa copia del comando.",
   "option.update:--app.label": "Sostituisci e riapri l’app",
-  "option.update:--app.help": "Le sandbox attive restano in funzione. L’app si chiude e si riapre."
+  "option.update:--app.help": "Le sandbox attive restano in funzione. L’app si chiude e si riapre.",
+  "containers.empty_processes": "Nessun processo in esecuzione."
 }

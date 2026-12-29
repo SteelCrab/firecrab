@@ -5,7 +5,7 @@ pub use model::*;
 mod mock;
 mod plan;
 pub use mock::{Mock, Switch};
-pub(crate) use plan::name as valid_name;
+pub(crate) use plan::{name as valid_name, path as valid_path};
 mod read;
 pub use read::Guest;
 mod act;

@@ -424,3 +424,50 @@ fn leaving_a_package_check_does_not_open_a_late_sheet() {
         assert!(plan(&app).is_none());
     }
 }
+
+#[test]
+fn container_memory_stays_editable_until_it_is_valid() {
+    for value in ["-1", "512MiB", "4294967296", "0", "1.5", "+1", " ", "1e2"] {
+        let mut app = open();
+        app.entry("1", Add::New, "nginx");
+        for key in [Tab, Tab, Tab, Tab, End] {
+            app.popup_guest(key);
+        }
+        for _ in 0..10 {
+            app.popup_guest(Backspace);
+        }
+        app.paste_guest(value);
+        app.popup_guest(Enter);
+        let Some(Dialog::Guest(panel)) = &app.dialog else {
+            panic!("accepted {value}");
+        };
+        let Popup::Edit(entry) = panel.as_ref() else {
+            panic!("lost the draft");
+        };
+        assert_eq!(entry.values[entry.field - 1].text, value);
+        assert_eq!(entry.error.as_deref(), Some(Words::EN.t("guest.invalid")));
+        for _ in value.chars() {
+            app.popup_guest(Backspace);
+        }
+        app.paste_guest("256");
+        app.popup_guest(Enter);
+        assert!(!app.guest_editing());
+    }
+}
+
+#[test]
+fn container_ports_reject_a_sign_and_an_out_of_range_value() {
+    for value in ["+1234", "-1", "65536", "0", "1e2"] {
+        let mut app = open();
+        app.entry("1", Add::New, "nginx");
+        for key in [Tab, Tab, End] {
+            app.popup_guest(key);
+        }
+        for _ in 0..5 {
+            app.popup_guest(Backspace);
+        }
+        app.paste_guest(value);
+        app.popup_guest(Enter);
+        assert!(app.guest_editing(), "accepted {value}");
+    }
+}

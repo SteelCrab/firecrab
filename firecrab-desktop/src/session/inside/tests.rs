@@ -1031,3 +1031,32 @@ impl Pages {
         threaded(self)
     }
 }
+
+#[test]
+fn a_container_rejects_a_relative_data_folder_before_run() {
+    let pages = sample();
+    let mut draft = pages.draft("1");
+    draft.typed("nginx");
+    draft.fields_mut().data_at = Some("relative".into());
+    assert_eq!(draft.problems(), [Words::EN.t("guest.invalid")]);
+    assert!(draft.finish().is_err());
+}
+
+#[test]
+fn container_memory_is_optional_and_is_sent_in_bytes() {
+    let pages = sample();
+    for (text, mib) in [
+        ("", None),
+        ("1", Some(1)),
+        ("0256", Some(256)),
+        ("4294967295", Some(u32::MAX)),
+    ] {
+        let mut draft = pages.draft("1");
+        draft.typed("nginx");
+        draft.fields_mut().memory_mib = text.into();
+        let Act::Create(creation) = draft.finish().unwrap() else {
+            panic!();
+        };
+        assert_eq!(creation.new.memory, mib.map(|n| u64::from(n) << 20));
+    }
+}

@@ -33,9 +33,7 @@ impl Entry {
             self.values.push(Edit::new(port.outside.to_string()));
             self.values.push(Edit::new(port.inside.to_string()));
         }
-        self.values.push(Edit::new(
-            fields.memory_mib.map(|n| n.to_string()).unwrap_or_default(),
-        ));
+        self.values.push(Edit::new(fields.memory_mib.clone()));
         self.values
             .push(Edit::new(fields.data_at.clone().unwrap_or_default()));
         for (name, value) in &fields.environment {
@@ -63,11 +61,11 @@ impl Entry {
         f.name = self.values[0].text.clone();
         let mut at = 1;
         for port in &mut f.ports {
-            port.outside = self.values[at].text.parse().unwrap_or_default();
-            port.inside = self.values[at + 1].text.parse().unwrap_or_default();
+            port.outside = Draft::port(&self.values[at].text);
+            port.inside = Draft::port(&self.values[at + 1].text);
             at += 2;
         }
-        f.memory_mib = self.values[at].text.parse().ok();
+        f.memory_mib.clone_from(&self.values[at].text);
         f.data_at =
             (!self.values[at + 1].text.is_empty()).then(|| self.values[at + 1].text.clone());
         f.environment = self.values[at + 2..]

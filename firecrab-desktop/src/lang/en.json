@@ -2234,5 +2234,6 @@
   "update.location": "The app cannot be replaced in this location.",
   "update.hand": "Update this copy of the command by hand.",
   "option.update:--app.label": "Replace and reopen the app",
-  "option.update:--app.help": "Running sandboxes stay on. The app closes once and reopens."
+  "option.update:--app.help": "Running sandboxes stay on. The app closes once and reopens.",
+  "containers.empty_processes": "No running processes."
 }

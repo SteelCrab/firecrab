@@ -64,6 +64,9 @@ and tells you why.
 The browser page has the same tab and the same terminals. There, `Cmd+T`,
 `Cmd+W`, `Ctrl+Shift+T` and `Ctrl+Shift+W` stay with the browser. Use **+**
 and **×** instead. The same keys move the keyboard out of the terminal.
+If you switch sandboxes while a terminal opens, find its chip in the
+original sandbox. If closing fails and the terminal is still open, its
+chip comes back at once.
 
 ### Commands on this computer
 
@@ -124,8 +127,18 @@ Choose **Install** or **Update** if that button appears. The panel menu
 opens storage and engine settings.
 
 Select **+** beside **Containers**. Enter an image name and review the
-name, ports and storage. Select **Add and start**. Select the new row to see
-its log. Point to the row for the full address, running time and health.
+name, ports and storage. Choose **Change** to edit the settings.
+
+- Leave **Memory (MiB)** empty for no limit. To set a limit, enter a whole
+  number from 1 to 4294967295.
+- Use port numbers from 1 to 65535. Choose an available port on the sandbox.
+- For **Data path**, use an absolute path inside the container, such as
+  `/data`. Leave it empty if you do not need a data volume.
+
+Select **Add and start**. Select the new row to see its log. Choose
+**Processes** to read the current list. If the request fails, choose
+**Processes** again to retry. The browser also offers **Try again**.
+Point to the row for the full address, running time and health.
 Use **Open** for a web service or **Copy** to copy its local address.
 Other people who are signed in to this computer can open these addresses too.
 

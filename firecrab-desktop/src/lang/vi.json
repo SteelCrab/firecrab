@@ -2210,5 +2210,6 @@
   "update.location": "Không thể thay thế ứng dụng ở vị trí này.",
   "update.hand": "Hãy cập nhật bản sao lệnh này theo cách thủ công.",
   "option.update:--app.label": "Thay và mở lại ứng dụng",
-  "option.update:--app.help": "Hộp cát đang chạy vẫn hoạt động. Ứng dụng sẽ đóng rồi mở lại."
+  "option.update:--app.help": "Hộp cát đang chạy vẫn hoạt động. Ứng dụng sẽ đóng rồi mở lại.",
+  "containers.empty_processes": "Không có tiến trình nào đang chạy."
 }

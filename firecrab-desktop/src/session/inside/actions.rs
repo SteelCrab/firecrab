@@ -31,6 +31,10 @@ pub struct Key {
 }
 
 impl Key {
+    pub(crate) fn reads_processes(&self) -> bool {
+        self.queue == Queue::Processes
+    }
+
     pub(crate) fn target(&self) -> &str {
         match self.queue {
             Queue::Apps => self.name.strip_prefix("app:"),
@@ -552,6 +556,11 @@ impl crate::session::Session {
     }
 }
 
+struct ProcessList {
+    name: String,
+    read: Option<super::Read<Vec<String>>>,
+}
+
 #[derive(Default)]
 pub(super) struct Actions {
     package_page: Option<PackagePage>,
@@ -559,7 +568,7 @@ pub(super) struct Actions {
     pending: Vec<Pending>,
     errors: HashMap<Key, Fault>,
     added: HashMap<String, Vec<String>>,
-    processes: HashMap<String, (String, super::Read<Vec<String>>)>,
+    processes: HashMap<String, ProcessList>,
     forwards: HashMap<(String, u16, bool), Arc<Tunnel>>,
     windows: HashMap<Key, Viewer>,
 }
@@ -820,6 +829,14 @@ impl Pages {
     }
 
     pub fn read_processes(&mut self, vm: &str, name: &str) -> Option<Key> {
+        // Returning to a container can reuse a read that is already in flight.
+        self.actions.processes.insert(
+            vm.into(),
+            ProcessList {
+                name: name.into(),
+                read: None,
+            },
+        );
         self.act(vm, Act::Processes(name.into()))
     }
 
@@ -831,10 +848,25 @@ impl Pages {
             .actions
             .processes
             .get(vm)
-            .filter(|(n, _)| n == name)
-            .map(|(_, r)| r);
-        let reading = self.busy(vm, &format!("processes:{name}")).is_some();
-        super::view(read, reading, self.words)
+            .filter(|list| list.name == name)
+            .and_then(|list| list.read.as_ref());
+        super::view(read, false, self.words)
+    }
+
+    pub(crate) fn process_lines(&self, vm: &str, name: &str) -> Vec<String> {
+        use super::View;
+        match self.processes(vm, name) {
+            View::Known { what, .. } if what.is_empty() => {
+                vec![self.words.t("containers.empty_processes").into()]
+            }
+            View::Known { what, .. } => what.clone(),
+            View::Failed(text, details) => [text.into()]
+                .into_iter()
+                .chain(details.iter().cloned())
+                .collect(),
+            View::Lack(lack) => vec![lack.message(self.words)],
+            View::Reading => vec![self.words.of(crate::words::label::LOADING).into()],
+        }
     }
 
     pub fn address(&mut self, vm: &str, name: &str, port: u16, browser: bool) -> Option<Key> {
@@ -1079,7 +1111,7 @@ impl Pages {
         if let Some(p) = self.actions.pending.iter_mut().find(|p| p.key == key) {
             p.error = Some(text.clone());
         }
-        if key.queue == Queue::Processes {
+        if key.reads_processes() {
             self.remember_processes(&key, Err(error.clone()));
         } else {
             let fault = Fault {
@@ -1297,13 +1329,14 @@ impl Pages {
     }
 
     fn remember_processes(&mut self, key: &Key, answer: Result<Vec<String>, Failure>) {
-        let read = super::Read {
-            at: std::time::SystemTime::now(),
-            answer,
-        };
-        self.actions
-            .processes
-            .insert(key.vm.clone(), (key.target().into(), read));
+        if let Some(list) = self.actions.processes.get_mut(&key.vm)
+            && list.name == key.target()
+        {
+            list.read = Some(super::Read {
+                at: std::time::SystemTime::now(),
+                answer,
+            });
+        }
     }
 
     fn finish(&mut self, ResultOfAct { key, mut output }: ResultOfAct) {

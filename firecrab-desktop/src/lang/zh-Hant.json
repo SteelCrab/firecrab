@@ -2210,5 +2210,6 @@
   "update.location": "無法在此位置替換應用程式。",
   "update.hand": "請手動更新此處的指令。",
   "option.update:--app.label": "替換並重新開啟應用程式",
-  "option.update:--app.help": "執行中的沙箱不會停止。應用程式將關閉再開啟。"
+  "option.update:--app.help": "執行中的沙箱不會停止。應用程式將關閉再開啟。",
+  "containers.empty_processes": "沒有執行中的程序。"
 }

@@ -1,5 +1,5 @@
 import { act, attr, button, element, failure, films, foldFilm, icon, mark, newSandbox, request, rows, seenFilm,
-  state, svg, text, visible, words } from './app.js'
+  samePage, state, svg, text, visible, words } from './app.js'
 import { Film } from './scene.js'
 import { playButton } from './scenes.js'
 import { chatColumn, composer, showPicker } from './chat.js'
@@ -323,6 +323,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
   }
 
   async function send(vm, chat, draft) {
+    const here = samePage()
     if (!vm.on) {
       if (pending || vm.opening) return false
       const ok = await act('start', { vm: vm.id })
@@ -336,7 +337,7 @@ export function agents({ desk, main, choose, manage, render, previous }) {
     const reply = await action(chat ? { op: 'say', chat: chat.id, text: draft.text }
       : { op: 'start', vm: vm.id, ...draft })
     if (!reply || reply.needsOn) return false
-    if (reply.chat) open(vm.id, reply.chat)
+    if (reply.chat && here() && (column || page === 'ai/new')) open(vm.id, reply.chat)
     return Boolean(chat || reply.chat)
   }
 

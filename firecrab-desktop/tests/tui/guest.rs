@@ -408,3 +408,28 @@ fn a_kernel_check_failure_wraps_above_the_new_sandbox_action() {
     key(&mut app, Enter);
     assert!(text(&draw(&mut app, 88, 36)).contains("Create and start"));
 }
+
+#[test]
+fn a_process_refresh_reports_a_timeout_and_can_be_retried() {
+    use firecrab_desktop::guest::{Place, podbag::Switch};
+    let (mock, mut app) = open(Mock::sample(), Store::sample(), false);
+    let vm = Place::from(&mock.snapshot().unwrap().vms[0]);
+    let engine = mock.guests.sample_podbag().unwrap();
+    key(&mut app, Char('2'));
+    screen(&mut app);
+    key(&mut app, Char('p'));
+    assert!(screen(&mut app).contains("UID PID"));
+    engine.set(&vm, Switch::Never);
+    key(&mut app, Char('p'));
+    let failed = screen(&mut app);
+    assert!(!failed.contains("UID PID"));
+    assert!(failed.contains(Words::EN.t("guest.ssh_timeout")));
+    assert!(!failed.contains(Words::EN.t("word.loading")));
+    engine.set(&vm, Switch::NoProcesses);
+    key(&mut app, Char('p'));
+    assert!(screen(&mut app).contains(Words::EN.t("containers.empty_processes")));
+    engine.set(&vm, Switch::Normal);
+    key(&mut app, Char('p'));
+    let again = screen(&mut app);
+    assert!(again.contains("UID PID"));
+}

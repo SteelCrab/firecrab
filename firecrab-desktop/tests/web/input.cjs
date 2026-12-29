@@ -302,6 +302,7 @@ function page() {
         add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name),
       }
     }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes) }
     append(...nodes) { for (const n of nodes) this.insertBefore(n, null) }
     prepend(n) { this.insertBefore(n, this.children[0] ?? null) }
     insertBefore(n, before) {
@@ -350,7 +351,7 @@ function page() {
     },
     iconButton: (name, label, run) => context.button(name, run, 'icon'),
     appIcon() { const n = element('span', 'guest-icon'); n.update = item => { n.item = item }; return n },
-    menuButton(app, entries, name) { const n = element('div', 'menu-at', name); n.entries = entries; return n },
+    menuButton(app, entries, name = '') { const n = element('div', 'menu-at', name); n.entries = entries; return n },
     closeMenu() {},
   }
   const app = require('node:fs').readFileSync('assets/web/app.js', 'utf8')
@@ -933,7 +934,7 @@ test('changing accounts joins both drafts with a blank line and clears the origi
   }
 })
 
-function accountPage(account) {
+function accountPage(account, reply) {
   const document = {}
   const calls = []
   const agents = [account]
@@ -956,9 +957,10 @@ function accountPage(account) {
   const globals = {
     element, document, state: { vms: [{ id: '1', name: 'test', on: true }], ai: { vms: { 1: { agents } } } },
     attr(el, name, value) { el[name] = value }, icon: () => element('i'), providerMark: () => '',
-    mark() {}, offGroup: () => ({ update() {} }),
+    mark() {}, offGroup: () => ({ update() {} }), menuButton: () => ({ classList: { add() {} } }),
     iconButton: (_, title, run) => ({ title, click: run, classList: { add() {} } }),
-    label: key => key, action: async task => { calls.push(task); return {} }, Option: function () {},
+    label: key => key, action: async task => { calls.push(task); return reply?.(task) ?? {} }, Option: function () {},
+    openTerminal: target => calls.push({ opened: target.vm }),
     button(label, run, css) {
       const el = element('button', css, label)
       el.click = () => run({}, el)
@@ -972,7 +974,7 @@ function accountPage(account) {
   const click = text => find(el => el?.tag === 'button' && el.children[0] === text).click()
   draw()
   find(el => el?.css === 'provider-line').click()
-  return { draw, click, find, agents, calls, document, page }
+  return { draw, click, find, agents, calls, document, page, state: globals.state }
 }
 
 test('an account keeps the same focused key field across live updates and region and plan changes', () => {
@@ -1087,4 +1089,173 @@ test('the code entry has its own confirmation and the detail indent follows the 
   click('ai.confirm_code')
   assert.equal(input.value, '')
   assert.equal(calls.at(-1).op, 'credentials')
+})
+
+function terminals() {
+  const dom = page()
+  const calls = [], frames = [], failures = []
+  const src = require('node:fs').readFileSync('assets/web/terminal.js', 'utf8')
+  const code = src.slice(src.indexOf('const LINE'), src.indexOf('// ----- Lines')) + src.slice(src.indexOf('// ----- The page'))
+  Object.assign(dom.document, { hidden: true, addEventListener() {} })
+  const create = vm.runInNewContext(code.replaceAll('export ', '') + '\nterminalPage', {
+    ...dom, AbortController, TextEncoder, performance, navigator: {}, window: { addEventListener() {} },
+    state: { terminalsHere: true }, words: { text: new Proxy({}, { get: (_, key) => key }) },
+    enabled(node, on) { node.disabled = !on },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame(fn) { frames.push(fn) },
+    screenOf(input) {
+      input.addEventListener = (type, fn) => { if (type === 'input') input.input = fn }
+      return { node: dom.element('div', 'screen', input), reset() {}, waiting(value) { this.node.text = value } }
+    },
+    failure(message) { failures.push(message) },
+    request(path, body) {
+      assert.equal(path, 'terminal')
+      return new Promise((resolve, reject) => calls.push({ body, resolve, reject }))
+    },
+  })
+  let shown
+  const term = create({ render: () => term.show(shown) })
+  const get = cls => find(term.node, cls)
+  const chips = () => get('term-chips').children
+  return {
+    calls, failures, get, chips, frame: () => frames.shift()(), plus: () => get('add-tab').click(),
+    selected: () => chips().find(row => row.firstChild.attrs['aria-current'] === 'true')?.key,
+    show(id, ...ids) {
+      const rows = ids.map(id => ({ id, name: 'shell-' + id, state: id === 0 ? 'ended' : 'running' }))
+      shown = { id, running: true, can: { terminal: true }, terminals: { rows } }
+      term.show(shown)
+    },
+  }
+}
+
+test('opening the first shell keeps the sign-in controls hidden', () => {
+  const page = terminals()
+  page.show('a')
+  assert.equal(page.get('term-sign').hidden, true)
+})
+
+test('a new terminal belongs to the sandbox that requested the frame', () => {
+  const page = terminals()
+  page.show('a', 7)
+  page.plus()
+  page.show('b', 8)
+  page.frame()
+  assert.equal(page.calls[0].body.vm, 'a')
+  assert.equal(page.calls[0].body.events[0].type, 'open')
+  assert.equal(page.selected(), 8)
+})
+
+test('a late open selects its terminal only when its own sandbox is shown', async () => {
+  const page = terminals()
+  page.show('a', 7)
+  page.plus()
+  page.frame()
+  page.show('b', 8)
+  const input = page.get('term-input')
+  input.focused = false
+  page.calls[0].resolve({ id: 9 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.selected(), 8)
+  assert.notEqual(page.get('screen').text, 'term.starting')
+  assert.equal(input.focused, false)
+  page.show('a', 7, 9)
+  assert.equal(page.selected(), 9)
+})
+
+test('each sandbox can open a terminal while the other one waits', async () => {
+  const page = terminals()
+  page.show('a')
+  page.show('b')
+  assert.equal(page.get('term-empty').hidden, false)
+  page.plus()
+  page.plus()
+  page.frame()
+  page.frame()
+  assert.deepEqual(page.calls.map(c => c.body.vm), ['a', 'b'])
+  page.calls[1].resolve({ id: 8 })
+  page.calls[0].resolve({ id: 7 })
+  await new Promise(resolve => setImmediate(resolve))
+  page.show('b', 8)
+  assert.equal(page.selected(), 8)
+  page.show('a', 7)
+  assert.equal(page.selected(), 7)
+})
+
+test('a reopened terminal also leaves the other sandbox selected', async () => {
+  const page = terminals()
+  page.show('a', 0)
+  page.get('term-end').children[1].click()
+  page.show('b', 8)
+  page.calls[0].resolve({ id: 9 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.selected(), 8)
+  page.show('a', 9, 7)
+  assert.equal(page.selected(), 9)
+})
+
+for (const queued of [false, true]) {
+  test('a ' + (queued ? 'discarded' : 'failed') + ' close restores a running terminal on the next update', async () => {
+    const page = terminals()
+    page.show('a', 7)
+    if (queued) page.get('term-input').input({ data: 'a' })
+    page.chips()[0].children[1].click()
+    assert.equal(page.calls[0].body.events[0].type, queued ? 'text' : 'close')
+    page.calls[0].reject(new Error('offline'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(page.calls.length, 1)
+    assert.equal(page.failures.length, 1)
+    page.show('a', 7)
+    assert.equal(page.selected(), 7)
+    assert.equal(page.get('term-empty').hidden, true)
+    page.show('a', 7, 8)
+    page.chips()[1].firstChild.click()
+    page.chips()[0].firstChild.click()
+    assert.equal(page.selected(), 7)
+  })
+}
+
+test('only a snapshot of the same sandbox can confirm a closed terminal is gone', async () => {
+  for (const conflict of [false, true]) {
+    const page = terminals()
+    page.show('a', 7)
+    page.chips()[0].children[1].click()
+    if (conflict) page.calls[0].reject({ status: 409 })
+    else page.calls[0].resolve({})
+    await new Promise(resolve => setImmediate(resolve))
+    page.show('b', 8)
+    assert.equal(page.selected(), 8)
+    page.show('a', 7)
+    assert.equal(page.chips().length, 0)
+    page.show('a')
+    assert.equal(page.chips().length, 0)
+    assert.equal(page.get('term-empty').hidden, false)
+    assert.equal(page.failures.length, 0)
+  }
+})
+
+test('a late sign-in does not open a terminal over another sandbox or a closed account page', async () => {
+  for (const move of ['switch', 'close', 'stay']) {
+    const account = { provider: 'dev', name: 'Dev', state: 'Unchecked' }
+    const { click, calls, page, state } = accountPage(account, task =>
+      task.op === 'login' ? { terminal: { vm: task.vm, id: 7 } } : {})
+    const answer = click('ai.login')
+    if (move === 'switch') {
+      state.vms.push({ id: '2', on: true })
+      page.update('2')
+    }
+    if (move === 'close') page.dispose()
+    await answer
+    assert.equal(calls.some(c => c.opened), move === 'stay')
+  }
+})
+
+test('another account is offered only on the sandbox that requested it', async () => {
+  const account = { provider: 'dev', name: 'Dev', state: 'Ready', gauges: [], models: [] }
+  const { find, state, page } = accountPage(account, task => task.op === 'another' ? { provider: 'extra' } : {})
+  const answer = find(el => el?.title === 'ai.another').click()
+  state.vms.push({ id: '2', on: true })
+  state.ai.vms['2'] = { agents: [{ provider: 'extra', name: 'Extra', state: 'Unchecked' }] }
+  page.update('2')
+  await answer
+  assert.equal(find(el => el?.css === 'provider-line')['aria-expanded'], false)
 })

@@ -2264,5 +2264,6 @@
   "update.location": "Nie można zastąpić aplikacji w tej lokalizacji.",
   "update.hand": "Zaktualizuj tę kopię polecenia ręcznie.",
   "option.update:--app.label": "Zastąp i otwórz aplikację",
-  "option.update:--app.help": "Aktywne piaskownice działają dalej. Aplikacja zamknie się i otworzy ponownie."
+  "option.update:--app.help": "Aktywne piaskownice działają dalej. Aplikacja zamknie się i otworzy ponownie.",
+  "containers.empty_processes": "Brak uruchomionych procesów."
 }

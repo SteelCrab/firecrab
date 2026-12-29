@@ -2381,6 +2381,30 @@ fn choosing_an_image_with_enter_keeps_the_recipe_open_until_accepted() {
 }
 
 #[test]
+fn container_memory_must_be_valid_before_run() {
+    use firecrab_desktop::nav::Section;
+    let (_, mut h) = in_language(Mock::sample(), false);
+    h.resize(1060., 1160.);
+    h.click_id(Id::of(("section", Section::Containers)));
+    h.click_id(Id::of("add-container"));
+    h.click_id(Id::of("container-image"));
+    h.press_key(KeyPress::char("nginx"));
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    h.click_id(Id::of("container-change"));
+    let memory = Id::of(("containers.memory", 0usize));
+    h.click_id(memory);
+    for value in ["-1", "512MiB", "4294967296", "0", "256"] {
+        h.press_key(KeyPress::named(NamedKey::End));
+        h.press_key(KeyPress::named(NamedKey::Home).with_mods(ModifiersState::SHIFT));
+        h.press_key(KeyPress::char(value));
+        assert!(h.texts().iter().any(|text| text == value));
+        assert_eq!(h.shows(Words::EN.t("guest.invalid")), value != "256");
+    }
+    h.click_id(Id::of("confirm"));
+    assert!(h.hitbox(memory).is_none());
+}
+
+#[test]
 fn power_restart_and_shell_belong_to_the_container_row() {
     use firecrab_desktop::nav::Section;
     let (_, mut h) = in_language(Mock::sample(), false);
@@ -3501,4 +3525,30 @@ fn a_sidebar_label_only_needs_a_tooltip_when_hidden_or_cut() {
     h.timer();
     h.repaint();
     assert!(tip(&h));
+}
+
+#[test]
+fn a_process_refresh_replaces_old_lines_on_timeout_and_retry() {
+    use firecrab_desktop::guest::{Place, podbag::Switch};
+    use firecrab_desktop::nav::Section;
+    let (mock, mut h) = in_language(Mock::sample(), false);
+    let vm = Place::from(&mock.snapshot().unwrap().vms[0]);
+    let engine = mock.guests.sample_podbag().unwrap();
+    h.resize(1000., 1000.);
+    h.click_id(Id::of(("section", Section::Containers)));
+    h.click_id(Id::of(("container", "1", "mock-web", "web")));
+    let processes = Id::of(("detail", "1", "web", 2usize));
+    h.click_id(processes);
+    assert!(h.shows("UID PID"));
+    engine.set(&vm, Switch::Never);
+    h.click_id(processes);
+    assert!(!h.shows("UID PID"));
+    assert!(h.shows(Words::EN.t("guest.ssh_timeout")));
+    engine.set(&vm, Switch::NoProcesses);
+    h.click_id(processes);
+    assert!(h.shows(Words::EN.t("containers.empty_processes")));
+    engine.set(&vm, Switch::Normal);
+    h.click_id(processes);
+    assert!(h.shows("UID PID"));
+    assert!(!h.shows(Words::EN.t("guest.ssh_timeout")));
 }

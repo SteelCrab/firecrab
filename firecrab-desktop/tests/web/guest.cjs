@@ -224,3 +224,114 @@ test('package updates use the box for libraries and the installed icon for apps'
   row.update({ name: 'gimp' })
   assert.equal(mark.icon, app.icon)
 })
+
+test('the container form only converts decimal digits to ports and memory limits', () => {
+  const src = fs.readFileSync('assets/web/guest-draft.js', 'utf8')
+  const controls = {}
+  const fields = vm.runInNewContext(src.slice(src.indexOf('function optional('), src.indexOf('let lastSandbox')) + '\nfields', {
+    element, button() {}, input: value => ({ value }), t: key => key,
+    named(key, field) { controls[key] = field },
+  })
+  const group = { replaceChildren() {}, append() {} }
+  const read = fields(group, { name: 'web', ports: [{ inside: 80, outside: 8080 }] })
+  const memory = controls['containers.memory']
+  assert.equal(read().memory, null)
+  for (const value of ['1e2', '+1', '0x10', '1.0', ' ']) {
+    memory.value = controls['containers.outside'].value = value
+    assert.ok(Number.isNaN(read().memory), value)
+    assert.ok(Number.isNaN(read().ports[0].outside), value)
+  }
+  memory.value = '0256'
+  assert.equal(read().memory, 256)
+  controls['containers.data'].value = ' '
+  assert.equal(read().dataAt, ' ')
+})
+
+function processPane() {
+  const src = fs.readFileSync('assets/web/guest-containers.js', 'utf8')
+  const actions = fs.readFileSync('assets/web/guest-actions.js', 'utf8')
+  const code = actions.slice(actions.indexOf('export function panel('), actions.indexOf('export function info(')) +
+    actions.slice(actions.indexOf('export function events('), actions.indexOf('export function busy(')) +
+    src.slice(src.indexOf('function details('), src.indexOf('function pendingRow('))
+  const state = { inside: { events: [] } }
+  const calls = []
+  const details = vm.runInNewContext(code.replaceAll('export ', '') + '\ndetails', {
+    state, words: { LOADING: 'Loading', changed: 'Try again' }, t: key => key, attr() {},
+    element: (...args) => ({
+      ...element(...args), get firstChild() { return this.children[0] },
+      replaceChildren(...nodes) { this.children = nodes },
+    }),
+    button: (label, click) => ({ label, click }),
+    visible(node, on) { node.hidden = !on }, text(node, text) { node.text = text },
+    task(vm, action) { return new Promise(resolve => calls.push({ vm, action, resolve })) },
+  })
+  let tab
+  const item = { name: 'web', id: '1' }
+  const node = details('a', item, { detail: () => tab, select(vm, item, name) { tab = name; node.update(item) } })
+  const [tabs, pane] = node.children
+  const output = () => pane.children[1].firstChild.text
+  const show = (...entries) => {
+    state.inside.events = entries.map(e => ({ vm: 'a', name: 'web', busyName: 'processes:web', ...e }))
+    node.update(item)
+    return output()
+  }
+  return { calls, show, output, read: () => tabs.children[2].click(), retry: () => tabs.children.find(b => b.label === 'word.try_again') }
+}
+
+test('only the newest process request for this sandbox and container supplies the list', () => {
+  const page = processPane()
+  page.read()
+  const first = { type: 'processes', id: 1, lines: ['PID 123'] }
+  assert.equal(page.show(first), 'PID 123')
+  page.read()
+  assert.equal(page.output(), 'Loading')
+  assert.equal(page.show(first, { type: 'busy', id: 2 }), 'Loading')
+  const failed = { type: 'failed', id: 2, text: 'Stopped' }
+  assert.equal(page.show(first, failed, { ...first, id: 3, vm: 'b' }, { ...first, id: 4, busyName: 'processes:db', name: 'db' },
+    { type: 'failed', id: 5, busyName: 'web', text: 'Unrelated' }), 'Stopped')
+  assert.equal(page.retry().hidden, false)
+  page.retry().click()
+  assert.equal(page.calls.length, 3)
+  assert.equal(page.calls[2].vm, 'a')
+  assert.equal(page.calls[2].action.kind, 'processes')
+  assert.equal(page.calls[2].action.name, 'web')
+  assert.equal(page.show(first, failed, { ...first, id: 6, lines: ['PID 456'] }), 'PID 456')
+  assert.equal(page.retry().hidden, true)
+})
+
+test('a failed first process read and a successful empty list both finish loading', () => {
+  const page = processPane()
+  page.read()
+  assert.equal(page.show({ type: 'failed', id: 1, text: 'Stopped' }), 'Stopped')
+  assert.equal(page.show({ type: 'processes', id: 2, lines: [] }), 'containers.empty_processes')
+})
+
+test('a rejected process request cannot bring back an old list or replace a newer reply', async () => {
+  const page = processPane()
+  page.read()
+  const first = { type: 'processes', id: 1, lines: ['PID 123'] }
+  page.show(first)
+  const request = page.read()
+  page.calls[1].resolve()
+  await request
+  assert.equal(page.show(first), 'Try again')
+  page.read()
+  page.show(first, { ...first, id: 4, lines: ['PID 456'] })
+  page.calls[0].resolve({ id: 1 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.output(), 'PID 456')
+})
+
+test('selecting Processes while it is loading follows the same request', async () => {
+  const page = processPane()
+  const first = page.read()
+  page.read()
+  assert.equal(page.calls.length, 1)
+  page.calls[0].resolve({ id: 2 })
+  await first
+  assert.equal(page.output(), 'Loading')
+  page.show({ type: 'busy', id: 2 })
+  page.read()
+  assert.equal(page.calls.length, 1)
+  assert.equal(page.show({ type: 'processes', id: 2, lines: ['PID 456'] }), 'PID 456')
+})

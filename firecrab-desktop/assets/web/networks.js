@@ -205,8 +205,8 @@ export function networkSection() {
     const entries = view.rows.map(item => form?.old === item.id ? form : item)
     if (form && !form.old) entries.push(form)
     if (!form) problem(view.error || '')
-    rows(list, entries, item => vm.id + ':' + (item === form ? 'edit' : item.id),
-      key => key.endsWith(':edit') ? form.node : row())
+    rows(list, entries, item => item === form ? form : vm.id + ':' + item.id,
+      key => key === form ? form.node : row())
   }
   return section
 }
