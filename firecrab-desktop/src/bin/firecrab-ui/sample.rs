@@ -58,11 +58,11 @@ fn session(
 ) -> io::Result<()> {
     writeln!(out, "{}", w.t("mock.welcome"))?;
     let linux = Distro::of(image);
-    let mut dir = "/root";
+    let mut dir = "/home/dev";
     let mut lines = input.lines();
     loop {
-        let shown = if dir == "/root" { "~" } else { dir };
-        write!(out, "root@{name}:{shown}# ")?;
+        let shown = if dir == "/home/dev" { "~" } else { dir };
+        write!(out, "dev@{name}:{shown}$ ")?;
         out.flush()?;
         let Some(line) = lines.next() else { break };
         let line = line?;
@@ -81,21 +81,22 @@ fn session(
                 match if arg.is_empty() { dir } else { arg } {
                     "/" => "bin  etc  home  root  tmp  usr  var",
                     "/etc" => "hostname  os-release",
-                    "/root" | "~" => "work",
+                    "/home/dev" | "~" => "work",
                     _ => "",
                 }
             )?,
             "cd" => {
                 dir = match arg.trim_end_matches('/') {
                     "" if arg.starts_with('/') => "/",
-                    "" | "~" | "/root" => "/root",
+                    "" | "~" | "/home/dev" => "/home/dev",
                     "." => dir,
-                    ".." if dir == "/root/work" => "/root",
+                    ".." if dir == "/home/dev/work" => "/home/dev",
+                    ".." if dir == "/home/dev" => "/home",
                     ".." => "/",
-                    "work" if dir == "/root" => "/root/work",
-                    "~/work" | "/root/work" => "/root/work",
+                    "work" if dir == "/home/dev" => "/home/dev/work",
+                    "~/work" | "/home/dev/work" => "/home/dev/work",
                     path => match path.trim_start_matches('/') {
-                        "root" => "/root",
+                        "home/dev" => "/home/dev",
                         "bin" => "/bin",
                         "etc" => "/etc",
                         "home" => "/home",
@@ -111,7 +112,7 @@ fn session(
             }
             "pwd" => writeln!(out, "{dir}")?,
             "hostname" => writeln!(out, "{name}")?,
-            "whoami" => writeln!(out, "root")?,
+            "whoami" => writeln!(out, "dev")?,
             "cat" if arg == "/etc/os-release" || dir == "/etc" && arg == "os-release" => writeln!(
                 out,
                 "PRETTY_NAME=\"{}\"\nID={}",

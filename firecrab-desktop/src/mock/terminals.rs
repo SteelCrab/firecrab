@@ -16,9 +16,9 @@ impl Shell for Here {
         if let Some(lack) = &self.lack {
             return Err(lack.clone());
         }
-        // The account check hears that there is none: the program runs as it is.
+        // Sample terminals use the same account as the sample shell.
         let out = if script.contains("setpriv") {
-            b"no-setpriv\n".to_vec()
+            b"ready dev\n".to_vec()
         } else {
             Vec::new()
         };

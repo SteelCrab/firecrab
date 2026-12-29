@@ -163,6 +163,26 @@ fn shell(
     (ssh, job)
 }
 
+fn login_script() -> String {
+    let hint = std::env::var("FIRECRAB_SHELL_HINT").ok();
+    localized_session(hint.as_deref())
+}
+
+fn localized_session(hint: Option<&str>) -> String {
+    const ENGLISH: &str = "Your earlier files are in /root. sudo ls /root";
+    const KOREAN: &str = "이전 파일은 /root에 있습니다. sudo ls /root";
+    let hint = hint.filter(|s| {
+        s.len() <= 512 && !s.chars().any(char::is_control) && s.ends_with("sudo ls /root")
+    });
+    let korean = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|s| !s.is_empty())
+        .is_some_and(|s| s == "ko" || s.starts_with("ko_") || s.starts_with("ko-"));
+    let message = hint.unwrap_or(if korean { KOREAN } else { ENGLISH });
+    SESSION.replace(&quote(ENGLISH), &quote(message))
+}
+
 fn remote_line(sandbox: &str, job: Option<&str>, command: &[String]) -> String {
     let job = job.map_or_else(String::new, |job| format!(" FIRECRAB_JOB={job}"));
     // A command needs the PATH of a login shell. Without one, the script
@@ -175,7 +195,7 @@ fn remote_line(sandbox: &str, job: Option<&str>, command: &[String]) -> String {
     let mut line = format!(
         "exec env FIRECRAB_SANDBOX={}{job} {interpreter} {} firecrab-shell",
         quote(sandbox),
-        quote(SESSION.trim_end())
+        quote(login_script().trim_end())
     );
     for word in command {
         line.push(' ');
@@ -758,7 +778,7 @@ mod tests {
             *line,
             format!(
                 "exec env FIRECRAB_SANDBOX='it'\\''s' FIRECRAB_JOB={job} /bin/bash -lc {} firecrab-shell 'ls' 'a b'",
-                quote(SESSION.trim_end())
+                quote(login_script().trim_end())
             )
         );
         let (ssh, _) = shell(&sandbox.target, "pista", "ubuntu", &[], true);
@@ -766,7 +786,7 @@ mod tests {
             *words(&ssh).last().unwrap(),
             format!(
                 "exec env FIRECRAB_SANDBOX='ubuntu' /bin/sh -c {} firecrab-shell",
-                quote(SESSION.trim_end())
+                quote(login_script().trim_end())
             )
         );
         let signal = words(&signal_job(&sandbox.target, "pista", &job, "TERM"));
@@ -778,6 +798,39 @@ mod tests {
             )
         );
         assert_eq!(signal[signal.len() - 2], "pista@192.0.2.10");
+    }
+
+    #[test]
+    fn the_terminal_interface_can_give_the_hint_in_its_own_language() {
+        let line = localized_session(Some(
+            "Les fichiers de l'utilisateur sont dans /root. sudo ls /root",
+        ));
+        assert!(line.contains("Les fichiers"));
+        assert!(!line.contains("Your earlier files"));
+        assert!(line.contains(&quote(
+            "Les fichiers de l'utilisateur sont dans /root. sudo ls /root"
+        )));
+    }
+
+    #[test]
+    fn the_earlier_files_hint_is_consumed_only_by_an_interactive_login() {
+        let home = tempfile::tempdir().unwrap();
+        let flag = home.path().join(".firecrab-earlier-files");
+        std::fs::create_dir(&flag).unwrap();
+        let run = |args: &[&str]| {
+            Command::new("/bin/sh")
+                .args(["-c", &SESSION.replace("[ -t 1 ]", "true"), "sh"])
+                .args(args)
+                .env("HOME", home.path())
+                .env("SHELL", "/usr/bin/true")
+                .output()
+                .unwrap()
+                .stdout
+        };
+        assert!(run(&["true"]).is_empty());
+        assert!(flag.exists());
+        assert!(String::from_utf8_lossy(&run(&[])).contains("sudo ls /root"));
+        assert!(run(&[]).is_empty());
     }
 
     #[test]

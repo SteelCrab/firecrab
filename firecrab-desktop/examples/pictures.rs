@@ -238,7 +238,7 @@ fn terminals(out: &Path) {
     use firecrab_desktop::guest::shell::Lack;
     use firecrab_desktop::nav::Section;
 
-    const PROMPT: &str = r"printf '\033[01;32mroot@dev\033[00m:\033[01;34m~\033[00m# '";
+    const PROMPT: &str = r"printf '\033[01;32mdev@dev\033[00m:\033[01;34m~\033[00m$ '";
     let ls = format!(
         r"{PROMPT}; printf 'ls --color\r\n'; printf '\033[01;34mbin\033[0m  \033[01;34mprojects\033[0m  \033[01;32mbuild.sh\033[0m  notes.txt  \033[01;36mlatest\033[0m  \033[01;31marchive.tar.gz\033[0m  \033[01;35mlogo.png\033[0m\r\n'; {PROMPT}; printf 'echo $TERM $COLORTERM\r\nxterm-256color truecolor\r\n'; {PROMPT}; exec cat"
     );
@@ -252,7 +252,7 @@ fn terminals(out: &Path) {
     let ended = r"printf 'Building the site\r\nerror: package.json was not found\r\n'; exit 1";
     let sign_in = r"printf 'Opening the browser to sign in...\r\nIf it does not open, visit:\r\nhttps://claude.ai/oauth/authorize?code=true&client_id=sample&state=sample\r\n\r\nPaste code here if prompted > '; exec cat";
 
-    let titled = format!(r"printf '\033]2;root@dev: ~/projects/site\007'; {PROMPT}; exec cat");
+    let titled = format!(r"printf '\033]2;dev@dev: ~/projects/site\007'; {PROMPT}; exec cat");
 
     let dir = out.join("term");
     std::fs::create_dir_all(&dir).expect("make the folder");

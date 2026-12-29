@@ -641,7 +641,9 @@ fn entering(
     let hint = words.console_hint(command.get_args());
     match foreground {
         Foreground::Command(line, _) => writeln!(out, "$ {line}")?,
-        Foreground::Sandbox(_) if hint.is_some() => {}
+        Foreground::Sandbox(_) if hint.is_some() => {
+            writeln!(out, "\x1b[2m{}\x1b[0m", words.t("account.console"))?;
+        }
         Foreground::Sandbox(name) => writeln!(
             out,
             "{}",
@@ -655,6 +657,21 @@ fn entering(
         writeln!(out, "{hint}")?;
     }
     Ok(())
+}
+
+#[test]
+fn an_older_command_names_root_before_showing_the_console() {
+    let mut out = Vec::new();
+    let mut command = Command::new("firecrab");
+    command.args(["vm", "console", "dev"]);
+    entering(
+        &mut out,
+        &command,
+        Words::EN,
+        &Foreground::Sandbox("dev".into()),
+    )
+    .unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("root"));
 }
 
 #[test]

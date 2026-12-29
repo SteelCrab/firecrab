@@ -81,11 +81,13 @@ trait Applications {
         stop: &crate::guest::shell::Stop,
         tracker: &apps::install::Tracker,
     ) -> Result<(), apps::Problem>;
-    fn open_registered(
+    fn launch(
         &mut self,
         link: &Connection,
         id: &str,
         words: Words,
+        registered: bool,
+        making: &mut dyn FnMut(),
     ) -> Result<Option<apps::Window>, apps::Problem>;
     fn direct(
         &mut self,
@@ -206,6 +208,7 @@ pub(crate) fn progress(w: Words, step: &crate::guest::Step) -> String {
             &[("done", &done.to_string()), ("of", &of.to_string())],
         ),
         Step::Downloading { .. } => w.t("guest.downloading").into(),
+        Step::Account => w.t("term.account").into(),
         Step::Installing => w.t("guest.installing").into(),
         Step::Checking => w.t("guest.checking").into(),
         Step::Removing => w.t("guest.removing").into(),
@@ -364,7 +367,11 @@ enum Message {
     Step(Key, crate::guest::Step),
     Log(u64, crate::guest::shell::End),
     Lines(u64),
-    WindowStarted(Key, &'static str, Arc<std::sync::atomic::AtomicUsize>),
+    WindowStarted(
+        Key,
+        Option<(&'static str, String)>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ),
     WindowEnded(Key, Option<apps::Problem>),
     Ssh(u64, bool),
 }

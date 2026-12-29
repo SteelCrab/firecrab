@@ -26,8 +26,8 @@ fn a_sample_session_only_uses_its_own_files_and_commands() {
         let text = String::from_utf8(result.stdout).unwrap();
         assert_eq!(text.lines().next(), Some(words.t("mock.welcome")));
         for part in [
-            "root@dev:~# /root",
-            "root@dev:/etc# PRETTY_NAME=\"Debian 13\"",
+            "dev@dev:~$ /home/dev",
+            "dev@dev:/etc$ PRETTY_NAME=\"Debian 13\"",
             "Linux dev",
             "Mem:",
             "/dev/vda",

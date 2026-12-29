@@ -41,6 +41,7 @@ impl Error {
             Error::NoPort => "guest.port",
             Error::Lack(lack) => match lack {
                 Lack::Off => "guest.off",
+                Lack::Stopping => "account.stopping",
                 Lack::Starting => "guest.starting",
                 Lack::Elsewhere => "guest.elsewhere",
                 Lack::NoAnswer(s) if !s.is_empty() => return s.clone(),

@@ -9,6 +9,9 @@ unset early
 trap 'early=130' INT
 trap 'early=131' QUIT
 [ -z "$job" ] || { trap 'early=143' TERM; trap 'early=129' HUP; }
+if [ "$#" -eq 0 ] && [ -t 1 ] && rmdir "$HOME/.firecrab-earlier-files" 2>/dev/null; then
+    printf '\033[2m%s\033[0m\n' 'Your earlier files are in /root. sudo ls /root'
+fi
 [ "$#" -gt 0 ] || set -- "${SHELL:-/bin/bash}" -l
 # On EXIT, because a command such as `exit` ends this shell itself.
 [ -z "$job" ] || trap 'rm -f -- "$job"' EXIT

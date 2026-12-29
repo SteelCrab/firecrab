@@ -199,8 +199,12 @@ fn only_the_console_prints_how_to_leave_before_the_command_runs() {
                     } else {
                         "Press Ctrl+] to leave. The sandbox stays on."
                     };
-                    assert!(text.starts_with(&format!("{hint}\nstarted\n")));
+                    let warning = words.t("account.console");
+                    assert!(
+                        text.starts_with(&format!("\x1b[2m{warning}\x1b[0m\n{hint}\nstarted\n"))
+                    );
                 } else {
+                    assert!(!text.contains(words.t("account.console")));
                     assert!(!text.contains("Ctrl+]"));
                 }
             }

@@ -164,17 +164,18 @@ pub(super) fn authorized(keys: &[String]) -> String {
 }
 
 pub(super) fn account_script(context: &Context) -> String {
+    // Bash 5.1 misparses nested case patterns inside a command substitution.
     format!(
-        "set -eu\nanswer=$(set -- create {}\n{}\n)\ncase $answer in 'ready '*|unsupported) ;; *) exit 32;; esac\nprintf '%s\\n' \"$answer\"\n",
-        context.account(),
-        account::SCRIPT
+        "set -eu\nprepare_account() {{\n{}\n}}\nanswer=$(prepare_account create {})\ncase $answer in 'ready '*|unsupported) ;; *) exit 32;; esac\nprintf '%s\\n' \"$answer\"\n",
+        account::SCRIPT,
+        context.account()
     )
 }
 
 pub(super) fn account_name(line: &str) -> Result<String> {
     match account::parse(line.as_bytes(), &[]) {
         Ok(account::Account::Ready { user, .. }) => Ok(user),
-        Ok(account::Account::Unsupported) => Ok("root".into()),
+        Ok(account::Account::Unsupported(_)) => Ok("root".into()),
         _ => Err(ACCOUNT),
     }
 }
@@ -326,6 +327,57 @@ pub(super) fn login_script(user: &str) -> String {
     format!("id -u -- {} >/dev/null 2>&1 || exit 36\n", quote(user))
 }
 
+const PREPARING: &str = "Preparing SSH access. The first connection can take several minutes.";
+
+fn login_account(context: &Context, target: &Target, first: bool) -> Result<String> {
+    use account::{Account, Action, Reply};
+    let ask = |action| match account::prepare(target, action, context.account(), false) {
+        Ok(Reply::Answer(answer)) => Ok(answer),
+        Ok(Reply::Unreachable(_)) => Err(NOT_READY),
+        Ok(Reply::TimedOut) | Err(_) => Err(ACCOUNT),
+    };
+    if first {
+        (context.say)(PREPARING);
+    }
+    let mut answer = ask(Action::Check)?;
+    if answer == Account::Missing {
+        if !first {
+            (context.say)(PREPARING);
+        }
+        answer = ask(Action::Create(context.install))?;
+    }
+    match answer {
+        Account::Ready { user, .. } => Ok(user),
+        Account::Unsupported(_) => Ok("root".into()),
+        Account::Outdated => Err(Error(
+            "account",
+            "Restart the sandbox to prepare the account.",
+        )),
+        Account::NoName => Err(Error(
+            "account",
+            "No account name is available in the sandbox.",
+        )),
+        Account::Stopping => Err(Error(
+            "account",
+            "The sandbox is stopping. Try again in a moment.",
+        )),
+        Account::NoPackages { reason, offline } => {
+            if !reason.is_empty() {
+                (context.say)(&reason);
+            }
+            Err(Error(
+                "account",
+                if offline {
+                    "The sandbox is offline. Connect it to the internet and try again."
+                } else {
+                    "Could not install the packages for the sandbox account."
+                },
+            ))
+        }
+        Account::Missing => Err(ACCOUNT),
+    }
+}
+
 fn prepare(
     files: &Files,
     context: &Context,
@@ -334,19 +386,19 @@ fn prepare(
     user: &str,
     target: &Target,
 ) -> Result<()> {
-    let keys = {
+    let (keys, first) = {
         let _lock = files.lock()?;
         let mut state = files.state()?;
         let keys = files.active(&state, vm.id);
         if keys.is_empty() && !state.granted.contains(&vm.id) {
             return Err(DISABLED);
         }
-        if !keys.is_empty() && state.granted.insert(vm.id) {
-            eprintln!("Preparing SSH access. The first connection can take several minutes.");
+        let first = !keys.is_empty() && state.granted.insert(vm.id);
+        if first {
             state.names.insert(vm.id, vm.name.clone());
             files.save(&state)?;
         }
-        keys
+        (keys, first)
     };
     if keys.is_empty() {
         synchronize(
@@ -358,7 +410,19 @@ fn prepare(
         )?;
         return Err(DISABLED);
     }
-    let script = account_script(context) + &login_script(user) + &authorized(&keys);
+    let account = if user == "root" {
+        None
+    } else {
+        Some(login_account(context, target, first)?)
+    };
+    let mut script = String::from("set -eu\n") + &login_script(user);
+    if account.as_deref().is_some_and(|login| login != "root") {
+        script.push_str(&format!(
+            "mkdir -p /run/firecrab\nprintf '%s\\n' {} > /run/firecrab/shell-name\n",
+            quote(&vm.name)
+        ));
+    }
+    script.push_str(&authorized(&keys));
     let out = target
         .run(
             "root",
@@ -373,7 +437,6 @@ fn prepare(
         Some(255) => return Err(NOT_READY),
         _ => return Err(ACCOUNT),
     }
-    let account = account_name(std::str::from_utf8(&out.stdout).map_err(|_| ACCOUNT)?)?;
     if out.code == Some(0)
         && !synchronize(
             files,
@@ -390,8 +453,17 @@ fn prepare(
     if files.active(&state, vm.id).is_empty() {
         return Err(DISABLED);
     }
-    state.record(vm, account, context.account());
-    files.save(&state)?;
+    if let Some(account) = account {
+        if account == "root" {
+            (context.say)(&format!(
+                "This sandbox lacks the tools to create an account. Use root with ssh root@{name}.firecrab."
+            ));
+        }
+        state.record(vm, account, context.account());
+        files.save(&state)?;
+    } else {
+        (context.say)("This connection uses root.");
+    }
     if out.code == Some(36) {
         return Err(LOGIN);
     }
@@ -412,7 +484,8 @@ fn connect(name: &str, user: &str) -> Result<()> {
     let vms = list(&context)?;
     let vm = find(&vms, name)?;
     let files = files()?;
-    let guard = files.lock_vm(vm.id)?;
+    // A root login never touches the account or GitHub key being prepared.
+    let guard = (user != "root").then(|| files.lock_vm(vm.id)).transpose()?;
     {
         let _lock = files.lock()?;
         let mut state = files.state()?;

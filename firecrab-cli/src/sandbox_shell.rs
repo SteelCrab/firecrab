@@ -504,11 +504,18 @@ fn no_account(context: &Context, name: &str, account: Account) -> Failure {
             "Firecrab could not write its files to this disk. It may be full.".to_owned()
         }
         Account::Stopping => format!("{name} is stopping. Try again in a moment."),
-        Account::Unsupported => format!(
-            "`firecrab shell` works only with Ubuntu and Debian systems for now, and `{name}` is another one. Its root console: {}",
-            context.vm_command("console", name)
-        ),
-        Account::NoPackages(reason) => {
+        Account::Unsupported(detail) => {
+            let missing = if detail.is_empty() {
+                "The account needs useradd, usermod, userdel, getent, bash, sudo, visudo and setpriv."
+            } else {
+                &detail
+            };
+            format!(
+                "No supported package manager was found in `{name}`. {missing}\nOpen its root console with {}.",
+                context.vm_command("console", name)
+            )
+        }
+        Account::NoPackages { reason, .. } => {
             let reason = if reason.is_empty() {
                 reason
             } else {

@@ -177,7 +177,9 @@ impl Tui {
                     if let Some(line) = self.session.inside.installing(&row.vm, Some(&name)) {
                         metered.insert(row.vm.clone());
                         meter(line)
-                    } else if row.actions.iter().any(|(_, a)| *a == Do::App) {
+                    } else if !matches!(step, crate::guest::Step::Account)
+                        && row.actions.iter().any(|(_, a)| *a == Do::App)
+                    {
                         self.words.t("apps.opening").into()
                     } else {
                         progress(self.words, step)

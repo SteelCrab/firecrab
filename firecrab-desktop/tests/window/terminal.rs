@@ -70,7 +70,7 @@ fn the_tab_opens_the_first_terminal_at_once_and_gives_it_the_keys() {
     assert_eq!(h.focused(), Some(screen("1")));
     wait(&mut h, "ready");
     // A paint reads the chips before the screen: the title can be a paint behind the output.
-    wait(&mut h, "root@dev");
+    wait(&mut h, "dev@dev");
     typed(&mut h, "xyz");
     wait(&mut h, "xyz");
     h.click_id(Id::of(("section", Section::Overview)));

@@ -92,6 +92,11 @@ impl Event {
         let mut value = if self.answer.is_null() {
             if let Some(line) = pages.installing(&key.vm, Some(&key.name)) {
                 json!({"type":"busy","text":line.text,"install":line})
+            } else if matches!(
+                pages.busy(&key.vm, &key.name),
+                Some((_, crate::guest::Step::Account))
+            ) {
+                json!({"type":"busy","text":words.t("term.account"),"account":true})
             } else {
                 json!({"type":"busy","text":rows::progress(pages,&key.vm,&key.name,words)})
             }
@@ -227,16 +232,20 @@ impl Inside {
                 }
                 News::Done {
                     key,
-                    notice: Some("inside.created_after_stop"),
+                    notice: Some(("inside.created_after_stop", _)),
                     ..
                 } => self.answer(
                     &key,
                     json!({"type":"notice","text":words.t("inside.created_after_stop")}),
                 ),
-                News::Done { key, notice, .. } => self.answer(
-                    &key,
-                    json!({"type":"done","notice":notice.map(|label| pages.notice(&key,label)), "installed":notice==Some("install.done")}),
-                ),
+                News::Done { key, notice, .. } => {
+                    let installed = matches!(notice, Some(("install.done", _)));
+                    let notice = notice.map(|n| pages.notice(&key, n));
+                    self.answer(
+                        &key,
+                        json!({"type":"done","notice":notice,"installed":installed}),
+                    );
+                }
                 News::Failed {
                     key,
                     text,

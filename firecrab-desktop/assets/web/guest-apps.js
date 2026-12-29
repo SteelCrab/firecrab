@@ -188,7 +188,7 @@ function appRow(vm) {
     const since = item.runs?.since ? new Date(item.runs.since * 1000)
       .toLocaleTimeString(words.lang, { hour: '2-digit', minute: '2-digit' }) : ''
     const working = progress || opening || taskLabel
-    const state = progress?.text || taskLabel || (opening ? t('apps.opening') : '')
+    const state = progress?.text || taskLabel || (opening?.account ? opening.text : opening ? t('apps.opening') : '')
     render(item, item.name, item.version, state, progress, failed)
     name.title = [item.name, item.about, item.package, item.version, item.launcherNote, since,
       size(item.bytes), size(item.runs?.memory), item.update && t('apps.update_available'), where()].filter(Boolean).join('\n')
@@ -196,6 +196,8 @@ function appRow(vm) {
     status.classList.toggle('agent-touch-label', Boolean(taskLabel))
     status.classList.toggle('app-running', Boolean(!working && item.runs))
     status.classList.toggle('working', Boolean(working))
+    status.classList.toggle('preparing-account', Boolean(opening?.account))
+    visible(launch, !opening?.account)
     status.title = state || (item.runs ? t('state.running') : '')
     attr(menu.firstChild, 'aria-label', t('word.more_for', { item: item.name }))
     launch.disabled = Boolean(opening || progress)

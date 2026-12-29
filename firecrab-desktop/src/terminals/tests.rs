@@ -64,7 +64,7 @@ impl Shell for Sandbox {
         if script.contains("Prepares the account that `firecrab shell` logs in to.") {
             let mut answers = self.accounts.lock().unwrap();
             let answer = if answers.is_empty() {
-                "no-setpriv\n"
+                "ready dev\n"
             } else {
                 answers.remove(0)
             };
@@ -74,7 +74,7 @@ impl Shell for Sandbox {
             return Ok(Output {
                 code: 0,
                 out: answer.into(),
-                err: vec![],
+                err: self.get("account.err").into_bytes(),
             });
         }
         self.local.run(vm, &self.here(script), args, limit)
@@ -189,10 +189,10 @@ fn code_zero_closes_a_code_keeps_the_picture_and_255_is_a_lost_connection() {
     );
     assert_eq!(list.open_count(), 0);
     assert_eq!(list.rows("vm-1").len(), 2);
-    // The shell is the login shell of root, on a terminal of the size asked for.
+    // The shell is the login shell of the account, on a terminal of the size asked for.
     assert!(sandbox.get("stty.log").starts_with("rows 24 cols 80\n"));
-    assert_eq!(sandbox.get("setpriv.log"), "");
-    assert_eq!(list.rows("vm-1")[0].title, "root@spike");
+    assert!(sandbox.get("setpriv.log").contains("--reuid=1000"));
+    assert_eq!(list.rows("vm-1")[0].title, "dev@spike");
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn a_sandbox_that_turned_on_is_asked_again_until_its_ssh_answers() {
     let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
     assert!(wait(&list, key, |r| r.state == State::Waiting).is_some());
     let row = wait(&list, key, |r| r.state == State::Running).unwrap();
-    assert_eq!((row.title.as_str(), row.lack), ("root@spike", None));
+    assert_eq!((row.title.as_str(), row.lack), ("dev@spike", None));
     list.close(key);
 }
 
@@ -291,6 +291,82 @@ fn a_query_gets_its_answer_from_the_emulator() {
     until(|| text(&list, key).contains("done"));
     assert_eq!(sandbox.get("answer"), "\x1b[1;6R");
     list.close(key);
+}
+
+#[test]
+fn a_root_fallback_says_why_and_the_next_terminal_tries_again() {
+    let sandbox = Sandbox::new(r#"printf '\033]0;root@kernel:~\007\rwelcome\r\n'; exec cat"#);
+    sandbox
+        .accounts
+        .lock()
+        .unwrap()
+        .extend(["outdated\n", "ready dev\n"]);
+    let mut list = terminals(&sandbox);
+    let root = list.open(&place(), Kind::Shell, SIZE).unwrap();
+    until(|| text(&list, root).contains("welcome"));
+    let first = text(&list, root);
+    assert!(
+        first.contains("root") && first.contains("restart"),
+        "{first}"
+    );
+    assert_eq!(list.rows("vm-1")[0].title, "root@spike");
+    let next = list.open(&place(), Kind::Shell, SIZE).unwrap();
+    until(|| text(&list, next).contains("welcome"));
+    assert!(!text(&list, next).contains("root"));
+    list.close_all();
+}
+
+#[test]
+fn a_failed_install_shows_the_last_package_error_below_the_root_warning() {
+    let sandbox = Sandbox::new("echo welcome; exec cat");
+    sandbox.accounts.lock().unwrap().push("no-packages\n");
+    std::fs::write(
+        sandbox.dir.path().join("account.err"),
+        "ignored\nmirror refused\n",
+    )
+    .unwrap();
+    let mut list = terminals(&sandbox);
+    let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
+    until(|| text(&list, key).contains("welcome"));
+    let screen = text(&list, key);
+    let mut lines = screen.lines();
+    assert!(lines.next().unwrap().contains("root"));
+    assert_eq!(lines.next().unwrap().trim(), "mirror refused");
+    assert!(!screen.contains("ignored"));
+    list.close_all();
+}
+
+#[test]
+fn stopping_does_not_start_a_root_shell() {
+    let sandbox = Sandbox::new("echo welcome; exec cat");
+    sandbox.accounts.lock().unwrap().push("stopping\n");
+    let mut list = terminals(&sandbox);
+    let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
+    let row = wait(&list, key, |r| {
+        matches!(r.state, State::Lost | State::Running)
+    })
+    .unwrap();
+    assert_eq!(row.state, State::Lost);
+    assert!(
+        row.lack
+            .unwrap()
+            .message(crate::words::Words::EN)
+            .contains("turning off")
+    );
+    assert!(sandbox.get("stty.log").is_empty());
+}
+
+#[test]
+fn the_first_login_alone_mentions_work_in_the_root_home() {
+    let sandbox = Sandbox::new("echo welcome; exec cat");
+    std::fs::create_dir(sandbox.dir.path().join(".firecrab-earlier-files")).unwrap();
+    let mut list = terminals(&sandbox);
+    for expected in [true, false] {
+        let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
+        until(|| text(&list, key).contains("welcome"));
+        assert_eq!(text(&list, key).contains("sudo ls /root"), expected);
+        list.close(key);
+    }
 }
 
 #[test]
@@ -1019,7 +1095,7 @@ fn a_rename_changes_an_open_shell_title_in_both_views_without_replacing_the_sess
     for view in [&list, &other] {
         let row = &view.rows("vm-1")[0];
         assert_eq!(row.id, key);
-        assert_eq!(row.title, "root@work");
+        assert_eq!(row.title, "dev@work");
     }
     list.text(key, "q");
     assert_eq!(wait(&list, key, |_| false), None);
@@ -1028,13 +1104,13 @@ fn a_rename_changes_an_open_shell_title_in_both_views_without_replacing_the_sess
 #[test]
 fn a_rename_updates_the_bash_title_and_keeps_the_current_directory() {
     let sandbox = Sandbox::new(
-        r#"printf '\033]2;root@spike: ~/code\007'; echo ready; head -c 1 >/dev/null; exit 0"#,
+        r#"printf '\033]2;dev@spike: ~/code\007'; echo ready; head -c 1 >/dev/null; exit 0"#,
     );
     let mut list = terminals(&sandbox);
     let other = list.share(Arc::new(|| {}));
     let key = list.open(&place(), Kind::Shell, SIZE).unwrap();
     until(|| text(&list, key).contains("ready"));
-    assert_eq!(list.rows("vm-1")[0].title, "root@spike: ~/code");
+    assert_eq!(list.rows("vm-1")[0].title, "dev@spike: ~/code");
     for name in ["work", "again", "spike"] {
         list.rename(&[crate::mock::vm(
             "vm-1",
@@ -1045,7 +1121,7 @@ fn a_rename_updates_the_bash_title_and_keeps_the_current_directory() {
         for view in [&list, &other] {
             let row = &view.rows("vm-1")[0];
             assert_eq!(row.id, key);
-            assert_eq!(row.title, format!("root@{name}: ~/code"));
+            assert_eq!(row.title, format!("dev@{name}: ~/code"));
         }
     }
     list.text(key, "q");

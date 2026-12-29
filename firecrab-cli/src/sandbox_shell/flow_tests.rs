@@ -1508,7 +1508,12 @@ fn an_account_that_cannot_be_made_says_why() {
             "",
             &["dev is stopping. Try again in a moment."][..],
         ),
-        ("unsupported", "", &["Debian", "firecrab vm console dev"]),
+        ("unsupported", "", &["setpriv", "firecrab vm console dev"]),
+        (
+            "unsupported",
+            "Missing: useradd setpriv\n",
+            &["useradd setpriv", "console dev"],
+        ),
         ("no-packages", "E: no route\n", &["internet", "E: no route"]),
         ("no-packages", "", &["internet"]),
         ("no-name", "", &["`pista`", "`dev`"]),

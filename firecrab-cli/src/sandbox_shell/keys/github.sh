@@ -109,6 +109,10 @@ digest() {
     if command -v sha256sum >/dev/null; then sha256sum | awk '{print $1}'
     else shasum -a 256 | awk '{print $1}'; fi
 }
+# Minimal RPM images can lack diffutils.
+if ! cmp -s /dev/null /dev/null 2>/dev/null; then
+    cmp() { /etc/firecrab/busybox cmp "$@"; }
+fi
 check_pair() {
     [ ! -L "$1" ] && [ ! -L "$1/$key" ] && [ ! -L "$1/$key.pub" ] || exit 34
     if absent "$1/$key" && absent "$1/$key.pub"; then return; fi
@@ -130,6 +134,28 @@ remove_key() {
     rm -f "$1/$key" "$1/$key.pub"
     if grep -qx "dir-$2" "$dir/github_fallback" 2>/dev/null; then rmdir "$1" 2>/dev/null || :; fi
 }
+if [ "$action" = migrate ]; then
+    # Older sandboxes put the managed pair in root's home only.
+    [ "$user" != root ] && [ -f "$record" ] && [ ! -L "$record" ] || exit 0
+    [ -f "$root/$key" ] && [ -f "$conf" ] && [ ! -L "$conf" ] && grep -Fqx "$mark" "$conf" || exit 0
+    [ ! -L "$dir/github_fallback" ] && [ ! -L "$home" ] || exit 0
+    tmp=$(mktemp -d "$dir/github.XXXXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    awk '{print $1, $2}' "$record" > "$tmp/public"
+    (check_pair "$root" root) || exit 0
+    (check_paths "$account") || exit 0
+    cp "$root/$key" "$tmp/key"
+    cp "$record" "$tmp/key.pub"
+    touch "$tmp/fallback"
+    if [ -f "$dir/github_fallback" ]; then cp "$dir/github_fallback" "$tmp/fallback"; fi
+    trap 'if [ ! -f "$tmp/ok" ]; then rollback "$account" "$user"; fi; rm -rf "$tmp"' EXIT
+    make_pair "$account" "$user"
+    fallback "$account" "$user"
+    if [ -f "$tmp/new-$user" ]; then echo "dir-$user" >> "$tmp/fallback"; fi
+    mv "$tmp/fallback" "$dir/github_fallback"
+    touch "$tmp/ok"
+    exit 0
+fi
 if [ "$action" = remove ]; then
     [ -f "$record" ] && [ ! -L "$record" ] || exit 35
     tmp=$(mktemp -d "$dir/github.XXXXXXXX")

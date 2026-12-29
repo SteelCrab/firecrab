@@ -365,3 +365,30 @@ test('Manage puts the guide under each container group and keeps the engine pane
   group.update({ id: 'dev', can: {} })
   assert.ok(group.children[0].children.includes(about.question))
 })
+
+test('launching an app makes room for the account step until the window starts', () => {
+  const src = fs.readFileSync('assets/web/guest-apps.js', 'utf8')
+  const code = src.slice(src.indexOf('function appRow('), src.indexOf('function upgrade('))
+  const launch = {}
+  let opening = { account: true, text: 'Creating your account in the sandbox' }
+  let line
+  const status = { classList: { toggle() {} } }
+  const row = vm.runInNewContext(code + '\nappRow', {
+    program: () => ({
+      node: { classList: { toggle() {} }, append() {} },
+      name: { addEventListener() {} }, status,
+      render: (_, name, version, state) => { line = state },
+    }),
+    busy: () => opening, events: () => [], touching() {}, text() {}, size() {}, where() {},
+    button: () => launch, menuButton: () => ({ classList: { add() {} } }),
+    attr() {}, visible: (control, shown) => { control.hidden = !shown }, t: key => key,
+  })('dev')
+  row.update({ id: 'draw', name: 'Draw' })
+  assert.equal(line, opening.text)
+  assert.equal(launch.hidden, true)
+  opening = { text: 'Starting' }
+  row.update({ id: 'draw', name: 'Draw' })
+  assert.equal(line, 'apps.opening')
+  assert.equal(launch.hidden, false)
+  assert.equal(launch.disabled, true)
+})

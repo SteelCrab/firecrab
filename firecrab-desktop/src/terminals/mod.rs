@@ -122,6 +122,8 @@ impl Terminal {
         let title = match &self.kind {
             Kind::Command(path) => path.clone(),
             Kind::Shell => match (&inner.title, &inner.account) {
+                // A fallback must remain visible even when the root shell sets a title.
+                (_, Some(user)) if user == "root" => format!("root@{}", self.sandbox),
                 // Bash keeps reporting the name it was given at login. Replace
                 // only its own user@host prefix, preserving custom OSC titles.
                 (Some(title), Some(user)) if self.sandbox != self.login_sandbox => {

@@ -462,8 +462,8 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn key(&self) -> &'static str {
-        "apps_started"
+    pub(crate) fn notice(&self) -> Option<(&'static str, String)> {
+        self.attempt.notice()
     }
 
     pub(super) fn started(&mut self, wait: Duration) -> Result<Option<Ended>, Problem> {

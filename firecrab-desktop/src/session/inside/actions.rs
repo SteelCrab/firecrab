@@ -446,7 +446,7 @@ pub enum News {
     Done {
         key: Key,
         result: podbag::Done,
-        notice: Option<Text>,
+        notice: Option<(Text, String)>,
     },
     Failed {
         key: Key,
@@ -677,8 +677,16 @@ impl Pages {
         self.actions.added.get(vm).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn notice(&self, key: &Key, label: Text) -> String {
+    pub(crate) fn notice(&self, key: &Key, (label, detail): (Text, String)) -> String {
         let text = self.words.t(label);
+        if label.starts_with("account.reason.") {
+            let mut message = self.words.fill("account.app", &[("reason", text)]);
+            if !detail.is_empty() {
+                message.push(' ');
+                message.push_str(&detail);
+            }
+            return message;
+        }
         if label != "install.done" {
             return text.into();
         }
@@ -1184,11 +1192,7 @@ impl Pages {
                     let connection = link.clone();
                     window = link
                         .programs(words, false, move |apps| {
-                            if registered {
-                                apps.open_registered(&connection, &id, words)
-                            } else {
-                                apps.direct(&connection, &App::Launch(id), words)
-                            }
+                            apps.launch(&connection, &id, words, registered, &mut || {})
                         })?
                         .ok_or(Problem::Invalid)?;
                     if window.first_picture(cancelled)? {
@@ -1198,7 +1202,7 @@ impl Pages {
                 if let Some(tx) = &tx {
                     send(
                         tx,
-                        Message::WindowStarted(key.clone(), window.key(), window.count.clone()),
+                        Message::WindowStarted(key.clone(), window.notice(), window.count.clone()),
                     );
                 }
                 while let Err(mpsc::RecvTimeoutError::Timeout) =
@@ -1220,7 +1224,7 @@ impl Pages {
     pub(super) fn window_started(
         &mut self,
         key: Key,
-        notice: &'static str,
+        notice: Option<(Text, String)>,
         count: Arc<AtomicUsize>,
     ) {
         if let Some(viewer) = self.actions.windows.get_mut(&key) {
@@ -1230,7 +1234,7 @@ impl Pages {
             self.news.push(News::Done {
                 key,
                 result: podbag::Done::default(),
-                notice: Some(notice),
+                notice,
             });
         }
     }
@@ -1499,7 +1503,7 @@ impl Pages {
                 self.news.push(News::Done {
                     key,
                     result,
-                    notice,
+                    notice: notice.map(|label| (label, String::new())),
                 });
             }
         }

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
-use super::super::account::account;
+use super::super::account::{Account, Root, account};
 use super::super::shell::{Limit, nonce, quote};
 use super::desktop::{self, Entry};
 use super::display::{Display, Ended, Window, WindowHost};
@@ -220,6 +220,18 @@ impl Apps<'_> {
         lang: &str,
         file: Option<&Document>,
     ) -> Result<Window, Problem> {
+        self.launch_with(host, display, id, lang, file, &mut || {})
+    }
+
+    pub(crate) fn launch_with(
+        &self,
+        host: &dyn WindowHost,
+        display: &Display,
+        id: &str,
+        lang: &str,
+        file: Option<&Document>,
+        making: &mut dyn FnMut(),
+    ) -> Result<Window, Problem> {
         if file.is_some_and(|doc| doc.app != id || doc.vm != self.vm.id) || !valid_id(lang) {
             return Err(Problem::Invalid);
         }
@@ -248,7 +260,7 @@ impl Apps<'_> {
             icon.as_deref(),
             launcher.as_ref(),
         );
-        let (user, attempt) = self.first_account(id)?;
+        let (user, attempt) = self.first_account(id, making)?;
         let account = user
             .as_deref()
             .map(|user| run_as(user, file))
@@ -264,7 +276,11 @@ impl Apps<'_> {
         Ok(window)
     }
 
-    fn first_account(&self, id: &str) -> Result<(Option<String>, Attempt), Problem> {
+    fn first_account(
+        &self,
+        id: &str,
+        making: &mut dyn FnMut(),
+    ) -> Result<(Option<String>, Attempt), Problem> {
         if self
             .needs_root
             .lock()
@@ -273,9 +289,9 @@ impl Apps<'_> {
         {
             return Ok((None, Attempt::Remembered));
         }
-        match account(self.shell, &self.vm, &mut || {})? {
-            None => Ok((None, Attempt::NoAccount)),
-            Some(user) => Ok((
+        match account(self.shell, &self.vm, making)? {
+            Account::Root(root) => Ok((None, Attempt::NoAccount(root))),
+            Account::User(user) => Ok((
                 Some(user),
                 Attempt::User(id.into(), self.needs_root.clone()),
             )),
@@ -286,16 +302,32 @@ impl Apps<'_> {
 // The sandbox worker owns Apps. Only this per-boot set crosses over to
 // the watcher, so it need not take the worker while the app draws.
 pub(super) enum Attempt {
-    NoAccount,
+    NoAccount(Root),
     Remembered,
     User(String, Arc<Mutex<BTreeSet<String>>>),
 }
 
 impl Attempt {
+    pub(super) fn notice(&self) -> Option<(&'static str, String)> {
+        match self {
+            Self::NoAccount(root) => Some((root.reason, root.detail.clone())),
+            Self::Remembered => None,
+            Self::User(..) => Some(("apps_started", String::new())),
+        }
+    }
+
     fn retry(&self, result: Result<(), Problem>) -> Result<bool, Problem> {
         match (self, result) {
-            (Self::NoAccount, Err(Problem::Ended(lines))) if refuses_root(&lines) => {
-                Err(Problem::Root(lines))
+            (Self::NoAccount(root), Err(Problem::Ended(mut lines))) => {
+                let refused = refuses_root(&lines);
+                if !root.detail.is_empty() {
+                    lines.push(root.detail.clone());
+                }
+                Err(if refused {
+                    Problem::Root(lines)
+                } else {
+                    Problem::Ended(lines)
+                })
             }
             (Self::User(id, remembered), Err(Problem::Ended(lines))) if needs_root(&lines) => {
                 remembered
@@ -538,7 +570,7 @@ mod tests {
             limit: Limit,
         ) -> Result<Output, Lack> {
             if script.contains("Prepares the account that `firecrab shell` logs in to.") {
-                assert!(script.starts_with("command -v setpriv >/dev/null || "));
+                assert!(!script.starts_with("command -v setpriv"));
                 self.asked
                     .lock()
                     .unwrap()
@@ -628,9 +660,9 @@ mod tests {
         apps: &Apps<'_>,
         mut open: impl FnMut(Option<&str>) -> Result<(), Problem>,
     ) -> Result<(), Problem> {
-        let (user, attempt) = apps.first_account("org.gnome.Nautilus")?;
+        let (user, attempt) = apps.first_account("org.gnome.Nautilus", &mut || {})?;
         if attempt.retry(open(user.as_deref()))? {
-            let (user, retry) = apps.first_account("org.gnome.Nautilus")?;
+            let (user, retry) = apps.first_account("org.gnome.Nautilus", &mut || {})?;
             assert!(!retry.retry(open(user.as_deref()))?);
         }
         Ok(())
@@ -802,6 +834,55 @@ mod tests {
             assert_eq!(runs, []);
             assert_eq!(result, Err(problem));
         }
+    }
+
+    #[test]
+    fn stopping_cancels_an_app_launch_instead_of_opening_as_root() {
+        let shell = guest(&[("stopping\n", 0)]);
+        let (result, runs) = open(&apps(&shell), &["broken"]);
+        assert!(matches!(result, Err(Problem::Access(_))));
+        assert!(runs.is_empty());
+    }
+
+    #[test]
+    fn a_successful_root_window_still_reports_the_package_error() {
+        use crate::session::{Jobs, Session};
+        use crate::words::Words;
+        let mut session = Session::new(
+            Arc::new(crate::mock::Mock::sample()),
+            Jobs::Inline,
+            Words::EN,
+        );
+        let _ = session.refresh();
+        let pages = &mut session.inside;
+        let key = pages
+            .act("1", crate::guest::apps::Act::Launch("draw".into()))
+            .unwrap();
+        let attempt = Attempt::NoAccount(Root {
+            reason: "account.reason.packages",
+            detail: "mirror refused".into(),
+        });
+        let notice = pages.notice(&key, attempt.notice().unwrap());
+        assert!(
+            notice.contains("root") && notice.contains("mirror refused"),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn only_a_fallback_launch_reports_root_and_creation_has_its_own_step() {
+        let shell = guest(&[("missing\n", 0), ("no-name\n", 0)]);
+        let mut making = 0;
+        let (user, attempt) = apps(&shell)
+            .first_account("draw", &mut || making += 1)
+            .unwrap();
+        assert_eq!(making, 1);
+        assert_eq!(user, None);
+        assert_eq!(
+            attempt.notice(),
+            Some(("account.reason.name", String::new()))
+        );
+        assert_eq!(Attempt::Remembered.notice(), None);
     }
 
     #[test]
