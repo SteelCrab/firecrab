@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
@@ -38,6 +38,8 @@ use crate::server::RequestId;
 use crate::state::{AppState, VmNotices};
 
 pub(crate) mod cards;
+mod kernel;
+pub use kernel::{get_refused_kernel_log, update_vm_kernel};
 mod networks;
 
 pub async fn list_vms(State(state): State<AppState>) -> Json<Vec<VmResponse>> {
@@ -112,7 +114,7 @@ pub async fn get_vm_log(
     };
 
     let vms_dir = state.vms_dir_for(&storage_root);
-    tokio::task::spawn_blocking(move || read_console_log(&vms_dir, id, last_runtime_id))
+    tokio::task::spawn_blocking(move || read_console_log(&vms_dir, id, last_runtime_id, false))
         .await
         .map(Json)
         .map_err(|_| AppError::internal(request_id.0))
@@ -122,6 +124,7 @@ fn read_console_log(
     vms_dir: &std::path::Path,
     id: Uuid,
     last_runtime_id: Option<Uuid>,
+    tail: bool,
 ) -> VmLogResponse {
     let Some(runtime_id) = last_runtime_id else {
         return VmLogResponse {
@@ -131,7 +134,7 @@ fn read_console_log(
     };
     let runtime = crate::artifacts::VmArtifactPaths::for_vm(vms_dir, id).runtime(runtime_id);
     let path = firecracker::console_log_path(&runtime);
-    let Ok(file) = std::fs::File::open(&path) else {
+    let Ok(mut file) = std::fs::File::open(&path) else {
         return VmLogResponse {
             console_log: String::new(),
             truncated: false,
@@ -141,6 +144,10 @@ fn read_console_log(
         .metadata()
         .map(|metadata| metadata.len() > MAX_LOG_BYTES)
         .unwrap_or(false);
+    // The end of the rejected boot contains the kernel panic. Keep normal logs unchanged.
+    if tail && truncated {
+        let _ = file.seek(SeekFrom::End(-(MAX_LOG_BYTES as i64)));
+    }
     let mut buffer = Vec::new();
     let _ = file.take(MAX_LOG_BYTES).read_to_end(&mut buffer);
     VmLogResponse {
@@ -355,6 +362,22 @@ pub(crate) async fn insert_vm(
     template: &crate::templates::TemplateVersion,
     purpose: crate::model::VmPurpose,
 ) -> Result<VmResponse, AppError> {
+    let _image = state
+        .image_installs
+        .operation_lock(&template.name)
+        .lock_owned()
+        .await;
+    if state
+        .templates
+        .resolve_version(&template.name, &template.version)
+        .is_none()
+    {
+        return Err(AppError::conflict(
+            "template_changed",
+            "The selected image changed. Try again.",
+            request_id.0,
+        ));
+    }
     let _cluster_admission = if state.cluster.worker.is_some() {
         Some(state.cluster.admission.lock().await)
     } else {
@@ -379,6 +402,9 @@ pub(crate) async fn insert_vm(
         template_kernel_sha256: template.kernel.sha256().to_owned(),
         template_rootfs_sha256: template.rootfs.sha256().to_owned(),
         template_boot_args_sha256: template.boot_args_sha256(),
+        kernel: None,
+        kernel_next: None,
+        kernel_refused: None,
         ram: req.ram,
         cpu: req.cpu,
         disk_gb: req.disk_gb,
@@ -1449,7 +1475,7 @@ async fn finish_start(
     request_id: RequestId,
 ) -> Result<Json<VmResponse>, AppError> {
     let started = std::time::Instant::now();
-    let StartedVm { process, readiness } = match run_start(state, &claimed).await {
+    let (StartedVm { process, readiness }, mut kernel) = match run_start(state, &claimed).await {
         Ok(started) => started,
         Err(reason) => {
             tracing::error!(request_id = %request_id.0, vm_id = %id, reason, "vm start failed");
@@ -1495,6 +1521,21 @@ async fn finish_start(
         });
     }
 
+    if let Some(vm) = state
+        .vms
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get_mut(&id)
+        && vm.state == VmState::Starting
+    {
+        if let Some(choice) = kernel.as_mut() {
+            choice.commit(vm);
+        } else {
+            // Only a successful image boot replaces the last user's kernel pins.
+            vm.kernel = None;
+            vm.kernel_next = None;
+        }
+    }
     match transition_if(state, id, VmState::Starting, VmState::Running) {
         Some(running) => {
             if persist_update(state, &running, request_id.0).await.is_err() {
@@ -1508,6 +1549,9 @@ async fn finish_start(
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "vm running"
             );
+            if let Some(choice) = kernel {
+                choice.after_start();
+            }
             let lease = lease_for(state, id).await;
             Ok(Json(vm_response(state, &running, lease.as_ref())))
         }
@@ -1992,7 +2036,10 @@ struct StartedVm {
     readiness: NetworkReadiness,
 }
 
-async fn run_start(state: &AppState, vm: &VmRecord) -> Result<StartedVm, String> {
+async fn run_start<'a>(
+    state: &'a AppState,
+    vm: &VmRecord,
+) -> Result<(StartedVm, Option<kernel::Choice<'a>>), String> {
     let guest_env = crate::service_runtime::secrets::guest_env(state, vm).await?;
     let store = state.store.clone();
     let record = vm.clone();
@@ -2003,17 +2050,9 @@ async fn run_start(state: &AppState, vm: &VmRecord) -> Result<StartedVm, String>
             tracing::error!(vm_id = %vm.id, %error, "failed to read the VM owner");
             "Could not read the VM owner".to_owned()
         })?;
-    let template = state
-        .templates
-        .resolve_version(&vm.template, &vm.template_version)
-        .ok_or_else(|| {
-            format!(
-                "template {}/{} is not registered",
-                vm.template, vm.template_version
-            )
-        })?;
-
     set_startup_step(state, vm.id, StartupStep::PreparingDisk);
+    let choice = kernel::choose(state, vm, user_vm).await?;
+    let template = kernel::resolve_template(state, vm, choice.as_ref()).await?;
     let store = state.store.clone();
     let vm_id = vm.id;
     let approved_template = template.clone();
@@ -2037,16 +2076,7 @@ async fn run_start(state: &AppState, vm: &VmRecord) -> Result<StartedVm, String>
         .await
         .map_err(|_| "Could not read approved stack template".to_owned())??;
 
-    // Set up before the disk copy so a network failure fails fast, without
-    // paying for a multi-GB copy first. Any failure *after* this succeeds
-    // must tear the TAP + policy back down — see the loop below.
-    let network = setup_vm_network(state, vm).await?;
-
-    let result = finish_run_start(state, vm, template, &network, guest_env, user_vm).await;
-    if result.is_err() {
-        teardown_vm_network(state, vm.id).await;
-    }
-    result
+    kernel::start(state, vm, template, user_vm, guest_env, choice).await
 }
 
 async fn finish_run_start(
@@ -2056,7 +2086,11 @@ async fn finish_run_start(
     network: &[VmNetwork],
     mut guest_env: BTreeMap<String, String>,
     user_vm: bool,
-) -> Result<StartedVm, String> {
+    kernel::Attempt {
+        path: kernel,
+        retry,
+    }: kernel::Attempt,
+) -> Result<StartedVm, kernel::AttemptError> {
     // Capture transport-derived values before the template Arc is moved into
     // the blocking disk/configuration task below. `runtime_boot_args` also
     // repairs legacy registrations (Ubuntu's `pci=off`, Rocky's missing
@@ -2113,10 +2147,17 @@ async fn finish_run_start(
         {
             let length = rootfs::disk_length(&disk)
                 .map_err(|error| format!("rootfs preparation failed: {error}"))?;
-            Some(record_boot(DiskHistory::Existing {
-                last_run: record.last_runtime_id,
-                grows: target_bytes > length,
-            })?)
+            let history = match retry {
+                Some((failed_run, previous_shutdown)) => DiskHistory::KernelRetry {
+                    failed_run,
+                    previous_shutdown,
+                },
+                None => DiskHistory::Existing {
+                    last_run: record.last_runtime_id,
+                    grows: target_bytes > length,
+                },
+            };
+            Some(record_boot(history)?)
         } else {
             if record.disk_generation.is_some() {
                 paths
@@ -2243,7 +2284,6 @@ async fn finish_run_start(
         {
             crate::vm_shim::app_log::mark_error(&runtime);
         }
-        let kernel = templates.artifact_path(&template.kernel);
         let initrd = template
             .initrd
             .as_ref()
@@ -2311,13 +2351,19 @@ async fn finish_run_start(
     let mut to_persist = vm.clone();
     to_persist.disk_generation = Some(generation);
     to_persist.last_runtime_id = Some(runtime_id);
-    let _ = tokio::task::spawn_blocking(move || store.update(&to_persist)).await;
+    tokio::task::spawn_blocking(move || store.update(&to_persist))
+        .await
+        .map_err(|_| "Could not save the start runtime".to_owned())?
+        .map_err(|_| "Could not save the start runtime".to_owned())?;
 
     set_startup_step(state, vm.id, StartupStep::StartingProcess);
 
     let vms_dir = state.vms_dir_for(&vm.storage_root);
     let paths = crate::artifacts::VmArtifactPaths::for_vm(&vms_dir, vm.id);
     let runtime = paths.runtime(runtime_id);
+    if retry.is_some() && state.host_is_stopping() {
+        return Err("Host is stopping before kernel rollback".to_owned().into());
+    }
     let process = firecracker::spawn_vm(
         &state.runtime,
         &runtime,
@@ -2327,7 +2373,27 @@ async fn finish_run_start(
         Arc::clone(&state.process_metrics),
     )
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| {
+        use firecracker::FirecrackerError;
+        // A host API timeout also writes an exit report when abort kills the VMM.
+        let guest_exited = match error {
+            FirecrackerError::ExitedBeforeReady => true,
+            FirecrackerError::ShimExited { reason: None } | FirecrackerError::Shim(_) => {
+                runtime.exit_status.is_file()
+            }
+            _ => false,
+        };
+        if guest_exited {
+            kernel::AttemptError::Guest {
+                message: error.to_string(),
+                code: "guest_ended",
+                runtime_id,
+                previous_shutdown,
+            }
+        } else {
+            kernel::AttemptError::Host(error.to_string())
+        }
+    })?;
 
     set_startup_step(state, vm.id, StartupStep::ConfiguringNetwork);
     // MicroBoot's guest never gets past a bare Alpine recovery shell (see
@@ -2353,14 +2419,25 @@ async fn finish_run_start(
     };
     // Not registered with register_and_watch yet: kill it and wait, so
     // the failed start leaves no guest behind.
+    let code = if error == CONSOLE_CLOSED {
+        "guest_ended"
+    } else {
+        "no_ready_line"
+    };
     process.abort(state.runtime.stop_grace).await;
-    Err(format!("network readiness check failed: {error}"))
+    Err(kernel::AttemptError::Guest {
+        message: format!("network readiness check failed: {error}"),
+        code,
+        runtime_id,
+        previous_shutdown,
+    })
 }
 
 /// Bytes of console output re-scanned for the network-readiness sentinel
 /// on every new chunk; bounded so a guest that never prints one doesn't
 /// grow this without limit over a long timeout.
 const NETWORK_SENTINEL_SCAN_CAP: usize = 4096;
+const CONSOLE_CLOSED: &str = "console closed before network became ready";
 
 /// Waits for the guest's boot-time network-readiness unit to report over
 /// its serial console (`public-docs/guides/networking.md` — the
@@ -2409,7 +2486,7 @@ async fn wait_for_network_ready(
                     );
                 }
                 Err(broadcast::error::RecvError::Closed) => {
-                    return Err("console closed before network became ready".to_owned());
+                    return Err(CONSOLE_CLOSED.to_owned());
                 }
             }
         }
@@ -2800,6 +2877,11 @@ pub(crate) async fn lease_for(state: &AppState, vm_id: Uuid) -> Option<Lease> {
 
 pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>) -> VmResponse {
     let usage = host_process_usage(state, vm);
+    let image_kernel = crate::kernel_manager::image_version(state, vm);
+    let updatable =
+        image_kernel.is_some() && crate::kernel_manager::can_update(state, vm).unwrap_or(false);
+    let (kernel_version, kernel_next) =
+        crate::kernel_manager::versions(vm, image_kernel.as_deref(), updatable);
     let shell_refs = state
         .store
         .list_vm_shell_refs(vm.id)
@@ -2848,6 +2930,16 @@ pub(crate) fn vm_response(state: &AppState, vm: &VmRecord, lease: Option<&Lease>
         warnings: Vec::new(),
         template: vm.template.clone(),
         template_version: vm.template_version.clone(),
+        kernel_version: kernel_version.map(str::to_owned),
+        kernel_next: kernel_next.map(str::to_owned),
+        kernel_refused: vm.kernel_refused.as_ref().map(|refused| {
+            firecrab_api_types::KernelRefusal {
+                version: refused.version.clone(),
+                reason: refused.reason.clone(),
+                at_ms: refused.at_ms,
+            }
+        }),
+        kernel_updatable: Some(updatable),
         cpu: vm.cpu,
         ram: vm.ram,
         disk_gb: vm.disk_gb,
@@ -3368,6 +3460,9 @@ pub(crate) mod test_support {
             template_kernel_sha256: String::new(),
             template_rootfs_sha256: String::new(),
             template_boot_args_sha256: String::new(),
+            kernel: None,
+            kernel_next: None,
+            kernel_refused: None,
             cpu: 1,
             ram: 128,
             // 0 keeps `run_start`'s disk grow step a no-op against this
@@ -3485,6 +3580,8 @@ pub(crate) mod test_support {
     }
 }
 
+#[cfg(test)]
+mod kernel_tests;
 #[cfg(test)]
 mod network_update_tests;
 

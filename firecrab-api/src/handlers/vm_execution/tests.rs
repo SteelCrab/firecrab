@@ -62,6 +62,8 @@ impl Fixture {
         let mut vm = record("pause-test", id);
         vm.state = VmState::Running;
         vm.last_runtime_id = Some(runtime_id);
+        vm.kernel = Some("7.3.11".into());
+        vm.kernel_next = Some("7.4".into());
         seed_vm(&state, &vm);
         let (_exited, exited) = tokio::sync::watch::channel(false);
         state.processes.lock().unwrap().insert(
@@ -205,6 +207,8 @@ async fn pause_resume_is_idempotent_and_keeps_runtime_and_lease() {
         );
         let after = fixture.state.vms.lock().unwrap()[&fixture.id].clone();
         assert_eq!(after.last_runtime_id, before.last_runtime_id);
+        assert_eq!(after.kernel, before.kernel);
+        assert_eq!(after.kernel_next, before.kernel_next);
         assert_eq!(after.disk_generation, before.disk_generation);
         assert_eq!(fixture.state.store.active_lease(fixture.id).unwrap(), lease);
     }

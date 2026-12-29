@@ -177,14 +177,32 @@ pub struct ImageRow {
     pub kernel_version: Option<String>,
 }
 
+#[cfg(test)]
+#[test]
+fn image_kernel_accepts_two_or_three_numbers_and_a_release_suffix() {
+    let parse = |version: &str| {
+        ImageRow {
+            kernel_version: Some(version.to_owned()),
+            ..Default::default()
+        }
+        .kernel()
+    };
+    assert_eq!(parse("7.4"), Some([7, 4, 0]));
+    assert_eq!(parse("7.4.1+local"), Some([7, 4, 1]));
+    assert_eq!(parse("7.3.11-firecrab"), Some(CONTAINER_KERNEL));
+    for value in ["7", "7.4.", "7.4.x", "7.4.1.2"] {
+        assert!(parse(value).is_none());
+    }
+}
+
 impl ImageRow {
     pub(crate) fn kernel(&self) -> Option<[u32; 3]> {
         let version = self.kernel_version.as_deref()?.split(['-', '+']).next()?;
         let mut parts = version.split('.');
-        let mut numbers = [0; 3];
-        for number in &mut numbers {
-            *number = parts.next()?.parse().ok()?;
-        }
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        let patch = parts.next().unwrap_or("0").parse().ok()?;
+        let numbers = [major, minor, patch];
         parts.next().is_none().then_some(numbers)
     }
 }

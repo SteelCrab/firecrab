@@ -31,14 +31,18 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 ### Added
 
 - Manage sandbox images in the window, browser and terminal. Create a sandbox from an image or review and delete unused images.
+- Update a sandbox kernel with `firecrab kernel update`. After a rollback, inspect the failed boot with `firecrab vm logs NAME --refused-kernel`.
 - Open the same sandbox menu from the sidebar and Overview. Rename a sandbox in its row.
 - Choose **What is Podbag?** in Containers for a four-step guide before or after installation.
 - Follow image downloads with `firecrab image import REF --wait`. Add `--json` for one snapshot per change. Use `image import --list` to find running and recently failed imports.
 
 ### Changed
 
+- Sandboxes try a newer installed kernel when they start, and newer releases download in the background. A kernel that does not start is replaced by the previous one. Use `firecrab kernel auto off` to opt out.
 - Turn a sandbox on or off with the switch next to its name.
 - Open the selected sandbox’s chat from the sidebar or with Cmd+J on macOS and Ctrl+J elsewhere.
+- For a sandbox that supports kernel updates, `firecrab vm start NAME` waits up to 600 seconds for it to run. It reports a rollback and exits 1 if startup fails or times out. Use `--json` to return as soon as the service accepts the start.
+- The default `firecrab vm run --timeout` increased from 120 to 600 seconds.
 
 ### Removed
 

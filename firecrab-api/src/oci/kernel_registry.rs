@@ -138,10 +138,41 @@ pub(crate) fn parse(bytes: &[u8], base: &str) -> Result<Vec<Package>, ResolveErr
 
 /// Cache is bound to the registry URL. A network outage can reuse verified metadata.
 pub(crate) async fn catalog(root: &Path, base: Option<&str>) -> Result<Vec<Package>, ResolveError> {
+    Ok(read_catalog(root, base, true).await?.0)
+}
+
+/// List and background requests back off for the full TTL after an outage.
+pub(crate) async fn catalog_status(
+    root: &Path,
+    base: Option<&str>,
+) -> Result<(Vec<Package>, bool), ResolveError> {
+    read_catalog(root, base, false).await
+}
+
+async fn read_catalog(
+    root: &Path,
+    base: Option<&str>,
+    retry_offline: bool,
+) -> Result<(Vec<Package>, bool), ResolveError> {
+    // Starts only read the disk. They never queue behind a network request.
+    let _refresh = if base.is_some() {
+        Some(
+            cache_path_lock(root, Path::new(".oci/kernel/registry-catalog.json"))
+                .await?
+                .lock_owned()
+                .await,
+        )
+    } else {
+        None
+    };
     #[derive(serde::Serialize, serde::Deserialize)]
     struct Cached {
+        #[serde(default)]
+        offline: bool,
         base: String,
-        catalog: Vec<u8>,
+        // A first failure records a retry time, never a fabricated catalog.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        catalog: Option<Vec<u8>>,
     }
     let path = root.join(".oci/kernel/registry-catalog.json");
     let cached = tokio::fs::read(&path)
@@ -159,36 +190,56 @@ pub(crate) async fn catalog(root: &Path, base: Option<&str>) -> Result<Vec<Packa
             .and_then(|meta| meta.modified().ok())
             .and_then(|time| time.elapsed().ok())
             .is_some_and(|age| age < RELEASE_CACHE_TTL);
-        if fresh || base.is_none() {
-            return parse(&cached.catalog, &cached.base);
+        if base.is_none() || (fresh && !(retry_offline && cached.offline)) {
+            return match &cached.catalog {
+                Some(bytes) => Ok((
+                    parse(bytes, &cached.base)?,
+                    base.is_some() && !cached.offline,
+                )),
+                None => Ok((Vec::new(), false)),
+            };
         }
     }
     let Some(base) = base else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let url = format!("{}/kernel/catalog.json", base.trim_end_matches('/'));
-    match fetch_bytes(&url, METADATA_MAX_BYTES).await {
-        Ok(bytes) => {
+    let result = fetch_bytes(&url, METADATA_MAX_BYTES)
+        .await
+        .and_then(|bytes| {
             let packages = parse(&bytes, base)?;
-            tokio::fs::create_dir_all(path.parent().unwrap())
-                .await
-                .map_err(|source| cache_io("create registry cache", path.clone(), source))?;
-            write_atomic(
-                &path,
-                &serde_json::to_vec(&Cached {
-                    base: base.trim_end_matches('/').to_owned(),
-                    catalog: bytes,
-                })
-                .expect("serialize catalog cache"),
-            )
-            .await?;
-            Ok(packages)
+            Ok((packages, bytes))
+        });
+    let (packages, catalog, offline) = match result {
+        Ok((packages, bytes)) => (Ok(packages), Some(bytes), false),
+        Err(error) => {
+            tracing::debug!("kernel catalog unavailable, using cached release metadata");
+            let fallback = usable.and_then(|cached| {
+                let bytes = cached.catalog.as_ref()?;
+                let packages = parse(bytes, &cached.base).ok()?;
+                // Older caches recorded an outage as an empty catalog.
+                (!cached.offline || !packages.is_empty()).then(|| (packages, bytes.clone()))
+            });
+            match fallback {
+                Some((packages, bytes)) => (Ok(packages), Some(bytes), true),
+                None => (Err(error), None, true),
+            }
         }
-        Err(error) => match usable {
-            Some(cached) => parse(&cached.catalog, &cached.base),
-            None => Err(error),
-        },
-    }
+    };
+    tokio::fs::create_dir_all(root.join(".oci/kernel"))
+        .await
+        .map_err(|source| cache_io("create registry cache", path.clone(), source))?;
+    let data = Cached {
+        base: base.trim_end_matches('/').to_owned(),
+        catalog,
+        offline,
+    };
+    write_atomic(
+        &path,
+        &serde_json::to_vec(&data).expect("serialize catalog cache"),
+    )
+    .await?;
+    Ok((packages?, !offline))
 }
 
 fn verify_config(config: &str, architecture: Architecture) -> Result<(), ResolveError> {
@@ -324,11 +375,6 @@ pub(crate) async fn install(
             .iter()
             .find(|package| {
                 package.architecture == architecture && package.end_of_life != Some(true)
-            })
-            .or_else(|| {
-                packages
-                    .iter()
-                    .find(|package| package.architecture == architecture)
             })
             .ok_or_else(|| {
                 unavailable(
@@ -693,6 +739,165 @@ mod tests {
         );
         assert_eq!(catalog(directory.path(), None).await.unwrap().len(), 1);
     }
+    #[tokio::test]
+    async fn a_catalog_outage_throttles_lists_but_install_and_import_retry_immediately() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(AtomicUsize::new(0));
+        let calls = requests.clone();
+        let bytes = package_bytes(&config(), false);
+        let mut metadata = entry("7.2.15", Architecture::HOST);
+        metadata["sha256"] = Sha256Digest::of_bytes(&bytes).encoded().into();
+        let path = format!("/{}", metadata["package"].as_str().unwrap());
+        let router = Router::new().route(&path, get(async move || bytes)).route(
+            "/kernel/catalog.json",
+            get(move || {
+                let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                let metadata = metadata.clone();
+                async move {
+                    if attempt < 2 {
+                        Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+                    } else {
+                        Ok(document(vec![metadata]))
+                    }
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        for _ in 0..2 {
+            assert!(!matches!(
+                catalog_status(root, Some(&base)).await,
+                Ok((_, true))
+            ));
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            install(root, Architecture::HOST, "7.2.15", Some(&base), None).await,
+            Err(ResolveError::KernelDownloadFailed { .. })
+        ));
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert!(
+            installed_versions(root, Architecture::HOST)
+                .await
+                .is_empty()
+        );
+        let pair = ensure_host_kernel(root, Architecture::HOST, None, Some(&base))
+            .await
+            .unwrap();
+        assert_eq!(
+            pair.kernel,
+            cache_relative(Architecture::HOST, "7.2.15").unwrap()
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+        assert!(catalog_status(root, Some(&base)).await.unwrap().1);
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_offline_import_can_use_the_only_verified_kernel_even_if_retired() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::oci::kernel_tests::install_fixture_kernel(root, Architecture::HOST, "7.3.11").await;
+        let mut retired = entry("7.3.11", Architecture::HOST);
+        retired["iseol"] = true.into();
+        let catalog = document(vec![retired, entry("7.4.1", Architecture::HOST)]);
+        let data = json!({"base": DEFAULT_BASE_URL, "catalog": catalog});
+        std::fs::write(
+            root.join(".oci/kernel/registry-catalog.json"),
+            serde_json::to_vec(&data).unwrap(),
+        )
+        .unwrap();
+        assert!(newest_installed(root, Architecture::HOST).await.is_none());
+        let pair = ensure_host_kernel(root, Architecture::HOST, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            pair.kernel,
+            cache_relative(Architecture::HOST, "7.3.11").unwrap()
+        );
+        std::fs::write(root.join(pair.kernel), b"corrupt").unwrap();
+        assert!(
+            ensure_host_kernel(root, Architecture::HOST, None, None)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_newest_skips_retired_installed_versions_and_uninstalled_releases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for v in ["7.3.11", "7.4"] {
+            crate::oci::kernel_tests::install_fixture_kernel(root, Architecture::HOST, v).await;
+        }
+        let mut old = entry("7.4", Architecture::HOST);
+        old["iseol"] = true.into();
+        let catalog = document(vec![old, entry("7.4.1", Architecture::HOST)]);
+        let path = root.join(".oci/kernel/registry-catalog.json");
+        let data = json!({"base": DEFAULT_BASE_URL, "catalog": catalog});
+        std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let templates = crate::templates::TemplateRegistry::from_specs(root, []).unwrap();
+        let rows = crate::kernel_manager::list(root, &templates, &ImageInstallTracker::disabled())
+            .await
+            .unwrap();
+        assert_eq!(rows.iter().find(|r| r.newest).unwrap().version, "7.3.11");
+        let imported = ensure_host_kernel(root, Architecture::HOST, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            imported.kernel,
+            cache_relative(Architecture::HOST, "7.3.11").unwrap()
+        );
+        assert_eq!(
+            newest_installed(root, Architecture::HOST).await.as_deref(),
+            Some("7.3.11")
+        );
+    }
+
+    #[tokio::test]
+    async fn automatic_fetch_joins_an_import_holding_the_same_cache_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (base, server) = serve(package_bytes(&config(), false), false).await;
+        let templates = crate::templates::TemplateRegistry::from_specs(root, []).unwrap();
+        let mut state = crate::state::AppState::with_db_file(templates, root.join("state.db"))
+            .await
+            .unwrap();
+        state.kernel_installs = ImageInstallTracker::with_base_url(base);
+        let lock = cache_lock(root, Architecture::HOST, "7.2.15")
+            .await
+            .unwrap();
+        let importing = lock.lock().await;
+        crate::kernel_manager::fetch_newest(&state);
+        crate::kernel_manager::fetch_newest(&state);
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !state.kernel_installs.is_running("7.2.15") {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        server.abort();
+        let _ = server.await;
+        crate::oci::kernel_tests::install_fixture_kernel(root, Architecture::HOST, "7.2.15").await;
+        drop(importing);
+        let _joined = state
+            .kernel_installs
+            .operation_lock("automatic")
+            .lock_owned()
+            .await;
+        let job = state.kernel_installs.snapshot("7.2.15");
+        assert_eq!(
+            job.status,
+            firecrab_api_types::ImageInstallStatus::Succeeded
+        );
+        assert!(job.downloaded_bytes.is_none());
+    }
+
     #[tokio::test]
     async fn rejects_incompatible_registry_kernel_and_checksum_failure_before_publication() {
         for (config, corrupt) in [

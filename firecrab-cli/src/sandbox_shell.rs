@@ -484,9 +484,13 @@ fn agree_to_restart(
 fn warn(context: &Context, sandbox: &Sandbox, run: &Run, offline: bool) {
     if run.booted
         && let Ok(vm) = context.vm(sandbox.id, &sandbox.name)
-        && vm.previous_shutdown == Some(VmShutdownVerdict::Unclean)
     {
-        (context.say)(&format!("warning: {UNCLEAN_SHUTDOWN}"));
+        if vm.previous_shutdown == Some(VmShutdownVerdict::Unclean) {
+            (context.say)(&format!("warning: {UNCLEAN_SHUTDOWN}"));
+        }
+        if let Some(message) = crate::kernel::rollback(&vm) {
+            (context.say)(&message);
+        }
     }
     if offline {
         (context.say)(&format!("warning: {NO_INTERNET}"));

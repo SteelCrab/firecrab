@@ -80,7 +80,7 @@ A name that several VMs share asks which one to use; scripts should pass the UUI
 | --- | --- |
 | `--publish HOST_PORT:GUEST_PORT[/tcp\|udp]` (`-p`) | Forwards a host port to the guest; repeat it for more ports. The protocol defaults to TCP |
 | `--env NAME=VALUE` (`-e`) | Sets the image app's [environment](../reference/guest-runtime.md#environment) in plaintext; a repeated name keeps its last value |
-| `--timeout SECONDS` | Waits this long for `running`; the default is 120. Reaching it exits `1` and does not stop the VM |
+| `--timeout SECONDS` | Waits this long for `running`; the default is 600. Reaching it exits `1` and does not stop the VM |
 | `--no-wait` | Returns after the API accepts the start request |
 | `vm logs VM [--tail LINES] [--json]` | Prints the console transcript, which includes the app's output |
 | `image delete ALIAS` | Removes an installed image by the alias that `image list` shows |

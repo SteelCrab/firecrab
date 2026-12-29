@@ -32,6 +32,10 @@ export type VmResponse = {
   warnings?: string[];
   template: string;
   templateVersion: string;
+  kernelVersion?: string;
+  kernelNext?: string;
+  kernelRefused?: { version: string; reason: string; atMs: number };
+  kernelUpdatable?: boolean;
   cpu: number;
   ram: number;
   diskGb: number;

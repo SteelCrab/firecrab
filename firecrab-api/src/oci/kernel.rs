@@ -281,12 +281,11 @@ pub(crate) fn parse_published_releases(bytes: &[u8]) -> Vec<PublishedRelease> {
 }
 
 /// Normalize missing patch components for numeric release ordering.
-fn version_key(version: &str) -> Vec<u32> {
-    let mut parts: Vec<u32> = version
-        .split('.')
-        .map(|part| part.parse().expect("validated version"))
-        .collect();
-    parts.resize(3, 0);
+pub(crate) fn version_key(version: &str) -> [u32; 3] {
+    let mut parts = [0; 3];
+    for (slot, part) in parts.iter_mut().zip(version.split(['.', '-', '+'])) {
+        *slot = part.parse().unwrap_or_default();
+    }
     parts
 }
 
@@ -525,14 +524,39 @@ pub(crate) async fn installed_versions(
             }
         }
     }
-    versions.sort_by_key(|version| {
-        version
-            .split(['.', '-'])
-            .map(|part| part.parse::<u32>().unwrap_or_default())
-            .collect::<Vec<_>>()
-    });
-    versions.reverse();
+    versions.sort_by_key(|version| std::cmp::Reverse(version_key(version)));
     versions
+}
+
+/// Read only local metadata here. Never queue a start behind a catalog refresh.
+pub(crate) async fn newest_installed(root: &Path, architecture: Architecture) -> Option<String> {
+    preferred_installed(root, architecture, false).await
+}
+
+async fn preferred_installed(
+    root: &Path,
+    architecture: Architecture,
+    allow_retired: bool,
+) -> Option<String> {
+    let packages = registry::catalog(root, None).await.unwrap_or_default();
+    let retired = |version: &String| {
+        packages.iter().any(|p| {
+            p.architecture == architecture && p.version == *version && p.end_of_life == Some(true)
+        })
+    };
+    let mut versions = installed_versions(root, architecture).await;
+    if allow_retired {
+        // An offline import can fall back to a verified retired release as a last resort.
+        versions.sort_by_key(retired);
+    } else {
+        versions.retain(|v| !retired(v));
+    }
+    for version in versions {
+        if cached_kernel_is_valid(root, architecture, &version).await {
+            return Some(version);
+        }
+    }
+    None
 }
 
 /// Serialize access to the cache entry for one architecture and version.
@@ -1140,15 +1164,13 @@ pub(super) async fn ensure_host_kernel(
         Err(error) => error,
     };
     // An upstream outage must not prevent using an already verified kernel.
-    for version in installed_versions(image_root, architecture).await {
-        if cached_kernel_is_valid(image_root, architecture, &version).await {
-            tracing::warn!(%error, %version, "using a previously installed kernel for OCI import");
-            return Ok(boot_pair(
-                architecture,
-                cache_relative(architecture, &version).expect("installed cache path"),
-                &version,
-            ));
-        }
+    if let Some(version) = preferred_installed(image_root, architecture, true).await {
+        tracing::warn!(%error, %version, "using a previously installed kernel for OCI import");
+        return Ok(boot_pair(
+            architecture,
+            cache_relative(architecture, &version).expect("installed cache path"),
+            &version,
+        ));
     }
     Err(error)
 }

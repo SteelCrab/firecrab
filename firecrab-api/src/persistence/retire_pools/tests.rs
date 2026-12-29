@@ -16,6 +16,23 @@ fn count(db: &Connection, query: &str) -> i64 {
     db.query_row(query, [], |row| row.get(0)).unwrap()
 }
 
+// Later upgrades add columns. The ones that the old store had must keep their values.
+fn changed(db: &Connection, copy: &str, table: &str) -> i64 {
+    let columns: String = db
+        .query_row(
+            "SELECT group_concat(name) FROM pragma_table_info(?1)",
+            [copy],
+            |row| row.get(0),
+        )
+        .unwrap();
+    count(
+        db,
+        &format!(
+            "SELECT COUNT(*) FROM (SELECT {columns} FROM {copy} EXCEPT SELECT {columns} FROM {table})"
+        ),
+    )
+}
+
 #[test]
 fn opening_the_old_store_only_changes_the_purpose_of_its_members() {
     let dir = tempdir().unwrap();
@@ -36,20 +53,8 @@ fn opening_the_old_store_only_changes_the_purpose_of_its_members() {
             assert!(store.is_user_vm(vm).unwrap());
             assert!(store.active_lease(vm.id).unwrap().is_some());
         }
-        assert_eq!(
-            count(
-                &db,
-                "SELECT COUNT(*) FROM (SELECT * FROM original EXCEPT SELECT * FROM vms)"
-            ),
-            0
-        );
-        assert_eq!(
-            count(
-                &db,
-                "SELECT COUNT(*) FROM (SELECT * FROM addresses EXCEPT SELECT * FROM network_leases)"
-            ),
-            0
-        );
+        assert_eq!(changed(&db, "original", "vms"), 0);
+        assert_eq!(changed(&db, "addresses", "network_leases"), 0);
         assert_eq!(
             count(
                 &db,

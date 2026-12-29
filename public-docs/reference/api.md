@@ -228,7 +228,7 @@ See [immutable inputs and controller ownership](../guides/stack-git-source.md#im
 | Persistent data volumes | `/api/microblockstorage`, `/api/microblockstorage/{id}`, `/{id}/attach`, `/{id}/detach`; see [Volumes](../guides/volumes.md#api) |
 | Shells | `/api/shells`, `/{id}`, `POST /{id}/revisions`, `GET /{id}/revisions/{revisionId}` |
 | Images | `/api/images`, `/{alias}`, `/{alias}/package`, `/{alias}/install`, `/{alias}/kernel`, `/{alias}/bootstrap` |
-| Kernels | `/api/kernels`, `/{version}/install`, `/{version}` |
+| Kernels | `/api/kernels`, `/settings`, `/{version}/install`, `/{version}` |
 | OCI | `GET /api/oci/inspect`, `GET /api/oci/import`, `POST /api/oci/import`, `GET /api/oci/import/{alias}` |
 | Registry | `/api/microregistry`, `/register`, `/register/{alias}`, `/local/{alias}`, `/docker-hub` |
 | Host | `/api/host`, `/api/network`, `/api/info` |
@@ -409,17 +409,34 @@ Image list/detail records include installed state, kernel filename, artifact dig
 The optional `files` array reports an opaque `id` and allocated `bytes` per
 image file. Count each ID once across aliases. The kernel cache is independent.
 The kernel catalog lists upstream stable and local versions for the host architecture.
-Inspect `GET /api/kernels`; `POST /api/kernels/stable/install` builds the current stable source on the host.
+Each entry in `GET /api/kernels` includes `newest`, `inUse` and `sandboxes` with `id`, `name` and `next`.
+A true `next` marks a pending selection. Image pins also count toward `inUse`.
+The highest supported version for the host is newest. Offline, the highest verified
+installed version that the last catalog did not mark end-of-life is newest.
+The catalog refresh interval is five minutes. An unavailable registry can yield an empty list.
 
 | Method | Path | Effect |
 | --- | --- | --- |
-| GET, POST | `/api/kernels/{version}/install` | Read / start a verified native source build |
+| GET, PUT | `/api/kernels/settings` | Read or set `{"autoUpdate":true}`. The default is on |
+| PUT | `/api/vms/{id}/kernel` | Set `{"version":"7.4"}` or `{"version":"newest"}` for the next start. Send `{"version":null}` to clear |
+| GET | `/api/vms/{id}/kernel/log` | Read the failed console after a rollback, in the same format as `/log` |
+| GET, POST | `/api/kernels/{version}/install` | Read or start a verified package download. Use `stable` for the newest supported release |
+| DELETE | `/api/kernels/{version}/install` | Cancel a download. Optional `startedAtMs` restricts cancellation to the matching job |
 | DELETE | `/api/kernels/{version}` | Delete an unused cache entry |
 | PUT | `/api/images/{alias}/kernel` | Pair using `{"kernelVersion":"7.2.2-vsock1"}` |
 
 Pairing preserves rootfs/initrd and requires an installed, verified kernel.
 Missing/invalid cache returns `409 kernel_required`; referenced images return `409 in_use`.
-Kernel deletion also returns `409 in_use` while an image references it.
+Kernel deletion returns `409 in_use` for an image, a current or pending sandbox reference, or a boot in progress.
+
+A VM response can include `kernelVersion`, `kernelNext`, `kernelUpdatable` and
+`kernelRefused`. A refusal contains `version`, `atMs` and `reason` (`guest_ended`
+or `no_ready_line`, optionally followed by a kernel panic line, up to 200 characters).
+These fields are optional on older services. A selection returns the updated VM.
+A running sandbox uses the selection only on its next boot. A fixed kernel returns
+`409 kernel_fixed`. A missing or damaged selection returns `409 kernel_not_installed`.
+The install POST sets `startedByRequest` to true only for the caller that started the job.
+A caller joining an existing job must leave it running on cancellation.
 Image deletion retains the independent kernel cache.
 See [Images](../guides/images.md) and [Kernels](../guides/kernels.md) for task examples.
 

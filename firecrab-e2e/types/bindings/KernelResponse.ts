@@ -9,5 +9,7 @@ export type KernelResponse = {
   sizeBytes?: number;
   installed: boolean;
   inUse: boolean;
+  newest?: boolean;
+  sandboxes?: Array<{ id: string; name: string; next: boolean }>;
   packageUrl?: string;
 };
