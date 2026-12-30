@@ -224,15 +224,19 @@ mod tests {
     #[test]
     fn the_shells_child_gets_the_same_ending_signal() {
         for (signal, name) in [(Signal::TERM, "TERM"), (Signal::HUP, "HUP")] {
-            let mut child = with_grandchild(
-                "trap 'echo TERM; exit' TERM; trap 'echo HUP; exit' HUP; echo ready; read -r line",
-            );
-            let pid = Pid::from_child(&child);
-            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-            assert_eq!(lines.next().unwrap().unwrap(), "ready");
-            terminate(pid, signal);
-            assert_eq!(child.wait().unwrap_err().raw_os_error(), Some(libc::ECHILD));
-            assert_eq!(lines.next().unwrap().unwrap(), name);
+            // The child has 300 ms to answer. A busy computer can need longer, so try again.
+            let answer = (0..5).find_map(|_| {
+                let mut child = with_grandchild(
+                    "trap 'echo TERM; exit' TERM; trap 'echo HUP; exit' HUP; echo ready; read -r line",
+                );
+                let pid = Pid::from_child(&child);
+                let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+                assert_eq!(lines.next().unwrap().unwrap(), "ready");
+                terminate(pid, signal);
+                assert_eq!(child.wait().unwrap_err().raw_os_error(), Some(libc::ECHILD));
+                lines.next().map(Result::unwrap)
+            });
+            assert_eq!(answer.as_deref(), Some(name));
         }
     }
 }

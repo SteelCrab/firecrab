@@ -163,6 +163,24 @@ class WriteReleaseNotesTests(unittest.TestCase):
         self.assertIn("Second release.", body)
         self.assertIn("### Added", body)
 
+    def test_changelog_starts_with_the_notice_for_older_apps(self) -> None:
+        # Desktop 0.5.0 to 0.5.2 shows only this section of the latest release,
+        # and its update leaves the app as it is.
+        body = notes.build_notes(
+            tag="v0.1.1",
+            changelog_text=CHANGELOG,
+            contributors=["SteelCrab"],
+            repo="SteelCrab/firecrab",
+        )
+        section = body.split("## Changelog\n", 1)[1].split("\n## ", 1)[0].strip()
+        first, rest = section.split("\n\n", 1)
+        self.assertEqual(first, notes.OLDER_APP_NOTICE)
+        self.assertTrue(rest.startswith("Second release."), rest[:40])
+        self.assertIn("0.5.2 or earlier", first)
+        # Older apps print each source line on its own row, up to 384 characters.
+        self.assertNotIn("\n", first)
+        self.assertLessEqual(len(first), 384)
+
     def test_issue_references_get_their_link_definitions(self) -> None:
         # Without the definition GitHub renders a bare "[#12]".
         body = notes.build_notes(

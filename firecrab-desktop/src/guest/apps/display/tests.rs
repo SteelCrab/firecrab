@@ -248,7 +248,7 @@ echo 'fc: {"event":"shown"}' >&2"#,
 
     #[test]
     fn giving_up_the_wait_does_not_stop_a_slow_app_but_drop_reaps_both_processes() {
-        let mut win = open("exec cat >/dev/null", shell("exec cat >/dev/null")).unwrap();
+        let mut win = open("exec sleep 60", shell("exec sleep 60")).unwrap();
         assert!(win.started(Duration::ZERO).unwrap().is_none());
         let children = [win._ssh.0.clone(), win._viewer.0.clone()];
         assert!(
@@ -338,8 +338,7 @@ while :; do :; done"#
             );
             return;
         }
-        let windows =
-            [0, 1].map(|_| open("exec cat >/dev/null", shell("exec cat >/dev/null")).unwrap());
+        let windows = [0, 1].map(|_| open("exec sleep 60", shell("exec sleep 60")).unwrap());
         end_all();
         for window in windows {
             for child in [&window._viewer, &window._ssh] {

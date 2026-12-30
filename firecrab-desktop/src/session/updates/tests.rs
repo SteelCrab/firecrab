@@ -70,7 +70,7 @@ fn the_check_is_shared_for_an_hour_and_a_clock_change_expires_it() {
     let host = Mock::interactive();
     for (at, count) in [(10000, 1), (13599, 1), (13600, 2), (10000, 3)] {
         let result = check(&host, Some(folder.path()), false, at).unwrap();
-        assert_eq!(result.report["latest"], "0.5.3");
+        assert_eq!(result.report["latest"], CURRENT);
         assert_eq!(host.update_reads.load(Ordering::SeqCst), count);
     }
 }
@@ -477,8 +477,8 @@ fn changed_rechecks_the_release_immediately_and_replaces_stale_notes() {
     });
     assert_eq!(host.update_reads.load(Ordering::SeqCst), 2);
     assert!(s.updates.failure.is_none());
-    assert_eq!(s.updates.latest.as_deref(), Some("0.5.3"));
-    assert_eq!(s.updates.editions[0].version, "0.5.3");
+    assert_eq!(s.updates.latest.as_deref(), Some(CURRENT));
+    assert_eq!(s.updates.editions[0].version, CURRENT);
     assert!(!s.updates.editions[0].features.is_empty());
     assert!(!s.updates.running());
     assert_ne!(std::fs::read_to_string(file).unwrap(), "stale");
@@ -512,7 +512,7 @@ fn applying_the_app_from_either_run_button_uses_the_updater_and_warns_about_work
             assert!(host.lines().is_empty());
             assert_eq!(s.updates.running(), !busy);
             assert_eq!(s.update_work().is_some(), busy);
-            assert_eq!(s.updates.latest.as_deref(), Some("0.5.3"));
+            assert_eq!(s.updates.latest.as_deref(), Some(CURRENT));
         }
     }
 }

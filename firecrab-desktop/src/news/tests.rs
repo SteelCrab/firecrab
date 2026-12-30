@@ -120,6 +120,41 @@ fn every_release_since_desktop_started_has_an_entry() {
 }
 
 #[test]
+fn release_060_shows_five_features_and_the_regular_account_in_the_notes() {
+    let doc = export();
+    let versions = doc["versions"].as_array().unwrap();
+    let edition = versions.iter().find(|v| v["version"] == "0.6.0").unwrap();
+    let features = edition["features"].as_array().unwrap();
+    assert_eq!(features.len(), 5);
+    for (item, (key, destination)) in features.iter().chain([&edition["other"]]).zip([
+        ("usage", "usage"),
+        ("kernels", "kernels"),
+        ("images", "images"),
+        ("menu", "overview"),
+        ("keys", "ssh-keys"),
+        ("regular", "terminal"),
+    ]) {
+        assert_eq!(item["film"]["key"], key);
+        assert_eq!(item["film"]["length"], 8.);
+        assert_eq!(item["place"], destination);
+        assert_eq!(place(destination), Some(destination));
+        for lang in Lang::available() {
+            for field in ["title", "sentence"] {
+                let word = format!("news.{key}.{field}");
+                assert_eq!(item[field][lang.tag()], lang.get(&word).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_version_without_its_own_section_has_no_notes() {
+    let [major, minor, patch] = number(CURRENT).unwrap();
+    assert_eq!(changelog(&format!("{major}.{minor}.{}", patch + 1)), None);
+    assert!(changelog(CURRENT).unwrap().contains("\n### "));
+}
+
+#[test]
 fn an_untrusted_film_can_never_take_its_text_with_it() {
     let mut doc = export();
     let valid = doc["versions"][0]["features"][0].clone();

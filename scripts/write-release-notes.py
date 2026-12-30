@@ -12,6 +12,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
+# Firecrab Desktop 0.5.0 to 0.5.2 reads the changelog section of the latest
+# release and updates only the service. Keep this on one line: those versions
+# print each source line on its own row.
+OLDER_APP_NOTICE = (
+    "**Using Firecrab Desktop 0.5.2 or earlier?** Its update does not change the "
+    "app. Download the app from [firecrab.dev](https://firecrab.dev) and install "
+    "it once. Later updates include the app."
+)
+
 
 def _load_changelog():
     path = Path(__file__).with_name("check-changelog.py")
@@ -176,6 +185,8 @@ def build_notes(
         "```",
         "",
         "## Changelog",
+        "",
+        OLDER_APP_NOTICE,
         "",
         changelog_block.rstrip(),
         "",
