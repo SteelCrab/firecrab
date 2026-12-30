@@ -531,6 +531,82 @@ pub async fn backup(state: &AppState, record: &DatabaseRecord, job: &mut Job) ->
     Ok(())
 }
 
+/// Tables and indexes that `visit_relations` leaves out. A new parser version can accept
+/// more of ALTER TABLE, so compare this list with its `ObjectName` fields on an update.
+fn unvisited_names(statement: &sqlparser::ast::Statement) -> Vec<&sqlparser::ast::ObjectName> {
+    use sqlparser::ast::{
+        AlterIndexOperation, AlterTableOperation, ColumnOption, CreateTableLikeKind, ObjectName,
+        RenameTableNameKind, Statement, TableConstraint,
+    };
+    fn of_option(option: &ColumnOption) -> Option<&ObjectName> {
+        match option {
+            ColumnOption::ForeignKey(key) => Some(&key.foreign_table),
+            _ => None,
+        }
+    }
+    fn of_constraint(constraint: &TableConstraint) -> Option<&ObjectName> {
+        match constraint {
+            TableConstraint::ForeignKey(key) => Some(&key.foreign_table),
+            _ => None,
+        }
+    }
+    match statement {
+        Statement::Drop { names, table, .. } => names.iter().chain(table).collect(),
+        Statement::CreateIndex(index) => index.name.iter().collect(),
+        Statement::AlterIndex { name, operation } => {
+            let AlterIndexOperation::RenameIndex { index_name } = operation;
+            vec![name, index_name]
+        }
+        Statement::CreateTable(table) => {
+            let options = table.columns.iter().flat_map(|c| &c.options);
+            let like = table.like.as_ref().map(|like| match like {
+                CreateTableLikeKind::Parenthesized(like) | CreateTableLikeKind::Plain(like) => {
+                    &like.name
+                }
+            });
+            options
+                .filter_map(|o| of_option(&o.option))
+                .chain(table.constraints.iter().filter_map(of_constraint))
+                .chain(table.inherits.iter().flatten())
+                .chain(like)
+                .chain(&table.clone)
+                .collect()
+        }
+        Statement::AlterTable(table) => table
+            .operations
+            .iter()
+            .flat_map(|operation| match operation {
+                AlterTableOperation::RenameTable {
+                    table_name: RenameTableNameKind::To(name) | RenameTableNameKind::As(name),
+                }
+                | AlterTableOperation::SwapWith { table_name: name }
+                | AlterTableOperation::AttachPartitionOf {
+                    partition: name, ..
+                }
+                | AlterTableOperation::DetachPartitionOf {
+                    partition: name, ..
+                }
+                | AlterTableOperation::Inherit { parent: name }
+                | AlterTableOperation::NoInherit { parent: name } => vec![name],
+                AlterTableOperation::AddConstraint { constraint, .. } => {
+                    of_constraint(constraint).into_iter().collect()
+                }
+                AlterTableOperation::AddColumn { column_def, .. } => column_def
+                    .options
+                    .iter()
+                    .filter_map(|o| of_option(&o.option))
+                    .collect(),
+                AlterTableOperation::ChangeColumn { options, .. }
+                | AlterTableOperation::ModifyColumn { options, .. } => {
+                    options.iter().filter_map(of_option).collect()
+                }
+                _ => vec![],
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
 /// Validate before a backup or DDL starts. Transaction-control and host/file SQL
 /// are excluded rather than searched with a bypassable regular expression.
 pub fn migration_statements(
@@ -619,38 +695,23 @@ pub fn migration_statements(
             ControlFlow::Break(())
         }
     });
-    if scope.is_break() || statements.iter().any(|s|matches!(s,Statement::Drop{names,..} if names.iter().any(|name|!allowed_name(name)))){return Err(Error::Invalid("Migration objects must belong to this database and cannot use internal schemas"));}
-    // Index and rename destinations are not relation nodes in the visitor.
-    for statement in &statements {
-        match statement {
-            Statement::AlterIndex { name, .. } if !allowed_name(name) => {
-                return Err(Error::Invalid("Internal indexes cannot be changed"));
-            }
-            Statement::CreateIndex(index)
-                if index.concurrently
-                    || index.name.as_ref().is_some_and(|name| !allowed_name(name)) =>
-            {
-                return Err(Error::Invalid(
-                    "Use a local, nonconcurrent index in a transactional schema job",
-                ));
-            }
-            Statement::AlterTable(table) => {
-                for operation in &table.operations {
-                    if let sqlparser::ast::AlterTableOperation::RenameTable {
-                        table_name:
-                            sqlparser::ast::RenameTableNameKind::To(name)
-                            | sqlparser::ast::RenameTableNameKind::As(name),
-                    } = operation
-                        && !allowed_name(name)
-                    {
-                        return Err(Error::Invalid(
-                            "A migration cannot move a table to another database or an internal schema",
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
+    if scope.is_break()
+        || !statements
+            .iter()
+            .flat_map(unvisited_names)
+            .all(allowed_name)
+    {
+        return Err(Error::Invalid(
+            "Migration objects must belong to this database and cannot use internal schemas",
+        ));
+    }
+    if statements
+        .iter()
+        .any(|s| matches!(s, Statement::CreateIndex(index) if index.concurrently))
+    {
+        return Err(Error::Invalid(
+            "Use a local, nonconcurrent index in a transactional schema job",
+        ));
     }
     Ok(statements.into_iter().map(|s| s.to_string()).collect())
 }
