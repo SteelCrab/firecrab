@@ -8,6 +8,7 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 | Version | Date | Work |
 | --- | --- | --- |
 | [Unreleased](#unreleased) | — | — |
+| [0.6.0](#060---2026-12-30) | 2026-12-30 | Resource use, kernel updates, sandbox images, your own SSH keys and one regular account |
 | [0.5.3](#053---2026-12-28) | 2026-12-28 | AI chat and Work, sandbox editing, multiple networks, SSH keys and updates |
 | [0.5.2](#052---2026-12-28) | 2026-12-28 | Terminals inside the window and the browser page of Firecrab Desktop |
 | [0.5.1](#051---2026-12-27) | 2026-12-27 | Linux apps open and stay visible, shorter error messages |
@@ -27,6 +28,10 @@ Sections are **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and
 | [0.1.0](#010---2026-08-16) | 2026-08-16 | First public release |
 
 ## [Unreleased]
+
+Entries land here as work merges, and move under the next version heading when that release is cut.
+
+## [0.6.0] - 2026-12-30
 
 ### Added
 

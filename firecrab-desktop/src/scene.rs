@@ -510,5 +510,13 @@ fn is_text(value: &str) -> bool {
                 | "ai.gauge.week"
                 | "ai.work"
                 | "ai.model"
+                | "usage.all"
+                | "sidebar.linux_images"
+                | "field.cpu"
+                | "field.memory"
+                | "field.disk"
+                | "controls.rename"
+                | "controls.resources"
+                | "word.delete"
         )
 }

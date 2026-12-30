@@ -349,16 +349,23 @@ fn two_waiting_tabs_and_unfinished_requests_leave_room_for_another() {
     let port = page.host.split_once(':').unwrap().1.parse().unwrap();
     let same = Server::start(page.mock.clone(), Store::sample(), Words::EN, port);
     assert!(same.err().unwrap().contains("already in use"));
-    let address = page.host.parse().unwrap();
     let waiting = page.begin(
         &format!("GET /api/state?seen={}", page.ready()["version"]),
         &page.headers(),
         "",
     );
     drop(page);
-    let mut buf = [0; 1];
-    assert!(matches!(waiting.peek(&mut buf), Ok(0) | Err(_)));
-    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_err());
+    for mut stream in [waiting, slow, partial] {
+        match stream.read(&mut [0]) {
+            Ok(0) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {}
+            other => panic!("the server left a request open: {other:?}"),
+        }
+    }
 }
 
 #[test]
