@@ -42,7 +42,7 @@ sqlparser = { version = "0.64", default-features = false, features = ["std", "vi
 tar = { version = "0.4.46", default-features = false }
 thiserror = { workspace = true }
 tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = "0.29.0"
+tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors"] }
 tracing = "0.1.44"
