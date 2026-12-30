@@ -59,6 +59,43 @@ fn migrations_reject_transaction_escapes_and_foreign_objects() {
         .is_ok()
     );
 }
+#[test]
+fn every_table_name_in_a_migration_belongs_to_the_database() {
+    let postgres: &[_] = &[
+        "ALTER TABLE t ATTACH PARTITION {} DEFAULT",
+        "ALTER TABLE t DETACH PARTITION {}",
+        "ALTER TABLE t INHERIT {}",
+        "ALTER TABLE t NO INHERIT {}",
+        "ALTER INDEX i RENAME TO {}",
+        "CREATE TABLE t (LIKE {})",
+        "CREATE TABLE t (a int) INHERITS ({})",
+    ];
+    let mysql: &[_] = &["CREATE TABLE t LIKE {}", "DROP INDEX i ON {}"];
+    let both: &[_] = &[
+        "CREATE TABLE t (a int REFERENCES {} (id))",
+        "CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES {} (id))",
+        "ALTER TABLE t ADD COLUMN a int REFERENCES {} (id)",
+        "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES {} (id)",
+    ];
+    for (engine, list) in [
+        (Engine::Postgres, postgres),
+        (Engine::Mysql, mysql),
+        (Engine::Postgres, both),
+        (Engine::Mysql, both),
+    ] {
+        for sql in list {
+            let accepts =
+                |name| migration_statements(engine, "qa", &sql.replace("{}", name)).is_ok();
+            assert!(accepts("other"), "{sql}");
+            assert!(
+                !accepts("firecrab_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.x"),
+                "{sql}"
+            );
+            // Another schema of PostgreSQL is in this database, but not one of MySQL.
+            assert_eq!(accepts("other.x"), engine == Engine::Postgres, "{sql}");
+        }
+    }
+}
 async fn execute(c: &mut DatabaseConnection, sql: &str) {
     match c {
         DatabaseConnection::Postgres(c) => write::pg_batch(c, sql).await.unwrap(),
