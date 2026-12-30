@@ -915,7 +915,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "firecrab-api-types"
-version = "0.5.3"
+version = "0.6.0"
 dependencies = [
  "serde",
  "uuid",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "firecrab-desktop"
-version = "0.5.3"
+version = "0.6.0"
 dependencies = [
  "alacritty_terminal",
  "arboard",

@@ -178,3 +178,22 @@ test('leaving a fresh rollback clears the running message from the browser', () 
   })
   assert.deepEqual(leave, ['leave'])
 })
+
+test('release links open management pages without a sandbox and Back returns to updates', () => {
+  const code = src.slice(src.indexOf('  function visit('), src.indexOf('  function manage('))
+  for (const [place, key] of [['usage', 'usage'], ['kernels', 'kernel'], ['images', 'image'], ['ssh-keys', 'ssh']]) {
+    const pages = []
+    let back, pushed = false
+    const visit = vm.runInNewContext(code + '\nvisit', {
+      shown: null, signal: {}, location: { href: '/' },
+      history: { pushState() { pushed = true } },
+      window: { addEventListener(event, handler) { if (event === 'popstate') back = handler } },
+      manage: page => pages.push(page), newSandbox: () => pages.push('new'),
+    })
+    visit({ place })
+    assert.deepEqual(pages, [key])
+    assert.ok(pushed)
+    back()
+    assert.deepEqual(pages, [key, 'update'])
+  }
+})

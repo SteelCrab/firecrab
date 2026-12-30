@@ -576,15 +576,16 @@ export function sidebar({ bar, menu, main, select, render, previous }) {
   function visit({ vm, page, place }) {
     if (page === 'back') return back()
     if (place) {
-      if (place !== 'new' && (shown || place === 'containers' || place === 'ai' || place === 'accounts' || place === 'ssh-keys')) {
+      const group = new Map([
+        ['containers', 'containers'], ['ai', 'ai/all'], ['accounts', 'ai/acct'], ['ssh-keys', 'ssh'],
+        ['usage', 'usage'], ['kernels', 'kernel'], ['images', 'image'],
+      ]).get(place)
+      if (place !== 'new' && (shown || group)) {
         history.pushState({ feature: true }, '', location.href)
         window.addEventListener('popstate', () => manage('update'), { once: true, signal })
       }
       fromUpdate = place === 'terminal' ? shown : null
-      if (place === 'containers') return manage('containers')
-      if (place === 'ai') return manage('ai/all')
-      if (place === 'accounts') return manage('ai/acct')
-      if (place === 'ssh-keys') return manage('ssh')
+      if (group) return manage(group)
       if (place === 'new' || !shown) return newSandbox(true)
       if (place === 'chat') return ai.open(shown)
       return choose(shown, place)

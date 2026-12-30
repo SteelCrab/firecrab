@@ -215,6 +215,13 @@ mod tests {
         assert_eq!(bytes, b"reply");
         task.abort();
         let _ = task.await;
-        assert!(TcpStream::connect(address).await.is_err());
+        // Another listener can already have the old port.
+        if let Ok(_probe) = TcpStream::connect(address).await {
+            assert!(
+                tokio::time::timeout(Duration::from_secs(1), target.accept())
+                    .await
+                    .is_err()
+            );
+        }
     }
 }
